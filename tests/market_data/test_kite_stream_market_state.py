@@ -1,7 +1,10 @@
 from datetime import UTC, date, datetime, timedelta
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
-from nse_quant.market_data.kite_stream import _market_state_payload
+from nse_quant.market_data.kite_stream import (
+    _market_state_payload,
+    _persist_option_feature_snapshot,
+)
 from nse_quant.persistence.store_factory import open_market_data_store
 
 
@@ -138,5 +141,36 @@ def test_market_state_payload_is_incomplete_without_completed_spot_bar(tmp_path)
         assert payload["complete"] is False
         assert payload["completeness"]["chain"]["complete"] is True
         assert payload["completeness"]["spot"]["complete"] is False
+    finally:
+        store.close()
+
+
+def test_kite_capture_owner_persists_option_features_for_exact_chain_batch(tmp_path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "legacy.duckdb")
+    source_ts = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
+    try:
+        snapshots = _seed_complete_capture(store, source_ts)
+        feature_id = _persist_option_feature_snapshot(
+            store=store,
+            run_id="capture-run",
+            snapshots=snapshots,
+            spot_token=256265,
+        )
+
+        row = store.conn.execute(
+            """
+            SELECT feature_id, ts, expiry, atm_iv
+            FROM feature_snapshots
+            WHERE run_id = ?
+            """,
+            ["capture-run"],
+        ).fetchone()
+
+        assert feature_id is not None
+        assert row is not None
+        assert row[0] == feature_id
+        assert row[1] == source_ts
+        assert row[2] == min(snapshot.expiry for snapshot in snapshots)
+        assert row[3] is not None
     finally:
         store.close()
