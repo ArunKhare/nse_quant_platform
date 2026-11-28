@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import argparse
-import json
-import os
-import tempfile
 import threading
 import time
 import uuid
-from datetime import timedelta
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -215,14 +210,13 @@ def _market_state_payload(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
+    parser.add_argument("--warmup-from", default=None)
+    parser.add_argument("--warmup-to", default=None)
+    args = parser.parse_args()
     settings = get_settings()
 
     kite = get_authenticated_kite()
     provider = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
-
-    parser.add_argument("--warmup-from", default=None)
-    parser.add_argument("--warmup-to", default=None)
-    args = parser.parse_args()
     warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
     warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
     if (warmup_from is None) != (warmup_to is None):
