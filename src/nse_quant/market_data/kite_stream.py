@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import uuid
+from datetime import timedelta
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,7 +23,12 @@ from nse_quant.integrations.kite_auth import get_authenticated_kite
 from ..core.settings import get_settings
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.normalizer import normalize_tick
-from ..persistence.duckdb_store import DuckDBStore
+from ..market_data.market_state_publication import (
+    atomic_write_json,
+    publish_market_state_snapshot,
+)
+from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
+from ..persistence.store_factory import open_market_data_store
 
 
 def _stamp_snapshot_batch(snapshots: list[Any], captured_at: datetime) -> None:
@@ -72,40 +78,158 @@ def atomic_write(
     payload: dict[str, Any],
     retries: int = 3,
 ) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Compatibility wrapper for atomic JSON status publication."""
+    for attempt in range(retries):
+        try:
+            atomic_write_json(path, payload)
+            return
+        except PermissionError:
+            if attempt == retries - 1:
+                raise
+            time.sleep(0.2)
 
-    fd, tmp = tempfile.mkstemp(dir=path.parent)
 
-    try:
-        with os.fdopen(fd, "w") as handle:
-            json.dump(
-                payload,
-                handle,
-                default=str,
-            )
+def _aware_datetime(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
 
-        for attempt in range(retries):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if attempt == retries - 1:
-                    raise
 
-                time.sleep(0.2)
-    finally:
-        with suppress(FileNotFoundError):
-            os.unlink(tmp)
+def _market_state_payload(
+    *,
+    store: Any,
+    run_id: str,
+    symbol: str,
+    spot_token: int,
+    snapshots: list[Any],
+    ticks: dict[int, dict[str, Any]],
+    connected: bool,
+    source_ts: datetime,
+    max_age_seconds: int,
+) -> dict[str, Any]:
+    header = store.conn.execute(
+        """
+        SELECT complete, expiry_count, quote_count, completeness
+        FROM option_chain_snapshots
+        WHERE underlying = ? AND run_id = ? AND ts = ?
+        ORDER BY ts DESC LIMIT 1
+        """,
+        [symbol, run_id, source_ts],
+    ).fetchone()
+    feature_columns = (
+        "symbol", "ts", "close", "return_1m", "rv_1m_30", "atr_1m_14",
+        "vwap_1m", "vwap_distance_1m", "volume_zscore_1m_30",
+        "trend_15m", "atr_15m_14", "range_position_15m",
+        "trend_60m", "atr_60m_14", "range_position_60m",
+    )
+    feature_row = store.conn.execute(
+        """
+        SELECT symbol, ts, close, return_1m, rv_1m_30, atr_1m_14,
+               vwap_1m, vwap_distance_1m, volume_zscore_1m_30,
+               trend_15m, atr_15m_14, range_position_15m,
+               trend_60m, atr_60m_14, range_position_60m
+        FROM spot_features
+        WHERE symbol = ?
+        ORDER BY ts DESC LIMIT 1
+        """,
+        [symbol],
+    ).fetchone()
+    candle_row = store.conn.execute(
+        """
+        SELECT ts FROM spot_candles
+        WHERE instrument_token = ? AND interval = '1m'
+        ORDER BY ts DESC LIMIT 1
+        """,
+        [spot_token],
+    ).fetchone()
+
+    spot_tick = ticks.get(spot_token)
+    tick_ts = _aware_datetime(
+        (spot_tick or {}).get("exchange_ts")
+        or (spot_tick or {}).get("trade_ts")
+        or (spot_tick or {}).get("received_at")
+    )
+    feature_ts = _aware_datetime(feature_row[1]) if feature_row else None
+    candle_ts = _aware_datetime(candle_row[0]) if candle_row else None
+    tick_age = (source_ts - tick_ts).total_seconds() if tick_ts else None
+    feature_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
+    chain_complete = bool(header and header[0])
+    spot_complete = bool(
+        spot_tick
+        and spot_tick.get("ltp") is not None
+        and tick_age is not None
+        and 0 <= tick_age <= max_age_seconds
+        and feature_row
+        and feature_age is not None
+        and 0 <= feature_age <= max_age_seconds
+        and candle_ts is not None
+    )
+    completeness = {
+        "complete": chain_complete and spot_complete,
+        "chain": {
+            "complete": chain_complete,
+            "expiry_count": int(header[1]) if header else 0,
+            "quote_count": int(header[2]) if header else 0,
+            "expiry_manifest": header[3] if header else {},
+        },
+        "spot": {
+            "complete": spot_complete,
+            "tick_available": spot_tick is not None,
+            "tick_age_seconds": tick_age,
+            "latest_candle_ts": candle_ts.isoformat() if candle_ts else None,
+            "latest_feature_ts": feature_ts.isoformat() if feature_ts else None,
+            "feature_age_seconds": feature_age,
+        },
+    }
+    latest_features = dict(zip(feature_columns, feature_row, strict=True)) if feature_row else None
+    return {
+        "run_id": run_id,
+        "source_ts": source_ts.isoformat(),
+        "complete": completeness["complete"],
+        "artifact_scope": "live_capture_observation",
+        "decision_eligibility_asserted": False,
+        "capture": {
+            "connected": connected,
+            "symbol": symbol,
+            "spot_instrument_token": spot_token,
+            "max_age_seconds": max_age_seconds,
+        },
+        "spot": {
+            "latest_tick": spot_tick,
+            "latest_feature": latest_features,
+        },
+        "option_chain": [snapshot.model_dump(mode="json") for snapshot in snapshots],
+        "completeness": completeness,
+        "provenance": {
+            "spot_tick": "kite_websocket",
+            "spot_candles": "kite_websocket_completed_1m_bars",
+            "spot_features": "spot_candles_1m",
+            "option_chain": "kite_rest_chain_with_websocket_quote_refresh",
+        },
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
-    args = parser.parse_args()
     settings = get_settings()
 
     kite = get_authenticated_kite()
-    provider = KiteMarketDataProvider(kite)
+    provider = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
+
+    parser.add_argument("--warmup-from", default=None)
+    parser.add_argument("--warmup-to", default=None)
+    args = parser.parse_args()
+    warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
+    warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
+    if (warmup_from is None) != (warmup_to is None):
+        raise ValueError("--warmup-from and --warmup-to must be supplied together")
+    if warmup_from is not None and warmup_to is not None:
+        if warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from:
+            raise ValueError("warm-up range must be increasing and timezone-aware")
 
     snapshots = provider.get_chain_snapshots()
     spot_token = provider.resolve_spot_instrument_token(provider.underlying)
@@ -132,23 +256,76 @@ def main() -> int:
     def on_ticks(c, ticks):
         now = datetime.now(UTC)
         with lock:
-            for t in ticks:
-                state[int(t["instrument_token"])] = normalize_tick(t, now).model_dump(mode="json")
+            for raw_tick in ticks:
+                token = int(raw_tick["instrument_token"])
+                quote = normalize_tick(raw_tick, now)
+                state[token] = quote.model_dump(mode="json")
+                if token == spot_token:
+                    completed_spot_candles.extend(
+                        aggregator.update(
+                            instrument_token=spot_token,
+                            tick=quote.model_dump(mode="python"),
+                        )
+                    )
 
     ws.on_ticks = on_ticks
     ws.on_error = lambda *a: connected.clear()
     ws.on_close = lambda *a: connected.clear()
 
-    store = DuckDBStore()
+    store = open_market_data_store()
     run_id = uuid.uuid4().hex
+    aggregator = SpotMinuteBarAggregator()
+    completed_spot_candles: list[dict[str, Any]] = []
+    data_root = store.path.parent.parent
+    status_path = data_root / "market_data" / "latest_stream.json"
+    market_state_root = data_root / "market_state"
+
+    if warmup_from is not None and warmup_to is not None:
+        for interval in settings.market_data.candle_intervals:
+            candles = provider.get_historical_candles(
+                symbol=provider.underlying,
+                interval=interval,
+                from_dt=warmup_from,
+                to_dt=warmup_to,
+            )
+            if candles:
+                persisted = store.write_spot_candles(
+                    candles=candles,
+                    symbol=provider.underlying,
+                    instrument_token=spot_token,
+                    interval=interval,
+                )
+                print(f"Warm-up {provider.underlying} {interval}: fetched={len(candles)} persisted={persisted}")
+        store.refresh_latest_spot_feature(
+            symbol=provider.underlying,
+            instrument_token=spot_token,
+            as_of=datetime.now(UTC),
+        )
+
     ws.connect(threaded=True)
     end = time.monotonic() + args.seconds
+    next_publication = 0.0
 
     try:
         while time.monotonic() < end:
             time.sleep(1)
             with lock:
                 current = dict(state)
+                completed = list(completed_spot_candles)
+                completed_spot_candles.clear()
+            if completed:
+                rows_written = store.write_spot_candles(
+                    candles=completed,
+                    symbol=provider.underlying,
+                    instrument_token=spot_token,
+                    interval="1m",
+                )
+                store.refresh_latest_spot_feature(
+                    symbol=provider.underlying,
+                    instrument_token=spot_token,
+                    as_of=datetime.now(UTC),
+                )
+                print(f"Persisted completed 1m spot candles: {rows_written}")
             capture_ts = datetime.now(UTC)
             _stamp_snapshot_batch(snapshots, capture_ts)
             now = capture_ts
@@ -172,14 +349,31 @@ def main() -> int:
             )
 
             atomic_write(
-                Path("market_data/latest_stream.json"),
+                status_path,
                 {
                     "run_id": run_id,
+                    "updated_at": capture_ts.isoformat(),
                     "connected": connected.is_set(),
                     "ticks": len(current),
                     "expiries": len(snapshots),
+                    "completed_spot_candles": len(completed),
                 },
             )
+
+            if time.monotonic() >= next_publication:
+                payload = _market_state_payload(
+                    store=store,
+                    run_id=run_id,
+                    symbol=provider.underlying,
+                    spot_token=spot_token,
+                    snapshots=snapshots,
+                    ticks=current,
+                    connected=connected.is_set(),
+                    source_ts=capture_ts,
+                    max_age_seconds=int(settings.runtime.stale_seconds),
+                )
+                publish_market_state_snapshot(market_state_root, payload, published_at=capture_ts)
+                next_publication = time.monotonic() + 15
 
     except KeyboardInterrupt:
         pass
