@@ -124,7 +124,7 @@ class DecisionLoop:
         split_store_mode = decisions_store is not None or paper_orders_store is not None
         if split_store_mode and chain_snapshot_provider is None:
             raise ValueError(
-                "split-store DecisionLoop requires an immutable chain_snapshot_provider"
+                "split-store DecisionLoop requires an explicit chain_snapshot_provider"
             )
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
