@@ -74,14 +74,7 @@ def atomic_write(
     retries: int = 3,
 ) -> None:
     """Compatibility wrapper for atomic JSON status publication."""
-    for attempt in range(retries):
-        try:
-            atomic_write_json(path, payload)
-            return
-        except PermissionError:
-            if attempt == retries - 1:
-                raise
-            time.sleep(0.2)
+    atomic_write_json(path, payload, retries=retries)
 
 
 def _aware_datetime(value: Any) -> datetime | None:
