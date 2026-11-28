@@ -456,9 +456,11 @@ def publish_market_state_history(
             SELECT *
             FROM spot_features
             WHERE symbol = ? AND ts <= ?
+              AND refreshed_at IS NOT NULL
+              AND refreshed_at <= ?
             QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY ts DESC) = 1
             """,
-            [symbol, source_ts],
+            [symbol, source_ts, source_ts],
             None,
             "ts",
             "ts",
