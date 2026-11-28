@@ -10,6 +10,7 @@ from nse_quant.features.availability_checker import (
 def test_core_history_missing_blocks_evaluation() -> None:
     store = MagicMock()
     store.conn.execute.return_value.fetchone.return_value = [0]
+    store.conn.execute.return_value.fetchall.return_value = []
 
     checker = FeatureAvailabilityChecker(store)
     report = checker.evaluate(
