@@ -5,8 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, cast
 
-from nse_quant.research.candle_resampler import latest_completed_candles
-
 from nse_quant.features.availability import (
     CORE_1M_REQUIREMENTS,
     HTF_REQUIREMENTS,
@@ -14,6 +12,9 @@ from nse_quant.features.availability import (
     FeatureAvailability,
     FeatureAvailabilityReport,
 )
+
+
+from nse_quant.research.candle_resampler import latest_completed_candles
 
 
 class FeatureAvailabilityChecker:
@@ -35,9 +36,8 @@ class FeatureAvailabilityChecker:
             intervals=["1m"],
             as_of=as_of,
         )
-        htf_counts = self._candle_counts(
+        htf_counts = self._derived_higher_timeframe_counts(
             instrument_token=instrument_token,
-            intervals=["15m", "60m"],
             as_of=as_of,
         )
 
