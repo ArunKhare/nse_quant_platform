@@ -66,7 +66,7 @@ def _safe_sql_path(path: Path) -> str:
 
 
 def _load_previous_manifest(root: Path) -> dict[str, Any] | None:
-    pointer_path = root / "history" / "latest.json"
+    pointer_path = _resolve_manifest_path(root, "history/latest.json")
     if not pointer_path.exists():
         return None
     try:
