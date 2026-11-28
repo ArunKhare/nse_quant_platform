@@ -159,3 +159,13 @@ def test_provider_rejects_source_watermark_regression() -> None:
         provider.update(invalid)
 
     assert provider.source_ts == SOURCE_TS
+
+
+
+def test_provider_rejects_quote_and_instrument_token_mismatch() -> None:
+    payload = _payload()
+    payload["option_chain"][0]["quotes"][0]["instrument"]["instrument_token"] = 999
+    provider = PublishedMarketStateProvider(required_expiries=2)
+
+    with pytest.raises(PublishedMarketStateError, match="snapshot_option_quote_token_mismatch"):
+        provider.update(payload)
