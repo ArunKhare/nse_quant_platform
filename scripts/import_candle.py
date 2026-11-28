@@ -24,7 +24,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument(
         "--intervals",
-        default="1m,15m,60m,day",
+        default="1m,day",
         help="Comma-separated candle intervals",
     )
 
