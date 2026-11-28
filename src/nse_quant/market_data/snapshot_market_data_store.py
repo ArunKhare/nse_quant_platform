@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +55,7 @@ class SnapshotMarketDataStore:
         self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
         self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
         self._create_views()
+        self._validate_view_contract()
 
     def _dataset_paths(self, name: str) -> list[Path]:
         dataset = self.manifest["datasets"][name]
@@ -94,6 +95,80 @@ class SnapshotMarketDataStore:
         self._create_view("market_regimes", self._dataset_paths("market_regimes"))
         self._create_view("regime_policies", self._dataset_paths("regime_policies"))
         self._create_view("option_iv_history", self._dataset_paths("option_iv_history"))
+
+    def _validate_view_contract(self) -> None:
+        expected_counts = {
+            "spot_candles": (
+                int(self.manifest["datasets"]["spot_candles_1m"]["row_count"])
+                + int(self.manifest["datasets"]["spot_candles_day"]["row_count"])
+            ),
+            "option_stream": int(self.manifest["datasets"]["option_stream_prior"]["row_count"]),
+            "feature_snapshots": int(self.manifest["datasets"]["feature_snapshots_prior"]["row_count"]),
+            "option_iv_history": int(self.manifest["datasets"]["option_iv_history"]["row_count"]),
+            "underlying_iv_observations": int(
+                self.manifest["datasets"]["underlying_iv_observations"]["row_count"]
+            ),
+            "daily_rv_observations": int(
+                self.manifest["datasets"]["daily_rv_observations"]["row_count"]
+            ),
+            "spot_features": int(self.manifest["datasets"]["spot_features"]["row_count"]),
+            "market_regimes": int(self.manifest["datasets"]["market_regimes"]["row_count"]),
+            "regime_policies": int(self.manifest["datasets"]["regime_policies"]["row_count"]),
+        }
+        for table, expected in expected_counts.items():
+            actual = int(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            if actual != expected:
+                raise MarketStateHistoryError(f"snapshot_dataset_row_count_mismatch:{table}")
+
+        timestamp_checks = (
+            ("spot_candles", "ts", self.source_ts, True),
+            ("option_iv_history", "ts", self.source_ts, True),
+            ("underlying_iv_observations", "ts", self.source_ts, True),
+            ("spot_features", "ts", self.source_ts, True),
+            ("market_regimes", "ts", self.source_ts, True),
+            ("option_stream", "ts", self.source_ts, False),
+            ("feature_snapshots", "ts", self.source_ts, False),
+        )
+        for table, column, cutoff, inclusive in timestamp_checks:
+            value = self.conn.execute(
+                f"SELECT MAX({column}) FROM {table}"
+            ).fetchone()[0]
+            if value is not None:
+                value = value.astimezone(UTC) if value.tzinfo is not None else value
+                boundary = cutoff if inclusive else cutoff
+                if value > boundary or (not inclusive and value == boundary):
+                    raise MarketStateHistoryError(f"future_or_unbounded_snapshot_rows:{table}")
+
+        daily_cutoff = date.fromisoformat(
+            self.manifest["history_window"]["daily_bars_before_exclusive"]
+        )
+        latest_daily_date = self.conn.execute(
+            """
+            SELECT MAX(CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE))
+            FROM spot_candles
+            WHERE interval = 'day'
+            """
+        ).fetchone()[0]
+        if latest_daily_date is not None and latest_daily_date >= daily_cutoff:
+            raise MarketStateHistoryError("current_day_candle_in_daily_history")
+
+        latest_rv_date = self.conn.execute(
+            "SELECT MAX(trading_date) FROM daily_rv_observations"
+        ).fetchone()[0]
+        if latest_rv_date is not None and latest_rv_date > daily_cutoff:
+            raise MarketStateHistoryError("future_daily_rv_observation")
+
+        latest_policy_created_at = self.conn.execute(
+            "SELECT MAX(created_at) FROM regime_policies"
+        ).fetchone()[0]
+        if latest_policy_created_at is not None:
+            latest_policy_created_at = (
+                latest_policy_created_at.astimezone(UTC)
+                if latest_policy_created_at.tzinfo is not None
+                else latest_policy_created_at
+            )
+            if latest_policy_created_at > self.source_ts:
+                raise MarketStateHistoryError("future_regime_policy_in_snapshot")
 
     def _as_of_count(self, key: str, as_of: datetime) -> int:
         if as_of.tzinfo is None or as_of.utcoffset() is None:
