@@ -517,6 +517,26 @@ def publish_market_state_history(
             [symbol, source_ts],
         ).fetchone()[0]
     )
+    option_iv_days = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(DISTINCT CAST(ts AS DATE))
+            FROM option_stream
+            WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
+            """,
+            [symbol, source_ts],
+        ).fetchone()[0]
+    )
+    option_iv_days_exclusive = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(DISTINCT CAST(ts AS DATE))
+            FROM option_stream
+            WHERE underlying = ? AND ts < ? AND iv IS NOT NULL
+            """,
+            [symbol, source_ts],
+        ).fetchone()[0]
+    )
     aligned_iv_rv_count = int(
         store.conn.execute(
             """
@@ -581,6 +601,8 @@ def publish_market_state_history(
         "source_counts": {
             "option_iv_observations_exclusive": option_iv_count_exclusive,
             "option_iv_observations_inclusive": option_iv_count,
+            "option_iv_days_exclusive": option_iv_days_exclusive,
+            "option_iv_days_inclusive": option_iv_days,
             "iv_rv_aligned_observations_exclusive": aligned_iv_rv_count_exclusive,
             "iv_rv_aligned_observations_inclusive": aligned_iv_rv_count,
         },
