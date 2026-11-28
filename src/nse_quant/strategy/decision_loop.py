@@ -114,9 +114,15 @@ class DecisionLoop:
         live_snapshot_path: Path | None = None,
         kill_switch: KillSwitch | None = None,
         chain_snapshot_provider: Any | None = None,
+        decisions_store: Any | None = None,
+        paper_orders_store: Any | None = None,
     ) -> None:
         self.settings = settings if settings is not None else get_settings()
+        # Backward-compatible single-store mode remains for legacy runners.
+        # Operational cutover injects three independently owned stores.
         self.store = store
+        self.decisions_store = decisions_store if decisions_store is not None else store
+        self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
 
         plugins: list[EvidencePlugin] = []
 
@@ -210,10 +216,10 @@ class DecisionLoop:
         self.run_id = run_id
         self._current_strategy_eligibility: dict[str, Any] | None = None
         self.feature_store = FeatureStore(store.conn)
-        self.decisions = DecisionRepository(store.conn)
-        self.positions = PositionRepository(store.conn)
+        self.decisions = DecisionRepository(self.decisions_store.conn)
+        self.positions = PositionRepository(self.paper_orders_store.conn)
         self.risk = RiskEngine(
-            store.conn,
+            self.paper_orders_store.conn,
             self.settings,
             self.positions,
             risk_settings=self.settings.risk,
@@ -268,7 +274,7 @@ class DecisionLoop:
         total_stale_marks = 0
         persisted_rows = 0
 
-        self.store.write_feature_availability_result(
+        self.decisions_store.write_feature_availability_result(
             gate_result_id=uuid4().hex,
             ts=datetime.now(UTC),
             run_id=self.run_id,
@@ -323,7 +329,7 @@ class DecisionLoop:
             )
         gate = self.feature_gate.evaluate(spot_feature_snapshot)
 
-        self.store.write_feature_gate_result(
+        self.decisions_store.write_feature_gate_result(
             gate_result_id=uuid4().hex,
             ts=datetime.now(UTC),
             run_id=self.run_id,
@@ -791,7 +797,7 @@ class DecisionLoop:
         evidence = {result.plugin: result.payload for result in evidence_results}
         evidence_pins: dict[str, str] = {}
         for result in evidence_results:
-            evidence_id = self.store.write_decision_evidence(
+            evidence_id = self.decisions_store.write_decision_evidence(
                 run_id=self.run_id,
                 ts=context.ts,
                 symbol=context.symbol,
@@ -828,7 +834,7 @@ class DecisionLoop:
         # Derived decision evidence is persisted alongside plugin evidence so
         # every decision can be replayed from decision_evidence alone.
         for plugin_name in ("timing_filter", "variance_risk_premium"):
-            self.store.write_decision_evidence(
+            self.decisions_store.write_decision_evidence(
                 run_id=self.run_id,
                 ts=context.ts,
                 symbol=context.symbol,
@@ -913,7 +919,7 @@ class DecisionLoop:
         }
 
     def _persist_order(self, order: PaperOrder) -> None:
-        self.store.conn.execute(
+        self.paper_orders_store.conn.execute(
             """
             INSERT OR REPLACE INTO orders VALUES (
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
