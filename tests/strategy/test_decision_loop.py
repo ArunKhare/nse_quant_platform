@@ -176,6 +176,17 @@ def test_decision_loop_routes_persistence_to_separate_operational_stores(
         assert "decisions" not in market_tables
         assert decisions_store.conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] >= 1
         assert decisions_store.conn.execute("SELECT COUNT(*) FROM gate_results").fetchone()[0] >= 1
+        event_risk_evidence = decisions_store.conn.execute(
+            """
+            SELECT available, payload_json
+            FROM decision_evidence
+            WHERE run_id = ? AND plugin = 'event_risk'
+            """,
+            ["split-store-test"],
+        ).fetchone()
+        assert event_risk_evidence is not None
+        assert event_risk_evidence[0] is False
+        assert "market_events_source_not_provisioned" in event_risk_evidence[1]
         assert "positions" in paper_tables
         assert "positions" not in decision_tables
         assert "orders" in paper_tables
