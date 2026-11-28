@@ -141,7 +141,7 @@ DuckDB Quack server-based access is optional. It must be validated on Windows an
 
 
 
-Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). Operational factories now initialize role-scoped market-data, decisions, and paper-orders schemas; the generic constructor retains the legacy monolithic schema for unmigrated callers. This completes the schema-isolation implementation slice only—not runner, repository, or cross-process cutover.
+Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). Operational factories initialize role-scoped market-data, decisions, and paper-orders schemas; split-store `DecisionLoop` mode requires an explicit chain-snapshot provider and suppresses market-data writes from the paper-loop process; and `kite_stream` owns option stream, chain, option-feature, 1m spot-candle, and spot-feature capture while publishing versioned capture-observation snapshots. The paper loop still uses the legacy monolithic store and does not yet consume those snapshots, so operational and cross-process cutover remains incomplete.
 
 ### Multi-terminal validation boundary
 

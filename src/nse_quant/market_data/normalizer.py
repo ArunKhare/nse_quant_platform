@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..core.models import Quote
+from .kite_timestamps import normalize_kite_timestamp
 
 
 def normalize_tick(tick: dict[str, Any], received_at: datetime | None = None) -> Quote:
@@ -13,19 +14,24 @@ def normalize_tick(tick: dict[str, Any], received_at: datetime | None = None) ->
     depth = tick.get("depth") or {}
     buy = (depth.get("buy") or [{}])[0]
     sell = (depth.get("sell") or [{}])[0]
+    volume = tick.get("volume_traded")
+    if volume is None:
+        volume = tick.get("volume")
     return Quote(
         instrument_token=int(tick["instrument_token"]),
         ltp=tick.get("last_price"),
         bid=buy.get("price"),
         ask=sell.get("price"),
-        volume=tick.get("volume"),
+        volume=volume,
         oi=tick.get("oi"),
-        exchange_ts=tick.get("exchange_timestamp")
-        if isinstance(tick.get("exchange_timestamp"), datetime)
-        else None,
-        trade_ts=tick.get("last_trade_time")
-        if isinstance(tick.get("last_trade_time"), datetime)
-        else None,
+        exchange_ts=normalize_kite_timestamp(
+            tick.get("exchange_timestamp"),
+            field="exchange_timestamp",
+        ),
+        trade_ts=normalize_kite_timestamp(
+            tick.get("last_trade_time"),
+            field="last_trade_time",
+        ),
         received_at=received_at,
     )
 

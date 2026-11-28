@@ -119,10 +119,17 @@ class DecisionLoop:
     ) -> None:
         self.settings = settings if settings is not None else get_settings()
         # Backward-compatible single-store mode remains for legacy runners.
-        # Operational cutover injects three independently owned stores.
+        # Operational mode must consume a separately captured chain snapshot;
+        # it must never write market observations through the paper-loop process.
+        split_store_mode = decisions_store is not None or paper_orders_store is not None
+        if split_store_mode and chain_snapshot_provider is None:
+            raise ValueError(
+                "split-store DecisionLoop requires an explicit chain_snapshot_provider"
+            )
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
+        self._persist_feature_snapshots = not split_store_mode
 
         plugins: list[EvidencePlugin] = []
 
@@ -410,7 +417,8 @@ class DecisionLoop:
         )
         total_stale_marks += monitored_stale_marks
 
-        self.feature_store.save(self.run_id, features)
+        if self._persist_feature_snapshots:
+            self.feature_store.save(self.run_id, features)
 
         data_quality = {
             "is_usable": quality.is_usable,
