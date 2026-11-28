@@ -467,6 +467,7 @@ def main() -> int:
                     )
                     next_publication = time.monotonic() + 15
                 except Exception as exc:
+                    next_publication = time.monotonic() + 15
                     print(
                         "Market-state publication failed; latest pointer was not advanced: "
                         f"{type(exc).__name__}: {exc}"
