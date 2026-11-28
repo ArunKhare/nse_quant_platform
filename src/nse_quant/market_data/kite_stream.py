@@ -155,14 +155,14 @@ def _market_state_payload(
         "symbol", "ts", "close", "return_1m", "rv_1m_30", "atr_1m_14",
         "vwap_1m", "vwap_distance_1m", "volume_zscore_1m_30",
         "trend_15m", "atr_15m_14", "range_position_15m",
-        "trend_60m", "atr_60m_14", "range_position_60m",
+        "trend_60m", "atr_60m_14", "range_position_60m", "refreshed_at",
     )
     feature_row = store.conn.execute(
         """
         SELECT symbol, ts, close, return_1m, rv_1m_30, atr_1m_14,
                vwap_1m, vwap_distance_1m, volume_zscore_1m_30,
                trend_15m, atr_15m_14, range_position_15m,
-               trend_60m, atr_60m_14, range_position_60m
+               trend_60m, atr_60m_14, range_position_60m, refreshed_at
         FROM spot_features
         WHERE symbol = ? AND ts <= ?
         ORDER BY ts DESC LIMIT 1
@@ -206,9 +206,15 @@ def _market_state_payload(
         or (spot_tick or {}).get("received_at")
     )
     feature_ts = _aware_datetime(feature_row[1]) if feature_row else None
+    feature_refreshed_at = _aware_datetime(feature_row[15]) if feature_row else None
     candle_ts = _aware_datetime(candle_row[0]) if candle_row else None
     tick_age = (source_ts - tick_ts).total_seconds() if tick_ts else None
-    feature_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
+    feature_age = (
+        (source_ts - feature_refreshed_at).total_seconds()
+        if feature_refreshed_at
+        else None
+    )
+    feature_source_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
     candle_age = (source_ts - candle_ts).total_seconds() if candle_ts else None
     chain_complete = bool(header and header[0])
     option_features_complete = option_feature_row is not None
@@ -243,7 +249,11 @@ def _market_state_payload(
             "latest_candle_ts": candle_ts.isoformat() if candle_ts else None,
             "candle_age_seconds": candle_age,
             "latest_feature_ts": feature_ts.isoformat() if feature_ts else None,
+            "feature_refreshed_at": (
+                feature_refreshed_at.isoformat() if feature_refreshed_at else None
+            ),
             "feature_age_seconds": feature_age,
+            "feature_source_age_seconds": feature_source_age,
         },
     }
     latest_features = dict(zip(feature_columns, feature_row, strict=True)) if feature_row else None
