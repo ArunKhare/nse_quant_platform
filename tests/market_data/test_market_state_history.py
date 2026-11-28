@@ -109,9 +109,18 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         instrument_token=spot_token,
         interval="day",
     )
+    historical_iv_ts = prior_ts - timedelta(days=1)
+    store.conn.execute(
+        """
+        INSERT INTO underlying_iv_observations (
+            ts, underlying, expiry, iv, spot, source
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [historical_iv_ts, symbol, near_expiry, 0.19, 25_000.0, "historical_bootstrap"],
+    )
     rv_trade_date = store.conn.execute(
         "SELECT CAST(? AS DATE)",
-        [prior_ts],
+        [historical_iv_ts],
     ).fetchone()[0]
     store.write_daily_rv_observation(
         symbol=symbol,
