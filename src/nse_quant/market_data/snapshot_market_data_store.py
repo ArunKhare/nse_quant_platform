@@ -57,11 +57,15 @@ class SnapshotMarketDataStore:
         self._source_counts = manifest["source_counts"]
         self.history_coverage = manifest["history_coverage"]
         self.conn = duckdb.connect(":memory:")
-        self.conn.execute("SET TimeZone = 'UTC'")
-        self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
-        self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
-        self._create_views()
-        self._validate_view_contract()
+        try:
+            self.conn.execute("SET TimeZone = 'UTC'")
+            self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
+            self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
+            self._create_views()
+            self._validate_view_contract()
+        except Exception:
+            self.conn.close()
+            raise
 
     def _dataset_paths(self, name: str) -> list[Path]:
         dataset = self.manifest["datasets"][name]
