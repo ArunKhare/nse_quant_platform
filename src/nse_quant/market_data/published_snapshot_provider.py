@@ -75,6 +75,40 @@ class PublishedMarketStateProvider:
         source_ts = _aware_timestamp(payload.get("source_ts"), "source_ts")
         if self._source_ts is not None and source_ts < self._source_ts:
             raise PublishedMarketStateError("snapshot_source_watermark_regressed")
+
+        option_features = payload.get("option_features")
+        if not isinstance(option_features, dict) or option_features.get("underlying") != symbol:
+            raise PublishedMarketStateError("snapshot_option_features_missing_or_mismatched")
+        if _aware_timestamp(option_features.get("ts"), "option_features.ts") != source_ts:
+            raise PublishedMarketStateError("snapshot_option_features_timestamp_mismatch")
+
+        spot_payload = payload.get("spot")
+        if not isinstance(spot_payload, dict):
+            raise PublishedMarketStateError("snapshot_spot_payload_missing")
+        latest_tick = spot_payload.get("latest_tick")
+        latest_feature = spot_payload.get("latest_feature")
+        if not isinstance(latest_tick, dict) or not isinstance(latest_feature, dict):
+            raise PublishedMarketStateError("snapshot_spot_payload_incomplete")
+        if latest_tick.get("instrument_token") != spot_token:
+            raise PublishedMarketStateError("snapshot_spot_token_mismatch")
+        spot_ltp = latest_tick.get("ltp")
+        feature_close = latest_feature.get("close")
+        if (
+            not isinstance(spot_ltp, (int, float))
+            or not math.isfinite(spot_ltp)
+            or spot_ltp <= 0
+            or not isinstance(feature_close, (int, float))
+            or not math.isfinite(feature_close)
+            or feature_close <= 0
+        ):
+            raise PublishedMarketStateError("snapshot_spot_price_invalid")
+        if latest_feature.get("symbol") != symbol:
+            raise PublishedMarketStateError("snapshot_spot_feature_symbol_mismatch")
+        feature_ts = _aware_timestamp(latest_feature.get("ts"), "spot_feature.ts")
+        refreshed_at = _aware_timestamp(latest_feature.get("refreshed_at"), "spot_feature.refreshed_at")
+        if feature_ts > source_ts or refreshed_at > source_ts:
+            raise PublishedMarketStateError("snapshot_spot_feature_from_future")
+
         raw_snapshots = payload.get("option_chain")
         if not isinstance(raw_snapshots, list) or not raw_snapshots:
             raise PublishedMarketStateError("snapshot_option_chain_missing")
