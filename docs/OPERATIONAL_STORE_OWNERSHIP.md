@@ -75,8 +75,8 @@ At the inspected HEAD:
 5. `PositionRepository` writes `strategy_positions`, `positions`, `exit_events`, and `post_trade_reviews`.
 6. `kite_stream.py` currently constructs `DuckDBStore()` directly.
 7. `scripts/run_paper_loop.py` currently constructs one `DuckDBStore()`, passes it to `DecisionLoop`, and performs market-data capture from that process.
-8. `DecisionLoop` receives a single generic store and uses it for both market-data reads/writes and decision/paper-state persistence. Its evidence plugins also receive this store.
-9. The current paper loop therefore cannot be switched to the three role-specific databases merely by replacing the constructor with factory calls. Its dependencies and data hand-off must be separated first.
+8. `DecisionLoop` now supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Market-data reads and chain persistence remain on its primary `store` dependency. Omitting the two new arguments preserves legacy single-store behavior.
+9. `scripts/run_paper_loop.py` still constructs one legacy `DuckDBStore()` and performs capture in-process. The new constructor seam is not yet operational cutover; the runner must not be switched until capture publication and snapshot consumption are implemented and validated.
 
 ## 4. Required migration sequence
 
@@ -93,10 +93,11 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ### Stage B — Repository and service dependency separation
 
-- Keep market-data repositories/services bound to the market-data role.
-- Bind `DecisionRepository` to the decisions role.
-- Bind `PositionRepository` and paper-order persistence to the paper-orders role.
-- Inspect every `DuckDBStore()` construction and every direct SQL/table consumer before migration.
+- [x] `DecisionLoop` accepts distinct market-data, decisions, and paper-orders dependencies (legacy single-store fallback retained).
+- [x] Bind `DecisionRepository` to the decisions role.
+- [x] Bind `PositionRepository`, `RiskEngine` portfolio reads, and paper-order persistence to the paper-orders role.
+- [ ] Inspect and migrate every remaining `DuckDBStore()` construction and direct SQL/table consumer.
+- [ ] Route every market-data service and evidence plugin to the market-data role.
 - Do not assume a repository is isolated merely because its class has a narrow name.
 
 ### Stage C — Capture owner cutover
@@ -135,4 +136,4 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ## 6. Completion definition
 
-The role mapping and schema-isolation foundation are implemented. Stage A is considered code-complete only after its role-contract and migration tests pass in the repository environment. Operational-store separation is **not** complete until Stages B–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
+Role-scoped schema initialization and the initial `DecisionLoop` multi-store dependency seam are implemented. Role-contract, migration, and split-persistence tests are committed but have not yet been executed in the repository environment. Operational-store separation is **not** complete until Stages B–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
