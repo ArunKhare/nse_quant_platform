@@ -30,17 +30,17 @@ def _candles(start: datetime, count: int) -> list[dict[str, object]]:
 
 def test_resampler_version_and_complete_bucket_boundary() -> None:
     start = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
-    fifteen = _candles(start, 15)
+    fourteen = _candles(start, 14)
 
-    assert CANDLE_RESAMPLER_VERSION == "utc_wall_clock_complete_bucket_v2"
+    assert CANDLE_RESAMPLER_VERSION == "utc_1m_bar_end_wall_clock_bucket_v2"
     assert latest_completed_candles(
-        fifteen,
+        fourteen,
         interval_minutes=15,
         limit=10,
     ) == []
 
     completed = latest_completed_candles(
-        _candles(start, 16),
+        _candles(start, 15),
         interval_minutes=15,
         limit=10,
     )
@@ -52,7 +52,7 @@ def test_resampler_version_and_complete_bucket_boundary() -> None:
 
 def test_resampler_normalizes_aware_timestamps_to_utc() -> None:
     start_ist = datetime(2026, 11, 2, 9, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
-    candles = _candles(start_ist, 61)
+    candles = _candles(start_ist, 60)
 
     completed = latest_completed_candles(
         candles,
