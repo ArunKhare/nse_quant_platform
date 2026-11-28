@@ -463,7 +463,7 @@ def main() -> int:
                     publish_market_state_snapshot(
                         market_state_root,
                         payload,
-                        published_at=capture_ts,
+                        published_at=datetime.now(UTC),
                     )
                     next_publication = time.monotonic() + 15
                 except Exception as exc:
