@@ -1644,6 +1644,60 @@ class DuckDBStore:
         atr_60m_14 = None
         range_position_60m = None
 
+        if len(closes) >= 2 and closes[-2]:
+            return_1m = (closes[-1] / closes[-2]) - 1
+
+        if len(closes) >= 3:
+            returns = [
+                (closes[index] / closes[index - 1]) - 1
+                for index in range(1, len(closes))
+                if closes[index - 1]
+            ]
+            if len(returns) >= 2:
+                mean_return = sum(returns) / len(returns)
+                variance = sum(
+                    (value - mean_return) ** 2 for value in returns
+                ) / (len(returns) - 1)
+                rv_1m_30 = (variance**0.5) * ((252 * 375) ** 0.5)
+
+        if len(rows) >= 2:
+            true_ranges = []
+            for index in range(1, len(feature_rows)):
+                high = highs[index]
+                low = lows[index]
+                previous_close = closes[index - 1]
+                true_ranges.append(
+                    max(
+                        high - low,
+                        abs(high - previous_close),
+                        abs(low - previous_close),
+                    )
+                )
+            recent_true_ranges = true_ranges[-14:]
+            if recent_true_ranges:
+                atr_1m_14 = sum(recent_true_ranges) / len(recent_true_ranges)
+
+        if latest_volume > 0:
+            weighted_prices = [
+                ((highs[index] + lows[index] + closes[index]) / 3) * volumes[index]
+                for index in range(len(feature_rows))
+            ]
+            total_volume = sum(volumes)
+            if total_volume > 0:
+                vwap_1m = sum(weighted_prices) / total_volume
+                vwap_distance_1m = (latest_close - vwap_1m) / vwap_1m
+
+        if len(volumes) >= 2:
+            recent_volumes = volumes[-30:]
+            mean_volume = sum(recent_volumes) / len(recent_volumes)
+            if mean_volume > 0:
+                variance = sum(
+                    (value - mean_volume) ** 2 for value in recent_volumes
+                ) / len(recent_volumes)
+                std_volume = variance**0.5
+                if std_volume > 0:
+                    volume_zscore_1m_30 = (latest_volume - mean_volume) / std_volume
+
         resampling_input = [
             {
                 "date": row[0],
