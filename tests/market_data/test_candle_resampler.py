@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_resampler_version_and_complete_bucket_boundary() -> None:
 
 
 def test_resampler_normalizes_aware_timestamps_to_utc() -> None:
-    start_ist = datetime(2026, 11, 2, 9, 15, tzinfo=__import__("zoneinfo").ZoneInfo("Asia/Kolkata"))
+    start_ist = datetime(2026, 11, 2, 9, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
     candles = _candles(start_ist, 61)
 
     completed = latest_completed_candles(
@@ -60,7 +61,7 @@ def test_resampler_normalizes_aware_timestamps_to_utc() -> None:
     )
 
     assert len(completed) == 1
-    assert completed[0].bucket_start == datetime(2026, 11, 2, 3, 0)
+    assert completed[0].bucket_start == datetime(2026, 11, 2, 4, 0)
 
 
 def test_resampled_features_are_point_in_time_and_share_atr_definition() -> None:
