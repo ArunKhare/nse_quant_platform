@@ -1,4 +1,4 @@
-from datetime import UTC
+from datetime import UTC, timedelta
 
 import pandas as pd
 
@@ -80,3 +80,48 @@ def test_gate_rejects_stale_snapshot() -> None:
 
     assert not result.passed
     assert "spot_features_stale" in result.reasons
+
+
+
+def test_gate_uses_explicit_as_of_for_replay_freshness() -> None:
+    snapshot = make_snapshot(0.001, 0.002)
+    historical_snapshot = SpotFeatureSnapshot(
+        **{
+            **snapshot.__dict__,
+            "ts": pd.Timestamp.now(tz=UTC) - pd.Timedelta(minutes=5),
+        }
+    )
+    decision_ts = historical_snapshot.ts.to_pydatetime() + timedelta(seconds=10)
+
+    result = SpotFeatureGate(max_age_seconds=60).evaluate(
+        historical_snapshot,
+        as_of=decision_ts,
+    )
+
+    assert result.passed
+    assert result.checks["feature_snapshot_not_future"] is True
+
+
+def test_gate_rejects_feature_snapshot_after_as_of() -> None:
+    snapshot = make_snapshot(0.001, 0.002)
+    decision_ts = snapshot.ts.to_pydatetime() - timedelta(seconds=1)
+
+    result = SpotFeatureGate().evaluate(snapshot, as_of=decision_ts)
+
+    assert not result.passed
+    assert result.checks["feature_snapshot_not_future"] is False
+    assert "spot_features_from_future" in result.reasons
+
+
+def test_gate_rejects_naive_as_of() -> None:
+    snapshot = make_snapshot(0.001, 0.002)
+
+    try:
+        SpotFeatureGate().evaluate(
+            snapshot,
+            as_of=snapshot.ts.to_pydatetime().replace(tzinfo=None),
+        )
+    except ValueError as error:
+        assert str(error) == "feature_gate_as_of_must_be_timezone_aware"
+    else:
+        raise AssertionError("naive as_of must be rejected")

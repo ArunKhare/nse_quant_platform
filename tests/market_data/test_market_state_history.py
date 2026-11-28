@@ -567,6 +567,32 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         gamma=0.01,
         vega=2.0,
         theta=-1.0,
+        received_at=source_ts,
+    )
+    deferred_expiry = near_expiry + timedelta(days=7)
+    deferred_instrument = Instrument(
+        tradingsymbol=f"NIFTY{deferred_expiry:%y%m%d}25000CE",
+        instrument_token=103,
+        underlying="NIFTY",
+        expiry=deferred_expiry,
+        strike=25_000.0,
+        option_type=OptionType.CE,
+        lot_size=75,
+    )
+    deferred_quote = OptionQuote(
+        instrument=deferred_instrument,
+        instrument_token=103,
+        ltp=120.0,
+        bid=119.0,
+        ask=121.0,
+        volume=100,
+        oi=800,
+        iv=0.21,
+        delta=0.48,
+        gamma=0.01,
+        vega=2.1,
+        theta=-1.1,
+        received_at=source_ts,
     )
     decision_snapshot = ChainSnapshot(
         run_id="decision-replay-run",
@@ -574,14 +600,18 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         underlying="NIFTY",
         spot=25_000.0,
         expiry=near_expiry,
-        quotes=[quote],
+        quotes=[quote, deferred_quote],
     )
 
     live_decisions = open_decisions_store(base_path=tmp_path / "live-decisions.duckdb")
     live_orders = open_paper_orders_store(base_path=tmp_path / "live-orders.duckdb")
     replay_decisions = open_decisions_store(base_path=tmp_path / "replay-decisions.duckdb")
     replay_orders = open_paper_orders_store(base_path=tmp_path / "replay-orders.duckdb")
-    provider = ReplayMarketDataProvider(
+    live_provider = ReplayMarketDataProvider(
+        [decision_snapshot],
+        spot_instrument_tokens={"NIFTY": 256265},
+    )
+    replay_provider = ReplayMarketDataProvider(
         [decision_snapshot],
         spot_instrument_tokens={"NIFTY": 256265},
     )
@@ -593,8 +623,8 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         store=market_store,
         decisions_store=live_decisions,
         paper_orders_store=live_orders,
-        provider=provider,
-        chain_snapshot_provider=provider,
+        provider=live_provider,
+        chain_snapshot_provider=live_provider,
         broker=PaperBroker(),
         run_id="decision-replay-run",
         settings=settings.model_copy(deep=True),
@@ -605,8 +635,8 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         store=snapshot_store,
         decisions_store=replay_decisions,
         paper_orders_store=replay_orders,
-        provider=provider,
-        chain_snapshot_provider=provider,
+        provider=replay_provider,
+        chain_snapshot_provider=replay_provider,
         broker=PaperBroker(),
         run_id="decision-replay-run",
         settings=settings.model_copy(deep=True),
@@ -644,6 +674,54 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
                 print("  REPLAY:")
                 pprint(replay_value)
         assert replay_evidence == live_evidence
+
+        live_result = live_loop.run_once(as_of=source_ts)
+        replay_result = snapshot_loop.run_once(as_of=source_ts)
+        live_result_evidence = live_result.get("evidence")
+        replay_result_evidence = replay_result.get("evidence")
+        if isinstance(live_result_evidence, dict):
+            live_result_evidence.pop("_decision_evidence_pins", None)
+        if isinstance(replay_result_evidence, dict):
+            replay_result_evidence.pop("_decision_evidence_pins", None)
+        assert replay_result == live_result
+
+        live_gate_rows = live_decisions.conn.execute(
+            """
+            SELECT ts, strategy, gate, passed, reason, details
+            FROM gate_results
+            ORDER BY ts, strategy, gate
+            """
+        ).fetchall()
+        replay_gate_rows = replay_decisions.conn.execute(
+            """
+            SELECT ts, strategy, gate, passed, reason, details
+            FROM gate_results
+            ORDER BY ts, strategy, gate
+            """
+        ).fetchall()
+        assert replay_gate_rows == live_gate_rows
+
+        def normalized_decision_rows(store):
+            rows = store.conn.execute(
+                """
+                SELECT decision_type, proposal_id, strategy, underlying, expiry, payload
+                FROM decisions
+                ORDER BY decision_type, strategy
+                """
+            ).fetchall()
+            normalized = []
+            for row in rows:
+                payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+                evidence = payload.get("evidence") if isinstance(payload, dict) else None
+                if isinstance(evidence, dict):
+                    evidence.pop("_decision_evidence_pins", None)
+                normalized.append((*row[:5], json.dumps(payload, sort_keys=True)))
+            return normalized
+
+        assert normalized_decision_rows(replay_decisions) == normalized_decision_rows(live_decisions)
+
+        assert market_store.conn.execute("SELECT COUNT(*) FROM option_stream").fetchone()[0] == 1
+        assert market_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 1
     finally:
         market_store.close()
         snapshot_store.close()

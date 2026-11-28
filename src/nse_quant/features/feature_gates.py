@@ -43,7 +43,13 @@ class SpotFeatureGate:
     def evaluate(
         self,
         snapshot: SpotFeatureSnapshot | None,
+        *,
+        as_of: datetime | None = None,
     ) -> FeatureGateResult:
+        decision_ts = as_of or datetime.now(UTC)
+        if decision_ts.tzinfo is None or decision_ts.utcoffset() is None:
+            raise ValueError("feature_gate_as_of_must_be_timezone_aware")
+        decision_ts = decision_ts.astimezone(UTC)
         reasons: list[str] = []
         checks: dict[str, bool] = {}
 
@@ -52,9 +58,12 @@ class SpotFeatureGate:
             reasons.append("spot_features_unavailable")
             return FeatureGateResult(False, reasons, checks)
 
-        age = datetime.now(UTC) - snapshot.ts.tz_convert(UTC)
+        age = decision_ts - snapshot.ts.tz_convert(UTC)
+        checks["feature_snapshot_not_future"] = age >= timedelta(0)
         checks["feature_snapshot_fresh"] = age <= timedelta(seconds=self._max_age_seconds)
 
+        if not checks["feature_snapshot_not_future"]:
+            reasons.append("spot_features_from_future")
         if not checks["feature_snapshot_fresh"]:
             reasons.append("spot_features_stale")
 
@@ -108,6 +117,7 @@ class SpotFeatureGate:
 
         required_checks = {
             "feature_snapshot_available",
+            "feature_snapshot_not_future",
             "feature_snapshot_fresh",
             "realized_vol_in_range",
         }
