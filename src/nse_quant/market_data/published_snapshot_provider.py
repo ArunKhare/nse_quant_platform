@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import math
 from typing import Any
 
 from nse_quant.core.models import ChainSnapshot
@@ -64,10 +65,12 @@ class PublishedMarketStateProvider:
         completeness = payload.get("completeness")
         if not isinstance(completeness, dict) or completeness.get("complete") is not True:
             raise PublishedMarketStateError("snapshot_completeness_not_asserted")
+        component_metadata: dict[str, dict[str, Any]] = {}
         for section in ("chain", "option_features", "spot"):
             item = completeness.get(section)
             if not isinstance(item, dict) or item.get("complete") is not True:
                 raise PublishedMarketStateError(f"snapshot_component_incomplete:{section}")
+            component_metadata[section] = item
 
         source_ts = _aware_timestamp(payload.get("source_ts"), "source_ts")
         raw_snapshots = payload.get("option_chain")
@@ -85,6 +88,16 @@ class PublishedMarketStateProvider:
         if len(expiries) != len(snapshots):
             raise PublishedMarketStateError("snapshot_option_chain_duplicate_expiry")
 
+        chain_metadata = component_metadata["chain"]
+        declared_expiries = chain_metadata.get("expiry_count")
+        declared_quotes = chain_metadata.get("quote_count")
+        if (
+            type(declared_expiries) is not int
+            or declared_expiries != len(expiries)
+            or type(declared_quotes) is not int
+        ):
+            raise PublishedMarketStateError("snapshot_option_chain_manifest_mismatch")
+
         first = snapshots[0]
         tokens: set[int] = set()
         quotes = []
@@ -93,11 +106,15 @@ class PublishedMarketStateProvider:
                 raise PublishedMarketStateError("snapshot_option_chain_symbol_mismatch")
             if snapshot.ts.astimezone(UTC) != source_ts:
                 raise PublishedMarketStateError("snapshot_option_chain_timestamp_mismatch")
+            if not math.isfinite(snapshot.spot) or snapshot.spot <= 0:
+                raise PublishedMarketStateError("snapshot_option_chain_spot_invalid")
             if snapshot.spot != first.spot:
                 raise PublishedMarketStateError("snapshot_option_chain_spot_mismatch")
             for quote in snapshot.quotes:
                 if quote.instrument.underlying != symbol or quote.instrument.expiry != snapshot.expiry:
                     raise PublishedMarketStateError("snapshot_option_quote_instrument_mismatch")
+                if type(quote.instrument_token) is not int or quote.instrument_token <= 0:
+                    raise PublishedMarketStateError("snapshot_option_quote_token_invalid")
                 if quote.instrument_token in tokens:
                     raise PublishedMarketStateError("snapshot_option_chain_duplicate_instrument")
                 tokens.add(quote.instrument_token)
@@ -105,6 +122,8 @@ class PublishedMarketStateProvider:
 
         if not quotes:
             raise PublishedMarketStateError("snapshot_option_chain_has_no_quotes")
+        if len(quotes) != declared_quotes:
+            raise PublishedMarketStateError("snapshot_option_chain_manifest_mismatch")
 
         combined = first.model_copy(
             update={
