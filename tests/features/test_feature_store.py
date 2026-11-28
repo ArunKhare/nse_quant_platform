@@ -103,7 +103,7 @@ def test_market_history_reads_respect_as_of_cutoff(tmp_path):
     store.write_spot_candles(
         candles=[
             {
-                "date": first_ts,
+                "date": first_ts - timedelta(minutes=1),
                 "open": 100.0,
                 "high": 101.0,
                 "low": 99.0,
@@ -111,7 +111,7 @@ def test_market_history_reads_respect_as_of_cutoff(tmp_path):
                 "volume": 100,
             },
             {
-                "date": later_ts,
+                "date": first_ts,
                 "open": 101.0,
                 "high": 102.0,
                 "low": 100.0,
