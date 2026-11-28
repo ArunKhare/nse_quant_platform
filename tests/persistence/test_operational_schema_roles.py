@@ -123,3 +123,87 @@ def test_legacy_constructor_retains_monolithic_compatibility(tmp_path):
         assert store.schema_role is StoreSchemaRole.LEGACY
     finally:
         store.close()
+
+
+
+def test_market_data_schema_migrates_legacy_columns_without_losing_rows(tmp_path):
+    path = tmp_path / "operational" / "market_data.duckdb"
+    path.parent.mkdir(parents=True)
+    with duckdb.connect(str(path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE market_regimes (
+                symbol VARCHAR, ts TIMESTAMPTZ, trend_regime VARCHAR,
+                volatility_regime VARCHAR, iv_regime VARCHAR, regime VARCHAR,
+                features JSON, PRIMARY KEY (symbol, ts)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO market_regimes VALUES (
+                'NIFTY', TIMESTAMPTZ '2026-10-01 10:00:00+00',
+                'BULL', 'NORMAL', 'NORMAL', 'BULL|NORMAL', '{}'
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE regime_policies (
+                policy_id VARCHAR PRIMARY KEY, symbol VARCHAR,
+                train_start DATE, train_end DATE, test_start DATE, test_end DATE,
+                allowed_regimes JSON, regime_metrics JSON, selection_status VARCHAR,
+                created_at TIMESTAMPTZ
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO regime_policies VALUES (
+                'legacy-policy', 'NIFTY', DATE '2026-01-01', DATE '2026-06-30',
+                DATE '2026-07-01', DATE '2026-12-31', '[]', '{}', 'READY',
+                TIMESTAMPTZ '2026-10-01 10:00:00+00'
+            )
+            """
+        )
+
+    store = open_market_data_store(base_path=tmp_path / "legacy.duckdb")
+    try:
+        regime_columns = {
+            row[1] for row in store.conn.execute("PRAGMA table_info('market_regimes')").fetchall()
+        }
+        policy_columns = {
+            row[1] for row in store.conn.execute("PRAGMA table_info('regime_policies')").fetchall()
+        }
+        assert "regime_vocabulary" in regime_columns
+        assert {"risk_limits", "regime_vocabulary"} <= policy_columns
+        assert store.conn.execute("SELECT regime FROM market_regimes WHERE symbol='NIFTY'").fetchone()[0] == "BULL|NORMAL"
+        assert (
+            store.conn.execute(
+                "SELECT regime_vocabulary FROM market_regimes WHERE symbol='NIFTY'"
+            ).fetchone()[0]
+            == "legacy_daily_v0"
+        )
+        assert (
+            store.conn.execute(
+                "SELECT regime_vocabulary FROM regime_policies WHERE policy_id='legacy-policy'"
+            ).fetchone()[0]
+            == "legacy_daily_v0"
+        )
+    finally:
+        store.close()
+
+
+def test_operational_schema_initialization_is_idempotent(tmp_path):
+    for _ in range(2):
+        store = open_decisions_store(base_path=tmp_path / "legacy.duckdb")
+        try:
+            assert _tables(store) == {
+                "decisions",
+                "gate_results",
+                "risk_decisions",
+                "decision_evidence",
+                "evidence_snapshots",
+            }
+        finally:
+            store.close()
