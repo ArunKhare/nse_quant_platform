@@ -33,7 +33,8 @@ The following mapping is the target ownership derived from the current table def
 | `feature_snapshots` | Option/market feature snapshots | Market observation/features consumed by decisions |
 | `market_regimes` | Existing market-regime observations | Market context; legacy status does not change store ownership |
 | `daily_iv_regime` | Existing daily IV regime observations | Market context; must not replace canonical options regime |
-| `regime_policies` | Existing regime policy records | Current code stores these beside market regimes; ownership must be revisited if policies become governed Gold artifacts |
+| `regime_policies` | Existing regime policy records | Current runtime persists these beside market regimes; revisit if policies become governed Gold artifacts |
+| `daily_rv_observations` | Daily realized-volatility observations used by the VRP path | Existing runtime reads/writes these through the market-data store; future Medallion migration may supersede this operational cache |
 
 ### 2.2 Decision store — `decisions.duckdb`
 
@@ -59,7 +60,7 @@ The following mapping is the target ownership derived from the current table def
 
 The following tables exist in the current monolithic schema but do not have a demonstrated requirement to live in one of the three operational stores:
 
-- `daily_rv_observations`: likely a derived research/analytics artifact; determine whether the authoritative form belongs in Silver/Gold rather than operational DuckDB.
+- `daily_rv_observations` is currently assigned to the market-data operational cache because the legacy VRP runtime reads/writes it there. Its long-term authoritative representation should be evaluated during Medallion migration.
 - `market_events`, `llm_enrichment`, `llm_enrichment_event_links`, `event_impact_evidence`, `event_reactions`: event/context pipeline data; assign to Medallion storage or a dedicated service only after inspecting active consumers and write paths.
 
 Do not copy these tables into all three databases as a compatibility measure. Their ownership must be decided from active producers, consumers, retention requirements, and the Medallion contract.
@@ -69,8 +70,8 @@ Do not copy these tables into all three databases as a compatibility measure. Th
 At the inspected HEAD:
 
 1. `store_factory.py` exposes `open_market_data_store`, `open_decisions_store`, `open_paper_orders_store`, and `open_operational_store`.
-2. Each factory currently returns the same generic `DuckDBStore`.
-3. `DuckDBStore.__init__` calls one monolithic `_create_schema()` for every writable database path. Consequently, the three factory functions do **not** yet provide table-level schema isolation.
+2. Each factory returns `DuckDBStore` with an explicit `StoreSchemaRole`.
+3. Writable operational stores now initialize role-scoped DDL: market data, decisions, or paper orders. The generic `DuckDBStore()` constructor retains the monolithic legacy schema for unmigrated callers.
 4. `DecisionRepository` writes `decisions`, `gate_results`, and `risk_decisions`.
 5. `PositionRepository` writes `strategy_positions`, `positions`, `exit_events`, and `post_trade_reviews`.
 6. `kite_stream.py` currently constructs `DuckDBStore()` directly.
@@ -135,4 +136,4 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ## 6. Completion definition
 
-This inventory is complete when the role mapping and current blockers are documented. The operational-store separation is **not** complete until Stages A–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
+The role mapping and schema-isolation foundation are implemented. Stage A is considered code-complete only after its role-contract and migration tests pass in the repository environment. Operational-store separation is **not** complete until Stages B–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
