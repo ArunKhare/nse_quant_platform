@@ -187,9 +187,7 @@ def test_paper_broker_marks_remaining_credit(
     assert position.entry_price == proposal.entry_limit_price
     assert position.current_price == proposal.entry_limit_price
     assert position.unrealized_pnl == 0.0
-    assert position.leg_entry_prices == {
-        leg.instrument.instrument_token: leg.entry_price for leg in proposal.legs
-    }
+    assert position.leg_entry_prices == {leg.instrument.instrument_token: leg.entry_price for leg in proposal.legs}
 
     entry_prices: dict[int, float] = {}
     for leg in proposal.legs:
@@ -204,9 +202,7 @@ def test_paper_broker_marks_remaining_credit(
     current_prices = {1: 6.0, 2: 14.0, 3: 13.0, 4: 7.0}
     marked = broker.mark_position(position.position_id, current_prices)
     remaining_credit = sum(
-        current_prices[leg.instrument.instrument_token]
-        * leg.quantity
-        * (1 if leg.side == OrderSide.SELL else -1)
+        current_prices[leg.instrument.instrument_token] * leg.quantity * (1 if leg.side == OrderSide.SELL else -1)
         for leg in proposal.legs
     )
 
@@ -215,7 +211,7 @@ def test_paper_broker_marks_remaining_credit(
     assert position.unrealized_pnl == proposal.entry_limit_price - remaining_credit
 
 
-def test_regime_risk_uses_static_configured_limits_until_canonical_policy_ready(
+def test_regime_risk_rejects_until_canonical_policy_ready(
     decision_loop_environment,
 ):
     loop = decision_loop_environment.build_loop(
@@ -224,15 +220,13 @@ def test_regime_risk_uses_static_configured_limits_until_canonical_policy_ready(
     )
     configured_regimes = loop.settings.get_strategy_profile("iron_condor_monitor").regime_policy.allowed_regimes
     regime = next(label for label in configured_regimes if is_canonical_regime_label(label))
-    configured = loop.settings.get_effective_risk_settings("iron_condor_monitor")
-
     limits = loop._apply_regime_limits(current_regime=regime, regime_policy=None)
 
-    assert limits.allowed is True
-    assert limits.reason == "STATIC_CONFIGURED_FALLBACK"
-    assert limits.max_lots_per_order == configured.max_lots_per_order
-    assert limits.max_open_positions == configured.max_open_positions
-    assert limits.max_notional_exposure == configured.max_notional_exposure
+    assert limits.allowed is False
+    assert limits.reason == "policy_not_ready"
+    assert limits.max_lots_per_order == 0
+    assert limits.max_open_positions == 0
+    assert limits.max_notional_exposure == 0
 
 
 def test_regime_risk_static_fallback_still_fails_closed_for_noncanonical_label(

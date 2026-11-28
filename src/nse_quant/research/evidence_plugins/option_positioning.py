@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, MarketFeatures
@@ -88,23 +88,17 @@ class OptionPositioningPlugin(EvidencePlugin):
             for field in comparison_fields
         }
 
-        missing_inputs = [
-            f"current.{field}" for field in comparison_fields if current[field] is None
-        ]
+        missing_inputs = [f"current.{field}" for field in comparison_fields if current[field] is None]
 
         if prior is None:
             missing_inputs.append("prior_snapshot")
         else:
-            missing_inputs.extend(
-                f"prior.{field}" for field in comparison_fields if prior[field] is None
-            )
+            missing_inputs.extend(f"prior.{field}" for field in comparison_fields if prior[field] is None)
 
         complete = not missing_inputs
 
         prior_atm_iv = prior["atm_iv"] if prior is not None else None
-        iv_crush_available = (
-            current["atm_iv"] is not None and prior_atm_iv is not None and prior_atm_iv > 0
-        )
+        iv_crush_available = current["atm_iv"] is not None and prior_atm_iv is not None and prior_atm_iv > 0
 
         return {
             "available": True,
@@ -113,7 +107,7 @@ class OptionPositioningPlugin(EvidencePlugin):
             "symbol": context.symbol,
             "expiry": snapshot.expiry.isoformat(),
             "current_snapshot_ts": snapshot.ts.isoformat(),
-            "prior_snapshot_ts": (prior["ts"].isoformat() if prior is not None else None),
+            "prior_snapshot_ts": (prior["ts"].astimezone(UTC).isoformat() if prior is not None else None),
             "prior_run_id": (prior["run_id"] if prior is not None else None),
             "pcr": current["pcr"],
             "pcr_change": changes["pcr"],
@@ -137,13 +131,7 @@ class OptionPositioningPlugin(EvidencePlugin):
                 self._settings.pcr_low_threshold,
             ),
             "missing_inputs": missing_inputs,
-            "reason": (
-                "no_prior_snapshot"
-                if prior is None
-                else None
-                if complete
-                else "incomplete_comparison_inputs"
-            ),
+            "reason": ("no_prior_snapshot" if prior is None else None if complete else "incomplete_comparison_inputs"),
         }
 
     def _latest_prior_snapshot(
@@ -212,12 +200,8 @@ class OptionPositioningPlugin(EvidencePlugin):
     ) -> dict[str, Any]:
         quotes = [quote for quote in snapshot.quotes if quote.instrument.expiry == snapshot.expiry]
 
-        call_oi = self._total_oi(
-            [quote.oi for quote in quotes if quote.instrument.option_type.value == "CE"]
-        )
-        put_oi = self._total_oi(
-            [quote.oi for quote in quotes if quote.instrument.option_type.value == "PE"]
-        )
+        call_oi = self._total_oi([quote.oi for quote in quotes if quote.instrument.option_type.value == "CE"])
+        put_oi = self._total_oi([quote.oi for quote in quotes if quote.instrument.option_type.value == "PE"])
 
         return {
             "call_oi": call_oi,

@@ -101,6 +101,11 @@ from nse_quant.strategy.timing_filters import MultiTimeframeTimingFilter
 logger = logging.getLogger(__name__)
 
 
+def _isoformat_utc(value: datetime) -> str:
+    """Serialize aware timestamps consistently across live and snapshot stores."""
+    return value.astimezone(UTC).isoformat()
+
+
 class DecisionLoop:
     def __init__(
         self,
@@ -123,9 +128,7 @@ class DecisionLoop:
         # it must never write market observations through the paper-loop process.
         split_store_mode = decisions_store is not None or paper_orders_store is not None
         if split_store_mode and chain_snapshot_provider is None:
-            raise ValueError(
-                "split-store DecisionLoop requires an explicit chain_snapshot_provider"
-            )
+            raise ValueError("split-store DecisionLoop requires an explicit chain_snapshot_provider")
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
@@ -1689,7 +1692,7 @@ class DecisionLoop:
             source_digest = hashlib.sha256()
             for candle_ts, candle_open, candle_close in minute_candles:
                 source_digest.update(
-                    (f"{candle_ts.isoformat()}|{float(candle_open).hex()}|{float(candle_close).hex()}\\n").encode()
+                    (f"{_isoformat_utc(candle_ts)}|{float(candle_open).hex()}|{float(candle_close).hex()}\\n").encode()
                 )
             rv_details = {
                 "method": HAR_RV_METHOD,
@@ -1706,8 +1709,8 @@ class DecisionLoop:
                 "source_start": source_start.isoformat(),
                 "source_before": session_start.isoformat(),
                 "source_minute_rows": len(minute_candles),
-                "source_first_minute_ts": minute_candles[0][0].isoformat() if minute_candles else None,
-                "source_last_minute_ts": minute_candles[-1][0].isoformat() if minute_candles else None,
+                "source_first_minute_ts": _isoformat_utc(minute_candles[0][0]) if minute_candles else None,
+                "source_last_minute_ts": _isoformat_utc(minute_candles[-1][0]) if minute_candles else None,
                 "source_data_sha256": source_digest.hexdigest(),
                 "expected_minute_rows_per_session": 375,
                 "five_minute_observations_per_session": 75,
@@ -1747,7 +1750,7 @@ class DecisionLoop:
                 rv_details["first_session_date"] = observations[0].session_date.isoformat() if observations else None
                 rv_details["last_session_date"] = observations[-1].session_date.isoformat() if observations else None
                 rv_details["last_session_close_ts"] = (
-                    observations[-1].last_minute_ts.isoformat() if observations else None
+                    _isoformat_utc(observations[-1].last_minute_ts) if observations else None
                 )
                 rv_details["calibration"] = calibration
                 last_session_age = (session_start.date() - observations[-1].session_date).days if observations else None
@@ -1773,7 +1776,7 @@ class DecisionLoop:
             [close for _ts, close in daily],
             window_days=gate.rv_window_days,
         )
-        trailing_details["last_close_ts"] = daily[-1][0].isoformat() if daily else None
+        trailing_details["last_close_ts"] = _isoformat_utc(daily[-1][0]) if daily else None
         rv_details["trailing_close_to_close_fallback"] = {
             **trailing_details,
             "value": trailing_rv,

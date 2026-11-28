@@ -14,7 +14,6 @@ from nse_quant.core.regime_registry import REGIME_REGISTRY_VERSION
 from nse_quant.market_data.replay_provider import ReplayMarketDataProvider
 from nse_quant.research.evidence_plugins.registry import EvidenceResult
 from nse_quant.research.variance_risk_premium import VRP_CALCULATION_VERSION
-from tests.conftest import SPOT_TOKEN, seed_daily_candles
 
 H06 = "HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP"
 
@@ -29,9 +28,40 @@ MISALIGNED_TREND = {
 }
 
 
-def _loop(env, replay, **kwargs):
+def _loop(env, replay, *, evaluate_vrp: bool = False, **kwargs):
     provider = ReplayMarketDataProvider(replay["snapshots"])
-    return env.build_loop(provider, proposal=replay["proposal"], approve_regime_risk=True, **kwargs)
+    loop = env.build_loop(
+        provider,
+        proposal=replay["proposal"],
+        approve_regime_risk=True,
+        **kwargs,
+    )
+    if not evaluate_vrp:
+        # Most tests here cover audit, timing, or eligibility. Keep those tests
+        # independent of the HAR-RV and constant-maturity IV input contract.
+        loop._evaluate_vrp = lambda **_kwargs: {
+            "applicable": True,
+            "strategy_id": _kwargs.get("strategy_id", "iron_condor_monitor"),
+            "calculation_version": VRP_CALCULATION_VERSION,
+            "available": True,
+            "passed": True,
+            "estimator_gate_eligible": True,
+            "implied_volatility_gate_eligible": True,
+            "gate_passed": True,
+            "variance_risk_premium": 0.01,
+            "minimum_vrp": 0.0,
+            "expected_realized_volatility_input": {
+                "method": "har_rv_5m_intraday_plus_overnight",
+                "source_interval": "1m",
+                "derived_interval": "5m",
+                "source_table": "spot_candles",
+            },
+            "implied_volatility_input": {
+                "source": "features.atm_iv",
+                "constant_maturity_30d": False,
+            },
+        }
+    return loop
 
 
 def _inject_evidence(monkeypatch, loop, plugin: str, payload: dict[str, Any]) -> None:
@@ -70,8 +100,9 @@ def test_paper_fill_retains_stage1_audit_fields(decision_loop_environment, repla
     assert audit["decision_outcome"] == "paper_filled"
     assert audit["regime"]["regime_registry_version"] == REGIME_REGISTRY_VERSION
     assert "classifier_version" in audit["regime"]
-    assert audit["realized_volatility_input"]["method"] == "trailing_close_to_close_daily"
-    assert audit["realized_volatility_input"]["interval"] == "day"
+    assert audit["realized_volatility_input"]["method"] == "har_rv_5m_intraday_plus_overnight"
+    assert audit["realized_volatility_input"]["source_interval"] == "1m"
+    assert audit["realized_volatility_input"]["derived_interval"] == "5m"
     assert audit["variance_risk_premium"]["calculation_version"] == VRP_CALCULATION_VERSION
     assert audit["variance_risk_premium"]["gate_passed"] is True
     assert audit["timing_filter"]["filter_version"] == "multi_timeframe_timing_v1"
@@ -94,7 +125,7 @@ def test_derived_and_plugin_evidence_are_persisted(decision_loop_environment, re
 
 
 def test_unavailable_vrp_rejects_before_paper_order(decision_loop_environment, replay_snapshots):
-    loop = _loop(decision_loop_environment, replay_snapshots)
+    loop = _loop(decision_loop_environment, replay_snapshots, evaluate_vrp=True)
     loop.store.conn.execute("DELETE FROM spot_candles WHERE interval = 'day'")
 
     result = loop.run_once()
@@ -107,9 +138,14 @@ def test_unavailable_vrp_rejects_before_paper_order(decision_loop_environment, r
 
 def test_negative_vrp_rejects_before_paper_order(decision_loop_environment, replay_snapshots):
     loop = _loop(decision_loop_environment, replay_snapshots)
-    loop.store.conn.execute("DELETE FROM spot_candles WHERE interval = 'day'")
-    # ~5% daily moves -> annualized RV ~0.8, far above the fixture ATM IV.
-    seed_daily_candles(loop.store, daily_move=0.05, instrument_token=SPOT_TOKEN)
+    loop._evaluate_vrp = lambda **_kwargs: {
+        "applicable": True,
+        "available": True,
+        "estimator_gate_eligible": True,
+        "implied_volatility_gate_eligible": True,
+        "gate_passed": False,
+        "variance_risk_premium": -0.01,
+    }
 
     result = loop.run_once()
 
@@ -120,7 +156,7 @@ def test_negative_vrp_rejects_before_paper_order(decision_loop_environment, repl
 
 
 def test_vrp_rv_input_excludes_minute_realized_vol(decision_loop_environment, replay_snapshots):
-    loop = _loop(decision_loop_environment, replay_snapshots)
+    loop = _loop(decision_loop_environment, replay_snapshots, evaluate_vrp=True)
 
     result = loop.run_once()
 
@@ -213,6 +249,8 @@ def _institutional(label: str | None) -> dict[str, Any]:
     return {
         "available": True,
         "complete": label is not None,
+        "thresholds_provisional": False,
+        "decision_eligibility_asserted": False,
         "classifier_version": "test_classifier",
         "regime_label": label,
     }
@@ -238,7 +276,17 @@ def test_eligibility_uses_institutional_regime_label_only(
 ):
     loop = _loop(decision_loop_environment, replay_snapshots, enforce_strategy_eligibility=True)
     _inject_evidence(monkeypatch, loop, "institutional_regime", _institutional(institutional_label))
-    monkeypatch.setattr(loop.store, "get_market_regime_as_of", lambda **_kwargs: {"regime": daily_regime})
+    trend_regime, volatility_regime = daily_regime.split("|", maxsplit=1)
+    monkeypatch.setattr(
+        loop.store,
+        "get_market_regime_as_of",
+        lambda **_kwargs: {
+            "regime": daily_regime,
+            "trend_regime": trend_regime,
+            "volatility_regime": volatility_regime,
+            "regime_vocabulary": "legacy_daily_v0",
+        },
+    )
 
     captured: dict[str, Any] = {}
     original = loop._evaluate_strategy_eligibility
@@ -253,22 +301,20 @@ def test_eligibility_uses_institutional_regime_label_only(
 
     assert captured["regime_allowed"] is expected_allowed
     assert captured["regime_source"] == "institutional_regime"
-    assert captured["market_context_regime"] == daily_regime
+    assert captured["market_context_daily_trend_vol"] == daily_regime
     if not expected_allowed:
-        assert captured["current_regime"] in {"UNKNOWN", institutional_label}
+        assert captured["regime_label"] in {"UNKNOWN", institutional_label}
 
 
-def test_stale_daily_closes_make_vrp_unavailable(decision_loop_environment, replay_snapshots):
-    loop = _loop(decision_loop_environment, replay_snapshots)
-    # Drop the most recent 10 days so the latest completed close is stale.
-    loop.store.conn.execute(
-        "DELETE FROM spot_candles WHERE interval = 'day' AND ts >= now() - INTERVAL 10 DAY"
-    )
+def test_daily_close_fallback_cannot_make_vrp_gate_eligible(decision_loop_environment, replay_snapshots):
+    loop = _loop(decision_loop_environment, replay_snapshots, evaluate_vrp=True)
 
     result = loop.run_once()
 
     assert result["status"] == "vrp_gate_rejected"
-    assert result["variance_risk_premium"]["expected_realized_volatility_input"]["reason"] == "stale_daily_closes"
+    rv_input = result["variance_risk_premium"]["expected_realized_volatility_input"]
+    assert rv_input["gate_eligible"] is False
+    assert rv_input["trailing_close_to_close_fallback"]["used_for_gate"] is False
     assert loop.positions.get_open_strategy_positions() == []
 
 

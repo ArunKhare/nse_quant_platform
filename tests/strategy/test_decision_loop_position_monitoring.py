@@ -21,6 +21,18 @@ from nse_quant.persistence.repositories import PositionRepository
 from nse_quant.strategy.canonical_risk_context import canonical_risk_rejection
 
 
+def _allow_vrp_for_downstream_test(loop):
+    loop._evaluate_vrp = lambda **_kwargs: {
+        "applicable": True,
+        "available": True,
+        "passed": True,
+        "estimator_gate_eligible": True,
+        "implied_volatility_gate_eligible": True,
+        "gate_passed": True,
+        "variance_risk_premium": 0.01,
+    }
+
+
 def test_new_position_rejects_missing_leg_entry_premium(
     decision_loop_environment,
     replay_snapshots,
@@ -33,6 +45,7 @@ def test_new_position_rejects_missing_leg_entry_premium(
         proposal=proposal,
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
 
     with pytest.raises(ValueError, match="Missing or invalid entry premium"):
         loop.run_once()
@@ -48,6 +61,7 @@ def test_open_position_is_marked_and_exit_evaluated(
         proposal=replay_snapshots["proposal"],
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
     loop.settings.research.enforce_strategy_eligibility = False
     first = loop.run_once()
     assert first["status"] == "paper_filled"
@@ -80,6 +94,7 @@ def test_position_closes_when_exit_triggers(
         proposal=exit_trigger_snapshots["proposal"],
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
 
     loop.settings.research.enforce_strategy_eligibility = False
     loop.run_once()
@@ -109,6 +124,7 @@ def test_new_entry_blocked_at_max_open_positions(
         proposal=entry_snapshots["proposal"],
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
 
     loop.settings.research.enforce_feature_availability = False
     loop.settings.research.enforce_regime_policy = False
@@ -170,6 +186,7 @@ def test_run_once_persists_chain_snapshot(
         proposal=replay_snapshots["proposal"],
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
 
     result = loop.run_once()
 
@@ -189,6 +206,7 @@ def test_missing_regime_policy_blocks_new_entry(
         provider,
         proposal=replay_snapshots["proposal"],
     )
+    _allow_vrp_for_downstream_test(loop)
 
     loop.settings.research.enforce_regime_policy = True
     loop.settings.research.enforce_strategy_eligibility = False
@@ -255,6 +273,7 @@ def test_position_closes_on_iv_collapse(
         proposal=proposal,
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
     loop.settings.research.enforce_strategy_eligibility = False
     loop.settings.research.enforce_feature_availability = False
     loop.settings.research.enforce_regime_policy = False
@@ -286,6 +305,7 @@ def test_exit_engine_runs_on_next_cycle_after_fill(
         proposal=replay_snapshots["proposal"],
         approve_regime_risk=True,
     )
+    _allow_vrp_for_downstream_test(loop)
     loop.settings.research.enforce_strategy_eligibility = False
 
     initial_evaluate = Mock(wraps=loop.exit_engine.evaluate)

@@ -65,10 +65,7 @@ class SnapshotMarketDataStore:
 
     def _dataset_paths(self, name: str) -> list[Path]:
         dataset = self.manifest["datasets"][name]
-        return [
-            (self.root / item["path"]).resolve()
-            for item in dataset["files"]
-        ]
+        return [(self.root / item["path"]).resolve() for item in dataset["files"]]
 
     @staticmethod
     def _parquet_path_list(paths: list[Path]) -> str:
@@ -79,9 +76,7 @@ class SnapshotMarketDataStore:
         if not paths:
             raise MarketStateHistoryError(f"snapshot_dataset_has_no_artifact:{name}")
         path_list = self._parquet_path_list(paths)
-        self.conn.execute(
-            f"CREATE VIEW {name} AS SELECT * FROM read_parquet({path_list})"
-        )
+        self.conn.execute(f"CREATE VIEW {name} AS SELECT * FROM read_parquet({path_list})")
 
     def _create_views(self) -> None:
         spot_paths = self._dataset_paths("spot_candles_1m")
@@ -102,6 +97,12 @@ class SnapshotMarketDataStore:
         self._create_view("regime_policies", self._dataset_paths("regime_policies"))
         self._create_view("option_iv_history", self._dataset_paths("option_iv_history"))
 
+    def _scalar(self, query: str) -> Any:
+        row = self.conn.execute(query).fetchone()
+        if row is None:
+            raise MarketStateHistoryError("snapshot_scalar_query_returned_no_row")
+        return row[0]
+
     def _validate_view_contract(self) -> None:
         schema_sources = {
             "spot_candles": "spot_candles_1m",
@@ -120,31 +121,16 @@ class SnapshotMarketDataStore:
             actual_columns = [str(row[0]) for row in describe_rows]
             actual_types = [str(row[1]) for row in describe_rows]
             expected_types = self.manifest["datasets"][dataset_name]["column_types"]
-            normalized_actual_types = [
-                _normalize_column_type(value) for value in actual_types
-            ]
-            normalized_expected_types = [
-                _normalize_column_type(value) for value in expected_types
-            ]
-            if (
-                actual_columns != expected_columns
-                or normalized_actual_types != normalized_expected_types
-            ):
+            normalized_actual_types = [_normalize_column_type(value) for value in actual_types]
+            normalized_expected_types = [_normalize_column_type(value) for value in expected_types]
+            if actual_columns != expected_columns or normalized_actual_types != normalized_expected_types:
                 raise MarketStateHistoryError(f"snapshot_dataset_schema_mismatch:{table}")
 
         daily_dataset = self.manifest["datasets"]["spot_candles_day"]
         minute_dataset = self.manifest["datasets"]["spot_candles_1m"]
-        if (
-            daily_dataset["columns"] != minute_dataset["columns"]
-            or [
-                _normalize_column_type(value)
-                for value in daily_dataset["column_types"]
-            ]
-            != [
-                _normalize_column_type(value)
-                for value in minute_dataset["column_types"]
-            ]
-        ):
+        if daily_dataset["columns"] != minute_dataset["columns"] or [
+            _normalize_column_type(value) for value in daily_dataset["column_types"]
+        ] != [_normalize_column_type(value) for value in minute_dataset["column_types"]]:
             raise MarketStateHistoryError("spot_candle_interval_schema_mismatch")
 
         expected_counts = {
@@ -155,18 +141,14 @@ class SnapshotMarketDataStore:
             "option_stream": int(self.manifest["datasets"]["option_stream_prior"]["row_count"]),
             "feature_snapshots": int(self.manifest["datasets"]["feature_snapshots_prior"]["row_count"]),
             "option_iv_history": int(self.manifest["datasets"]["option_iv_history"]["row_count"]),
-            "underlying_iv_observations": int(
-                self.manifest["datasets"]["underlying_iv_observations"]["row_count"]
-            ),
-            "daily_rv_observations": int(
-                self.manifest["datasets"]["daily_rv_observations"]["row_count"]
-            ),
+            "underlying_iv_observations": int(self.manifest["datasets"]["underlying_iv_observations"]["row_count"]),
+            "daily_rv_observations": int(self.manifest["datasets"]["daily_rv_observations"]["row_count"]),
             "spot_features": int(self.manifest["datasets"]["spot_features"]["row_count"]),
             "market_regimes": int(self.manifest["datasets"]["market_regimes"]["row_count"]),
             "regime_policies": int(self.manifest["datasets"]["regime_policies"]["row_count"]),
         }
         for table, expected in expected_counts.items():
-            actual = int(self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            actual = int(self._scalar(f"SELECT COUNT(*) FROM {table}"))
             if actual != expected:
                 raise MarketStateHistoryError(f"snapshot_dataset_row_count_mismatch:{table}")
 
@@ -181,56 +163,48 @@ class SnapshotMarketDataStore:
             ("feature_snapshots", "ts", self.source_ts, False),
         )
         for table, column, cutoff, inclusive in timestamp_checks:
-            value = self.conn.execute(
-                f"SELECT MAX({column}) FROM {table}"
-            ).fetchone()[0]
+            value = self._scalar(f"SELECT MAX({column}) FROM {table}")
             if value is not None:
                 value = value.astimezone(UTC) if value.tzinfo is not None else value
                 boundary = cutoff if inclusive else cutoff
                 if value > boundary or (not inclusive and value == boundary):
                     raise MarketStateHistoryError(f"future_or_unbounded_snapshot_rows:{table}")
 
-        daily_cutoff = date.fromisoformat(
-            self.manifest["history_window"]["daily_bars_before_exclusive"]
-        )
-        latest_daily_date = self.conn.execute(
+        daily_cutoff = date.fromisoformat(self.manifest["history_window"]["daily_bars_before_exclusive"])
+        latest_daily_date = self._scalar(
             """
             SELECT MAX(CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE))
             FROM spot_candles
             WHERE interval = 'day'
             """
-        ).fetchone()[0]
+        )
         if latest_daily_date is not None and latest_daily_date >= daily_cutoff:
             raise MarketStateHistoryError("current_day_candle_in_daily_history")
 
-        latest_1m_bar_end = self.conn.execute(
+        latest_1m_bar_end = self._scalar(
             """
             SELECT MAX(ts + INTERVAL '1 minute')
             FROM spot_candles
             WHERE interval = '1m'
             """
-        ).fetchone()[0]
+        )
         if latest_1m_bar_end is not None and latest_1m_bar_end > self.source_ts:
             raise MarketStateHistoryError("incomplete_or_future_1m_bar")
 
-        latest_regime_date = self.conn.execute(
+        latest_regime_date = self._scalar(
             """
             SELECT MAX(CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE))
             FROM market_regimes
             """
-        ).fetchone()[0]
+        )
         if latest_regime_date is not None and latest_regime_date >= daily_cutoff:
             raise MarketStateHistoryError("current_or_future_daily_market_regime")
 
-        latest_rv_date = self.conn.execute(
-            "SELECT MAX(trading_date) FROM daily_rv_observations"
-        ).fetchone()[0]
+        latest_rv_date = self._scalar("SELECT MAX(trading_date) FROM daily_rv_observations")
         if latest_rv_date is not None and latest_rv_date >= daily_cutoff:
             raise MarketStateHistoryError("current_or_future_daily_rv_observation")
 
-        latest_policy_created_at = self.conn.execute(
-            "SELECT MAX(created_at) FROM regime_policies"
-        ).fetchone()[0]
+        latest_policy_created_at = self._scalar("SELECT MAX(created_at) FROM regime_policies")
         if latest_policy_created_at is not None:
             latest_policy_created_at = (
                 latest_policy_created_at.astimezone(UTC)
@@ -324,11 +298,7 @@ class SnapshotMarketDataStore:
         if instrument_token != self.spot_instrument_token:
             return []
         cutoff = self._read_cutoff(as_of)
-        candle_cutoff = (
-            "ts + INTERVAL '1 minute' <= ?"
-            if interval in {"1m", "minute"}
-            else "ts <= ?"
-        )
+        candle_cutoff = "ts + INTERVAL '1 minute' <= ?" if interval in {"1m", "minute"} else "ts <= ?"
         rows = self.conn.execute(
             f"""
             SELECT close
@@ -469,9 +439,7 @@ class SnapshotMarketDataStore:
         regime_metrics = _as_json_object(row[5])
         return {
             "policy_id": row[0],
-            "allowed_regimes": set(
-                allowed_regimes if isinstance(allowed_regimes, list) else []
-            ),
+            "allowed_regimes": set(allowed_regimes if isinstance(allowed_regimes, list) else []),
             "selection_status": status,
             "test_end": row[3],
             "risk_limits": risk_limits if isinstance(risk_limits, dict) else {},
@@ -521,8 +489,6 @@ def open_market_state_snapshot_store(
         raise MarketStateHistoryError("snapshot_capture_metadata_missing")
     if manifest.get("symbol") != capture.get("symbol"):
         raise MarketStateHistoryError("snapshot_history_symbol_mismatch")
-    if int(manifest.get("spot_instrument_token", -1)) != int(
-        capture.get("spot_instrument_token", -2)
-    ):
+    if int(manifest.get("spot_instrument_token", -1)) != int(capture.get("spot_instrument_token", -2)):
         raise MarketStateHistoryError("snapshot_history_instrument_mismatch")
     return SnapshotMarketDataStore(root=root, manifest=manifest, settings=settings)

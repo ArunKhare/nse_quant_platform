@@ -344,9 +344,7 @@ def market_metric_cards(snapshot: dict[str, Any]) -> html.Div:
     features = snapshot.get("features") or {}
 
     iv_rank = features.get("iv_rank")
-    iv_rank_color = (
-        GREEN if iv_rank is not None and iv_rank >= settings.analytics.min_iv_rank else AMBER
-    )
+    iv_rank_color = GREEN if iv_rank is not None and iv_rank >= settings.analytics.min_iv_rank else AMBER
 
     expected_move = features.get("expected_move_points")
 
@@ -472,9 +470,7 @@ def data_table(
                     style={
                         "padding": "10px 12px",
                         "borderBottom": f"1px solid {CARD_BORDER}",
-                        "fontFamily": (
-                            "Consolas, monospace" if isinstance(cell, (int, float)) else "inherit"
-                        ),
+                        "fontFamily": ("Consolas, monospace" if isinstance(cell, (int, float)) else "inherit"),
                         "textAlign": ("right" if isinstance(cell, (int, float)) else "left"),
                         "color": TEXT_PRIMARY,
                     },
@@ -518,6 +514,18 @@ def market_features_table(snapshot: dict[str, Any]) -> html.Div | html.Table:
     eligibility = snapshot.get("strategy_eligibility") or {}
     eligibility_details = eligibility.get("details") or {}
     market_context = eligibility_details.get("market_context") or {}
+    institutional_evidence = eligibility_details.get("institutional_regime_evidence") or {}
+    classifier_readiness = (
+        f"available={institutional_evidence.get('available', False)}, "
+        f"complete={institutional_evidence.get('complete', False)}, "
+        f"canonical={institutional_evidence.get('regime_label_canonical', False)}, "
+        f"eligible={institutional_evidence.get('regime_label_eligible', False)}, "
+        f"thresholds_provisional={institutional_evidence.get('thresholds_provisional')}"
+    )
+    missing_components = (
+        ", ".join(str(component) for component in institutional_evidence.get("missing_components", []))
+        or "None reported"
+    )
     rows = [
         ["Spot", format_number(features.get("spot"))],
         ["ATM IV", format_number(features.get("atm_iv"), 2)],
@@ -532,6 +540,8 @@ def market_features_table(snapshot: dict[str, Any]) -> html.Div | html.Table:
             "Institutional regime (eligibility evidence)",
             str(eligibility_details.get("regime_label", "UNAVAILABLE")).replace("_", " "),
         ],
+        ["Classifier evidence readiness", classifier_readiness],
+        ["Missing regime components", missing_components],
         [
             "Daily market context (legacy)",
             str(market_context.get("daily_trend_vol", "UNAVAILABLE")).replace("_", " "),

@@ -58,7 +58,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", ".", "tests/data_platform"]
+pythonpath = ["src", ".", "tests", "tests/data_platform"]
 
 # Default flags applied to every pytest run:
 # -v: Print each test name and status as it completes

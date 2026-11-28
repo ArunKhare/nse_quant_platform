@@ -2,6 +2,18 @@ from nse_quant.market_data.replay_provider import ReplayMarketDataProvider
 from nse_quant.ops.eligibility_alerts import EligibilityAlertManager
 
 
+def _pass_vrp_for_eligibility_test(loop):
+    loop._evaluate_vrp = lambda **_kwargs: {
+        "applicable": True,
+        "available": True,
+        "passed": True,
+        "estimator_gate_eligible": True,
+        "implied_volatility_gate_eligible": True,
+        "gate_passed": True,
+        "variance_risk_premium": 0.01,
+    }
+
+
 class FakeDecisions:
     def __init__(self):
         self.events = []
@@ -72,6 +84,7 @@ def test_recovery_alerts_after_blocked_state():
 def test_eligibility_gate_result_is_persisted(decision_loop_environment, replay_snapshots):
     provider = ReplayMarketDataProvider(replay_snapshots["snapshots"])
     loop = decision_loop_environment.build_loop(provider)
+    _pass_vrp_for_eligibility_test(loop)
     loop.settings.research.enforce_strategy_eligibility = True
 
     result = loop.run_once()
@@ -103,6 +116,7 @@ def test_eligibility_rejection_persists_gate_result(
         provider,
         proposal=replay_snapshots["proposal"],
     )
+    _pass_vrp_for_eligibility_test(loop)
     loop.settings.research.enforce_strategy_eligibility = True
 
     result = loop.run_once()

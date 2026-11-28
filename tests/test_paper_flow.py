@@ -76,11 +76,22 @@ def test_paper_flow_persists_full_lifecycle(tmp_path, seed_spot_features):
         live_snapshot_path=live_snapshot_path,
     )
     loop.settings.research.enforce_strategy_eligibility = False
+    # This test covers lifecycle persistence, not VRP input eligibility.
+    loop._evaluate_vrp = lambda **_kwargs: {
+        "applicable": True,
+        "available": True,
+        "passed": True,
+        "estimator_gate_eligible": True,
+        "implied_volatility_gate_eligible": True,
+        "gate_passed": True,
+        "variance_risk_premium": 0.01,
+    }
     result = loop.run_once()
 
     assert result["status"] in {
         "no_proposal",
         "risk_rejected",
+        "regime_risk_rejected",
         "dry_run",
         "paper_filled",
     }

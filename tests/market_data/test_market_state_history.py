@@ -15,10 +15,10 @@ from nse_quant.market_data.market_state_history import (
     publish_market_state_history,
     read_market_state_history_manifest,
 )
+from nse_quant.market_data.replay_provider import ReplayMarketDataProvider
 from nse_quant.market_data.snapshot_market_data_store import (
     open_market_state_snapshot_store,
 )
-from nse_quant.market_data.replay_provider import ReplayMarketDataProvider
 from nse_quant.persistence.store_factory import (
     open_decisions_store,
     open_market_data_store,
@@ -147,9 +147,22 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
-            symbol, prior_ts, 25_000.0, 0.001, 0.01, 10.0,
-            25_000.0, 0.0, 0.5, 0.2, 12.0, 0.7,
-            0.3, 15.0, 0.8, source_ts,
+            symbol,
+            prior_ts,
+            25_000.0,
+            0.001,
+            0.01,
+            10.0,
+            25_000.0,
+            0.0,
+            0.5,
+            0.2,
+            12.0,
+            0.7,
+            0.3,
+            15.0,
+            0.8,
+            source_ts,
         ],
     )
     store.conn.execute(
@@ -163,10 +176,29 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
-            "prior-feature", prior_ts, "history-run", symbol, near_expiry,
-            25_000.0, 0.20, 0.5, 0.5, 0.15, 0.05, 1.0,
-            100_000, 110_000, 25_000.0, 0.9, "NORMAL", 0.01,
-            200.0, 0.01, 250.0, json.dumps({"source": "test"}), "balanced",
+            "prior-feature",
+            prior_ts,
+            "history-run",
+            symbol,
+            near_expiry,
+            25_000.0,
+            0.20,
+            0.5,
+            0.5,
+            0.15,
+            0.05,
+            1.0,
+            100_000,
+            110_000,
+            25_000.0,
+            0.9,
+            "NORMAL",
+            0.01,
+            200.0,
+            0.01,
+            250.0,
+            json.dumps({"source": "test"}),
+            "balanced",
         ],
     )
     store.conn.execute(
@@ -177,8 +209,13 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
-            symbol, prior_ts - timedelta(days=1), "BULL", "NORMAL",
-            "LOW", "BULL|NORMAL", json.dumps({"trend": "BULL"}),
+            symbol,
+            prior_ts - timedelta(days=1),
+            "BULL",
+            "NORMAL",
+            "LOW",
+            "BULL|NORMAL",
+            json.dumps({"trend": "BULL"}),
             "legacy_daily_v0",
         ],
     )
@@ -191,11 +228,18 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
-            "policy-1", symbol, date(2025, 1, 1), date(2025, 6, 30),
-            date(2025, 7, 1), date(2027, 12, 31),
-            json.dumps(["BULL|NORMAL"]), json.dumps({"BULL|NORMAL": {"sharpe": 1.2}}),
-            "SELECTED", json.dumps({"BULL|NORMAL": {"max_risk": 0.02}}),
-            prior_ts - timedelta(days=1), "canonical_v1",
+            "policy-1",
+            symbol,
+            date(2025, 1, 1),
+            date(2025, 6, 30),
+            date(2025, 7, 1),
+            date(2027, 12, 31),
+            json.dumps(["BULL|NORMAL"]),
+            json.dumps({"BULL|NORMAL": {"sharpe": 1.2}}),
+            "SELECTED",
+            json.dumps({"BULL|NORMAL": {"max_risk": 0.02}}),
+            prior_ts - timedelta(days=1),
+            "canonical_v1",
         ],
     )
 
@@ -263,18 +307,27 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
         )
         try:
             assert snapshot_store.latest_iv_history("NIFTY") == [0.20]
-            assert snapshot_store.count_option_iv_observations(
-                symbol="NIFTY",
-                as_of=source_ts + timedelta(seconds=1),
-            ) == 1
-            assert snapshot_store.count_option_iv_days(
-                symbol="NIFTY",
-                as_of=source_ts + timedelta(seconds=1),
-            ) == 1
-            assert snapshot_store.count_aligned_iv_rv_observations(
-                symbol="NIFTY",
-                as_of=source_ts + timedelta(seconds=1),
-            ) == 1
+            assert (
+                snapshot_store.count_option_iv_observations(
+                    symbol="NIFTY",
+                    as_of=source_ts + timedelta(seconds=1),
+                )
+                == 1
+            )
+            assert (
+                snapshot_store.count_option_iv_days(
+                    symbol="NIFTY",
+                    as_of=source_ts + timedelta(seconds=1),
+                )
+                == 1
+            )
+            assert (
+                snapshot_store.count_aligned_iv_rv_observations(
+                    symbol="NIFTY",
+                    as_of=source_ts + timedelta(seconds=1),
+                )
+                == 1
+            )
             assert snapshot_store.latest_spot_closes(
                 256265,
                 interval="1m",
@@ -287,13 +340,19 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
                 as_of=source_ts - timedelta(minutes=5),
             )
             assert prior_spot_closes[-5:] == [
-                25_005.0, 25_006.0, 25_007.0,
-                25_008.0, 25_009.0,
+                25_005.0,
+                25_006.0,
+                25_007.0,
+                25_008.0,
+                25_009.0,
             ]
-            assert snapshot_store.latest_iv_history(
-                "NIFTY",
-                as_of=source_ts - timedelta(seconds=2),
-            ) == []
+            assert (
+                snapshot_store.latest_iv_history(
+                    "NIFTY",
+                    as_of=source_ts - timedelta(seconds=2),
+                )
+                == []
+            )
             with pytest.raises(
                 MarketStateHistoryError,
                 match="snapshot_history_as_of_after_source_watermark",
@@ -305,29 +364,35 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
                 )
             assert snapshot_store.get_market_regime_as_of("NIFTY", source_ts)["regime"] == "BULL|NORMAL"
             assert snapshot_store.latest_regime_policy("NIFTY", source_ts)["policy_id"] == "policy-1"
-            assert len(
-                snapshot_store.completed_one_minute_candles(
-                    instrument_token=256265,
-                    start=source_ts - timedelta(days=2),
-                    before=datetime.combine(
-                        source_ts.astimezone(IST).date(),
-                        time.min,
-                        tzinfo=IST,
-                    ),
-                    limit=20,
+            assert (
+                len(
+                    snapshot_store.completed_one_minute_candles(
+                        instrument_token=256265,
+                        start=source_ts - timedelta(days=2),
+                        before=datetime.combine(
+                            source_ts.astimezone(IST).date(),
+                            time.min,
+                            tzinfo=IST,
+                        ),
+                        limit=20,
+                    )
                 )
-            ) >= 10
-            assert len(
-                snapshot_store.completed_daily_closes(
-                    instrument_token=256265,
-                    before=datetime.combine(
-                        source_ts.astimezone(IST).date(),
-                        time.min,
-                        tzinfo=IST,
-                    ),
-                    limit=5,
+                >= 10
+            )
+            assert (
+                len(
+                    snapshot_store.completed_daily_closes(
+                        instrument_token=256265,
+                        before=datetime.combine(
+                            source_ts.astimezone(IST).date(),
+                            time.min,
+                            tzinfo=IST,
+                        ),
+                        limit=5,
+                    )
                 )
-            ) == 1
+                == 1
+            )
             event_table_count = snapshot_store.conn.execute(
                 """
                 SELECT COUNT(*)
@@ -410,6 +475,7 @@ def test_snapshot_history_counts_reject_as_of_before_source_watermark(tmp_path: 
             root,
             {
                 "complete": True,
+                "artifact_scope": "live_capture_observation",
                 "source_ts": source_ts.isoformat(),
                 "decision_eligibility_asserted": False,
                 "history_manifest": reference,
@@ -430,7 +496,6 @@ def test_snapshot_history_counts_reject_as_of_before_source_watermark(tmp_path: 
         store.close()
 
 
-
 def test_history_publisher_reuses_unchanged_monthly_partitions(tmp_path: Path) -> None:
     store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
     source_ts = datetime.now(UTC) - timedelta(seconds=2)
@@ -441,21 +506,13 @@ def test_history_publisher_reuses_unchanged_monthly_partitions(tmp_path: Path) -
         first = _publish(store, root, source_ts, near_expiry)
         second = _publish(store, root, source_ts, near_expiry)
 
-        first_manifest = json.loads(
-            (root / first["manifest_path"]).read_text(encoding="utf-8")
-        )
-        second_manifest = json.loads(
-            (root / second["manifest_path"]).read_text(encoding="utf-8")
-        )
+        first_manifest = json.loads((root / first["manifest_path"]).read_text(encoding="utf-8"))
+        second_manifest = json.loads((root / second["manifest_path"]).read_text(encoding="utf-8"))
         first_files = first_manifest["datasets"]["spot_candles_1m"]["files"]
         second_files = second_manifest["datasets"]["spot_candles_1m"]["files"]
 
-        assert [item["path"] for item in first_files] == [
-            item["path"] for item in second_files
-        ]
-        assert [item["sha256"] for item in first_files] == [
-            item["sha256"] for item in second_files
-        ]
+        assert [item["path"] for item in first_files] == [item["path"] for item in second_files]
+        assert [item["sha256"] for item in first_files] == [item["sha256"] for item in second_files]
         assert first["manifest_id"] != second["manifest_id"]
     finally:
         store.close()
@@ -520,18 +577,10 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         quotes=[quote],
     )
 
-    live_decisions = open_decisions_store(
-        base_path=tmp_path / "live-decisions.duckdb"
-    )
-    live_orders = open_paper_orders_store(
-        base_path=tmp_path / "live-orders.duckdb"
-    )
-    replay_decisions = open_decisions_store(
-        base_path=tmp_path / "replay-decisions.duckdb"
-    )
-    replay_orders = open_paper_orders_store(
-        base_path=tmp_path / "replay-orders.duckdb"
-    )
+    live_decisions = open_decisions_store(base_path=tmp_path / "live-decisions.duckdb")
+    live_orders = open_paper_orders_store(base_path=tmp_path / "live-orders.duckdb")
+    replay_decisions = open_decisions_store(base_path=tmp_path / "replay-decisions.duckdb")
+    replay_orders = open_paper_orders_store(base_path=tmp_path / "replay-orders.duckdb")
     provider = ReplayMarketDataProvider(
         [decision_snapshot],
         spot_instrument_tokens={"NIFTY": 256265},
@@ -579,6 +628,21 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         assert replay_iv_count == live_iv_count
         live_evidence.pop("_decision_evidence_pins", None)
         replay_evidence.pop("_decision_evidence_pins", None)
+        from pprint import pprint
+
+        live_option = live_evidence["option_positioning"]
+        replay_option = replay_evidence["option_positioning"]
+
+        print("\nOPTION POSITIONING FIELD DIFF:")
+        for key in sorted(set(live_option) | set(replay_option)):
+            live_value = live_option.get(key, "<MISSING>")
+            replay_value = replay_option.get(key, "<MISSING>")
+            if live_value != replay_value:
+                print(f"\n{key}:")
+                print("  LIVE:")
+                pprint(live_value)
+                print("  REPLAY:")
+                pprint(replay_value)
         assert replay_evidence == live_evidence
     finally:
         market_store.close()
@@ -587,4 +651,3 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         live_orders.close()
         replay_decisions.close()
         replay_orders.close()
-
