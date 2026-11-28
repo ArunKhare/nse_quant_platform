@@ -1,0 +1,373 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+
+import pytest
+
+from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.market_data.market_state_history import (
+    MarketStateHistoryError,
+    publish_market_state_history,
+    read_market_state_history_manifest,
+)
+from nse_quant.market_data.snapshot_market_data_store import (
+    open_market_state_snapshot_store,
+)
+from nse_quant.persistence.store_factory import open_market_data_store
+
+
+def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
+    symbol = "NIFTY"
+    spot_token = 256265
+    prior_ts = source_ts - timedelta(seconds=1)
+    instrument = Instrument(
+        tradingsymbol=f"NIFTY{near_expiry:%y%m%d}25000CE",
+        instrument_token=101,
+        underlying=symbol,
+        expiry=near_expiry,
+        strike=25_000.0,
+        option_type=OptionType.CE,
+        lot_size=75,
+    )
+    quote = OptionQuote(
+        instrument=instrument,
+        instrument_token=101,
+        ltp=100.0,
+        bid=99.0,
+        ask=101.0,
+        volume=100,
+        oi=1_000,
+        iv=0.20,
+        delta=0.50,
+        gamma=0.01,
+        vega=2.0,
+        theta=-1.0,
+    )
+    snapshot = ChainSnapshot(
+        run_id="history-run",
+        ts=prior_ts,
+        underlying=symbol,
+        spot=25_000.0,
+        expiry=near_expiry,
+        quotes=[quote],
+    )
+    store.write_option_stream("history-run", snapshot, {})
+
+    session_date = source_ts.astimezone().date()
+    session_start = datetime.combine(session_date, time.min, tzinfo=source_ts.tzinfo)
+    historical_candles = [
+        {
+            "date": session_start - timedelta(minutes=10 - index),
+            "open": 24_990.0 + index,
+            "high": 25_010.0 + index,
+            "low": 24_980.0 + index,
+            "close": 25_000.0 + index,
+            "volume": 100 + index,
+            "oi": None,
+        }
+        for index in range(10)
+    ]
+    current_candles = [
+        {
+            "date": source_ts - timedelta(minutes=10 - index),
+            "open": 25_000.0 + index,
+            "high": 25_010.0 + index,
+            "low": 24_990.0 + index,
+            "close": 25_005.0 + index,
+            "volume": 200 + index,
+            "oi": None,
+        }
+        for index in range(10)
+    ]
+    store.write_spot_candles(
+        candles=historical_candles + current_candles,
+        symbol=symbol,
+        instrument_token=spot_token,
+        interval="1m",
+    )
+    previous_trade_date = session_date - timedelta(days=1)
+    store.write_spot_candles(
+        candles=[
+            {
+                "date": datetime.combine(
+                    previous_trade_date,
+                    time(10, 0),
+                    tzinfo=UTC,
+                ),
+                "open": 24_900.0,
+                "high": 25_100.0,
+                "low": 24_800.0,
+                "close": 25_000.0,
+                "volume": 100_000,
+                "oi": None,
+            }
+        ],
+        symbol=symbol,
+        instrument_token=spot_token,
+        interval="day",
+    )
+    store.write_daily_rv_observation(
+        symbol=symbol,
+        trading_date=prior_ts.date(),
+        rv=0.15,
+        observation_count=375,
+    )
+
+    store.conn.execute(
+        """
+        INSERT INTO spot_features (
+            symbol, ts, close, return_1m, rv_1m_30, atr_1m_14,
+            vwap_1m, vwap_distance_1m, volume_zscore_1m_30,
+            trend_15m, atr_15m_14, range_position_15m,
+            trend_60m, atr_60m_14, range_position_60m, refreshed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            symbol, prior_ts, 25_000.0, 0.001, 0.01, 10.0,
+            25_000.0, 0.0, 0.5, 0.2, 12.0, 0.7,
+            0.3, 15.0, 0.8, source_ts,
+        ],
+    )
+    store.conn.execute(
+        """
+        INSERT INTO feature_snapshots (
+            feature_id, ts, run_id, underlying, expiry, spot, atm_iv,
+            iv_rank, iv_percentile, realized_vol, iv_rv_spread, pcr,
+            total_call_oi, total_put_oi, max_pain, liquidity_score,
+            regime, short_momentum, straddle_price, expected_move_pct,
+            expected_move_points, diagnostics, intraday_shape
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            "prior-feature", prior_ts, "history-run", symbol, near_expiry,
+            25_000.0, 0.20, 0.5, 0.5, 0.15, 0.05, 1.0,
+            100_000, 110_000, 25_000.0, 0.9, "NORMAL", 0.01,
+            200.0, 0.01, 250.0, json.dumps({"source": "test"}), "balanced",
+        ],
+    )
+    store.conn.execute(
+        """
+        INSERT INTO market_regimes (
+            symbol, ts, trend_regime, volatility_regime, iv_regime,
+            regime, features, regime_vocabulary
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            symbol, prior_ts - timedelta(days=1), "BULL", "NORMAL",
+            "LOW", "BULL|NORMAL", json.dumps({"trend": "BULL"}),
+            "legacy_daily_v0",
+        ],
+    )
+    store.conn.execute(
+        """
+        INSERT INTO regime_policies (
+            policy_id, symbol, train_start, train_end, test_start, test_end,
+            allowed_regimes, regime_metrics, selection_status, risk_limits,
+            created_at, regime_vocabulary
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            "policy-1", symbol, date(2025, 1, 1), date(2025, 6, 30),
+            date(2025, 7, 1), date(2027, 12, 31),
+            json.dumps(["BULL|NORMAL"]), json.dumps({"BULL|NORMAL": {"sharpe": 1.2}}),
+            "SELECTED", json.dumps({"BULL|NORMAL": {"max_risk": 0.02}}),
+            prior_ts - timedelta(days=1), "canonical_v1",
+        ],
+    )
+
+
+def _publish(store, root: Path, source_ts: datetime, near_expiry: date) -> dict:
+    return publish_market_state_history(
+        store,
+        root,
+        symbol="NIFTY",
+        spot_instrument_token=256265,
+        near_expiry=near_expiry,
+        source_ts=source_ts,
+    )
+
+
+def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    try:
+        _seed_market_data(store, source_ts, near_expiry)
+        reference = _publish(store, root, source_ts, near_expiry)
+        now = datetime.now(UTC) + timedelta(seconds=1)
+        manifest = read_market_state_history_manifest(
+            root,
+            reference,
+            max_age_seconds=30,
+            now=now,
+        )
+
+        assert manifest["complete"] is True
+        assert manifest["decision_eligibility_asserted"] is False
+        assert manifest["resampler_version"] == "wall_clock_complete_bucket_v1"
+        assert manifest["datasets"]["spot_candles_1m"]["row_count"] == 20
+        assert manifest["datasets"]["spot_candles_day"]["row_count"] == 1
+        assert manifest["datasets"]["option_stream_prior"]["row_count"] == 1
+        assert manifest["datasets"]["feature_snapshots_prior"]["row_count"] == 1
+        assert manifest["source_counts"]["option_iv_observations_inclusive"] == 1
+        assert manifest["source_counts"]["option_iv_days_inclusive"] == 1
+        assert manifest["source_counts"]["iv_rv_aligned_observations_inclusive"] == 1
+
+        snapshot = {
+            "source_ts": source_ts.isoformat(),
+            "decision_eligibility_asserted": False,
+            "history_manifest": reference,
+            "capture": {
+                "symbol": "NIFTY",
+                "spot_instrument_token": 256265,
+            },
+        }
+        snapshot_store = open_market_state_snapshot_store(
+            root,
+            snapshot,
+            max_age_seconds=30,
+            now=now,
+        )
+        try:
+            assert snapshot_store.latest_iv_history("NIFTY") == [0.20]
+            assert snapshot_store.count_option_iv_observations(
+                symbol="NIFTY",
+                as_of=source_ts + timedelta(seconds=1),
+            ) == 1
+            assert snapshot_store.count_option_iv_days(
+                symbol="NIFTY",
+                as_of=source_ts + timedelta(seconds=1),
+            ) == 1
+            assert snapshot_store.count_aligned_iv_rv_observations(
+                symbol="NIFTY",
+                as_of=source_ts + timedelta(seconds=1),
+            ) == 1
+            assert snapshot_store.latest_spot_closes(
+                256265,
+                interval="1m",
+                limit=3,
+            ) == [25_012.0, 25_013.0, 25_014.0]
+            assert snapshot_store.get_market_regime_as_of("NIFTY", source_ts)["regime"] == "BULL|NORMAL"
+            assert snapshot_store.latest_regime_policy("NIFTY", source_ts)["policy_id"] == "policy-1"
+            assert len(
+                snapshot_store.completed_one_minute_candles(
+                    instrument_token=256265,
+                    start=source_ts - timedelta(days=2),
+                    before=datetime.combine(
+                        source_ts.astimezone().date(),
+                        time.min,
+                        tzinfo=source_ts.tzinfo,
+                    ),
+                    limit=20,
+                )
+            ) == 10
+            assert len(
+                snapshot_store.completed_daily_closes(
+                    instrument_token=256265,
+                    before=datetime.combine(
+                        source_ts.astimezone().date(),
+                        time.min,
+                        tzinfo=source_ts.tzinfo,
+                    ),
+                    limit=5,
+                )
+            ) == 1
+            event_table_count = snapshot_store.conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM information_schema.tables
+                WHERE table_name = 'market_events'
+                """
+            ).fetchone()[0]
+            assert event_table_count == 0
+        finally:
+            snapshot_store.close()
+    finally:
+        store.close()
+
+
+def test_history_manifest_rejects_tampered_parquet(tmp_path: Path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    try:
+        _seed_market_data(store, source_ts, near_expiry)
+        reference = _publish(store, root, source_ts, near_expiry)
+        manifest = json.loads((root / reference["manifest_path"]).read_text(encoding="utf-8"))
+        artifact = root / manifest["datasets"]["option_iv_history"]["files"][0]["path"]
+        artifact.write_bytes(artifact.read_bytes() + b"tampered")
+
+        with pytest.raises(MarketStateHistoryError, match="history_artifact_size_mismatch|history_artifact_hash_mismatch"):
+            read_market_state_history_manifest(
+                root,
+                reference,
+                max_age_seconds=30,
+                now=datetime.now(UTC) + timedelta(seconds=1),
+            )
+    finally:
+        store.close()
+
+
+def test_history_manifest_rejects_path_escape_and_stale_source(tmp_path: Path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    try:
+        _seed_market_data(store, source_ts, near_expiry)
+        reference = _publish(store, root, source_ts, near_expiry)
+
+        escaped = dict(reference, manifest_path="../outside.json")
+        with pytest.raises(MarketStateHistoryError, match="artifact_path_outside_root"):
+            read_market_state_history_manifest(
+                root,
+                escaped,
+                max_age_seconds=30,
+                now=datetime.now(UTC) + timedelta(seconds=1),
+            )
+
+        with pytest.raises(MarketStateHistoryError, match="stale_market_state_history"):
+            read_market_state_history_manifest(
+                root,
+                reference,
+                max_age_seconds=0.1,
+                now=source_ts + timedelta(seconds=2),
+            )
+    finally:
+        store.close()
+
+
+def test_snapshot_history_counts_reject_as_of_before_source_watermark(tmp_path: Path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    try:
+        _seed_market_data(store, source_ts, near_expiry)
+        reference = _publish(store, root, source_ts, near_expiry)
+        now = datetime.now(UTC) + timedelta(seconds=1)
+        snapshot_store = open_market_state_snapshot_store(
+            root,
+            {
+                "source_ts": source_ts.isoformat(),
+                "decision_eligibility_asserted": False,
+                "history_manifest": reference,
+                "capture": {"symbol": "NIFTY", "spot_instrument_token": 256265},
+            },
+            max_age_seconds=30,
+            now=now,
+        )
+        try:
+            with pytest.raises(MarketStateHistoryError, match="snapshot_history_as_of_before_source_watermark"):
+                snapshot_store.count_option_iv_observations(
+                    symbol="NIFTY",
+                    as_of=source_ts - timedelta(seconds=1),
+                )
+        finally:
+            snapshot_store.close()
+    finally:
+        store.close()
