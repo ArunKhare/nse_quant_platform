@@ -44,6 +44,7 @@ from nse_quant.market_data.snapshot_market_data_store import (
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
 from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.operational_schema import StoreSchemaRole
 from nse_quant.persistence.repositories import DecisionRepository
 from nse_quant.persistence.store_factory import (
     open_decisions_store,
@@ -232,7 +233,10 @@ def main() -> int:
         replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
         replay_market_data_copy = Path(replay_directory.name) / "market_data.duckdb"
         shutil.copy2(replay_source_db.resolve(), replay_market_data_copy)
-        market_store = DuckDBStore(path=replay_market_data_copy)
+        market_store = DuckDBStore(
+            path=replay_market_data_copy,
+            schema_role=StoreSchemaRole.MARKET_DATA,
+        )
     else:
         if settings.universe.underlying != settings.market_data.default_symbol:
             raise ValueError("universe underlying and market-data capture symbol must match")
