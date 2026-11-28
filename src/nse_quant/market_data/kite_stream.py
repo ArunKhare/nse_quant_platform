@@ -164,18 +164,18 @@ def _market_state_payload(
                trend_15m, atr_15m_14, range_position_15m,
                trend_60m, atr_60m_14, range_position_60m
         FROM spot_features
-        WHERE symbol = ?
+        WHERE symbol = ? AND ts <= ?
         ORDER BY ts DESC LIMIT 1
         """,
-        [symbol],
+        [symbol, source_ts],
     ).fetchone()
     candle_row = store.conn.execute(
         """
         SELECT ts FROM spot_candles
-        WHERE instrument_token = ? AND interval = '1m'
+        WHERE instrument_token = ? AND interval = '1m' AND ts <= ?
         ORDER BY ts DESC LIMIT 1
         """,
-        [spot_token],
+        [spot_token, source_ts],
     ).fetchone()
 
     option_feature_columns = (
