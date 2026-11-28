@@ -675,6 +675,11 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
                 pprint(replay_value)
         assert replay_evidence == live_evidence
 
+        snapshot_store.refresh_from_snapshot(
+            capture_snapshot,
+            max_age_seconds=30,
+            now=datetime.now(UTC) + timedelta(seconds=1),
+        )
         live_result = live_loop.run_once(as_of=source_ts)
         replay_result = snapshot_loop.run_once(as_of=source_ts)
         live_result_evidence = live_result.get("evidence")
