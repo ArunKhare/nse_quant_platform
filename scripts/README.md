@@ -12,7 +12,7 @@ cd /c/Projects/nse_quant_platform
 
 | Script | Purpose | How to run |
 |---|---|---|
-| `run_paper_loop.py` | Runs the paper decision loop: captures data, evaluates gates, creates proposals, and places paper orders when enabled. | `python scripts/run_paper_loop.py` |
+| `run_paper_loop.py` | Consumes validated published market-state snapshots, evaluates gates, creates proposals, and writes only decisions/paper orders. It does not capture market data. | `python scripts/run_paper_loop.py` |
 | `loop_status.py` | Summarizes the latest loop cycle: features, regime, gates, proposal, orders, positions, exits, and expected-move diagnostics. | `python scripts/loop_status.py` |
 | `iv_progress.py` | Reports IV-history, IV-RV alignment, and feature availability. | `python scripts/iv_progress.py` |
 | `check_iv_capture.py` | Checks whether IV observations are being captured. | `python scripts/check_iv_capture.py` |
@@ -20,13 +20,31 @@ cd /c/Projects/nse_quant_platform
 | `start_paper_loop.ps1` | Windows PowerShell helper for starting the paper loop. | `powershell -File scripts/start_paper_loop.ps1` |
 | `start_eod_maintenance.ps1` | Windows PowerShell helper for end-of-day maintenance. | `powershell -File scripts/start_eod_maintenance.ps1` |
 
-### Paper loop testing
+### Capture and paper-loop startup
 
-Use these flags only for controlled out-of-hours testing:
+Run the capture owner separately. It owns the market-data database and publishes the current capture snapshot plus bounded Parquet history:
 
 ```bash
-python scripts/run_paper_loop.py --seconds 60 --config config/settings.test.yaml --allow-out-of-hours --allow-stale-features
+python -m nse_quant.market_data.kite_stream --seconds 3600
 ```
+
+Once a fresh, complete `market_state_v1` snapshot is available, start the paper loop in another terminal:
+
+```bash
+python scripts/run_paper_loop.py --seconds 3600
+```
+
+The paper loop reads only the published snapshot/history contract. It owns `decisions.duckdb` and `paper_orders.duckdb`; it must not be used as a capture or historical warm-up process. Supply `--warmup-from` / `--warmup-to` to the capture owner, not the paper loop.
+
+### Isolated replay testing
+
+Out-of-hours and stale-feature overrides are restricted to isolated replay mode:
+
+```bash
+python scripts/run_paper_loop.py --replay-file path/to/chain-replay.json --spot-token 256265 --seconds 60 --allow-out-of-hours --allow-stale-features
+```
+
+The replay mode uses temporary stores and does not read or write operational databases.
 
 Then inspect the result:
 
@@ -99,6 +117,6 @@ python scripts/loop_status.py --config config/settings.test.yaml
 
 - `run_paper_loop.py` uses `PaperBroker`; it does not place live Kite orders.
 - Live trading remains blocked while `trading_enabled` is `false`.
-- Use `--allow-out-of-hours` and `--allow-stale-features` only for controlled testing.
-- Do not use stale-feature testing for live decision-making.
+- Use `--allow-out-of-hours` and `--allow-stale-features` only with isolated replay inputs.
+- The live paper loop always requires a fresh, complete published market-state snapshot; no stale-snapshot override or live-market-data fallback exists.
 - Keep production `config/settings.yaml` conservative; use `config/settings.test.yaml` for relaxed test thresholds.
