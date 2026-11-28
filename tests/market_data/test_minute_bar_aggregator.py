@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from nse_quant.market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 
@@ -20,7 +20,7 @@ def test_emits_only_completed_minute_and_aggregates_ohlcv() -> None:
     # The first observed bucket is partial after process startup and must be discarded.
     assert aggregator.update(
         instrument_token=token,
-        tick=tick(start.replace(minute=59), 99.0, 80),
+        tick=tick(start - timedelta(minutes=1), 99.0, 80),
     ) == []
     assert aggregator.update(
         instrument_token=token,
