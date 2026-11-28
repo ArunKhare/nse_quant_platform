@@ -217,6 +217,8 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
         assert manifest["source_counts"]["option_iv_days_inclusive"] == 1
         assert manifest["source_counts"]["iv_rv_aligned_observations_inclusive"] == 1
         assert manifest["history_coverage"]["spot_1m"]["available_source_rows"] == 20
+        assert manifest["history_coverage"]["spot_1m"]["har_source_rows_available"] == 10
+        assert manifest["history_coverage"]["spot_1m"]["published_rows"] == 20
         assert manifest["history_coverage"]["spot_1m"]["har_truncated"] is False
         assert manifest["history_coverage"]["option_iv_availability"]["sufficient"] is False
         assert manifest["history_coverage"]["iv_rv_alignment"]["sufficient"] is False
@@ -379,5 +381,36 @@ def test_snapshot_history_counts_reject_as_of_before_source_watermark(tmp_path: 
                 )
         finally:
             snapshot_store.close()
+    finally:
+        store.close()
+
+
+
+def test_history_publisher_reuses_unchanged_monthly_partitions(tmp_path: Path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.astimezone(IST).date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    try:
+        _seed_market_data(store, source_ts, near_expiry)
+        first = _publish(store, root, source_ts, near_expiry)
+        second = _publish(store, root, source_ts, near_expiry)
+
+        first_manifest = json.loads(
+            (root / first["manifest_path"]).read_text(encoding="utf-8")
+        )
+        second_manifest = json.loads(
+            (root / second["manifest_path"]).read_text(encoding="utf-8")
+        )
+        first_files = first_manifest["datasets"]["spot_candles_1m"]["files"]
+        second_files = second_manifest["datasets"]["spot_candles_1m"]["files"]
+
+        assert [item["path"] for item in first_files] == [
+            item["path"] for item in second_files
+        ]
+        assert [item["sha256"] for item in first_files] == [
+            item["sha256"] for item in second_files
+        ]
+        assert first["manifest_id"] != second["manifest_id"]
     finally:
         store.close()
