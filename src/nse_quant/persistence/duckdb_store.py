@@ -1107,7 +1107,12 @@ class DuckDBStore:
 
         self.conn.execute(
             """
-            INSERT OR REPLACE INTO spot_features
+            INSERT OR REPLACE INTO spot_features (
+                symbol, ts, close, return_1m, rv_1m_30, atr_1m_14,
+                vwap_1m, vwap_distance_1m, volume_zscore_1m_30,
+                trend_15m, atr_15m_14, range_position_15m,
+                trend_60m, atr_60m_14, range_position_60m, refreshed_at
+            )
             SELECT
                 symbol,
                 ts,
@@ -1123,7 +1128,8 @@ class DuckDBStore:
                 range_position_15m,
                 trend_60m,
                 atr_60m_14,
-                range_position_60m
+                range_position_60m,
+                CURRENT_TIMESTAMP
             FROM spot_features_batch
             """
         )
