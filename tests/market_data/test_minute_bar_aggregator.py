@@ -17,6 +17,11 @@ def test_emits_only_completed_minute_and_aggregates_ohlcv() -> None:
     token = 256265
     start = datetime(2026, 11, 28, 4, 0, tzinfo=UTC)
 
+    # The first observed bucket is partial after process startup and must be discarded.
+    assert aggregator.update(
+        instrument_token=token,
+        tick=tick(start.replace(minute=59), 99.0, 80),
+    ) == []
     assert aggregator.update(
         instrument_token=token,
         tick=tick(start, 100.0, 100),
@@ -61,6 +66,7 @@ def test_out_of_order_tick_does_not_mutate_current_bar() -> None:
     aggregator = SpotMinuteBarAggregator()
     token = 256265
     start = datetime(2026, 11, 28, 4, 0, tzinfo=UTC)
+    aggregator.update(instrument_token=token, tick=tick(start.replace(minute=59), 99.0, 80))
     aggregator.update(instrument_token=token, tick=tick(start, 100.0, 100))
     aggregator.update(instrument_token=token, tick=tick(start.replace(second=30), 105.0, 120))
 
