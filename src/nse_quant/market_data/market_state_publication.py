@@ -128,6 +128,8 @@ def read_latest_market_state_snapshot(
     except (OSError, json.JSONDecodeError) as exc:
         raise MarketStateSnapshotError("latest_snapshot_pointer_invalid") from exc
 
+    if not isinstance(pointer, dict):
+        raise MarketStateSnapshotError("latest_snapshot_pointer_invalid")
     if pointer.get("schema_version") != MARKET_STATE_SCHEMA_VERSION:
         raise MarketStateSnapshotError("unsupported_pointer_schema")
     relative_path = pointer.get("snapshot_path")
@@ -145,6 +147,8 @@ def read_latest_market_state_snapshot(
     except (OSError, json.JSONDecodeError) as exc:
         raise MarketStateSnapshotError("pointed_snapshot_invalid") from exc
 
+    if not isinstance(snapshot, dict):
+        raise MarketStateSnapshotError("pointed_snapshot_invalid")
     if snapshot.get("schema_version") != MARKET_STATE_SCHEMA_VERSION:
         raise MarketStateSnapshotError("unsupported_snapshot_schema")
     if snapshot.get("snapshot_id") != pointer.get("snapshot_id"):
