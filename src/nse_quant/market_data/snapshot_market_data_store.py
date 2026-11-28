@@ -1,0 +1,357 @@
+"""Read-only DuckDB query facade over an immutable Parquet history manifest."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from nse_quant.core.settings import Settings, get_settings
+from nse_quant.market_data.market_state_history import (
+    MarketStateHistoryError,
+    read_market_state_history_manifest,
+)
+
+
+def _as_json_object(value: Any) -> Any:
+    if value is None or value == "":
+        return {}
+    if isinstance(value, (dict, list, set)):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+
+
+def _safe_sql_string(value: str) -> str:
+    return value.replace("'", "''")
+
+
+class SnapshotMarketDataStore:
+    """Read-only store facade exposing the market-data reads used by DecisionLoop."""
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        manifest: dict[str, Any],
+        settings: Settings | None = None,
+    ) -> None:
+        self.root = root.resolve()
+        self.manifest = manifest
+        self.settings = settings or get_settings()
+        self.symbol = str(manifest["symbol"])
+        self.spot_instrument_token = int(manifest["spot_instrument_token"])
+        self.source_ts = datetime.fromisoformat(str(manifest["source_ts"])).astimezone(UTC)
+        self.history_limit = self.settings.evidence.plugins.multi_timeframe.history_limit
+        self.read_only = True
+        self._source_counts = manifest["source_counts"]
+        self.conn = duckdb.connect(":memory:")
+        self.conn.execute("SET TimeZone = 'UTC'")
+        self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
+        self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
+        self._create_views()
+
+    def _dataset_paths(self, name: str) -> list[Path]:
+        dataset = self.manifest["datasets"][name]
+        return [
+            (self.root / item["path"]).resolve()
+            for item in dataset["files"]
+        ]
+
+    @staticmethod
+    def _parquet_path_list(paths: list[Path]) -> str:
+        quoted = [f"'{_safe_sql_string(str(path).replace(chr(92), '/'))}'" for path in paths]
+        return "[" + ", ".join(quoted) + "]"
+
+    def _create_view(self, name: str, paths: list[Path]) -> None:
+        if not paths:
+            raise MarketStateHistoryError(f"snapshot_dataset_has_no_artifact:{name}")
+        path_list = self._parquet_path_list(paths)
+        self.conn.execute(
+            f"CREATE VIEW {name} AS SELECT * FROM read_parquet({path_list})"
+        )
+
+    def _create_views(self) -> None:
+        spot_paths = self._dataset_paths("spot_candles_1m")
+        spot_paths.extend(self._dataset_paths("spot_candles_day"))
+        self._create_view("spot_candles", spot_paths)
+        self._create_view("option_stream", self._dataset_paths("option_stream_prior"))
+        self._create_view("feature_snapshots", self._dataset_paths("feature_snapshots_prior"))
+        self._create_view(
+            "underlying_iv_observations",
+            self._dataset_paths("underlying_iv_observations"),
+        )
+        self._create_view(
+            "daily_rv_observations",
+            self._dataset_paths("daily_rv_observations"),
+        )
+        self._create_view("spot_features", self._dataset_paths("spot_features"))
+        self._create_view("market_regimes", self._dataset_paths("market_regimes"))
+        self._create_view("regime_policies", self._dataset_paths("regime_policies"))
+        self._create_view("option_iv_history", self._dataset_paths("option_iv_history"))
+
+    def _as_of_count(self, key: str, as_of: datetime) -> int:
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("snapshot_count_as_of_must_be_timezone_aware")
+        as_of = as_of.astimezone(UTC)
+        if as_of < self.source_ts:
+            raise MarketStateHistoryError("snapshot_history_as_of_before_source_watermark")
+        suffix = "inclusive" if as_of > self.source_ts else "exclusive"
+        return int(self._source_counts[f"{key}_{suffix}"])
+
+    def count_option_iv_observations(
+        self,
+        *,
+        symbol: str,
+        as_of: datetime,
+    ) -> int:
+        if symbol != self.symbol:
+            return 0
+        return self._as_of_count("option_iv_observations", as_of)
+
+    def count_option_iv_days(
+        self,
+        *,
+        symbol: str,
+        as_of: datetime,
+    ) -> int:
+        if symbol != self.symbol:
+            return 0
+        return self._as_of_count("option_iv_days", as_of)
+
+    def count_aligned_iv_rv_observations(
+        self,
+        *,
+        symbol: str,
+        as_of: datetime,
+    ) -> int:
+        if symbol != self.symbol:
+            return 0
+        return self._as_of_count("iv_rv_aligned_observations", as_of)
+
+    def latest_iv_history(
+        self,
+        underlying: str,
+        limit: int | None = None,
+    ) -> list[float]:
+        if underlying != self.symbol:
+            return []
+        limit = limit or self.settings.analytics.iv_history_limit
+        rows = self.conn.execute(
+            """
+            SELECT atm_iv
+            FROM option_iv_history
+            WHERE atm_iv IS NOT NULL
+            ORDER BY atm_iv
+            LIMIT ?
+            """,
+            [limit],
+        ).fetchall()
+        return [float(row[0]) for row in rows if row[0] is not None]
+
+    def latest_spot_closes(
+        self,
+        instrument_token: int,
+        interval: str = "minute",
+        limit: int = 60,
+    ) -> list[float]:
+        if instrument_token != self.spot_instrument_token:
+            return []
+        rows = self.conn.execute(
+            """
+            SELECT close
+            FROM spot_candles
+            WHERE instrument_token = ?
+              AND interval = ?
+              AND ts <= ?
+            ORDER BY ts DESC
+            LIMIT ?
+            """,
+            [instrument_token, interval, self.source_ts, limit],
+        ).fetchall()
+        return [float(row[0]) for row in reversed(rows)]
+
+    def completed_daily_closes(
+        self,
+        *,
+        instrument_token: int,
+        before: datetime,
+        limit: int,
+    ) -> list[tuple[datetime, float]]:
+        rows = self.conn.execute(
+            """
+            SELECT ts, close
+            FROM spot_candles
+            WHERE instrument_token = ?
+              AND interval = 'day'
+              AND ts < ?
+              AND isfinite(close)
+              AND close > 0
+            ORDER BY ts DESC
+            LIMIT ?
+            """,
+            [instrument_token, before, limit],
+        ).fetchall()
+        return [(row[0], float(row[1])) for row in reversed(rows)]
+
+    def completed_one_minute_candles(
+        self,
+        *,
+        instrument_token: int,
+        start: datetime,
+        before: datetime,
+        limit: int = 200000,
+    ) -> list[tuple[datetime, float, float]]:
+        if start.tzinfo is None or before.tzinfo is None or before <= start:
+            raise ValueError("aware_intraday_candle_range_required")
+        if limit < 1 or limit > 500000:
+            raise ValueError("intraday_candle_limit_out_of_bounds")
+        rows = self.conn.execute(
+            """
+            SELECT ts, open, close
+            FROM spot_candles
+            WHERE instrument_token = ?
+              AND interval = '1m'
+              AND ts >= ?
+              AND ts < ?
+              AND isfinite(open) AND open > 0
+              AND isfinite(close) AND close > 0
+            ORDER BY ts
+            LIMIT ?
+            """,
+            [instrument_token, start, before, limit],
+        ).fetchall()
+        return [(row[0], float(row[1]), float(row[2])) for row in rows]
+
+    def get_market_regime_as_of(
+        self,
+        symbol: str,
+        ts: datetime,
+    ) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            """
+            SELECT trend_regime, volatility_regime, iv_regime, regime,
+                   features, regime_vocabulary
+            FROM market_regimes
+            WHERE symbol = ?
+              AND ts <= ?
+              AND regime_vocabulary = 'legacy_daily_v0'
+            ORDER BY ts DESC
+            LIMIT 1
+            """,
+            [symbol, ts],
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "trend_regime": row[0],
+            "volatility_regime": row[1],
+            "iv_regime": row[2],
+            "regime": row[3],
+            "features": _as_json_object(row[4]),
+            "regime_vocabulary": row[5],
+        }
+
+    def latest_regime_policy(
+        self,
+        symbol: str,
+        as_of: datetime,
+    ) -> dict[str, Any] | None:
+        as_of_date = as_of.date() if isinstance(as_of, datetime) else as_of
+        row = self.conn.execute(
+            """
+            SELECT policy_id, allowed_regimes, selection_status, test_end,
+                   risk_limits, regime_metrics, regime_vocabulary
+            FROM regime_policies
+            WHERE symbol = ?
+              AND regime_vocabulary = 'canonical_v1'
+              AND test_start <= ?
+              AND test_end >= ?
+            ORDER BY test_start DESC
+            LIMIT 1
+            """,
+            [symbol, as_of_date, as_of_date],
+        ).fetchone()
+        if row is not None:
+            status = row[2]
+        else:
+            row = self.conn.execute(
+                """
+                SELECT policy_id, allowed_regimes, selection_status, test_end,
+                       risk_limits, regime_metrics, regime_vocabulary
+                FROM regime_policies
+                WHERE symbol = ?
+                  AND regime_vocabulary = 'canonical_v1'
+                  AND test_end < ?
+                ORDER BY test_end DESC
+                LIMIT 1
+                """,
+                [symbol, as_of_date],
+            ).fetchone()
+            if row is None:
+                return None
+            status = "STALE"
+
+        allowed_regimes = _as_json_object(row[1])
+        risk_limits = _as_json_object(row[4])
+        regime_metrics = _as_json_object(row[5])
+        return {
+            "policy_id": row[0],
+            "allowed_regimes": set(
+                allowed_regimes if isinstance(allowed_regimes, list) else []
+            ),
+            "selection_status": status,
+            "test_end": row[3],
+            "risk_limits": risk_limits if isinstance(risk_limits, dict) else {},
+            "regime_metrics": regime_metrics if isinstance(regime_metrics, dict) else {},
+            "regime_vocabulary": row[6],
+        }
+
+    def write_option_stream(self, *_args: Any, **_kwargs: Any) -> int:
+        raise RuntimeError("immutable_market_state_snapshot_is_read_only")
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> SnapshotMarketDataStore:
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.close()
+
+
+def open_market_state_snapshot_store(
+    root: Path,
+    snapshot: dict[str, Any],
+    *,
+    max_age_seconds: float,
+    now: datetime | None = None,
+    settings: Settings | None = None,
+) -> SnapshotMarketDataStore:
+    """Open the exact validated history manifest referenced by a market-state JSON snapshot."""
+    if snapshot.get("decision_eligibility_asserted") is not False:
+        raise MarketStateHistoryError("decision_eligibility_must_remain_false")
+    reference = snapshot.get("history_manifest")
+    manifest = read_market_state_history_manifest(
+        root,
+        reference,
+        max_age_seconds=max_age_seconds,
+        now=now,
+    )
+    if manifest.get("source_ts") != snapshot.get("source_ts"):
+        raise MarketStateHistoryError("snapshot_history_source_timestamp_mismatch")
+    capture = snapshot.get("capture")
+    if not isinstance(capture, dict):
+        raise MarketStateHistoryError("snapshot_capture_metadata_missing")
+    if manifest.get("symbol") != capture.get("symbol"):
+        raise MarketStateHistoryError("snapshot_history_symbol_mismatch")
+    if int(manifest.get("spot_instrument_token", -1)) != int(
+        capture.get("spot_instrument_token", -2)
+    ):
+        raise MarketStateHistoryError("snapshot_history_instrument_mismatch")
+    return SnapshotMarketDataStore(root=root, manifest=manifest, settings=settings)
