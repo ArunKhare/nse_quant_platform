@@ -267,7 +267,7 @@ def publish_market_state_history(
                 SELECT instrument_token, symbol, interval, ts, open, high, low, close, volume, oi
                 FROM spot_candles
                 WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
-                  AND ts >= ? AND ts < ?
+                  AND ts >= ? AND ts + INTERVAL '1 minute' <= ?
                 ORDER BY ts
                 LIMIT ?
             ),
@@ -637,7 +637,7 @@ def publish_market_state_history(
             SELECT COUNT(*)
             FROM spot_candles
             WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
-              AND ts >= ? AND ts < ?
+              AND ts >= ? AND ts + INTERVAL '1 minute' <= ?
             """,
             [symbol, spot_instrument_token, source_start, session_start],
         ).fetchone()[0]
