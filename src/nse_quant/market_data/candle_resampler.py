@@ -86,7 +86,7 @@ def latest_completed_candles(
     interval_minutes: int,
     limit: int,
 ) -> list[ResampledCandle]:
-    """Return fully populated buckets whose close time is no later than the latest 1m bar."""
+    """Return full buckets closed by the end of the latest persisted 1m bar."""
     if interval_minutes <= 0:
         raise ValueError("interval_minutes must be positive")
     if limit < 0:
