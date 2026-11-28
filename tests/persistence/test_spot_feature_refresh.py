@@ -57,15 +57,15 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
         assert row[0] == latest_ts
         assert row[1] == latest_ts
         assert row[2] == pytest.approx(
-            candles[-1]["close"] / candles[-16]["close"] - 1
+            candles[-2]["close"] / candles[-17]["close"] - 1
         )
         assert row[3] is not None
         assert row[4] == pytest.approx(
-            (candles[-1]["close"] - candles[-1]["low"])
-            / (candles[-1]["high"] - candles[-1]["low"])
+            (candles[-2]["close"] - candles[-2]["low"])
+            / (candles[-2]["high"] - candles[-2]["low"])
         )
         assert row[5] == pytest.approx(
-            candles[-1]["close"] / candles[-61]["close"] - 1
+            candles[-2]["close"] / candles[-62]["close"] - 1
         )
         assert row[6] is not None
         assert row[7] == pytest.approx(
