@@ -8,6 +8,8 @@ import pytest
 
 from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.core.settings import get_settings
+from nse_quant.execution.broker import PaperBroker
 from nse_quant.market_data.market_state_history import (
     MarketStateHistoryError,
     publish_market_state_history,
@@ -16,7 +18,13 @@ from nse_quant.market_data.market_state_history import (
 from nse_quant.market_data.snapshot_market_data_store import (
     open_market_state_snapshot_store,
 )
-from nse_quant.persistence.store_factory import open_market_data_store
+from nse_quant.market_data.replay_provider import ReplayMarketDataProvider
+from nse_quant.persistence.store_factory import (
+    open_decisions_store,
+    open_market_data_store,
+    open_paper_orders_store,
+)
+from nse_quant.strategy.decision_loop import DecisionLoop
 
 
 def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
@@ -451,3 +459,131 @@ def test_history_publisher_reuses_unchanged_monthly_partitions(tmp_path: Path) -
         assert first["manifest_id"] != second["manifest_id"]
     finally:
         store.close()
+
+def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
+    tmp_path: Path,
+) -> None:
+    market_store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.astimezone(IST).date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    _seed_market_data(market_store, source_ts, near_expiry)
+    reference = _publish(market_store, root, source_ts, near_expiry)
+    capture_snapshot = {
+        "complete": True,
+        "artifact_scope": "live_capture_observation",
+        "source_ts": source_ts.isoformat(),
+        "decision_eligibility_asserted": False,
+        "history_manifest": reference,
+        "capture": {
+            "symbol": "NIFTY",
+            "spot_instrument_token": 256265,
+        },
+    }
+    snapshot_store = open_market_state_snapshot_store(
+        root,
+        capture_snapshot,
+        max_age_seconds=30,
+        now=datetime.now(UTC) + timedelta(seconds=1),
+    )
+
+    instrument = Instrument(
+        tradingsymbol=f"NIFTY{near_expiry:%y%m%d}25000CE",
+        instrument_token=102,
+        underlying="NIFTY",
+        expiry=near_expiry,
+        strike=25_000.0,
+        option_type=OptionType.CE,
+        lot_size=75,
+    )
+    quote = OptionQuote(
+        instrument=instrument,
+        instrument_token=102,
+        ltp=100.0,
+        bid=99.0,
+        ask=101.0,
+        volume=100,
+        oi=1_000,
+        iv=0.20,
+        delta=0.50,
+        gamma=0.01,
+        vega=2.0,
+        theta=-1.0,
+    )
+    decision_snapshot = ChainSnapshot(
+        run_id="decision-replay-run",
+        ts=source_ts,
+        underlying="NIFTY",
+        spot=25_000.0,
+        expiry=near_expiry,
+        quotes=[quote],
+    )
+
+    live_decisions = open_decisions_store(
+        base_path=tmp_path / "live-decisions.duckdb"
+    )
+    live_orders = open_paper_orders_store(
+        base_path=tmp_path / "live-orders.duckdb"
+    )
+    replay_decisions = open_decisions_store(
+        base_path=tmp_path / "replay-decisions.duckdb"
+    )
+    replay_orders = open_paper_orders_store(
+        base_path=tmp_path / "replay-orders.duckdb"
+    )
+    provider = ReplayMarketDataProvider(
+        [decision_snapshot],
+        spot_instrument_tokens={"NIFTY": 256265},
+    )
+    settings = get_settings()
+    settings.research.enforce_feature_availability = False
+    settings.research.enforce_strategy_eligibility = False
+
+    live_loop = DecisionLoop(
+        store=market_store,
+        decisions_store=live_decisions,
+        paper_orders_store=live_orders,
+        provider=provider,
+        chain_snapshot_provider=provider,
+        broker=PaperBroker(),
+        run_id="decision-replay-run",
+        settings=settings.model_copy(deep=True),
+        spot_instrument_token_resolver=lambda _symbol: 256265,
+        live_snapshot_path=tmp_path / "live.json",
+    )
+    snapshot_loop = DecisionLoop(
+        store=snapshot_store,
+        decisions_store=replay_decisions,
+        paper_orders_store=replay_orders,
+        provider=provider,
+        chain_snapshot_provider=provider,
+        broker=PaperBroker(),
+        run_id="decision-replay-run",
+        settings=settings.model_copy(deep=True),
+        spot_instrument_token_resolver=lambda _symbol: 256265,
+        live_snapshot_path=tmp_path / "replay.json",
+    )
+
+    try:
+        live_features, live_iv_count, live_evidence = live_loop._build_features(
+            decision_snapshot,
+            instrument_token=256265,
+        )
+        replay_features, replay_iv_count, replay_evidence = snapshot_loop._build_features(
+            decision_snapshot,
+            instrument_token=256265,
+        )
+
+        assert replay_features.model_dump(mode="json") == live_features.model_dump(mode="json")
+        assert replay_iv_count == live_iv_count
+        live_evidence.pop("_decision_evidence_pins", None)
+        replay_evidence.pop("_decision_evidence_pins", None)
+        assert replay_evidence == live_evidence
+    finally:
+        market_store.close()
+        snapshot_store.close()
+        live_decisions.close()
+        live_orders.close()
+        replay_decisions.close()
+        replay_orders.close()
+
