@@ -324,13 +324,18 @@ class SnapshotMarketDataStore:
         if instrument_token != self.spot_instrument_token:
             return []
         cutoff = self._read_cutoff(as_of)
+        candle_cutoff = (
+            "ts + INTERVAL '1 minute' <= ?"
+            if interval in {"1m", "minute"}
+            else "ts <= ?"
+        )
         rows = self.conn.execute(
-            """
+            f"""
             SELECT close
             FROM spot_candles
             WHERE instrument_token = ?
               AND interval = ?
-              AND ts <= ?
+              AND {candle_cutoff}
             ORDER BY ts DESC
             LIMIT ?
             """,
