@@ -620,6 +620,45 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         if isinstance(replay_result_evidence, dict):
             replay_result_evidence.pop("_decision_evidence_pins", None)
         assert replay_result == live_result
+
+        live_gate_rows = live_decisions.conn.execute(
+            """
+            SELECT ts, strategy, gate, passed, reason, details
+            FROM gate_results
+            ORDER BY ts, strategy, gate
+            """
+        ).fetchall()
+        replay_gate_rows = replay_decisions.conn.execute(
+            """
+            SELECT ts, strategy, gate, passed, reason, details
+            FROM gate_results
+            ORDER BY ts, strategy, gate
+            """
+        ).fetchall()
+        assert replay_gate_rows == live_gate_rows
+
+        live_decision_rows = live_decisions.conn.execute(
+            """
+            SELECT decision_type, proposal_id, strategy, underlying, expiry, payload
+            FROM decisions
+            ORDER BY decision_type, strategy
+            """
+        ).fetchall()
+        replay_decision_rows = replay_decisions.conn.execute(
+            """
+            SELECT decision_type, proposal_id, strategy, underlying, expiry, payload
+            FROM decisions
+            ORDER BY decision_type, strategy
+            """
+        ).fetchall()
+        assert replay_decision_rows == live_decision_rows
+
+        assert market_store.conn.execute(
+            "SELECT COUNT(*) FROM option_stream"
+        ).fetchone()[0] == 1
+        assert market_store.conn.execute(
+            "SELECT COUNT(*) FROM feature_snapshots"
+        ).fetchone()[0] == 1
     finally:
         market_store.close()
         snapshot_store.close()
