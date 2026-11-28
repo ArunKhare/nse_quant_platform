@@ -161,7 +161,7 @@ def test_market_data_schema_migrates_legacy_columns_without_losing_rows(tmp_path
             """
             INSERT INTO regime_policies VALUES (
                 'legacy-policy', 'NIFTY', DATE '2026-01-01', DATE '2026-06-30',
-                DATE '2026-07-01', DATE '2026-12-31', '[]', '{}', 'READY',
+                DATE '2026-07-01', DATE '2026-12-31', '["BULL|NORMAL"]', '{}', 'READY',
                 TIMESTAMPTZ '2026-10-01 10:00:00+00'
             )
             """
