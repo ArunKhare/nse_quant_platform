@@ -1016,7 +1016,10 @@ class DuckDBStore:
         as_of_clause = ""
         params: list[Any] = [instrument_token, interval]
         if as_of is not None:
-            as_of_clause = "AND ts <= ?"
+            if interval in {"1m", "minute"}:
+                as_of_clause = "AND ts + INTERVAL '1 minute' <= ?"
+            else:
+                as_of_clause = "AND ts <= ?"
             params.append(as_of)
         params.append(limit)
 
