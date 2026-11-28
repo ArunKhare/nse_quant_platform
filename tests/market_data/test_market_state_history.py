@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
 from nse_quant.market_data.market_state_history import (
     MarketStateHistoryError,
@@ -55,8 +56,8 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
     )
     store.write_option_stream("history-run", snapshot, {})
 
-    session_date = source_ts.astimezone().date()
-    session_start = datetime.combine(session_date, time.min, tzinfo=source_ts.tzinfo)
+    session_date = source_ts.astimezone(IST).date()
+    session_start = datetime.combine(session_date, time.min, tzinfo=IST)
     historical_candles = [
         {
             "date": session_start - timedelta(minutes=10 - index),
@@ -192,7 +193,7 @@ def _publish(store, root: Path, source_ts: datetime, near_expiry: date) -> dict:
 def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None:
     store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
     source_ts = datetime.now(UTC) - timedelta(seconds=2)
-    near_expiry = source_ts.date() + timedelta(days=5)
+    near_expiry = source_ts.astimezone(IST).date() + timedelta(days=5)
     root = tmp_path / "market_state"
     try:
         _seed_market_data(store, source_ts, near_expiry)
@@ -257,9 +258,9 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
                     instrument_token=256265,
                     start=source_ts - timedelta(days=2),
                     before=datetime.combine(
-                        source_ts.astimezone().date(),
+                        source_ts.astimezone(IST).date(),
                         time.min,
-                        tzinfo=source_ts.tzinfo,
+                        tzinfo=IST,
                     ),
                     limit=20,
                 )
