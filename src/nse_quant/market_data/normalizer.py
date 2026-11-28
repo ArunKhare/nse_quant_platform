@@ -13,12 +13,15 @@ def normalize_tick(tick: dict[str, Any], received_at: datetime | None = None) ->
     depth = tick.get("depth") or {}
     buy = (depth.get("buy") or [{}])[0]
     sell = (depth.get("sell") or [{}])[0]
+    volume = tick.get("volume_traded")
+    if volume is None:
+        volume = tick.get("volume")
     return Quote(
         instrument_token=int(tick["instrument_token"]),
         ltp=tick.get("last_price"),
         bid=buy.get("price"),
         ask=sell.get("price"),
-        volume=tick.get("volume_traded", tick.get("volume")),
+        volume=volume,
         oi=tick.get("oi"),
         exchange_ts=tick.get("exchange_timestamp")
         if isinstance(tick.get("exchange_timestamp"), datetime)
