@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -61,6 +63,14 @@ def publish_market_state_snapshot(
     """
     if payload.get("decision_eligibility_asserted") is not False:
         raise MarketStateSnapshotError("decision_eligibility_must_remain_false")
+    if not isinstance(payload.get("run_id"), str) or not payload["run_id"]:
+        raise MarketStateSnapshotError("run_id_required")
+    if type(payload.get("complete")) is not bool:
+        raise MarketStateSnapshotError("complete_boolean_required")
+    if not isinstance(payload.get("completeness"), dict):
+        raise MarketStateSnapshotError("completeness_object_required")
+    if not isinstance(payload.get("provenance"), dict):
+        raise MarketStateSnapshotError("provenance_object_required")
     source_ts = _utc_timestamp(payload.get("source_ts"), "source_ts")
     timestamp = published_at or datetime.now(UTC)
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
@@ -99,8 +109,8 @@ def read_latest_market_state_snapshot(
     require_complete: bool = True,
 ) -> dict[str, Any]:
     """Read and validate the latest published snapshot; never fall back silently."""
-    if max_age_seconds <= 0:
-        raise ValueError("max_age_seconds must be positive")
+    if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
+        raise ValueError("max_age_seconds must be finite and positive")
     pointer_path = root / "latest.json"
     try:
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
@@ -130,6 +140,10 @@ def read_latest_market_state_snapshot(
         raise MarketStateSnapshotError("unsupported_snapshot_schema")
     if snapshot.get("snapshot_id") != pointer.get("snapshot_id"):
         raise MarketStateSnapshotError("snapshot_pointer_identity_mismatch")
+    if snapshot.get("published_at") != pointer.get("published_at"):
+        raise MarketStateSnapshotError("snapshot_pointer_timestamp_mismatch")
+    if snapshot.get("complete") is not pointer.get("complete"):
+        raise MarketStateSnapshotError("snapshot_pointer_completeness_mismatch")
     if snapshot.get("decision_eligibility_asserted") is not False:
         raise MarketStateSnapshotError("decision_eligibility_must_remain_false")
     source_ts = _utc_timestamp(snapshot.get("source_ts"), "source_ts")
