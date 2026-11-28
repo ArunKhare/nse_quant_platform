@@ -12,10 +12,12 @@ from typing import Any
 
 from kiteconnect import KiteTicker
 
+from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
 from ..core.settings import get_settings
+from ..features.feature_store import FeatureStore
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.market_state_publication import (
     atomic_write_json,
@@ -67,6 +69,37 @@ def _refresh_snapshot_quotes(
             rate=rate,
         )
 
+
+
+def _persist_option_feature_snapshot(
+    *,
+    store: Any,
+    run_id: str,
+    snapshots: list[Any],
+    spot_token: int,
+) -> str | None:
+    """Persist the canonical option feature row beside its captured chain batch."""
+    if not snapshots:
+        return None
+    combined_snapshot = snapshots[0].model_copy(
+        update={
+            "expiry": min(snapshot.expiry for snapshot in snapshots),
+            "quotes": [quote for snapshot in snapshots for quote in snapshot.quotes],
+        }
+    )
+    iv_history = store.latest_iv_history(combined_snapshot.underlying)
+    spot_history = store.latest_spot_closes(
+        instrument_token=spot_token,
+        interval="1m",
+        limit=60,
+    )
+    features = build_features(
+        combined_snapshot,
+        iv_history=iv_history,
+        close_history=spot_history,
+        now=combined_snapshot.ts,
+    )
+    return FeatureStore(store.conn).save(run_id, features)
 
 def atomic_write(
     path: Path,
@@ -329,6 +362,12 @@ def main() -> int:
                 store.write_option_stream(run_id, snapshot, current)
 
             store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
+            _persist_option_feature_snapshot(
+                store=store,
+                run_id=run_id,
+                snapshots=snapshots,
+                spot_token=spot_token,
+            )
             atomic_write(
                 status_path,
                 {
