@@ -14,6 +14,7 @@ class SpotMinuteBarAggregator:
         self._current: dict[int, dict[str, Any]] = {}
         self._last_tick_ts: dict[int, datetime] = {}
         self._last_cumulative_volume: dict[int, int] = {}
+        self._discard_initial_bucket: set[int] = set()
 
     def update(
         self,
@@ -31,6 +32,7 @@ class SpotMinuteBarAggregator:
 
         tick_ts = self._tick_timestamp(tick)
         previous_tick_ts = self._last_tick_ts.get(instrument_token)
+        first_tick_for_token = previous_tick_ts is None
         if previous_tick_ts is not None and tick_ts < previous_tick_ts:
             return []
 
@@ -49,7 +51,10 @@ class SpotMinuteBarAggregator:
         if current is not None and minute_ts < current["date"]:
             return []
         if current is not None and minute_ts > current["date"]:
-            completed.append(current.copy())
+            if instrument_token in self._discard_initial_bucket:
+                self._discard_initial_bucket.remove(instrument_token)
+            else:
+                completed.append(current.copy())
             current = None
 
         if current is None:
@@ -63,6 +68,8 @@ class SpotMinuteBarAggregator:
                 "oi": tick.get("oi"),
             }
             self._current[instrument_token] = current
+            if first_tick_for_token:
+                self._discard_initial_bucket.add(instrument_token)
             return completed
 
         current["high"] = max(float(current["high"]), price)
