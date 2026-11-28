@@ -64,3 +64,4 @@ def test_both_settings_files_keep_acquisition_and_completeness_distinct():
         assert data["analytics"]["capture_horizon_days"] >= 90
         assert data["analytics"]["expiries_per_snapshot"] == 2
         assert data["market_data"]["india_vix"]["enabled"] is False
+        assert set(data["market_data"]["candle_intervals"]) == {"1m", "day"}
