@@ -209,6 +209,7 @@ def _market_state_payload(
     candle_ts = _aware_datetime(candle_row[0]) if candle_row else None
     tick_age = (source_ts - tick_ts).total_seconds() if tick_ts else None
     feature_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
+    candle_age = (source_ts - candle_ts).total_seconds() if candle_ts else None
     chain_complete = bool(header and header[0])
     option_features_complete = option_feature_row is not None
     spot_complete = bool(
@@ -219,7 +220,8 @@ def _market_state_payload(
         and feature_row
         and feature_age is not None
         and 0 <= feature_age <= max_age_seconds
-        and candle_ts is not None
+        and candle_age is not None
+        and 0 <= candle_age <= max_age_seconds
     )
     completeness = {
         "complete": chain_complete and spot_complete and option_features_complete,
@@ -239,6 +241,7 @@ def _market_state_payload(
             "tick_available": spot_tick is not None,
             "tick_age_seconds": tick_age,
             "latest_candle_ts": candle_ts.isoformat() if candle_ts else None,
+            "candle_age_seconds": candle_age,
             "latest_feature_ts": feature_ts.isoformat() if feature_ts else None,
             "feature_age_seconds": feature_age,
         },
