@@ -74,7 +74,7 @@ def publish_market_state_snapshot(
         raise MarketStateSnapshotError("decision_eligibility_must_remain_false")
     if not isinstance(payload.get("run_id"), str) or not payload["run_id"]:
         raise MarketStateSnapshotError("run_id_required")
-    if type(payload.get("complete")) is not bool:
+    if not isinstance(payload.get("complete"), bool):
         raise MarketStateSnapshotError("complete_boolean_required")
     if not isinstance(payload.get("completeness"), dict):
         raise MarketStateSnapshotError("completeness_object_required")
