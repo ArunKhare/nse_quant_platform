@@ -28,23 +28,32 @@ class FakeResult:
 
 
 class FakeConnection:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+    def __init__(
+        self,
+        rows: list[tuple[Any, ...]],
+        daily_rows: list[tuple[Any, ...]],
+    ) -> None:
         self._rows = rows
+        self._daily_rows = daily_rows
         self.queries: list[tuple[str, list[Any]]] = []
 
     def execute(self, query: str, params: list[Any]) -> FakeResult:
         self.queries.append((query, params))
-
-        token, as_of, limit = params
-
-        filtered = [row for row in self._rows if row[0] <= as_of]
-
+        _token, as_of, limit = params
+        if "interval = 'day'" in query:
+            filtered = [row for row in self._daily_rows if row[0] < as_of]
+        else:
+            filtered = [row for row in self._rows if row[0] <= as_of]
         return FakeResult(filtered[-limit:])
 
 
 class FakeStore:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
-        self.conn = FakeConnection(rows)
+    def __init__(
+        self,
+        rows: list[tuple[Any, ...]],
+        daily_rows: list[tuple[Any, ...]] | None = None,
+    ) -> None:
+        self.conn = FakeConnection(rows, daily_rows or [])
 
 
 def build_context(
@@ -89,8 +98,9 @@ def build_plugin(
     *,
     settings: MarketStructureSettings | None = None,
     decision_ts: datetime | None = None,
+    daily_rows: list[tuple[Any, ...]] | None = None,
 ) -> tuple[MarketStructurePlugin, FakeStore]:
-    store = FakeStore(rows)
+    store = FakeStore(rows, daily_rows)
     plugin = MarketStructurePlugin(
         store=store,
         settings=settings or MarketStructureSettings(),
