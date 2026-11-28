@@ -410,6 +410,7 @@ def test_snapshot_history_counts_reject_as_of_before_source_watermark(tmp_path: 
             root,
             {
                 "complete": True,
+                "artifact_scope": "live_capture_observation",
                 "source_ts": source_ts.isoformat(),
                 "decision_eligibility_asserted": False,
                 "history_manifest": reference,
