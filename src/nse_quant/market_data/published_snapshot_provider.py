@@ -123,6 +123,8 @@ class PublishedMarketStateProvider:
                     or quote.instrument_token <= 0
                 ):
                     raise PublishedMarketStateError("snapshot_option_quote_token_invalid")
+                if quote.instrument_token != quote.instrument.instrument_token:
+                    raise PublishedMarketStateError("snapshot_option_quote_token_mismatch")
                 if quote.instrument_token in tokens:
                     raise PublishedMarketStateError("snapshot_option_chain_duplicate_instrument")
                 tokens.add(quote.instrument_token)
