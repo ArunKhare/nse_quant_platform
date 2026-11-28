@@ -203,6 +203,16 @@ class SnapshotMarketDataStore:
         if latest_daily_date is not None and latest_daily_date >= daily_cutoff:
             raise MarketStateHistoryError("current_day_candle_in_daily_history")
 
+        latest_1m_bar_end = self.conn.execute(
+            """
+            SELECT MAX(ts + INTERVAL '1 minute')
+            FROM spot_candles
+            WHERE interval = '1m'
+            """
+        ).fetchone()[0]
+        if latest_1m_bar_end is not None and latest_1m_bar_end > self.source_ts:
+            raise MarketStateHistoryError("incomplete_or_future_1m_bar")
+
         latest_regime_date = self.conn.execute(
             """
             SELECT MAX(CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE))
@@ -370,7 +380,7 @@ class SnapshotMarketDataStore:
             WHERE instrument_token = ?
               AND interval = '1m'
               AND ts >= ?
-              AND ts < ?
+              AND ts + INTERVAL '1 minute' <= ?
               AND isfinite(open) AND open > 0
               AND isfinite(close) AND close > 0
             ORDER BY ts
