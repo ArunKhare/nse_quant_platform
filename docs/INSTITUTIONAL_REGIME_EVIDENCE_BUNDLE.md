@@ -1,6 +1,6 @@
 # Institutional Regime Research Evidence Bundle
 
-**Status:** Implementation added; focused QA pending  
+**Status:** Focused unit QA owner-reported pass; CLI integration pending  
 **Scope:** Research evidence assembly only  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, sections 6, 8, 12 and 15
 
@@ -131,3 +131,26 @@ institutional-regime evidence. Verify that the output bundle pins the same evide
 IDs visible in the decision audit and that its checksum is reproducible.
 
 Full-suite QA and operational paper-loop validation remain separate acceptance gates.
+
+
+## 6. QA reconciliation — 2026-11-28
+
+The owner reported passing focused checks for
+`tests/research/test_institutional_regime_evidence.py`, Ruff for the evidence
+module, builder and focused tests, and mypy for the evidence module and builder.
+
+The read-only CLI integration against a quiescent database or immutable copy
+has not yet been reported as run. Before that invocation, the builder must
+reject JSON or Markdown output paths that resolve to the input DuckDB database
+path. Add regression tests for this collision guard first.
+
+Operational acceptance also requires reconciling the exact source evidence IDs
+in the bundle against the corresponding decision-audit pins and verifying
+deterministic bundle ID/SHA-256 reproduction. The database remains the
+configured `data/nse_quant.duckdb`; run only when its writer is stopped or
+against an immutable copy/export.
+
+The focused QA report is not a full-repository test-suite result and does not
+complete next-session paper-loop validation. No historical evidence is to be
+rewritten or backfilled. The bundle remains a research review candidate with
+`PENDING_HUMAN_REVIEW` and `CANDIDATE_NOT_PUBLISHED` status.
