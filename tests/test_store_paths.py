@@ -103,11 +103,11 @@ def test_trading_data_root_rebases_storage_and_medallion_paths(
     root = tmp_path / "cloud-data"
     config = tmp_path / "settings.yaml"
     config.write_text(
-        "storage:\\n  db_path: legacy/custom.duckdb\\n  parquet_dir: legacy/parquet\\n"
-        "medallion:\\n  root_path: legacy/medallion\\n"
-        "  bronze:\\n    root_path: legacy/bronze\\n"
-        "  silver:\\n    root_path: legacy/silver\\n"
-        "  gold:\\n    root_path: legacy/gold\\n",
+        "storage:\n  db_path: legacy/custom.duckdb\n  parquet_dir: legacy/parquet\n"
+        "medallion:\n  root_path: legacy/medallion\n"
+        "  bronze:\n    root_path: legacy/bronze\n"
+        "  silver:\n    root_path: legacy/silver\n"
+        "  gold:\n    root_path: legacy/gold\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("TRADING_DATA_ROOT", str(root))
@@ -128,7 +128,7 @@ def test_settings_keep_yaml_paths_without_trading_data_root(
     monkeypatch.delenv("TRADING_DATA_ROOT", raising=False)
     config = tmp_path / "settings.yaml"
     config.write_text(
-        "storage:\\n  db_path: custom/state.duckdb\\n  parquet_dir: custom/parquet\\n",
+        "storage:\n  db_path: custom/state.duckdb\n  parquet_dir: custom/parquet\n",
         encoding="utf-8",
     )
 
