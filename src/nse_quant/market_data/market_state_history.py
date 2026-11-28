@@ -783,6 +783,9 @@ def read_market_state_history_manifest(
     ):
         raise MarketStateHistoryError("stale_market_state_history")
 
+    coverage = manifest.get("history_coverage")
+    if not isinstance(coverage, dict):
+        raise MarketStateHistoryError("history_coverage_missing")
     datasets = manifest.get("datasets")
     if not isinstance(datasets, dict):
         raise MarketStateHistoryError("history_datasets_missing")
