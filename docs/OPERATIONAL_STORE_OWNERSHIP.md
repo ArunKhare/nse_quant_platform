@@ -77,8 +77,12 @@ At the inspected HEAD:
 7. `scripts/run_paper_loop.py` currently constructs one `DuckDBStore()`, passes it to `DecisionLoop`, and performs market-data capture from that process.
 8. `DecisionLoop` supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Split-store mode now requires an explicit chain-snapshot provider and disables both fetched-option-stream and feature-snapshot writes from the paper-loop process. Legacy single-store mode retains its compatibility writes.
 9. `kite_stream.py` now aggregates completed WebSocket ticks into canonical 1m spot candles, refreshes `spot_features`, and supports explicit provider warm-up for configured canonical intervals (`1m` and `day`). The aggregator discards the first partial minute after startup, ignores out-of-order ticks, derives per-minute volume from Kite's cumulative `volume_traded` counter, and drops unconfirmed bars across gaps or session breaks.
-11. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, and chain/spot/feature completeness. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
-12. The paper loop still uses the legacy monolithic store and still captures market data. It does not yet consume `market_state_v1`; Stage C is therefore partial and Stage D must not begin until the snapshot contract is extended to supply all required point-in-time history and the reader/replay tests pass.
+11. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, capture completeness, and a reference to a separate `market_state_history_v1` manifest. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
+12. `market_state_history.py` publishes immutable Parquet artifacts for bounded 1m/day candles, option-IV history, the latest prior option batch and feature row, underlying-IV observations, daily RV, spot features, daily regimes, and regime policies. Monthly partitions are content-fingerprinted and reused when unchanged; each file and the manifest are SHA-256 pinned. The history manifest records source watermarks, cutoffs, coverage counts, sufficiency indicators, provenance, and the shared resampler version.
+13. `snapshot_market_data_store.py` validates the exact manifest referenced by the JSON snapshot, verifies artifact paths/hashes/row counts/schemas/freshness and point-in-time cutoffs, then exposes an in-memory DuckDB read facade over Parquet. It does not open the live `market_data.duckdb` file and does not create another operational database.
+14. `FeatureAvailabilityChecker` now obtains exact option-IV observation/day counts from the snapshot manifest when using the snapshot facade. Its 15m/60m counts derive from canonical 1m candles through the shared resampler.
+15. `MarketStructurePlugin` now consumes provider daily candles for its daily timeframe; the current IST date is excluded. Intraday timeframes remain derived from canonical 1m candles.
+16. The paper loop still uses the legacy monolithic store and still captures market data. The snapshot reader is not yet wired into the paper-loop replay or live decision path; Stage C is therefore not accepted and Stage D must not begin.
 
 ## 3.1 Stage C point-in-time read-dependency inventory
 
@@ -103,17 +107,17 @@ Inspected against the current DecisionLoop, enabled evidence-plugin construction
 1. **Resolved in the current tranche:** FeatureAvailabilityChecker now counts completed 15m and 60m buckets from canonical 1m rows using the shared resampler. It no longer requires separately stored/provider-acquired 15m or 60m candles.
 2. **Resolved in the current tranche:** MarketStructurePlugin now reads provider-fetched day candles for its daily timeframe, applies an exclusive current-IST-date cutoff, and continues to derive intraday timeframes from 1m.
 3. **Versioned, behavior unchanged:** candle_resampler.py now exposes CANDLE_RESAMPLER_VERSION = wall_clock_complete_bucket_v1. This records the existing wall-clock/full-bucket algorithm; it does not change bucket anchoring. A future NSE-session-anchored correction requires a separate algorithm version and resampler/evidence regression tests before adoption.
-4. latest_iv_history has no as_of argument. Until that API is made explicitly point-in-time, the snapshot reader must expose only rows at or before its immutable source watermark; it must never expose newer rows to a historical decision.
-5. HAR-RV reads a 550-calendar-day 1m range (limit 210000) strictly before the current IST session start. The publisher must record actual coverage and fail closed when the source window is incomplete; the existence of a bounded file alone is not proof of 550-day coverage.
+4. **Resolved for the snapshot path:** although the legacy latest_iv_history API has no as_of argument, SnapshotMarketDataStore exposes only the immutable option-IV aggregate rows at or before the manifest source watermark. It cannot read the live market-data database or newer rows.
+5. **Coverage is now recorded; decision sufficiency remains gate-owned:** the manifest records the requested 550-calendar-day window, available source row count, published row count, truncation status, and first/last published bar. The HAR-RV estimator still determines whether complete sessions and calibration history are sufficient; missing history must continue to fail closed at the VRP gate.
 6. The legacy daily_rv_observations series built by scripts/build_daily_rv.py uses minute-to-minute close returns. It is used by the IV/RV availability counter and must not be substituted for the separately versioned HAR-RV estimator (5-minute intraday variance plus overnight return).
 
 ### Bounded snapshot publication requirements
 
-- Publish data as immutable, versioned Parquet artifacts referenced by a versioned manifest; advance the latest pointer atomically only after every referenced artifact is closed and validated.
-- Keep datasets independently versioned by source/watermark so unchanged daily history is reused rather than rewritten on every 15-second market-state publication.
-- Manifest each dataset's schema/version, row count, source watermark, inclusive/exclusive cutoff, coverage start/end, completeness, provenance and content hash.
-- The manifest and every artifact path must resolve beneath the configured market-state publication root. Reject traversal, symlink escape, missing files, hash mismatch, schema mismatch, future rows and stale source watermarks.
-- The reader must expose a read-only query interface over the immutable Parquet set. It must not open market_data.duckdb, create a fourth operational database, or fall back to a prior/stale manifest when the latest pointer is invalid.
+- [x] Publish data as immutable, versioned Parquet artifacts referenced by a versioned manifest; advance the history latest pointer atomically after artifact writes, hashes, and schema metadata are complete.
+- [x] Keep datasets independently versioned by source/watermark; content-fingerprinted monthly partitions are reused when unchanged.
+- [x] Manifest each dataset's schema/version, row count, source watermark, inclusive/exclusive cutoff, coverage start/end, publication completeness, provenance and content hash; record history sufficiency separately.
+- [x] Validate manifest/artifact paths beneath the configured root, traversal/symlink escape, missing files, SHA-256 mismatch, schema mismatch, row counts, future rows and stale source watermarks.
+- [x] Implement a read-only in-memory DuckDB query facade over the immutable Parquet set. It does not open market_data.duckdb or create a fourth operational database; it opens only the exact manifest referenced by the snapshot and has no stale-manifest fallback.
 - Preserve the existing current-capture contract: complete means capture-observation completeness only and decision_eligibility_asserted remains false. The DecisionLoop's own feature, evidence, VRP, regime, risk and paper-only controls remain authoritative.
 
 ## 4. Required migration sequence
@@ -146,8 +150,9 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 - [x] Aggregate completed WebSocket ticks into canonical 1m spot candles and refresh `spot_features` under this owner.
 - [x] Support explicit provider warm-up for the configured canonical `1m` and `day` intervals.
 - [x] Publish immutable `market_state_v1` capture-observation snapshots under the configured data root with an atomic latest pointer.
-- [ ] Extend the snapshot with all bounded point-in-time history required by the decision loop and enabled evidence plugins.
-- [ ] Implement and validate the snapshot reader and replay path before cutover.
+- [x] Extend the capture snapshot with a versioned history-manifest reference and publish bounded point-in-time history for the inspected DecisionLoop/evidence-plugin dependencies.
+- [x] Implement the immutable Parquet reader facade and manifest/artifact integrity validation.
+- [ ] Wire the reader into DecisionLoop replay and verify end-to-end evidence/gate equivalence before live paper-loop cutover.
 - [ ] Remove market-data capture and writes from the paper-loop process only after publication and replay tests pass.
 
 ### Stage D — Paper-loop cutover
@@ -179,4 +184,4 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ## 6. Completion definition
 
-Role-scoped schema initialization and the initial `DecisionLoop` multi-store dependency seam are implemented. The `kite_stream` capture-owner migration and versioned capture-observation publisher are now implemented, but the paper loop still uses the legacy store and does not consume the published snapshot. New capture/publication tests are committed but have not yet been executed in the repository environment. Operational-store separation is **not** complete until Stages B–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
+Role-scoped schema initialization, the `DecisionLoop` multi-store dependency seam, the `kite_stream` capture owner, bounded Parquet history publication, and the read-only snapshot facade are implemented. The paper loop still uses the legacy store and does not consume the published snapshot. New history publisher/reader tests are committed but have not yet been executed in the repository environment. Operational-store separation is **not** complete until DecisionLoop replay equivalence, paper-loop cutover, and Stages D–E operational acceptance have passed.
