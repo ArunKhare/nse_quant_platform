@@ -20,7 +20,7 @@ def test_emits_only_completed_minute_and_aggregates_ohlcv() -> None:
     # The first observed bucket is partial after process startup and must be discarded.
     assert aggregator.update(
         instrument_token=token,
-        tick=tick(start - timedelta(minutes=1), 99.0, 80),
+        tick=tick(start - timedelta(minutes=1), 99.0, 100),
     ) == []
     assert aggregator.update(
         instrument_token=token,
