@@ -18,7 +18,7 @@ def normalize_tick(tick: dict[str, Any], received_at: datetime | None = None) ->
         ltp=tick.get("last_price"),
         bid=buy.get("price"),
         ask=sell.get("price"),
-        volume=tick.get("volume"),
+        volume=tick.get("volume_traded", tick.get("volume")),
         oi=tick.get("oi"),
         exchange_ts=tick.get("exchange_timestamp")
         if isinstance(tick.get("exchange_timestamp"), datetime)
