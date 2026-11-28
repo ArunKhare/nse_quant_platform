@@ -31,8 +31,10 @@ def _utc_timestamp(value: Any, field: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def atomic_write_json(path: Path, payload: dict[str, Any], *, retries: int = 3) -> None:
     """Write JSON through a same-directory temporary file and atomic replace."""
+    if retries < 1:
+        raise ValueError("retries must be positive")
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
@@ -41,11 +43,18 @@ def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     )
     temporary_path = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as handle:
             json.dump(payload, handle, default=str, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary_path, path)
+        for attempt in range(retries):
+            try:
+                os.replace(temporary_path, path)
+                return
+            except PermissionError:
+                if attempt == retries - 1:
+                    raise
+                time.sleep(0.2)
     finally:
         temporary_path.unlink(missing_ok=True)
 
