@@ -80,6 +80,42 @@ At the inspected HEAD:
 11. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, and chain/spot/feature completeness. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
 12. The paper loop still uses the legacy monolithic store and still captures market data. It does not yet consume `market_state_v1`; Stage C is therefore partial and Stage D must not begin until the snapshot contract is extended to supply all required point-in-time history and the reader/replay tests pass.
 
+## 3.1 Stage C point-in-time read-dependency inventory
+
+Inspected against the current DecisionLoop, enabled evidence-plugin construction, store query methods, and active config/settings.yaml. This inventory is the source contract for bounded history publication; it does not authorize a paper-loop cutover.
+
+| Dataset | Current consumer and query semantics | Required published history |
+|---|---|---|
+| Current option chain | DecisionLoop consumes the current ChainSnapshot; OptionPositioningPlugin summarizes it; InstitutionalRegimePlugin derives current skew and term inputs | Exact current capture batch, all configured expiries/quotes, shared source timestamp and completeness metadata. Already present in market_state_v1 JSON |
+| option_stream | latest_iv_history uses the latest configured 250 distinct timestamps; FeatureAvailabilityChecker counts distinct IV-bearing timestamps against 252; OptionPositioningPlugin needs the latest prior full expiry snapshot | Retain at least 252 timestamp groups before the decision as-of, including all quote rows for the latest prior snapshot. Keep the current batch consistently with the published current chain |
+| underlying_iv_observations | InstitutionalRegimePlugin uses up to 250 atm_average_live observations per expiry; term structure selects the latest as-of observation for the near and deferred expiries; availability aligns IV dates with daily RV dates | Preserve the latest 250 eligible observations per expiry and enough dated observations to reproduce the 30-day IV/RV availability count. Every query remains bounded by the decision as-of |
+| feature_snapshots | OptionPositioningPlugin joins the previous option-stream batch to its expiry-specific ATM IV and expected move | Latest prior feature row for the active expiry, with matching run_id and ts; current feature row remains in the JSON/current batch |
+| spot_candles — 1m | Multi-timeframe, technical-indicator, volume-flow and market-structure plugins all read 1m and derive 15m/60m buckets; HAR-RV reads 1m OHLC open/close for complete sessions | Up to 210,000 rows over the HAR-RV 550-calendar-day source window, also satisfying the 6,000-row enabled-plugin lookback. Preserve full OHLCV and exact timestamps |
+| spot_candles — day | Institutional price-action classifier reads up to 300 completed daily bars; VRP trailing close-to-close diagnostic reads 21 closes | Latest 300 completed provider daily bars, excluding the current IST date where required |
+| spot_features | SpotFeatureService.latest and the spot feature gate consume the latest feature row; source timestamp and refresh timestamp have distinct meanings | Latest feature row plus source timestamp, refresh timestamp and provenance |
+| market_regimes | DecisionLoop reads the latest legacy_daily_v0 regime as daily trend/volatility context; optional MarketContextPlugin reads latest as-of rows per configured index | Latest eligible as-of row for each configured context symbol, preserving vocabulary and source timestamp. This remains context only, never a canonical options-regime substitute |
+| regime_policies | DecisionLoop resolves the active canonical policy or latest stale policy as of the decision date | Preserve the exact policy row selected by existing lookup semantics, including test dates, status, vocabulary, allowlist, metrics and risk limits |
+| daily_rv_observations | FeatureAvailabilityChecker counts dates aligned with IV observations; scripts/build_daily_rv.py writes a separate minute-to-minute daily RV series | Retain the dated rows needed to reproduce the configured availability count. This series is not the HAR-RV gate estimator |
+| market_events | EventRiskPlugin is enabled but explicitly returns unavailable when this table is absent | Do not fabricate an empty/complete event set. Keep the plugin unavailable until a governed event-data owner and publication contract are approved |
+
+### Source-level mismatches to resolve before snapshot-reader acceptance
+
+1. FeatureAvailabilityChecker currently counts stored 15m and 60m candle rows, although the canonical acquisition contract permits only 1m and provider day. These higher intervals must be counted from the same shared resampler used by evidence plugins; they must not become new provider inputs.
+2. MarketStructurePlugin currently maps day to a 1,440-minute resample of the 1m stream. The canonical daily input is provider-fetched day candles, so its daily branch must consume that source rather than trying to synthesize a 24-hour bar from 375-minute NSE sessions.
+3. candle_resampler.py is shared by enabled evidence plugins but currently has no explicit algorithm version. Its bucket anchoring/completion rules must be frozen and versioned before exact replay is claimed. Any correction to session anchoring must be covered by resampler and evidence regression tests.
+4. latest_iv_history has no as_of argument. Until that API is made explicitly point-in-time, the snapshot reader must expose only rows at or before its immutable source watermark; it must never expose newer rows to a historical decision.
+5. HAR-RV reads a 550-calendar-day 1m range (limit 210000) strictly before the current IST session start. The publisher must record actual coverage and fail closed when the source window is incomplete; the existence of a bounded file alone is not proof of 550-day coverage.
+6. The legacy daily_rv_observations series built by scripts/build_daily_rv.py uses minute-to-minute close returns. It is used by the IV/RV availability counter and must not be substituted for the separately versioned HAR-RV estimator (5-minute intraday variance plus overnight return).
+
+### Bounded snapshot publication requirements
+
+- Publish data as immutable, versioned Parquet artifacts referenced by a versioned manifest; advance the latest pointer atomically only after every referenced artifact is closed and validated.
+- Keep datasets independently versioned by source/watermark so unchanged daily history is reused rather than rewritten on every 15-second market-state publication.
+- Manifest each dataset's schema/version, row count, source watermark, inclusive/exclusive cutoff, coverage start/end, completeness, provenance and content hash.
+- The manifest and every artifact path must resolve beneath the configured market-state publication root. Reject traversal, symlink escape, missing files, hash mismatch, schema mismatch, future rows and stale source watermarks.
+- The reader must expose a read-only query interface over the immutable Parquet set. It must not open market_data.duckdb, create a fourth operational database, or fall back to a prior/stale manifest when the latest pointer is invalid.
+- Preserve the existing current-capture contract: complete means capture-observation completeness only and decision_eligibility_asserted remains false. The DecisionLoop's own feature, evidence, VRP, regime, risk and paper-only controls remain authoritative.
+
 ## 4. Required migration sequence
 
 The following sequence is binding for this cutover. Do not parallelize or skip stages.
