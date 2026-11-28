@@ -205,8 +205,8 @@ class SnapshotMarketDataStore:
         latest_rv_date = self.conn.execute(
             "SELECT MAX(trading_date) FROM daily_rv_observations"
         ).fetchone()[0]
-        if latest_rv_date is not None and latest_rv_date > daily_cutoff:
-            raise MarketStateHistoryError("future_daily_rv_observation")
+        if latest_rv_date is not None and latest_rv_date >= daily_cutoff:
+            raise MarketStateHistoryError("current_or_future_daily_rv_observation")
 
         latest_policy_created_at = self.conn.execute(
             "SELECT MAX(created_at) FROM regime_policies"
