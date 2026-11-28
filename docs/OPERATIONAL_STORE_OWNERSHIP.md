@@ -3,7 +3,7 @@
 **Status:** Implementation inventory — schema cutover not yet complete  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
-**Inspected HEAD:** `87fd609e0d031a4aea6ba67a318372cc599ebe70`
+**Inspected HEAD:** `fb2cd19f527eda288e56df990ac2b821d9613c08`
 
 ## 1. Purpose
 
@@ -73,10 +73,12 @@ At the inspected HEAD:
 3. Writable operational stores now initialize role-scoped DDL: market data, decisions, or paper orders. The generic `DuckDBStore()` constructor retains the monolithic legacy schema for unmigrated callers.
 4. `DecisionRepository` writes `decisions`, `gate_results`, and `risk_decisions`.
 5. `PositionRepository` writes `strategy_positions`, `positions`, `exit_events`, and `post_trade_reviews`.
-6. `kite_stream.py` currently constructs `DuckDBStore()` directly.
+6. `kite_stream.py` now opens `open_market_data_store()` and is the designated writer for the target market-data store.
 7. `scripts/run_paper_loop.py` currently constructs one `DuckDBStore()`, passes it to `DecisionLoop`, and performs market-data capture from that process.
 8. `DecisionLoop` now supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Market-data reads and chain persistence remain on its primary `store` dependency. Omitting the two new arguments preserves legacy single-store behavior.
-9. `scripts/run_paper_loop.py` still constructs one legacy `DuckDBStore()` and performs capture in-process. The new constructor seam is not yet operational cutover; the runner must not be switched until capture publication and snapshot consumption are implemented and validated.
+9. `kite_stream.py` now aggregates completed WebSocket ticks into canonical 1m spot candles, refreshes `spot_features`, and supports explicit provider warm-up for configured canonical intervals (`1m` and `day`).
+10. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, latest spot tick/features, source provenance, and chain/spot completeness. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
+11. The paper loop still uses the legacy monolithic store and still captures market data. It does not yet consume `market_state_v1`; Stage C is therefore partial and Stage D must not begin until the snapshot contract is extended to supply all required point-in-time history and the reader/replay tests pass.
 
 ## 4. Required migration sequence
 
@@ -102,10 +104,14 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ### Stage C — Capture owner cutover
 
-- Migrate `kite_stream` to the market-data store as sole writer.
-- Keep option stream, chain snapshots, spot candles, and spot-feature refresh under this owner.
-- Publish a versioned immutable market-state snapshot using the charter's configured data root and atomic-write rules.
-- Remove market-data capture and writes from the paper-loop process only after publication and replay tests pass.
+- [x] Migrate `kite_stream` to the role-scoped market-data store as its designated writer.
+- [x] Keep option stream and chain snapshot persistence under this owner.
+- [x] Aggregate completed WebSocket ticks into canonical 1m spot candles and refresh `spot_features` under this owner.
+- [x] Support explicit provider warm-up for the configured canonical `1m` and `day` intervals.
+- [x] Publish immutable `market_state_v1` capture-observation snapshots under the configured data root with an atomic latest pointer.
+- [ ] Extend the snapshot with all bounded point-in-time history required by the decision loop and enabled evidence plugins.
+- [ ] Implement and validate the snapshot reader and replay path before cutover.
+- [ ] Remove market-data capture and writes from the paper-loop process only after publication and replay tests pass.
 
 ### Stage D — Paper-loop cutover
 
@@ -136,4 +142,4 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ## 6. Completion definition
 
-Role-scoped schema initialization and the initial `DecisionLoop` multi-store dependency seam are implemented. Role-contract, migration, and split-persistence tests are committed but have not yet been executed in the repository environment. Operational-store separation is **not** complete until Stages B–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
+Role-scoped schema initialization and the initial `DecisionLoop` multi-store dependency seam are implemented. The `kite_stream` capture-owner migration and versioned capture-observation publisher are now implemented, but the paper loop still uses the legacy store and does not consume the published snapshot. New capture/publication tests are committed but have not yet been executed in the repository environment. Operational-store separation is **not** complete until Stages B–E have been implemented and their critical-path tests and operational acceptance evidence have passed.
