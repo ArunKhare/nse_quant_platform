@@ -849,12 +849,42 @@ class Settings(BaseSettings):
         return self.analytics.min_iv_rank
 
 
+def _apply_trading_data_root(settings: Settings) -> Settings:
+    """Rebase every configured storage/Medallion root beneath TRADING_DATA_ROOT.
+
+    The environment variable is deliberately a process-level deployment
+    override. Without it, existing YAML paths remain unchanged for backwards
+    compatibility.
+    """
+    configured_root = os.environ.get("TRADING_DATA_ROOT")
+    if not configured_root:
+        return settings
+
+    root = Path(configured_root).expanduser()
+    medallion_root = root / "medallion"
+    storage = settings.storage.model_copy(
+        update={
+            "db_path": root / "nse_quant.duckdb",
+            "parquet_dir": root / "parquet",
+        }
+    )
+    medallion = settings.medallion.model_copy(
+        update={
+            "root_path": medallion_root,
+            "bronze": settings.medallion.bronze.model_copy(update={"root_path": medallion_root / "bronze"}),
+            "silver": settings.medallion.silver.model_copy(update={"root_path": medallion_root / "silver"}),
+            "gold": settings.medallion.gold.model_copy(update={"root_path": medallion_root / "gold"}),
+        }
+    )
+    return settings.model_copy(update={"storage": storage, "medallion": medallion})
+
+
 def load_settings(path: str | Path | None = None) -> Settings:
     # Read the YAML file dictionary
     yaml_data = _load_yaml(Path(path) if path else SETTINGS_YAML)
 
     # BaseSettings automatically merges kwargs, files, and environment variables
-    return Settings(**yaml_data)
+    return _apply_trading_data_root(Settings(**yaml_data))
 
 
 def get_settings(path: str | Path | None = None) -> Settings:
