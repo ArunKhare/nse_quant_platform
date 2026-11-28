@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-CANDLE_RESAMPLER_VERSION = "wall_clock_complete_bucket_v1"
+CANDLE_RESAMPLER_VERSION = "utc_wall_clock_complete_bucket_v2"
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class ResampledCandleFeatures:
 def _naive_utc_wall_time(value: datetime) -> datetime:
     """Normalize timestamps to the platform's UTC wall-clock bucket domain."""
     if value.tzinfo is not None:
-        return value.astimezone(__import__("datetime").UTC).replace(tzinfo=None)
+        return value.astimezone(UTC).replace(tzinfo=None)
     return value
 
 
