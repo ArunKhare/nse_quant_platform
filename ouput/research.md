@@ -946,3 +946,75 @@ no such database path is configured by the current settings. The evidence-bundle
 CLI now resolves `storage.db_path` by default, accepts `--config` for a
 different settings YAML, and retains `--db-path` as an explicit override.
 The database is opened read-only by the bundle builder.
+
+
+## 2026-11-28 — S6 and evidence-bundle QA reconciliation
+
+This entry separates the completed implementation checks from the still-open
+operational and calibration acceptance gates.
+
+### Evidence-bundle implementation QA — owner-reported pass
+
+The owner confirmed the following focused checks passed:
+
+- `tests/research/evidence_plugins/`
+- `tests/research/test_institutional_regime_evidence.py`
+- Ruff for the institutional-regime evidence module, bundle builder and focused tests.
+- Mypy for the evidence module and bundle builder.
+
+This is focused QA only. It is not a claim that the full repository test suite
+passed, and it does not constitute a successful read-only CLI integration run.
+
+### Evidence-bundle CLI safety and operational acceptance — pending
+
+Before invoking the builder against any operational database or immutable copy,
+add and test an output-path collision guard. The JSON and Markdown output paths
+must be rejected if either resolves to the input DuckDB database path (including
+path aliases where they can be resolved safely). This prevents an artifact write
+from replacing the database.
+
+The builder must continue to read the configured existing
+`storage.db_path` (currently `data/nse_quant.duckdb`) in read-only mode.
+Run it only after the paper-loop writer has stopped, or against an immutable
+copy/export. No separate decisions database, second operational writer, or
+historical evidence backfill is authorized.
+
+The following remain pending:
+
+- Output-path collision guard and regression tests.
+- Read-only CLI integration against a quiescent database or immutable copy.
+- Reconciliation of exact evidence IDs in the generated bundle with the IDs
+  pinned in the corresponding decision audits.
+- Reproducibility check of the bundle ID and SHA-256 from the same source window.
+
+### S6 walk-forward calibration — implementation present; calibration acceptance pending
+
+The S6 diagnostic report engine and its input/fold contract are implemented as
+described in `docs/INSTITUTIONAL_REGIME_CALIBRATION.md`. The evidence-bundle QA
+reported above does not verify the S6 calibration runner or its report.
+
+No source-pinned production NIFTY calibration report has been reported as
+generated and reviewed. Therefore:
+
+- S6 remains diagnostic-only and is not accepted as a completed calibration.
+- The provisional thresholds remain unchanged and unpromoted.
+- HAR-RV forecast-error diagnostics do not authorize a VRP margin.
+- No classifier configuration, decision eligibility, paper approval, risk limit
+  or execution permission is changed.
+
+S6 acceptance still requires its own focused tests, Ruff and mypy checks, followed
+by execution on a governed, source-pinned, point-in-time NIFTY export and human
+review of the resulting Markdown/JSON report.
+
+### Next operational milestone
+
+On the next NSE trading session, validate fresh paper-loop evidence produced by
+the updated institutional-regime plugin. Confirm all four canonical components,
+the composite label, the research-only/non-eligibility governance flags and the
+exact persisted evidence ID. Reconcile that ID against the decision-audit pin.
+Do not rewrite or backfill older evidence rows.
+
+These pending checks do not change the current research-only boundary:
+`thresholds_provisional=true`, `research_only=true`,
+`eligibility_approved=false`, and
+`decision_eligibility_asserted=false`.
