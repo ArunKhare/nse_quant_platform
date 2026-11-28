@@ -253,14 +253,36 @@ def publish_market_state_history(
         (
             "spot_candles_1m",
             """
-            SELECT instrument_token, symbol, interval, ts, open, high, low, close, volume, oi
-            FROM spot_candles
-            WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
-              AND ts >= ? AND ts <= ?
+            WITH har_window AS (
+                SELECT instrument_token, symbol, interval, ts, open, high, low, close, volume, oi
+                FROM spot_candles
+                WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
+                  AND ts >= ? AND ts < ?
+                ORDER BY ts
+                LIMIT ?
+            ),
+            latest_plugin_window AS (
+                SELECT instrument_token, symbol, interval, ts, open, high, low, close, volume, oi
+                FROM spot_candles
+                WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
+                  AND ts <= ?
+                ORDER BY ts DESC
+                LIMIT ?
+            )
+            SELECT DISTINCT instrument_token, symbol, interval, ts, open, high, low, close, volume, oi
+            FROM (
+                SELECT * FROM har_window
+                UNION ALL
+                SELECT * FROM latest_plugin_window
+            )
             ORDER BY ts
-            LIMIT ?
             """,
-            [symbol, spot_instrument_token, source_start, source_ts, _HAR_RV_SOURCE_LIMIT],
+            [
+                symbol, spot_instrument_token, source_start, session_start,
+                _HAR_RV_SOURCE_LIMIT,
+                symbol, spot_instrument_token, source_ts,
+                settings.evidence.plugins.multi_timeframe.history_limit,
+            ],
             "strftime(ts, '%Y-%m')",
             "ts",
             "ts",
@@ -591,6 +613,17 @@ def publish_market_state_history(
             [symbol, spot_instrument_token, source_start, source_ts],
         ).fetchone()[0]
     )
+    har_source_rows_available = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM spot_candles
+            WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
+              AND ts >= ? AND ts < ?
+            """,
+            [symbol, spot_instrument_token, source_start, session_start],
+        ).fetchone()[0]
+    )
     daily_available_count = int(
         store.conn.execute(
             """
@@ -641,9 +674,13 @@ def publish_market_state_history(
             "spot_1m": {
                 "requested_start_inclusive": source_start.isoformat(),
                 "available_source_rows": one_minute_available_count,
+                "har_source_rows_available": har_source_rows_available,
                 "published_rows": datasets["spot_candles_1m"]["row_count"],
-                "row_limit": _HAR_RV_SOURCE_LIMIT,
-                "truncated": one_minute_available_count > _HAR_RV_SOURCE_LIMIT,
+                "har_row_limit": _HAR_RV_SOURCE_LIMIT,
+                "plugin_recent_row_limit": (
+                    settings.evidence.plugins.multi_timeframe.history_limit
+                ),
+                "har_truncated": har_source_rows_available > _HAR_RV_SOURCE_LIMIT,
                 "first_published_bar": datasets["spot_candles_1m"]["coverage_start"],
                 "last_published_bar": datasets["spot_candles_1m"]["coverage_end"],
             },
