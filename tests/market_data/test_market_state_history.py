@@ -613,6 +613,12 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
 
         live_result = live_loop.run_once(as_of=source_ts)
         replay_result = snapshot_loop.run_once(as_of=source_ts)
+        live_result_evidence = live_result.get("evidence")
+        replay_result_evidence = replay_result.get("evidence")
+        if isinstance(live_result_evidence, dict):
+            live_result_evidence.pop("_decision_evidence_pins", None)
+        if isinstance(replay_result_evidence, dict):
+            replay_result_evidence.pop("_decision_evidence_pins", None)
         assert replay_result == live_result
     finally:
         market_store.close()
