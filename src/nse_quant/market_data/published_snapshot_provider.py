@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import math
+from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.core.models import ChainSnapshot
@@ -92,9 +92,11 @@ class PublishedMarketStateProvider:
         declared_expiries = chain_metadata.get("expiry_count")
         declared_quotes = chain_metadata.get("quote_count")
         if (
-            type(declared_expiries) is not int
+            isinstance(declared_expiries, bool)
+            or not isinstance(declared_expiries, int)
             or declared_expiries != len(expiries)
-            or type(declared_quotes) is not int
+            or isinstance(declared_quotes, bool)
+            or not isinstance(declared_quotes, int)
         ):
             raise PublishedMarketStateError("snapshot_option_chain_manifest_mismatch")
 
