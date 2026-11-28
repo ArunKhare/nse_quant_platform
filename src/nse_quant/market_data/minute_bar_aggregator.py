@@ -1,0 +1,101 @@
+"""Point-in-time aggregation of completed one-minute spot candles from Kite ticks."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+import math
+from typing import Any
+
+
+class SpotMinuteBarAggregator:
+    """Build completed 1m OHLCV bars without emitting the active minute."""
+
+    def __init__(self) -> None:
+        self._current: dict[int, dict[str, Any]] = {}
+        self._last_tick_ts: dict[int, datetime] = {}
+        self._last_cumulative_volume: dict[int, int] = {}
+
+    def update(
+        self,
+        *,
+        instrument_token: int,
+        tick: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Ingest one normalized tick and return any newly completed candle."""
+        price_value = tick.get("ltp")
+        if price_value is None:
+            return []
+        price = float(price_value)
+        if not math.isfinite(price) or price <= 0:
+            return []
+
+        tick_ts = self._tick_timestamp(tick)
+        previous_tick_ts = self._last_tick_ts.get(instrument_token)
+        if previous_tick_ts is not None and tick_ts < previous_tick_ts:
+            return []
+
+        minute_ts = tick_ts.replace(second=0, microsecond=0)
+        cumulative_volume = self._volume(tick.get("volume"))
+        previous_volume = self._last_cumulative_volume.get(instrument_token)
+        volume_delta = 0
+        if cumulative_volume is not None:
+            if previous_volume is not None and cumulative_volume >= previous_volume:
+                volume_delta = cumulative_volume - previous_volume
+            self._last_cumulative_volume[instrument_token] = cumulative_volume
+        self._last_tick_ts[instrument_token] = tick_ts
+
+        current = self._current.get(instrument_token)
+        completed: list[dict[str, Any]] = []
+        if current is not None and minute_ts < current["date"]:
+            return []
+        if current is not None and minute_ts > current["date"]:
+            completed.append(current.copy())
+            current = None
+
+        if current is None:
+            current = {
+                "date": minute_ts,
+                "open": price,
+                "high": price,
+                "low": price,
+                "close": price,
+                "volume": volume_delta,
+                "oi": tick.get("oi"),
+            }
+            self._current[instrument_token] = current
+            return completed
+
+        current["high"] = max(float(current["high"]), price)
+        current["low"] = min(float(current["low"]), price)
+        current["volume"] = int(current["volume"]) + volume_delta
+        if tick_ts >= self._last_tick_ts.get(instrument_token, tick_ts):
+            current["close"] = price
+        if tick.get("oi") is not None:
+            current["oi"] = tick["oi"]
+        return completed
+
+    def current(self, instrument_token: int) -> dict[str, Any] | None:
+        """Return a defensive copy of the still-open minute for diagnostics."""
+        candle = self._current.get(instrument_token)
+        return candle.copy() if candle is not None else None
+
+    @staticmethod
+    def _tick_timestamp(tick: dict[str, Any]) -> datetime:
+        for field in ("exchange_ts", "trade_ts", "received_at"):
+            value = tick.get(field)
+            if value is None:
+                continue
+            parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError(f"tick timestamp must be timezone-aware: {field}")
+            return parsed.astimezone(UTC)
+        raise ValueError("tick timestamp is required")
+
+    @staticmethod
+    def _volume(value: Any) -> int | None:
+        if value is None:
+            return None
+        volume = int(value)
+        if volume < 0:
+            raise ValueError("cumulative volume cannot be negative")
+        return volume
