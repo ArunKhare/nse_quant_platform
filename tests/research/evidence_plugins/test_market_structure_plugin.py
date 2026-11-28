@@ -43,7 +43,11 @@ class FakeConnection:
         if "interval = 'day'" in query:
             filtered = [row for row in self._daily_rows if row[0] < as_of]
         else:
-            filtered = [row for row in self._rows if row[0] <= as_of]
+            filtered = [
+                row
+                for row in self._rows
+                if row[0] + timedelta(minutes=1) <= as_of
+            ]
         return FakeResult(list(reversed(filtered[-limit:])))
 
 
@@ -138,7 +142,7 @@ def test_insufficient_history_has_no_structure() -> None:
 
     assert result["complete"] is False
     assert timeframe["market_structure"] is None
-    assert timeframe["available_bars"] == 0
+    assert timeframe["available_bars"] == 1
 
 
 def test_higher_highs_and_lows_are_detected() -> None:
@@ -317,8 +321,8 @@ def test_15m_structure_uses_completed_buckets() -> None:
     baseline_plugin, _ = build_plugin(rows, settings=settings)
     baseline = baseline_plugin.build(build_context(decision_ts=decision_ts))
 
-    # Without a later input bucket, 09:30 is treated as active.
-    assert baseline["timeframes"]["15m"]["available_bars"] == 1
+    # The completed 09:30-09:45 bucket is available at the 09:45 decision cutoff.
+    assert baseline["timeframes"]["15m"]["available_bars"] == 2
 
     rows.append(
         candle_row(
@@ -333,7 +337,8 @@ def test_15m_structure_uses_completed_buckets() -> None:
     result = plugin.build(build_context(decision_ts=decision_ts))
     timeframe = result["timeframes"]["15m"]
 
-    assert result["bars_used"] == 31
+    # The 09:45 1m bar is not complete at the 09:45 decision cutoff.
+    assert result["bars_used"] == 30
     assert timeframe["available_bars"] == 2
     assert timeframe["opening_range"] is not None
     assert timeframe["opening_range"]["high"] == 110
