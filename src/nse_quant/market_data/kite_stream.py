@@ -177,7 +177,8 @@ def _market_state_payload(
     candle_row = store.conn.execute(
         """
         SELECT ts FROM spot_candles
-        WHERE instrument_token = ? AND interval = '1m' AND ts <= ?
+        WHERE instrument_token = ? AND interval = '1m'
+          AND ts + INTERVAL '1 minute' <= ?
         ORDER BY ts DESC LIMIT 1
         """,
         [spot_token, source_ts],
