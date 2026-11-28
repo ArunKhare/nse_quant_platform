@@ -858,12 +858,27 @@ class DuckDBStore:
             ],
         )
 
-    def latest_iv_history(self, underlying: str, limit: int | None = None) -> list[float]:
+    def latest_iv_history(
+        self,
+        underlying: str,
+        limit: int | None = None,
+        *,
+        as_of: datetime | None = None,
+    ) -> list[float]:
+        """Return the latest IV observations available no later than as_of."""
+        if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
+            raise ValueError("iv_history_as_of_must_be_timezone_aware")
 
         limit = limit or self.settings.analytics.iv_history_limit
+        as_of_clause = ""
+        params: list[Any] = [underlying]
+        if as_of is not None:
+            as_of_clause = "AND ts <= ?"
+            params.append(as_of)
+        params.append(limit)
 
         rows = self.conn.execute(
-            """
+            f"""
             SELECT atm_iv
             FROM (
                 SELECT
@@ -872,13 +887,14 @@ class DuckDBStore:
                 FROM option_stream
                 WHERE underlying = ?
                   AND iv IS NOT NULL
+                  {as_of_clause}
                 GROUP BY ts
                 ORDER BY ts DESC
                 LIMIT ?
             )
             ORDER BY atm_iv
             """,
-            [underlying, limit],
+            params,
         ).fetchall()
 
         return [float(row[0]) for row in rows if row[0] is not None]
@@ -990,17 +1006,31 @@ class DuckDBStore:
         instrument_token: int,
         interval: str = "minute",
         limit: int = 60,
+        *,
+        as_of: datetime | None = None,
     ) -> list[float]:
+        """Return the latest spot closes available no later than as_of."""
+        if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
+            raise ValueError("spot_close_as_of_must_be_timezone_aware")
+
+        as_of_clause = ""
+        params: list[Any] = [instrument_token, interval]
+        if as_of is not None:
+            as_of_clause = "AND ts <= ?"
+            params.append(as_of)
+        params.append(limit)
+
         rows = self.conn.execute(
-            """
+            f"""
             SELECT close
             FROM spot_candles
             WHERE instrument_token = ?
-            AND interval = ?
+              AND interval = ?
+              {as_of_clause}
             ORDER BY ts DESC
             LIMIT ?
             """,
-            [instrument_token, interval, limit],
+            params,
         ).fetchall()
 
         return [float(row[0]) for row in reversed(rows)]
