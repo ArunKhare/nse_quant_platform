@@ -172,7 +172,7 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 - [x] Preserve capture completeness, provenance, freshness, expiry, quote, and decision-eligibility checks through the published-snapshot adapter and reader.
 - [x] Preserve `--replay-file` mode using isolated temporary market-data, decisions, and paper-orders stores.
 - [x] Retain risk, kill-switch, audit, and paper-only controls.
-- [ ] Run the new published-snapshot adapter, facade-refresh, and launcher regression tests locally, then run all quality gates. Stage D remains unaccepted until this validation passes.
+- [x] Run the published-snapshot adapter, facade-refresh, and launcher regression tests locally, then run all quality gates. User confirmed all tests passed on 2026-11-28; Stage D local validation is accepted.
 
 ### Stage E — Operational acceptance
 
@@ -195,4 +195,4 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ## 6. Completion definition
 
-Role-scoped schema initialization, the `DecisionLoop` multi-store dependency seam, the `kite_stream` capture owner, bounded Parquet history publication, and the read-only snapshot facade are implemented. Full DecisionLoop replay equivalence has been confirmed passing by the user. The published-snapshot chain adapter, atomic snapshot-facade refresh seam, and live paper-loop launcher cutover are implemented, with new focused tests awaiting local execution. Stage D is not accepted until local quality gates pass. Operational-store separation is **not** complete until Stage D validation and Stage E cross-process operational acceptance have passed.
+Role-scoped schema initialization, the `DecisionLoop` multi-store dependency seam, the `kite_stream` capture owner, bounded Parquet history publication, and the read-only snapshot facade are implemented. Full DecisionLoop replay equivalence has been confirmed passing by the user. The published-snapshot chain adapter, atomic snapshot-facade refresh seam, and live paper-loop launcher cutover are implemented. User confirmed the Stage D focused tests and full local test run passed on 2026-11-28; Stage D local validation is accepted. Operational-store separation is **not** complete until Stage E cross-process operational acceptance has passed.
