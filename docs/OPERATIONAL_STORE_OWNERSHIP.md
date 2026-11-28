@@ -60,7 +60,7 @@ The following mapping is the target ownership derived from the current table def
 
 The following tables exist in the current monolithic schema but do not yet have a demonstrated requirement to live in one of the three operational stores:
 
-- `market_events`, `llm_enrichment`, `llm_enrichment_event_links`, `event_impact_evidence`, `event_reactions`: event/context pipeline data; assign to Medallion storage or a dedicated service only after inspecting active consumers and write paths.
+- `market_events`, `llm_enrichment`, `llm_enrichment_event_links`, `event_impact_evidence`, `event_reactions`: event/context pipeline data; assign to Medallion storage or a dedicated service only after inspecting active consumers and write paths. Until that owner is implemented, event evidence plugins must report the source as unavailable/incomplete when `market_events` is absent; absence must never be represented as a complete zero-event result.
 
 Do not copy these tables into all three databases as a compatibility measure. Their ownership must be decided from active producers, consumers, retention requirements, and the Medallion contract.
 
