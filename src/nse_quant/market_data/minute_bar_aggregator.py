@@ -59,7 +59,7 @@ class SpotMinuteBarAggregator:
                 else:
                     completed.append(current.copy())
             else:
-                self._discard_initial_bucket.discard(instrument_token)
+                self._discard_initial_bucket.add(instrument_token)
             current = None
 
         if current is None:
