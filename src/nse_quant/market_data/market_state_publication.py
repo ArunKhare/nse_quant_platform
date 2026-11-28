@@ -154,7 +154,8 @@ def read_latest_market_state_snapshot(
     clock = clock.astimezone(UTC)
     if published_at > clock or source_ts > published_at:
         raise MarketStateSnapshotError("future_snapshot_timestamp")
-    if clock - published_at > timedelta(seconds=max_age_seconds):
+    freshness_limit = timedelta(seconds=max_age_seconds)
+    if clock - published_at > freshness_limit or clock - source_ts > freshness_limit:
         raise MarketStateSnapshotError("stale_market_state_snapshot")
     if require_complete and snapshot.get("complete") is not True:
         raise MarketStateSnapshotError("incomplete_market_state_snapshot")
