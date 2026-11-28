@@ -175,22 +175,28 @@ class FeatureAvailabilityChecker:
         symbol: str,
         as_of: datetime,
     ) -> dict[str, int]:
-        iv_observations = int(
-            self._store.conn.execute(
-                """
-                SELECT COUNT(*)
-                FROM (
-                    SELECT ts
-                    FROM option_stream
-                    WHERE underlying = ?
-                      AND ts < ?
-                      AND iv IS NOT NULL
-                    GROUP BY ts
-                )
-                """,
-                [symbol, as_of],
-            ).fetchone()[0]
-        )
+        count_method = getattr(type(self._store), "count_option_iv_observations", None)
+        if callable(count_method):
+            iv_observations = int(
+                count_method(self._store, symbol=symbol, as_of=as_of)
+            )
+        else:
+            iv_observations = int(
+                self._store.conn.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM (
+                        SELECT ts
+                        FROM option_stream
+                        WHERE underlying = ?
+                          AND ts < ?
+                          AND iv IS NOT NULL
+                        GROUP BY ts
+                    )
+                    """,
+                    [symbol, as_of],
+                ).fetchone()[0]
+            )
 
         aligned_count = getattr(
             self._store,
