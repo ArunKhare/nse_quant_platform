@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from nse_quant.core.settings import load_settings
 from nse_quant.persistence.store_factory import (
     open_decisions_store,
     open_market_data_store,
@@ -94,3 +95,44 @@ def test_read_only_market_store_factory(tmp_path: Path) -> None:
         assert reader.conn is not None
     finally:
         reader.close()
+
+
+def test_trading_data_root_rebases_storage_and_medallion_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "cloud-data"
+    config = tmp_path / "settings.yaml"
+    config.write_text(
+        "storage:\\n  db_path: legacy/custom.duckdb\\n  parquet_dir: legacy/parquet\\n"
+        "medallion:\\n  root_path: legacy/medallion\\n"
+        "  bronze:\\n    root_path: legacy/bronze\\n"
+        "  silver:\\n    root_path: legacy/silver\\n"
+        "  gold:\\n    root_path: legacy/gold\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TRADING_DATA_ROOT", str(root))
+
+    settings = load_settings(config)
+
+    assert settings.storage.db_path == root / "nse_quant.duckdb"
+    assert settings.storage.parquet_dir == root / "parquet"
+    assert settings.medallion.root_path == root / "medallion"
+    assert settings.medallion.bronze.root_path == root / "medallion" / "bronze"
+    assert settings.medallion.silver.root_path == root / "medallion" / "silver"
+    assert settings.medallion.gold.root_path == root / "medallion" / "gold"
+
+
+def test_settings_keep_yaml_paths_without_trading_data_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TRADING_DATA_ROOT", raising=False)
+    config = tmp_path / "settings.yaml"
+    config.write_text(
+        "storage:\\n  db_path: custom/state.duckdb\\n  parquet_dir: custom/parquet\\n",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(config)
+
+    assert settings.storage.db_path == Path("custom/state.duckdb")
+    assert settings.storage.parquet_dir == Path("custom/parquet")
