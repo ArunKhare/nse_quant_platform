@@ -44,7 +44,7 @@ class FakeConnection:
             filtered = [row for row in self._daily_rows if row[0] < as_of]
         else:
             filtered = [row for row in self._rows if row[0] <= as_of]
-        return FakeResult(filtered[-limit:])
+        return FakeResult(list(reversed(filtered[-limit:])))
 
 
 class FakeStore:
