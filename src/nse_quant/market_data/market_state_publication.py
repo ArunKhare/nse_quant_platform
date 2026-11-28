@@ -43,7 +43,7 @@ def atomic_write_json(path: Path, payload: dict[str, Any], *, retries: int = 3) 
     )
     temporary_path = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\\n") as handle:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(payload, handle, default=str, separators=(",", ":"))
             handle.flush()
             os.fsync(handle.fileno())
