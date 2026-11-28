@@ -35,6 +35,33 @@
 - FS4 exact replay.
 - FS4 QA and tests passed.
 
+## Medallion input-contract alignment — Active
+
+The provider-acquired spot-candle contract is restricted to canonical inputs:
+
+- 1-minute candles for intraday source data.
+- Daily candles as the separate canonical EOD series.
+- Daily India VIX as a separate external volatility observation.
+- Higher intraday candle intervals are derived from 1-minute data through the
+  charter's shared, versioned resampling contract; they are not provider inputs.
+
+The settings and historical-import defaults have been aligned to 1m and day.
+This does not yet mean the operational capture, Bronze/Silver publication,
+derived-feature lineage, or paper-loop consumer migration is complete.
+Existing legacy feature and daily-regime artifacts remain under consumer
+reconciliation; no legacy artifact is promoted to canonical status by this
+configuration change.
+
+Remaining implementation sequence:
+
+1. Complete named-store schema/table ownership and writer/reader migration.
+2. Wire live 1m spot capture and option-stream capture to the charter-owned
+   market-data process boundary.
+3. Complete daily VIX capture retention and Silver normalization wiring.
+4. Derive/materialize only consumer-approved higher intervals and Gold features.
+5. Reconcile daily market context and remove unneeded legacy feature/regime paths
+   only after decision-consumer tests prove safe replacement.
+
 ## FS5 — Multi-day paper-loop reliability evidence
 
 **Status: Active.**
