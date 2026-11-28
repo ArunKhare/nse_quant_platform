@@ -27,14 +27,13 @@ def test_core_history_missing_blocks_evaluation() -> None:
 def test_partial_htf_history_warms_up() -> None:
     store = MagicMock()
 
-    responses = [
-        [100],  # 1m
-        [20],  # 15m
-        [20],  # 60m
+    store.conn.execute.return_value.fetchone.side_effect = [
+        [100],  # 1m candles
         [300],  # IV observations
         [300],  # daily spot observations
     ]
-    store.conn.execute.return_value.fetchone.side_effect = responses
+    store.conn.execute.return_value.fetchall.return_value = []
+    store.count_aligned_iv_rv_observations.return_value = 300
 
     checker = FeatureAvailabilityChecker(store)
     report = checker.evaluate(
