@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 
 from nse_quant.research.candle_resampler import (
@@ -29,53 +29,78 @@ class MarketStructurePlugin(EvidencePlugin):
     def build(self, context: DecisionContext) -> dict[str, Any]:
         as_of = context.ts
         token = context.spot_instrument_token
+        intraday_timeframes = [timeframe for timeframe in self._settings.timeframes if timeframe != "day"]
 
-        rows = self._store.conn.execute(
-            """
-            SELECT
-                ts,
-                open,
-                high,
-                low,
-                close,
-                volume
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = '1m'
-              AND ts <= ?
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [
-                token,
-                as_of,
-                self._settings.history_limit,
-            ],
-        ).fetchall()
+        candles: list[dict[str, Any]] = []
+        if intraday_timeframes:
+            rows = self._store.conn.execute(
+                """
+                SELECT ts, open, high, low, close, volume
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = '1m'
+                  AND ts <= ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [token, as_of, self._settings.history_limit],
+            ).fetchall()
+            candles = [
+                {
+                    "date": row[0],
+                    "open": row[1],
+                    "high": row[2],
+                    "low": row[3],
+                    "close": row[4],
+                    "volume": row[5],
+                }
+                for row in rows
+            ]
+            candles.sort(key=lambda candle: candle["date"])
 
-        candles = [
-            {
-                "date": row[0],
-                "open": row[1],
-                "high": row[2],
-                "low": row[3],
-                "close": row[4],
-                "volume": row[5],
-            }
-            for row in rows
-        ]
+        daily_candles: list[ResampledCandle] = []
+        daily_cutoff = as_of.astimezone(IST).date()
+        if "day" in self._settings.timeframes:
+            daily_rows = self._store.conn.execute(
+                """
+                SELECT
+                    CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE),
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = 'day'
+                  AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) < ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [token, daily_cutoff, self._settings.history_limit],
+            ).fetchall()
+            daily_candles = [
+                ResampledCandle(
+                    bucket_start=datetime.combine(row[0], time.min, tzinfo=IST),
+                    open=float(row[1]),
+                    high=float(row[2]),
+                    low=float(row[3]),
+                    close=float(row[4]),
+                    volume=float(row[5] or 0.0),
+                    candle_count=1,
+                )
+                for row in reversed(daily_rows)
+            ]
 
-        if not candles:
+        if not candles and not daily_candles:
             return {
                 "available": True,
                 "complete": False,
                 "as_of": as_of.isoformat(),
                 "bars_used": 0,
                 "timeframes": {},
-                "reason": "no_1m_history",
+                "reason": "no_1m_history" if intraday_timeframes else "no_completed_daily_history",
             }
-
-        candles.sort(key=lambda candle: candle["date"])
 
         timeframe_results: dict[str, Any] = {}
 
@@ -83,11 +108,16 @@ class MarketStructurePlugin(EvidencePlugin):
             interval_minutes = self._interval_minutes(timeframe)
             required_bars = (self._settings.swing_lookback * 2) + 1
 
-            completed = latest_completed_candles(
-                candles,
-                interval_minutes=interval_minutes,
-                limit=max(required_bars, 20),
-            )
+            if timeframe == "day":
+                completed = daily_candles[-max(required_bars, 20):]
+                source_interval = "day"
+            else:
+                completed = latest_completed_candles(
+                    candles,
+                    interval_minutes=interval_minutes,
+                    limit=max(required_bars, 20),
+                )
+                source_interval = "1m_resampled"
 
             swing_highs = self._swing_highs(
                 completed,
@@ -109,18 +139,24 @@ class MarketStructurePlugin(EvidencePlugin):
             )
 
             timeframe_results[timeframe] = {
+                "source_interval": source_interval,
                 "swing_highs": swing_highs,
                 "swing_lows": swing_lows,
                 "market_structure": structure,
                 "bos": bos,
                 "choch": None,
-                "opening_range": self._opening_range(
-                    completed,
-                    minutes=self._settings.opening_range_minutes,
+                "opening_range": (
+                    self._opening_range(
+                        completed,
+                        minutes=self._settings.opening_range_minutes,
+                    )
+                    if timeframe != "day"
+                    else None
                 ),
                 "complete": structure is not None,
                 "required_bars": required_bars,
                 "available_bars": len(completed),
+                "bar_cutoff_exclusive": daily_cutoff.isoformat() if timeframe == "day" else None,
             }
 
         complete = any(result["complete"] for result in timeframe_results.values())
@@ -129,7 +165,7 @@ class MarketStructurePlugin(EvidencePlugin):
             "available": True,
             "complete": complete,
             "as_of": as_of.isoformat(),
-            "bars_used": len(candles),
+            "bars_used": len(candles) + len(daily_candles),
             "timeframes": timeframe_results,
             "reason": None if complete else "insufficient_completed_history",
         }
