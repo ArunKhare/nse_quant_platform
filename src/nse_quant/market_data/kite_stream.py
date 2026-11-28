@@ -221,12 +221,23 @@ def main() -> int:
     warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
     if (warmup_from is None) != (warmup_to is None):
         raise ValueError("--warmup-from and --warmup-to must be supplied together")
-    try:
-        if warmup_from is not None and warmup_to is not None:
-            if warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from:
-                raise ValueError("warm-up range must be increasing and timezone-aware")
+    if warmup_from is not None and warmup_to is not None:
+        if warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from:
+            raise ValueError("warm-up range must be increasing and timezone-aware")
 
+    store = open_market_data_store()
+    ws: KiteTicker | None = None
+    aggregator = SpotMinuteBarAggregator()
+    completed_spot_candles: list[dict[str, Any]] = []
+    run_id = uuid.uuid4().hex
+    data_root = store.path.parent.parent
+    status_path = data_root / "market_data" / "latest_stream.json"
+    market_state_root = data_root / "market_state"
+
+    try:
         snapshots = provider.get_chain_snapshots()
+        if not snapshots:
+            raise RuntimeError("Kite provider returned no option-chain snapshots")
         spot_token = provider.resolve_spot_instrument_token(provider.underlying)
         tokens = sorted(
             {quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes}
@@ -235,45 +246,6 @@ def main() -> int:
         state: dict[int, dict[str, Any]] = {}
         lock = threading.Lock()
         connected = threading.Event()
-
-        ws = KiteTicker(
-            settings.secrets.kite_api_key,
-            kite.access_token,
-        )
-
-        def on_connect(client, response):
-            client.subscribe(tokens)
-            client.set_mode(client.MODE_FULL, tokens)
-            connected.set()
-
-        ws.on_connect = on_connect
-
-        def on_ticks(c, ticks):
-            now = datetime.now(UTC)
-            with lock:
-                for raw_tick in ticks:
-                    token = int(raw_tick["instrument_token"])
-                    quote = normalize_tick(raw_tick, now)
-                    state[token] = quote.model_dump(mode="json")
-                    if token == spot_token:
-                        completed_spot_candles.extend(
-                            aggregator.update(
-                                instrument_token=spot_token,
-                                tick=quote.model_dump(mode="python"),
-                            )
-                        )
-
-        ws.on_ticks = on_ticks
-        ws.on_error = lambda *a: connected.clear()
-        ws.on_close = lambda *a: connected.clear()
-
-        store = open_market_data_store()
-        run_id = uuid.uuid4().hex
-        aggregator = SpotMinuteBarAggregator()
-        completed_spot_candles: list[dict[str, Any]] = []
-        data_root = store.path.parent.parent
-        status_path = data_root / "market_data" / "latest_stream.json"
-        market_state_root = data_root / "market_state"
 
         if warmup_from is not None and warmup_to is not None:
             for interval in settings.market_data.candle_intervals:
@@ -297,16 +269,46 @@ def main() -> int:
                 as_of=datetime.now(UTC),
             )
 
+        ws = KiteTicker(
+            settings.secrets.kite_api_key,
+            kite.access_token,
+        )
+
+        def on_connect(client, response):
+            client.subscribe(tokens)
+            client.set_mode(client.MODE_FULL, tokens)
+            connected.set()
+
+        def on_ticks(client, ticks):
+            received_at = datetime.now(UTC)
+            with lock:
+                for raw_tick in ticks:
+                    token = int(raw_tick["instrument_token"])
+                    quote = normalize_tick(raw_tick, received_at)
+                    state[token] = quote.model_dump(mode="json")
+                    if token == spot_token:
+                        completed_spot_candles.extend(
+                            aggregator.update(
+                                instrument_token=spot_token,
+                                tick=quote.model_dump(mode="python"),
+                            )
+                        )
+
+        ws.on_connect = on_connect
+        ws.on_ticks = on_ticks
+        ws.on_error = lambda *args: connected.clear()
+        ws.on_close = lambda *args: connected.clear()
         ws.connect(threaded=True)
+
         end = time.monotonic() + args.seconds
         next_publication = 0.0
-
         while time.monotonic() < end:
             time.sleep(1)
             with lock:
                 current = dict(state)
                 completed = list(completed_spot_candles)
                 completed_spot_candles.clear()
+
             if completed:
                 rows_written = store.write_spot_candles(
                     candles=completed,
@@ -320,28 +322,20 @@ def main() -> int:
                     as_of=datetime.now(UTC),
                 )
                 print(f"Persisted completed 1m spot candles: {rows_written}")
+
             capture_ts = datetime.now(UTC)
             _stamp_snapshot_batch(snapshots, capture_ts)
-            now = capture_ts
             for snapshot in snapshots:
                 _refresh_snapshot_quotes(
                     snapshot,
                     current,
                     spot_token=spot_token,
-                    now=now,
+                    now=capture_ts,
                     rate=settings.analytics.risk_free_rate,
                 )
-                store.write_option_stream(
-                    run_id,
-                    snapshot,
-                    current,
-                )
+                store.write_option_stream(run_id, snapshot, current)
 
-            store.write_chain_snapshot_summary(
-                run_id=run_id,
-                snapshots=snapshots,
-            )
-
+            store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
             atomic_write(
                 status_path,
                 {
@@ -373,7 +367,8 @@ def main() -> int:
         pass
     finally:
         try:
-            ws.close()
+            if ws is not None:
+                ws.close()
         finally:
             store.close()
     return 0
