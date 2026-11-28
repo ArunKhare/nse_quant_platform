@@ -264,7 +264,11 @@ class DecisionLoop:
             tuple[float | None, dict[str, Any], dict[str, Any]],
         ] = {}
 
-    def run_once(self) -> dict[str, Any]:
+    def run_once(self, as_of: datetime | None = None) -> dict[str, Any]:
+        decision_ts = as_of or datetime.now(UTC)
+        if decision_ts.tzinfo is None or decision_ts.utcoffset() is None:
+            raise ValueError("decision_loop_as_of_must_be_timezone_aware")
+        decision_ts = decision_ts.astimezone(UTC)
         self._current_strategy_eligibility = None
         if self.kill_switch.is_active():
             return self.handle_kill_switch()
@@ -274,7 +278,7 @@ class DecisionLoop:
         availability = self.availability_checker.evaluate(
             symbol=symbol,
             instrument_token=provider_token,
-            as_of=datetime.now(UTC),
+            as_of=decision_ts,
         )
 
         regime_policy: dict[str, Any] | None = None
@@ -283,7 +287,7 @@ class DecisionLoop:
 
         self.decisions_store.write_feature_availability_result(
             gate_result_id=uuid4().hex,
-            ts=datetime.now(UTC),
+            ts=decision_ts,
             run_id=self.run_id,
             symbol=symbol,
             passed=availability.core_status == FeatureAvailability.READY,
@@ -334,11 +338,11 @@ class DecisionLoop:
                 availability=availability,
                 instrument_token=provider_token,
             )
-        gate = self.feature_gate.evaluate(spot_feature_snapshot)
+        gate = self.feature_gate.evaluate(spot_feature_snapshot, as_of=decision_ts)
 
         self.decisions_store.write_feature_gate_result(
             gate_result_id=uuid4().hex,
-            ts=datetime.now(UTC),
+            ts=decision_ts,
             run_id=self.run_id,
             symbol=symbol,
             passed=gate.passed,
@@ -369,6 +373,14 @@ class DecisionLoop:
             }
 
         snapshot = snapshots[0]
+        if snapshot.ts.astimezone(UTC) > decision_ts:
+            return {
+                "status": "future_chain_snapshot",
+                "symbol": symbol,
+                "reasons": ["chain_snapshot_after_decision_as_of"],
+                "checks": [],
+                "evidence": {},
+            }
         persisted_rows = self._persist_snapshot(snapshot)
 
         expiry_count = len({quote.instrument.expiry for quote in snapshot.quotes})
@@ -407,9 +419,13 @@ class DecisionLoop:
         features.diagnostics["expected_move_inputs"] = self.build_expected_move_diagnostics(
             snapshot=snapshot,
             features=features,
+            now=decision_ts,
         )
 
-        quality: DataQualityReport = self.quality_checker.assess(snapshot)
+        quality: DataQualityReport = self.quality_checker.assess(
+            snapshot,
+            now=decision_ts,
+        )
         position_outcomes, monitored_stale_marks = self._monitor_open_positions(
             snapshot=snapshot,
             features=features,
