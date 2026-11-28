@@ -21,6 +21,21 @@ class DecisionContext:
     spot_instrument_token: int
 
 
+def has_table(conn: Any, table_name: str) -> bool:
+    """Return whether a table is present in the active DuckDB schema."""
+    row = conn.execute(
+        """
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema = current_schema()
+          AND table_name = ?
+        LIMIT 1
+        """,
+        [table_name],
+    ).fetchone()
+    return row is not None
+
+
 @runtime_checkable
 class EvidencePlugin(Protocol):
     name: str
