@@ -5,17 +5,9 @@ from nse_quant.features.spot_features import SpotFeatureBuilder
 
 
 class FakeStore:
-    def __init__(
-        self,
-        minute: pd.DataFrame,
-        minute_15: pd.DataFrame,
-        minute_60: pd.DataFrame,
-    ) -> None:
-        self._frames = {
-            "1m": minute,
-            "15m": minute_15,
-            "60m": minute_60,
-        }
+    def __init__(self, minute: pd.DataFrame) -> None:
+        self.minute = minute
+        self.intervals: list[str] = []
 
     def read_spot_candles(
         self,
@@ -24,62 +16,53 @@ class FakeStore:
         from_ts=None,
         to_ts=None,
     ) -> pd.DataFrame:
-        return self._frames[interval].copy()
+        self.intervals.append(interval)
+        assert interval == "1m"
+        return self.minute.copy()
 
 
-def make_candles(ts_values: list[str], close: float) -> pd.DataFrame:
+def make_minute_candles() -> pd.DataFrame:
+    timestamps = pd.date_range(
+        "2026-10-16 09:00:00",
+        periods=121,
+        freq="min",
+        tz="UTC",
+    )
+    closes = [
+        25_000.0 if ts.hour == 9 else 25_100.0
+        for ts in timestamps
+    ]
     return pd.DataFrame(
         {
-            "symbol": "NIFTY" * len(ts_values),
-            "interval": ["1m"] * len(ts_values),
-            "ts": pd.to_datetime(ts_values, utc=True),
-            "open": [close] * len(ts_values),
-            "high": [close + 1] * len(ts_values),
-            "low": [close - 1] * len(ts_values),
-            "close": [close] * len(ts_values),
-            "volume": [100] * len(ts_values),
-            "oi": [None] * len(ts_values),
+            "symbol": "NIFTY",
+            "interval": "1m",
+            "ts": timestamps,
+            "open": closes,
+            "high": [close + 1 for close in closes],
+            "low": [close - 1 for close in closes],
+            "close": closes,
+            "volume": [100] * len(timestamps),
+            "oi": [None] * len(timestamps),
         }
     )
 
 
-def test_higher_timeframe_feature_available_only_after_close() -> None:
-    minute = make_candles(
-        [
-            "2026-10-16 09:15:00",
-            "2026-10-16 09:16:00",
-            "2026-10-16 09:31:00",
-        ],
-        25000.0,
-    )
-    minute["symbol"] = "NIFTY"
-
-    minute_15 = make_candles(
-        [
-            "2026-10-16 09:00:00",
-            "2026-10-16 09:15:00",
-        ],
-        25000.0,
-    )
-    minute_15["symbol"] = "NIFTY"
-    minute_15["interval"] = "15m"
-
-    # Give the second 15m candle a different close so trend is non-null.
-    minute_15.loc[1, "close"] = 25100.0
-    minute_15.loc[1, "high"] = 25101.0
-    minute_15.loc[1, "low"] = 25099.0
-
-    store = FakeStore(minute, minute_15, pd.DataFrame())
+def test_higher_timeframe_features_are_resampled_from_one_minute_and_lookahead_safe() -> None:
+    store = FakeStore(make_minute_candles())
     builder = SpotFeatureBuilder(store=store)
 
     features = builder.build("NIFTY")
 
-    assert len(features) == 3
+    assert len(features) == 121
+    assert store.intervals == ["1m"]
 
-    # The 09:15 15m candle closes at 09:30.
-    assert pd.isna(features.iloc[0]["trend_15m"])
-    assert pd.isna(features.iloc[1]["trend_15m"])
+    # The first 15m bucket is complete at 09:15, but needs a prior bucket for trend.
+    assert pd.isna(features.loc[14, "trend_15m"])
+    assert pd.isna(features.loc[15, "trend_15m"])
 
-    # The 09:15 15m bar becomes available at 09:30.
-    assert pd.notna(features.iloc[2]["trend_15m"])
-    assert features.iloc[2]["trend_15m"] == pytest.approx(25100.0 / 25000.0 - 1)
+    # The second 15m bucket becomes available at 09:30.
+    assert features.loc[30, "trend_15m"] == pytest.approx(25_100.0 / 25_000.0 - 1)
+
+    # The first 60m bucket closes at 10:00; trend needs a second completed bucket.
+    assert pd.isna(features.loc[60, "trend_60m"])
+    assert features.loc[120, "trend_60m"] == pytest.approx(25_100.0 / 25_000.0 - 1)
