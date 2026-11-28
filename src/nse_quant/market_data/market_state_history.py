@@ -276,10 +276,10 @@ def publish_market_state_history(
                 WHERE symbol = ? AND instrument_token = ? AND interval = 'day'
                   AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) < ?
             )
-            WHERE history_rank <= 300
+            WHERE history_rank <= ?
             ORDER BY ts
             """,
-            [symbol, spot_instrument_token, daily_cutoff],
+            [symbol, spot_instrument_token, daily_cutoff, _DAILY_PRICE_ACTION_LIMIT],
             "strftime(ts, '%Y-%m')",
             "ts",
             "ts",
@@ -580,6 +580,29 @@ def publish_market_state_history(
         ).fetchone()[0]
     )
 
+    one_minute_available_count = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM spot_candles
+            WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
+              AND ts >= ? AND ts <= ?
+            """,
+            [symbol, spot_instrument_token, source_start, source_ts],
+        ).fetchone()[0]
+    )
+    daily_available_count = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM spot_candles
+            WHERE symbol = ? AND instrument_token = ? AND interval = 'day'
+              AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) < ?
+            """,
+            [symbol, spot_instrument_token, daily_cutoff],
+        ).fetchone()[0]
+    )
+
     manifest_id = uuid4().hex
     published_at = datetime.now(UTC)
     manifest = {
@@ -613,6 +636,54 @@ def publish_market_state_history(
             "option_iv_days_inclusive": option_iv_days,
             "iv_rv_aligned_observations_exclusive": aligned_iv_rv_count_exclusive,
             "iv_rv_aligned_observations_inclusive": aligned_iv_rv_count,
+        },
+        "history_coverage": {
+            "spot_1m": {
+                "requested_start_inclusive": source_start.isoformat(),
+                "available_source_rows": one_minute_available_count,
+                "published_rows": datasets["spot_candles_1m"]["row_count"],
+                "row_limit": _HAR_RV_SOURCE_LIMIT,
+                "truncated": one_minute_available_count > _HAR_RV_SOURCE_LIMIT,
+                "first_published_bar": datasets["spot_candles_1m"]["coverage_start"],
+                "last_published_bar": datasets["spot_candles_1m"]["coverage_end"],
+            },
+            "spot_day": {
+                "trade_date_cutoff_exclusive": daily_cutoff.isoformat(),
+                "available_source_rows": daily_available_count,
+                "published_rows": datasets["spot_candles_day"]["row_count"],
+                "row_limit": _DAILY_PRICE_ACTION_LIMIT,
+                "truncated": daily_available_count > _DAILY_PRICE_ACTION_LIMIT,
+            },
+            "option_iv_history": {
+                "published_observations": datasets["option_iv_history"]["row_count"],
+                "minimum_required": settings.analytics.min_iv_history_observations,
+                "sufficient": (
+                    datasets["option_iv_history"]["row_count"]
+                    >= settings.analytics.min_iv_history_observations
+                ),
+            },
+            "option_iv_availability": {
+                "observations": option_iv_count,
+                "minimum_required": _OPTION_HISTORY_SNAPSHOT_LIMIT,
+                "sufficient": option_iv_count >= _OPTION_HISTORY_SNAPSHOT_LIMIT,
+            },
+            "underlying_iv_history": {
+                "published_rows": datasets["underlying_iv_observations"]["row_count"],
+                "prior_observations_per_expiry": (
+                    settings.evidence.plugins.institutional_regime.iv_history_limit
+                ),
+                "current_observation_included": True,
+            },
+            "iv_rv_alignment": {
+                "observations": aligned_iv_rv_count,
+                "minimum_required": settings.analytics.min_iv_history_observations,
+                "sufficient": (
+                    aligned_iv_rv_count >= settings.analytics.min_iv_history_observations
+                ),
+            },
+            "daily_rv": {
+                "published_observations": datasets["daily_rv_observations"]["row_count"],
+            },
         },
         "resampler_version": CANDLE_RESAMPLER_VERSION,
         "datasets": datasets,
