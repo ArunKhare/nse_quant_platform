@@ -442,7 +442,7 @@ def publish_market_state_history(
             """
             SELECT symbol, trading_date, rv, observation_count
             FROM daily_rv_observations
-            WHERE symbol = ? AND trading_date <= ?
+            WHERE symbol = ? AND trading_date < ?
             ORDER BY trading_date
             """,
             [symbol, daily_cutoff],
@@ -519,7 +519,7 @@ def publish_market_state_history(
         elif name == "option_stream_prior" or name == "feature_snapshots_prior":
             dataset["cutoff"] = {"source_ts_exclusive": source_ts.isoformat()}
         elif name == "daily_rv_observations":
-            dataset["cutoff"] = {"trading_date_inclusive": daily_cutoff.isoformat()}
+            dataset["cutoff"] = {"trading_date_exclusive": daily_cutoff.isoformat()}
         elif name == "regime_policies":
             dataset["cutoff"] = {"created_at_inclusive": source_ts.isoformat()}
         else:
@@ -586,10 +586,11 @@ def publish_market_state_history(
                    AND rv.trading_date = CAST(iv.ts AS DATE)
                 WHERE iv.underlying = ?
                   AND iv.ts <= ?
+                  AND rv.trading_date < ?
                 GROUP BY CAST(iv.ts AS DATE)
             )
             """,
-            [symbol, symbol, source_ts],
+            [symbol, symbol, source_ts, daily_cutoff],
         ).fetchone()[0]
     )
 
@@ -605,10 +606,11 @@ def publish_market_state_history(
                    AND rv.trading_date = CAST(iv.ts AS DATE)
                 WHERE iv.underlying = ?
                   AND iv.ts < ?
+                  AND rv.trading_date < ?
                 GROUP BY CAST(iv.ts AS DATE)
             )
             """,
-            [symbol, symbol, source_ts],
+            [symbol, symbol, source_ts, daily_cutoff],
         ).fetchone()[0]
     )
 
@@ -660,6 +662,7 @@ def publish_market_state_history(
             "har_rv_start_inclusive": source_start.isoformat(),
             "har_rv_before_exclusive": session_start.isoformat(),
             "daily_bars_before_exclusive": daily_cutoff.isoformat(),
+            "daily_rv_trade_date_before_exclusive": daily_cutoff.isoformat(),
             "one_minute_row_limit": _HAR_RV_SOURCE_LIMIT,
             "one_minute_plugin_history_limit": settings.evidence.plugins.multi_timeframe.history_limit,
             "daily_price_action_history_limit": _DAILY_PRICE_ACTION_LIMIT,
@@ -730,6 +733,8 @@ def publish_market_state_history(
             },
             "daily_rv": {
                 "published_observations": datasets["daily_rv_observations"]["row_count"],
+                "trade_date_cutoff_exclusive": daily_cutoff.isoformat(),
+                "current_trade_date_excluded": True,
             },
         },
         "resampler_version": CANDLE_RESAMPLER_VERSION,
