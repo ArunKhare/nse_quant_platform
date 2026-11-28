@@ -212,3 +212,68 @@ def test_kite_capture_owner_does_not_publish_option_features_for_incomplete_chai
         assert store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 0
     finally:
         store.close()
+
+
+def test_market_state_payload_rejects_old_candle_even_when_feature_refresh_is_recent(tmp_path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "legacy.duckdb")
+    source_ts = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
+    try:
+        snapshots = [
+            _snapshot(date(2026, 12, 3), 101, source_ts),
+            _snapshot(date(2026, 12, 10), 102, source_ts),
+        ]
+        for snapshot in snapshots:
+            store.write_option_stream("capture-run", snapshot, {})
+        store.write_chain_snapshot_summary(run_id="capture-run", snapshots=snapshots)
+        store.write_spot_candles(
+            candles=[
+                {
+                    "date": source_ts - timedelta(minutes=20),
+                    "open": 24_990.0,
+                    "high": 25_010.0,
+                    "low": 24_980.0,
+                    "close": 25_000.0,
+                    "volume": 0,
+                    "oi": None,
+                }
+            ],
+            symbol="NIFTY",
+            instrument_token=256265,
+            interval="1m",
+        )
+        store.refresh_latest_spot_feature(
+            symbol="NIFTY",
+            instrument_token=256265,
+            as_of=source_ts,
+        )
+        _persist_option_feature_snapshot(
+            store=store,
+            run_id="capture-run",
+            snapshots=snapshots,
+            spot_token=256265,
+        )
+
+        payload = _market_state_payload(
+            store=store,
+            run_id="capture-run",
+            symbol="NIFTY",
+            spot_token=256265,
+            snapshots=snapshots,
+            ticks={
+                256265: {
+                    "ltp": 25_000.0,
+                    "received_at": source_ts.isoformat(),
+                    "volume": 0,
+                }
+            },
+            connected=True,
+            source_ts=source_ts,
+            max_age_seconds=300,
+        )
+
+        assert payload["complete"] is False
+        assert payload["completeness"]["spot"]["feature_age_seconds"] == 0
+        assert payload["completeness"]["spot"]["candle_age_seconds"] == 1_200
+        assert payload["completeness"]["spot"]["complete"] is False
+    finally:
+        store.close()
