@@ -112,7 +112,7 @@ class FeatureAvailabilityChecker:
                     FROM spot_candles
                     WHERE instrument_token = ?
                       AND interval = ?
-                      AND ts < ?
+                      AND ts + INTERVAL '1 minute' <= ?
                     """,
                     [instrument_token, interval, as_of],
                 ).fetchone()[0]
