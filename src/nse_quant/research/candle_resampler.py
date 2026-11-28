@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+CANDLE_RESAMPLER_VERSION = "wall_clock_complete_bucket_v1"
+
 
 @dataclass(frozen=True)
 class ResampledCandle:
