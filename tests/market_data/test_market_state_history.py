@@ -535,7 +535,7 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         [decision_snapshot],
         spot_instrument_tokens={"NIFTY": 256265},
     )
-    settings = get_settings()
+    settings = get_settings().model_copy(deep=True)
     settings.research.enforce_feature_availability = False
     settings.research.enforce_strategy_eligibility = False
 
