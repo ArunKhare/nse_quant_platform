@@ -447,6 +447,43 @@ class SnapshotMarketDataStore:
             "regime_vocabulary": row[6],
         }
 
+    def refresh_from_snapshot(
+        self,
+        snapshot: dict[str, Any],
+        *,
+        max_age_seconds: float,
+        now: datetime | None = None,
+    ) -> None:
+        """Atomically replace this facade's immutable snapshot generation.
+
+        DecisionLoop services and evidence plugins retain this facade object.
+        A refresh therefore swaps only its validated in-memory connection and
+        manifest state, keeping those consumers bound to the same read-only
+        object. The old generation is closed only after the new generation
+        has been fully validated and opened.
+        """
+        candidate = open_market_state_snapshot_store(
+            self.root,
+            snapshot,
+            max_age_seconds=max_age_seconds,
+            now=now,
+            settings=self.settings,
+        )
+        if candidate.symbol != self.symbol:
+            candidate.close()
+            raise MarketStateHistoryError("snapshot_market_data_symbol_changed")
+        if candidate.spot_instrument_token != self.spot_instrument_token:
+            candidate.close()
+            raise MarketStateHistoryError("snapshot_market_data_instrument_changed")
+
+        previous_connection = self.conn
+        self.manifest = candidate.manifest
+        self.source_ts = candidate.source_ts
+        self._source_counts = candidate._source_counts
+        self.history_coverage = candidate.history_coverage
+        self.conn = candidate.conn
+        previous_connection.close()
+
     def write_option_stream(self, *_args: Any, **_kwargs: Any) -> int:
         raise RuntimeError("immutable_market_state_snapshot_is_read_only")
 
