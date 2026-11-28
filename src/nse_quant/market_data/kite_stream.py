@@ -99,11 +99,15 @@ def _persist_option_feature_snapshot(
             "quotes": [quote for snapshot in snapshots for quote in snapshot.quotes],
         }
     )
-    iv_history = store.latest_iv_history(combined_snapshot.underlying)
+    iv_history = store.latest_iv_history(
+        combined_snapshot.underlying,
+        as_of=combined_snapshot.ts,
+    )
     spot_history = store.latest_spot_closes(
         instrument_token=spot_token,
         interval="1m",
         limit=60,
+        as_of=combined_snapshot.ts,
     )
     features = build_features(
         combined_snapshot,
