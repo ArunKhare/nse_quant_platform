@@ -223,20 +223,25 @@ class FeatureAvailabilityChecker:
                 ),
             )
 
-        iv_days_row = self._store.conn.execute(
-            """
-            SELECT COUNT(DISTINCT CAST(ts AS DATE))
-            FROM option_stream
-            WHERE underlying = ?
-              AND ts < ?
-              AND iv IS NOT NULL
-            """,
-            [symbol, as_of],
-        ).fetchone()
+        days_method = getattr(type(self._store), "count_option_iv_days", None)
+        if callable(days_method):
+            iv_days = int(days_method(self._store, symbol=symbol, as_of=as_of))
+        else:
+            iv_days_row = self._store.conn.execute(
+                """
+                SELECT COUNT(DISTINCT CAST(ts AS DATE))
+                FROM option_stream
+                WHERE underlying = ?
+                  AND ts < ?
+                  AND iv IS NOT NULL
+                """,
+                [symbol, as_of],
+            ).fetchone()
+            iv_days = int(iv_days_row[0])
 
         return {
             "iv_observations": iv_observations,
-            "iv_days": int(iv_days_row[0]),
+            "iv_days": iv_days,
             "iv_rv_aligned_observations": int(iv_rv_aligned_observations),
         }
 
