@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from nse_quant.market_data.candle_resampler import resampled_candle_features
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 
@@ -23,24 +24,33 @@ class SpotFeatureBuilder:
         to_ts: pd.Timestamp | None = None,
     ) -> pd.DataFrame:
         minute = self._read_candles(symbol, "1m", from_ts, to_ts)
-        minute_15 = self._read_candles(symbol, "15m", from_ts, to_ts)
-        minute_60 = self._read_candles(symbol, "60m", from_ts, to_ts)
-
         if minute.empty:
             return pd.DataFrame()
+
+        minute_history_from = (
+            pd.Timestamp(from_ts) - pd.Timedelta(days=14)
+            if from_ts is not None
+            else None
+        )
+        minute_history = (
+            self._read_candles(symbol, "1m", minute_history_from, to_ts)
+            if minute_history_from is not None
+            else minute
+        )
 
         features = self._build_minute_features(minute)
         features = self._join_higher_timeframe(
             features,
-            minute_15,
+            minute_history,
             prefix="15m",
+            interval_minutes=15,
         )
         features = self._join_higher_timeframe(
             features,
-            minute_60,
+            minute_history,
             prefix="60m",
+            interval_minutes=60,
         )
-
         return features
 
     def _read_candles(
@@ -106,51 +116,54 @@ class SpotFeatureBuilder:
     def _join_higher_timeframe(
         self,
         features: pd.DataFrame,
-        candles: pd.DataFrame,
+        minute_history: pd.DataFrame,
+        *,
         prefix: str,
+        interval_minutes: int,
     ) -> pd.DataFrame:
-        if candles.empty:
+        if minute_history.empty:
             features[f"trend_{prefix}"] = np.nan
             features[f"atr_{prefix}_14"] = np.nan
             features[f"range_position_{prefix}"] = np.nan
             return features
 
-        higher = candles.copy()
-        higher["trend"] = higher["close"] / higher["close"].shift(1) - 1
-        higher["atr"] = self._atr(higher, window=14)
-        higher["range_position"] = (higher["close"] - higher["low"]) / (
-            higher["high"] - higher["low"]
-        ).replace(0, np.nan)
-
-        # A higher-timeframe bar is usable only after it closes.
-        higher["available_ts"] = higher["ts"] + pd.to_timedelta(
-            {"15m": "15min", "60m": "60min"}[prefix]
+        candles = minute_history[
+            ["ts", "open", "high", "low", "close", "volume"]
+        ].rename(columns={"ts": "date"}).to_dict("records")
+        resampled = resampled_candle_features(
+            candles,
+            interval_minutes=interval_minutes,
+            atr_window=14,
         )
+        if not resampled:
+            features[f"trend_{prefix}"] = np.nan
+            features[f"atr_{prefix}_14"] = np.nan
+            features[f"range_position_{prefix}"] = np.nan
+            return features
 
-        higher_features = higher[
+        higher_features = pd.DataFrame(
             [
-                "available_ts",
-                "trend",
-                "atr",
-                "range_position",
-            ]
-        ].sort_values("available_ts")
-
-        features = pd.merge_asof(
-            features.sort_values("ts"),
-            higher_features.rename(
-                columns={
-                    "trend": f"trend_{prefix}",
-                    "atr": f"atr_{prefix}_14",
-                    "range_position": f"range_position_{prefix}",
+                {
+                    "available_ts": row.available_ts,
+                    f"trend_{prefix}": row.trend,
+                    f"atr_{prefix}_14": row.atr,
+                    f"range_position_{prefix}": row.range_position,
                 }
-            ),
+                for row in resampled
+            ]
+        )
+        higher_features["available_ts"] = pd.to_datetime(
+            higher_features["available_ts"],
+            utc=True,
+        )
+        merged = pd.merge_asof(
+            features.sort_values("ts"),
+            higher_features.sort_values("available_ts"),
             left_on="ts",
             right_on="available_ts",
             direction="backward",
         )
-
-        return features.drop(columns=["available_ts"])
+        return merged.drop(columns=["available_ts"])
 
     @staticmethod
     def _atr(frame: pd.DataFrame, window: int) -> pd.Series:
