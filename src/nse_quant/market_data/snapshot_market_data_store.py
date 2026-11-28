@@ -175,6 +175,7 @@ class SnapshotMarketDataStore:
             ("option_iv_history", "ts", self.source_ts, True),
             ("underlying_iv_observations", "ts", self.source_ts, True),
             ("spot_features", "ts", self.source_ts, True),
+            ("spot_features", "refreshed_at", self.source_ts, True),
             ("market_regimes", "ts", self.source_ts, True),
             ("option_stream", "ts", self.source_ts, False),
             ("feature_snapshots", "ts", self.source_ts, False),
