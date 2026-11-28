@@ -77,6 +77,7 @@ MARKET_DATA_DDL = (
         PRIMARY KEY (symbol, ts)
     )
     """,
+    "ALTER TABLE market_regimes ADD COLUMN IF NOT EXISTS regime_vocabulary VARCHAR",
     """
     UPDATE market_regimes
     SET regime_vocabulary = CASE
