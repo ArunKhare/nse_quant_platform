@@ -59,7 +59,7 @@ class PublishedMarketStateProvider:
         spot_token = capture.get("spot_instrument_token")
         if not isinstance(symbol, str) or not symbol.strip():
             raise PublishedMarketStateError("snapshot_symbol_missing")
-        if type(spot_token) is not int or spot_token <= 0:
+        if isinstance(spot_token, bool) or not isinstance(spot_token, int) or spot_token <= 0:
             raise PublishedMarketStateError("snapshot_spot_instrument_token_invalid")
 
         completeness = payload.get("completeness")
@@ -115,7 +115,11 @@ class PublishedMarketStateProvider:
             for quote in snapshot.quotes:
                 if quote.instrument.underlying != symbol or quote.instrument.expiry != snapshot.expiry:
                     raise PublishedMarketStateError("snapshot_option_quote_instrument_mismatch")
-                if type(quote.instrument_token) is not int or quote.instrument_token <= 0:
+                if (
+                    isinstance(quote.instrument_token, bool)
+                    or not isinstance(quote.instrument_token, int)
+                    or quote.instrument_token <= 0
+                ):
                     raise PublishedMarketStateError("snapshot_option_quote_token_invalid")
                 if quote.instrument_token in tokens:
                     raise PublishedMarketStateError("snapshot_option_chain_duplicate_instrument")
