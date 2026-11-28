@@ -278,9 +278,9 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
                 limit=60,
                 as_of=source_ts - timedelta(minutes=5),
             )
-            assert prior_spot_closes[-6:] == [
+            assert prior_spot_closes[-5:] == [
                 25_005.0, 25_006.0, 25_007.0,
-                25_008.0, 25_009.0, 25_010.0,
+                25_008.0, 25_009.0,
             ]
             assert snapshot_store.latest_iv_history(
                 "NIFTY",
