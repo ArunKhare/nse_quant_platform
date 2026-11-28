@@ -30,3 +30,16 @@ def test_normalize_tick_retains_legacy_volume_field_fallback() -> None:
     )
 
     assert quote.volume == 100
+
+
+def test_normalize_tick_interprets_naive_kite_exchange_time_as_ist() -> None:
+    quote = normalize_tick(
+        {
+            "instrument_token": 256265,
+            "last_price": 25_000.0,
+            "exchange_timestamp": datetime(2026, 11, 28, 10, 0),
+        },
+        datetime(2026, 11, 28, 10, 0, tzinfo=UTC),
+    )
+
+    assert quote.exchange_ts == datetime(2026, 11, 28, 4, 30, tzinfo=UTC)
