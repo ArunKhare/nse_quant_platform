@@ -302,7 +302,10 @@ def test_history_manifest_rejects_tampered_parquet(tmp_path: Path) -> None:
         artifact = root / manifest["datasets"]["option_iv_history"]["files"][0]["path"]
         artifact.write_bytes(artifact.read_bytes() + b"tampered")
 
-        with pytest.raises(MarketStateHistoryError, match="history_artifact_size_mismatch|history_artifact_hash_mismatch"):
+        with pytest.raises(
+            MarketStateHistoryError,
+            match="history_artifact_size_mismatch|history_artifact_hash_mismatch",
+        ):
             read_market_state_history_manifest(
                 root,
                 reference,
