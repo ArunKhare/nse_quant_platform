@@ -460,6 +460,7 @@ def test_history_publisher_reuses_unchanged_monthly_partitions(tmp_path: Path) -
     finally:
         store.close()
 
+
 def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
     tmp_path: Path,
 ) -> None:
