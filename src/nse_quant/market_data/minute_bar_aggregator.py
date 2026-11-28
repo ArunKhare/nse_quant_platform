@@ -68,8 +68,7 @@ class SpotMinuteBarAggregator:
         current["high"] = max(float(current["high"]), price)
         current["low"] = min(float(current["low"]), price)
         current["volume"] = int(current["volume"]) + volume_delta
-        if tick_ts >= self._last_tick_ts.get(instrument_token, tick_ts):
-            current["close"] = price
+        current["close"] = price
         if tick.get("oi") is not None:
             current["oi"] = tick["oi"]
         return completed
