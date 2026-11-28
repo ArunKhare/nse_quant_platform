@@ -60,7 +60,7 @@ def _payload() -> dict:
         "capture": {"symbol": "NIFTY", "spot_instrument_token": 256265},
         "completeness": {
             "complete": True,
-            "chain": {"complete": True},
+            "chain": {"complete": True, "expiry_count": 2, "quote_count": 2},
             "option_features": {"complete": True},
             "spot": {"complete": True},
         },
