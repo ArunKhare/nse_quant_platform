@@ -73,6 +73,8 @@ class PublishedMarketStateProvider:
             component_metadata[section] = item
 
         source_ts = _aware_timestamp(payload.get("source_ts"), "source_ts")
+        if self._source_ts is not None and source_ts < self._source_ts:
+            raise PublishedMarketStateError("snapshot_source_watermark_regressed")
         raw_snapshots = payload.get("option_chain")
         if not isinstance(raw_snapshots, list) or not raw_snapshots:
             raise PublishedMarketStateError("snapshot_option_chain_missing")
