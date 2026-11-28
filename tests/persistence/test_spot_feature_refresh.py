@@ -25,6 +25,7 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
             }
         )
     latest_ts = candles[-1]["date"]
+    refresh_as_of = latest_ts + timedelta(minutes=1)
 
     try:
         store.write_spot_candles(
@@ -36,7 +37,7 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
         store.refresh_latest_spot_feature(
             symbol="NIFTY",
             instrument_token=256265,
-            as_of=latest_ts,
+            as_of=refresh_as_of,
         )
 
         row = store.conn.execute(
@@ -55,7 +56,7 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
 
         assert row is not None
         assert row[0] == latest_ts
-        assert row[1] == latest_ts
+        assert row[1] == refresh_as_of
         assert row[2] == pytest.approx(
             candles[-2]["close"] / candles[-17]["close"] - 1
         )
