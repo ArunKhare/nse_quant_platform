@@ -167,6 +167,27 @@ def _market_state_payload(
         [spot_token],
     ).fetchone()
 
+    option_feature_columns = (
+        "feature_id", "ts", "run_id", "underlying", "expiry", "spot", "atm_iv",
+        "iv_rank", "iv_percentile", "realized_vol", "iv_rv_spread", "pcr",
+        "total_call_oi", "total_put_oi", "max_pain", "liquidity_score",
+        "intraday_shape", "short_momentum", "straddle_price",
+        "expected_move_pct", "expected_move_points", "diagnostics",
+    )
+    option_feature_row = store.conn.execute(
+        """
+        SELECT feature_id, ts, run_id, underlying, expiry, spot, atm_iv,
+               iv_rank, iv_percentile, realized_vol, iv_rv_spread, pcr,
+               total_call_oi, total_put_oi, max_pain, liquidity_score,
+               intraday_shape, short_momentum, straddle_price,
+               expected_move_pct, expected_move_points, diagnostics
+        FROM feature_snapshots
+        WHERE underlying = ? AND run_id = ? AND ts = ?
+        ORDER BY expiry LIMIT 1
+        """,
+        [symbol, run_id, source_ts],
+    ).fetchone()
+
     spot_tick = ticks.get(spot_token)
     tick_ts = _aware_datetime(
         (spot_tick or {}).get("exchange_ts")
@@ -178,6 +199,7 @@ def _market_state_payload(
     tick_age = (source_ts - tick_ts).total_seconds() if tick_ts else None
     feature_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
     chain_complete = bool(header and header[0])
+    option_features_complete = option_feature_row is not None
     spot_complete = bool(
         spot_tick
         and spot_tick.get("ltp") is not None
@@ -189,12 +211,17 @@ def _market_state_payload(
         and candle_ts is not None
     )
     completeness = {
-        "complete": chain_complete and spot_complete,
+        "complete": chain_complete and spot_complete and option_features_complete,
         "chain": {
             "complete": chain_complete,
             "expiry_count": int(header[1]) if header else 0,
             "quote_count": int(header[2]) if header else 0,
             "expiry_manifest": header[3] if header else {},
+        },
+        "option_features": {
+            "complete": option_features_complete,
+            "feature_ts": option_feature_row[1].isoformat() if option_feature_row else None,
+            "expiry": option_feature_row[4].isoformat() if option_feature_row else None,
         },
         "spot": {
             "complete": spot_complete,
@@ -211,6 +238,11 @@ def _market_state_payload(
         "source_ts": source_ts.isoformat(),
         "complete": completeness["complete"],
         "artifact_scope": "live_capture_observation",
+        "option_features": (
+            dict(zip(option_feature_columns, option_feature_row, strict=True))
+            if option_feature_row
+            else None
+        ),
         "decision_eligibility_asserted": False,
         "capture": {
             "connected": connected,
