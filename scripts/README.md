@@ -41,10 +41,10 @@ The paper loop reads only the published snapshot/history contract. It owns `deci
 Out-of-hours and stale-feature overrides are restricted to isolated replay mode:
 
 ```bash
-python scripts/run_paper_loop.py --replay-file path/to/chain-replay.json --spot-token 256265 --seconds 60 --allow-out-of-hours --allow-stale-features
+python scripts/run_paper_loop.py --replay-file path/to/chain-replay.json --replay-market-data-db path/to/quiescent-market-data-copy.duckdb --spot-token 256265 --seconds 60 --allow-out-of-hours --allow-stale-features
 ```
 
-The replay mode uses temporary stores and does not read or write operational databases.
+The replay mode copies the supplied, quiescent market-data database into a temporary directory, then uses temporary decision/order stores. The source database must be closed by its writer before copying. Replay never writes to the supplied source or the operational databases.
 
 Then inspect the result:
 
