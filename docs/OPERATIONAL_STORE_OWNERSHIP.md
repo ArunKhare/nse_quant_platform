@@ -58,9 +58,8 @@ The following mapping is the target ownership derived from the current table def
 
 ### 2.4 Not yet assigned to an operational store
 
-The following tables exist in the current monolithic schema but do not have a demonstrated requirement to live in one of the three operational stores:
+The following tables exist in the current monolithic schema but do not yet have a demonstrated requirement to live in one of the three operational stores:
 
-- `daily_rv_observations` is currently assigned to the market-data operational cache because the legacy VRP runtime reads/writes it there. Its long-term authoritative representation should be evaluated during Medallion migration.
 - `market_events`, `llm_enrichment`, `llm_enrichment_event_links`, `event_impact_evidence`, `event_reactions`: event/context pipeline data; assign to Medallion storage or a dedicated service only after inspecting active consumers and write paths.
 
 Do not copy these tables into all three databases as a compatibility measure. Their ownership must be decided from active producers, consumers, retention requirements, and the Medallion contract.
