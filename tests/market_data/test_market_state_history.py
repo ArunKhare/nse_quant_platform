@@ -238,6 +238,7 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
 
         snapshot = {
             "complete": True,
+            "artifact_scope": "live_capture_observation",
             "source_ts": source_ts.isoformat(),
             "decision_eligibility_asserted": False,
             "history_manifest": reference,
