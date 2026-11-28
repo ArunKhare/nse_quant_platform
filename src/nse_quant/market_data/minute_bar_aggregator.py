@@ -51,10 +51,15 @@ class SpotMinuteBarAggregator:
         if current is not None and minute_ts < current["date"]:
             return []
         if current is not None and minute_ts > current["date"]:
-            if instrument_token in self._discard_initial_bucket:
-                self._discard_initial_bucket.remove(instrument_token)
+            minute_gap = (minute_ts - current["date"]).total_seconds()
+            tick_gap = (tick_ts - previous_tick_ts).total_seconds() if previous_tick_ts else float("inf")
+            if minute_gap == 60 and tick_gap <= 90:
+                if instrument_token in self._discard_initial_bucket:
+                    self._discard_initial_bucket.remove(instrument_token)
+                else:
+                    completed.append(current.copy())
             else:
-                completed.append(current.copy())
+                self._discard_initial_bucket.discard(instrument_token)
             current = None
 
         if current is None:
