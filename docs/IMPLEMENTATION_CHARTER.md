@@ -1,9 +1,9 @@
 # NSE Quant Platform — Implementation Charter
 
 **Status:** Authoritative implementation contract  
-**Version:** 1.1.1  
+**Version:** 1.1.2  
 **Created:** 2026-11-22  
-**Last updated:** 2026-11-24  
+**Last updated:** 2026-11-28  
 **Owner:** Platform owner  
 
 This charter is the single source of truth for implementation decisions. It prevents architectural, regime, data, execution, and UI drift.
@@ -141,7 +141,7 @@ DuckDB Quack server-based access is optional. It must be validated on Windows an
 
 
 
-Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). Operational factories initialize role-scoped market-data, decisions, and paper-orders schemas; split-store `DecisionLoop` mode requires an explicit chain-snapshot provider and suppresses market-data writes from the paper-loop process; and `kite_stream` owns option stream, chain, option-feature, 1m spot-candle, and spot-feature capture while publishing versioned capture-observation snapshots. The paper loop still uses the legacy monolithic store and does not yet consume those snapshots, so operational and cross-process cutover remains incomplete.
+Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). Operational factories initialize role-scoped market-data, decisions, and paper-orders schemas; split-store `DecisionLoop` mode requires an explicit chain-snapshot provider and suppresses market-data writes from the paper-loop process; and `kite_stream` owns option stream, chain, option-feature, 1m spot-candle, and spot-feature capture. It publishes `market_state_v1` capture observations with a reference to `market_state_history_v1`, which carries bounded immutable Parquet history, dataset watermarks, coverage/sufficiency metadata, and content hashes. `SnapshotMarketDataStore` validates the exact manifest/artifacts and exposes a read-only in-memory DuckDB facade without opening the live market-data database. The reader is not yet wired into DecisionLoop replay or the paper-loop runtime; operational and cross-process cutover remains incomplete.
 
 ### Multi-terminal validation boundary
 
