@@ -112,11 +112,14 @@ def _publish_dataset(
     temp_table = f"_market_state_{uuid4().hex}"
     conn.execute(f"CREATE TEMP TABLE {temp_table} AS {query}", params)
     try:
-        columns = [
-            str(row[1])
-            for row in conn.execute(f"PRAGMA table_info('{temp_table}')").fetchall()
-        ]
-        schema_digest = hashlib.sha256("|".join(columns).encode("utf-8")).hexdigest()
+        schema_rows = conn.execute(f"PRAGMA table_info('{temp_table}')").fetchall()
+        columns = [str(row[1]) for row in schema_rows]
+        column_types = [str(row[2]) for row in schema_rows]
+        schema_descriptor = "|".join(
+            f"{name}:{column_type}"
+            for name, column_type in zip(columns, column_types, strict=True)
+        )
+        schema_digest = hashlib.sha256(schema_descriptor.encode("utf-8")).hexdigest()
         if partition_expression is None:
             partition_keys = ["all"]
         else:
@@ -219,6 +222,7 @@ def _publish_dataset(
             "coverage_start": min(min_values) if min_values else None,
             "coverage_end": max(max_values) if max_values else None,
             "columns": columns,
+            "column_types": column_types,
             "schema_sha256": schema_digest,
             "files": files,
         }
