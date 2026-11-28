@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, cast
 
+from nse_quant.research.candle_resampler import latest_completed_candles
+
 from nse_quant.features.availability import (
     CORE_1M_REQUIREMENTS,
     HTF_REQUIREMENTS,
@@ -118,6 +120,55 @@ class FeatureAvailabilityChecker:
             )
 
         return counts
+
+    def _derived_higher_timeframe_counts(
+        self,
+        *,
+        instrument_token: int,
+        as_of: datetime,
+    ) -> dict[str, int]:
+        """Count completed higher-timeframe buckets derived from canonical 1m candles."""
+        configured_limit = getattr(self._store, "history_limit", 6000)
+        history_limit = (
+            configured_limit
+            if isinstance(configured_limit, int)
+            and not isinstance(configured_limit, bool)
+            and configured_limit > 0
+            else 6000
+        )
+        rows = self._store.conn.execute(
+            """
+            SELECT ts, open, high, low, close, volume
+            FROM spot_candles
+            WHERE instrument_token = ?
+              AND interval = '1m'
+              AND ts < ?
+            ORDER BY ts DESC
+            LIMIT ?
+            """,
+            [instrument_token, as_of, history_limit],
+        ).fetchall()
+        candles = [
+            {
+                "date": row[0],
+                "open": row[1],
+                "high": row[2],
+                "low": row[3],
+                "close": row[4],
+                "volume": row[5],
+            }
+            for row in reversed(rows)
+        ]
+        return {
+            interval: len(
+                latest_completed_candles(
+                    candles,
+                    interval_minutes=minutes,
+                    limit=history_limit,
+                )
+            )
+            for interval, minutes in (("15m", 15), ("60m", 60))
+        }
 
     def _iv_counts(
         self,
