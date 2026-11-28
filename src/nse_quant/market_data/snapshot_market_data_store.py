@@ -479,6 +479,9 @@ class SnapshotMarketDataStore:
         if candidate.spot_instrument_token != self.spot_instrument_token:
             candidate.close()
             raise MarketStateHistoryError("snapshot_market_data_instrument_changed")
+        if candidate.source_ts < self.source_ts:
+            candidate.close()
+            raise MarketStateHistoryError("snapshot_market_data_watermark_regressed")
 
         previous_connection = self.conn
         self.manifest = candidate.manifest
