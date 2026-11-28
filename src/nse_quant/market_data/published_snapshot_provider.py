@@ -34,7 +34,7 @@ class PublishedMarketStateProvider:
     """
 
     def __init__(self, *, required_expiries: int) -> None:
-        if type(required_expiries) is not int or required_expiries < 1:
+        if isinstance(required_expiries, bool) or not isinstance(required_expiries, int) or required_expiries < 1:
             raise ValueError("required_expiries must be a positive integer")
         self.required_expiries = required_expiries
         self._symbol: str | None = None
