@@ -135,3 +135,14 @@ def test_gap_longer_than_one_minute_discards_unconfirmed_bar() -> None:
         "volume": 20,
         "oi": 10,
     }
+
+    assert aggregator.update(
+        instrument_token=token,
+        tick=tick(start + timedelta(minutes=3), 102.0, 130),
+    ) == []
+    completed = aggregator.update(
+        instrument_token=token,
+        tick=tick(start + timedelta(minutes=4), 103.0, 140),
+    )
+    assert len(completed) == 1
+    assert completed[0]["date"] == start + timedelta(minutes=3)
