@@ -55,6 +55,8 @@ def feature_bytes(**changes):
 
 @pytest.fixture
 def stores(tmp_path, monkeypatch):
+    global AS_OF
+    AS_OF = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
     paths = [tmp_path / f"{name}.duckdb" for name in ("bronze", "silver", "materialization", "gold")]
     for path in paths:
         with duckdb.connect(str(path)):
@@ -164,13 +166,18 @@ def test_candidate_not_available_before_recording_or_event_time(stores):
         ({"vrp_gate_passed": True}, "PROFILE_OR_AUTHORITY"),
         ({"iv30": -0.01}, "FINITE_POSITIVE_IV30"),
         (
-            {"source_time": (datetime.fromisoformat(AS_OF) + timedelta(seconds=1)).isoformat()},
+            {"source_time": "__FUTURE_SOURCE_TIME__"},
             "FUTURE_OR_UNORDERED_FEATURE_DEPENDENCY",
         ),
     ],
 )
 def test_invalid_feature_candidate_rejected_before_gold_write(stores, changes, reason):
     _, gold, _, current, persist = stores
+    if changes.get("source_time") == "__FUTURE_SOURCE_TIME__":
+        changes = {
+            **changes,
+            "source_time": (datetime.fromisoformat(AS_OF) + timedelta(seconds=1)).isoformat(),
+        }
     current["raw"] = feature_bytes(**changes)
     with pytest.raises(ValueError, match=reason):
         persist()

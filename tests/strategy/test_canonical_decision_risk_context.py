@@ -20,7 +20,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def evidence():
-    return {"institutional_regime": {"available": True, "complete": True, "regime_label": LABEL}}
+    return {
+        "institutional_regime": {
+            "available": True,
+            "complete": True,
+            "thresholds_provisional": False,
+            "decision_eligibility_asserted": False,
+            "regime_label": LABEL,
+        }
+    }
 
 
 def policy():

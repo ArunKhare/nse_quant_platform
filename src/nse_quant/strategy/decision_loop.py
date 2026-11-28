@@ -519,13 +519,9 @@ class DecisionLoop:
             trend_regime = market_regime.get("trend_regime") if market_regime else None
             volatility_regime = market_regime.get("volatility_regime") if market_regime else None
             market_context_daily_trend_vol = (
-                f"{trend_regime}|{volatility_regime}"
-                if trend_regime and volatility_regime
-                else None
+                f"{trend_regime}|{volatility_regime}" if trend_regime and volatility_regime else None
             )
-            market_context_source = (
-                "daily_market_regime" if market_context_daily_trend_vol else "unavailable"
-            )
+            market_context_source = "daily_market_regime" if market_context_daily_trend_vol else "unavailable"
             market_context_vocabulary = market_regime.get("regime_vocabulary") if market_regime else None
 
             regime_policy = self.store.latest_regime_policy(
@@ -1370,6 +1366,19 @@ class DecisionLoop:
                 reason="non_canonical_regime",
             )
 
+        rejection = canonical_risk_rejection(current_regime, regime_policy)
+        if rejection is not None:
+            return RegimeRiskLimits(
+                regime=current_regime,
+                allowed=False,
+                max_lots_per_order=0,
+                max_open_positions=0,
+                max_notional_exposure=0.0,
+                max_portfolio_vega=0.0,
+                max_daily_loss=0.0,
+                reason=rejection,
+            )
+
         profile = self.settings.get_strategy_profile("iron_condor_monitor")
         configured_allowlist = set(profile.regime_policy.allowed_regimes)
         configured_blocklist = set(profile.regime_policy.blocked_regimes)
@@ -1890,13 +1899,7 @@ class DecisionLoop:
         thresholds_approved = institutional.get("thresholds_provisional") is False
         eligibility_not_asserted = institutional.get("decision_eligibility_asserted") is False
         canonical = is_canonical_regime_label(label)
-        eligible = (
-            available
-            and complete
-            and thresholds_approved
-            and eligibility_not_asserted
-            and canonical
-        )
+        eligible = available and complete and thresholds_approved and eligibility_not_asserted and canonical
         return {
             "regime_label": label,
             "regime_label_canonical": canonical,
