@@ -3,7 +3,7 @@
 **Status:** Implementation inventory — schema cutover not yet complete  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
-**Implementation baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
+**Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
 
 ## 1. Purpose
 
@@ -77,12 +77,12 @@ At the inspected HEAD:
 7. `scripts/run_paper_loop.py` currently constructs one `DuckDBStore()`, passes it to `DecisionLoop`, and performs market-data capture from that process.
 8. `DecisionLoop` supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Split-store mode now requires an explicit chain-snapshot provider and disables both fetched-option-stream and feature-snapshot writes from the paper-loop process. Legacy single-store mode retains its compatibility writes.
 9. `kite_stream.py` now aggregates completed WebSocket ticks into canonical 1m spot candles, refreshes `spot_features`, and supports explicit provider warm-up for configured canonical intervals (`1m` and `day`). The aggregator discards the first partial minute after startup, ignores out-of-order ticks, derives per-minute volume from Kite's cumulative `volume_traded` counter, and drops unconfirmed bars across gaps or session breaks.
-11. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, capture completeness, and a reference to a separate `market_state_history_v1` manifest. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
-12. `market_state_history.py` publishes immutable Parquet artifacts for bounded 1m/day candles, option-IV history, the latest prior option batch and feature row, underlying-IV observations, daily RV, spot features, daily regimes, and regime policies. Monthly partitions are content-fingerprinted and reused when unchanged; each file and the manifest are SHA-256 pinned. The history manifest records source watermarks, cutoffs, coverage counts, sufficiency indicators, provenance, and the shared resampler version.
-13. `snapshot_market_data_store.py` validates the exact manifest referenced by the JSON snapshot, verifies artifact paths/hashes/row counts/schemas/freshness and point-in-time cutoffs, then exposes an in-memory DuckDB read facade over Parquet. It does not open the live `market_data.duckdb` file and does not create another operational database.
-14. `FeatureAvailabilityChecker` now obtains exact option-IV observation/day counts from the snapshot manifest when using the snapshot facade. Its 15m/60m counts derive from canonical 1m candles through the shared resampler.
-15. `MarketStructurePlugin` now consumes provider daily candles for its daily timeframe; the current IST date is excluded. Intraday timeframes remain derived from canonical 1m candles.
-16. The paper loop still uses the legacy monolithic store and still captures market data. The snapshot reader is not yet wired into the paper-loop replay or live decision path; Stage C is therefore not accepted and Stage D must not begin.
+10. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, capture completeness, and a reference to a separate `market_state_history_v1` manifest. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
+11. `market_state_history.py` publishes immutable Parquet artifacts for bounded 1m/day candles, option-IV history, the latest prior option batch and feature row, underlying-IV observations, daily RV, spot features, daily regimes, and regime policies. Monthly partitions are content-fingerprinted and reused when unchanged; each file and the manifest are SHA-256 pinned. The history manifest records source watermarks, cutoffs, coverage counts, sufficiency indicators, provenance, and the shared resampler version.
+12. `snapshot_market_data_store.py` validates the exact manifest referenced by the JSON snapshot, verifies artifact paths/hashes/row counts/schemas/freshness and point-in-time cutoffs, then exposes an in-memory DuckDB read facade over Parquet. It does not open the live `market_data.duckdb` file and does not create another operational database.
+13. `FeatureAvailabilityChecker` now obtains exact option-IV observation/day counts from the snapshot manifest when using the snapshot facade. Its 15m/60m counts derive from canonical 1m candles through the shared resampler.
+14. `MarketStructurePlugin` now consumes provider daily candles for its daily timeframe; the current IST date is excluded. Intraday timeframes remain derived from canonical 1m candles.
+15. The paper loop still uses the legacy monolithic store and still captures market data. The snapshot reader is not yet wired into the paper-loop replay or live decision path; Stage C is therefore not accepted and Stage D must not begin.
 
 ## 3.1 Stage C point-in-time read-dependency inventory
 
