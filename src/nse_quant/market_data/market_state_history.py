@@ -176,6 +176,7 @@ def _publish_dataset(
             )
             os.close(descriptor)
             temporary_path = Path(temporary_name)
+            temporary_path.unlink(missing_ok=True)
             try:
                 conn.execute(
                     f"COPY (SELECT * FROM {temp_table} WHERE {where}) "
@@ -471,10 +472,21 @@ def publish_market_state_history(
             max_column=max_column,
         )
         dataset["source_watermark"] = source_ts.isoformat()
-        dataset["cutoff"] = {
-            "inclusive": source_ts.isoformat(),
-            "daily_date_exclusive": daily_cutoff.isoformat(),
-        }
+        if name == "spot_candles_1m":
+            dataset["cutoff"] = {
+                "source_start_inclusive": source_start.isoformat(),
+                "source_ts_inclusive": source_ts.isoformat(),
+            }
+        elif name == "spot_candles_day":
+            dataset["cutoff"] = {"trade_date_exclusive": daily_cutoff.isoformat()}
+        elif name == "option_stream_prior" or name == "feature_snapshots_prior":
+            dataset["cutoff"] = {"source_ts_exclusive": source_ts.isoformat()}
+        elif name == "daily_rv_observations":
+            dataset["cutoff"] = {"trading_date_inclusive": daily_cutoff.isoformat()}
+        elif name == "regime_policies":
+            dataset["cutoff"] = {"created_at_inclusive": source_ts.isoformat()}
+        else:
+            dataset["cutoff"] = {"source_ts_inclusive": source_ts.isoformat()}
         datasets[name] = dataset
 
     option_iv_count = int(
@@ -485,6 +497,20 @@ def publish_market_state_history(
                 SELECT ts
                 FROM option_stream
                 WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
+                GROUP BY ts
+            )
+            """,
+            [symbol, source_ts],
+        ).fetchone()[0]
+    )
+    option_iv_count_exclusive = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM (
+                SELECT ts
+                FROM option_stream
+                WHERE underlying = ? AND ts < ? AND iv IS NOT NULL
                 GROUP BY ts
             )
             """,
@@ -503,6 +529,25 @@ def publish_market_state_history(
                    AND rv.trading_date = CAST(iv.ts AS DATE)
                 WHERE iv.underlying = ?
                   AND iv.ts <= ?
+                GROUP BY CAST(iv.ts AS DATE)
+            )
+            """,
+            [symbol, symbol, source_ts],
+        ).fetchone()[0]
+    )
+
+    aligned_iv_rv_count_exclusive = int(
+        store.conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM (
+                SELECT CAST(iv.ts AS DATE) AS trading_date
+                FROM underlying_iv_observations AS iv
+                INNER JOIN daily_rv_observations AS rv
+                    ON rv.symbol = ?
+                   AND rv.trading_date = CAST(iv.ts AS DATE)
+                WHERE iv.underlying = ?
+                  AND iv.ts < ?
                 GROUP BY CAST(iv.ts AS DATE)
             )
             """,
@@ -534,7 +579,9 @@ def publish_market_state_history(
             ),
         },
         "source_counts": {
+            "option_iv_observations_exclusive": option_iv_count_exclusive,
             "option_iv_observations_inclusive": option_iv_count,
+            "iv_rv_aligned_observations_exclusive": aligned_iv_rv_count_exclusive,
             "iv_rv_aligned_observations_inclusive": aligned_iv_rv_count,
         },
         "resampler_version": CANDLE_RESAMPLER_VERSION,
@@ -557,10 +604,12 @@ def publish_market_state_history(
     manifests_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifests_dir / f"{manifest_id}.json"
     atomic_write_json(manifest_path, manifest)
+    manifest_sha256 = _sha256(manifest_path)
     pointer = {
         "schema_version": MARKET_STATE_HISTORY_SCHEMA_VERSION,
         "manifest_id": manifest_id,
         "manifest_path": _relative_path(root, manifest_path),
+        "manifest_sha256": manifest_sha256,
         "source_ts": source_ts.isoformat(),
         "published_at": published_at.isoformat(),
         "complete": True,
@@ -570,6 +619,7 @@ def publish_market_state_history(
         "schema_version": MARKET_STATE_HISTORY_SCHEMA_VERSION,
         "manifest_id": manifest_id,
         "manifest_path": pointer["manifest_path"],
+        "manifest_sha256": manifest_sha256,
         "source_ts": source_ts.isoformat(),
         "published_at": published_at.isoformat(),
         "complete": True,
@@ -584,13 +634,19 @@ def read_market_state_history_manifest(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Validate the exact immutable history manifest referenced by a market snapshot."""
-    if max_age_seconds <= 0:
-        raise ValueError("max_age_seconds_must_be_positive")
+    import math
+
+    if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
+        raise ValueError("max_age_seconds_must_be_finite_and_positive")
     if not isinstance(reference, dict):
         raise MarketStateHistoryError("history_manifest_reference_missing")
     if reference.get("schema_version") != MARKET_STATE_HISTORY_SCHEMA_VERSION:
         raise MarketStateHistoryError("unsupported_history_reference_schema")
+    if reference.get("complete") is not True:
+        raise MarketStateHistoryError("history_manifest_reference_incomplete")
     manifest_path = _resolve_manifest_path(root, reference.get("manifest_path"))
+    if _sha256(manifest_path) != reference.get("manifest_sha256"):
+        raise MarketStateHistoryError("history_manifest_hash_mismatch")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -605,6 +661,8 @@ def read_market_state_history_manifest(
         raise MarketStateHistoryError("history_manifest_identity_mismatch")
     if manifest.get("source_ts") != reference.get("source_ts"):
         raise MarketStateHistoryError("history_manifest_source_timestamp_mismatch")
+    if manifest.get("published_at") != reference.get("published_at"):
+        raise MarketStateHistoryError("history_manifest_published_timestamp_mismatch")
     if manifest.get("complete") is not True or manifest.get("decision_eligibility_asserted") is not False:
         raise MarketStateHistoryError("history_manifest_not_complete_observation")
 
@@ -616,7 +674,10 @@ def read_market_state_history_manifest(
     clock = clock.astimezone(UTC)
     if source_ts > clock or published_at > clock:
         raise MarketStateHistoryError("future_history_manifest_timestamp")
-    if (clock - source_ts).total_seconds() > max_age_seconds:
+    if (
+        (clock - source_ts).total_seconds() > max_age_seconds
+        or (clock - published_at).total_seconds() > max_age_seconds
+    ):
         raise MarketStateHistoryError("stale_market_state_history")
 
     datasets = manifest.get("datasets")
