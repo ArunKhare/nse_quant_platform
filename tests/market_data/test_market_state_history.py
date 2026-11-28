@@ -218,6 +218,7 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
         assert manifest["source_counts"]["iv_rv_aligned_observations_inclusive"] == 1
 
         snapshot = {
+            "complete": True,
             "source_ts": source_ts.isoformat(),
             "decision_eligibility_asserted": False,
             "history_manifest": reference,
@@ -357,6 +358,7 @@ def test_snapshot_history_counts_reject_as_of_before_source_watermark(tmp_path: 
         snapshot_store = open_market_state_snapshot_store(
             root,
             {
+                "complete": True,
                 "source_ts": source_ts.isoformat(),
                 "decision_eligibility_asserted": False,
                 "history_manifest": reference,
