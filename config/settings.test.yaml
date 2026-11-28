@@ -19,6 +19,7 @@ runtime:
   allow_out_of_hours_testing: true
 
 storage:
+  # Legacy monolithic compatibility path; not an operational-store target.
   db_path: data/nse_quant.duckdb
   parquet_dir: data/parquet
   dashboard_host: 127.0.0.1
