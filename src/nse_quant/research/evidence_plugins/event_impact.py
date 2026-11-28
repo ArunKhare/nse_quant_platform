@@ -9,6 +9,7 @@ from typing import Any
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
+    has_table,
 )
 
 
