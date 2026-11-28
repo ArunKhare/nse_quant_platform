@@ -203,6 +203,15 @@ class SnapshotMarketDataStore:
         if latest_daily_date is not None and latest_daily_date >= daily_cutoff:
             raise MarketStateHistoryError("current_day_candle_in_daily_history")
 
+        latest_regime_date = self.conn.execute(
+            """
+            SELECT MAX(CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE))
+            FROM market_regimes
+            """
+        ).fetchone()[0]
+        if latest_regime_date is not None and latest_regime_date >= daily_cutoff:
+            raise MarketStateHistoryError("current_or_future_daily_market_regime")
+
         latest_rv_date = self.conn.execute(
             "SELECT MAX(trading_date) FROM daily_rv_observations"
         ).fetchone()[0]
