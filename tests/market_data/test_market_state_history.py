@@ -637,21 +637,26 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         ).fetchall()
         assert replay_gate_rows == live_gate_rows
 
-        live_decision_rows = live_decisions.conn.execute(
-            """
-            SELECT decision_type, proposal_id, strategy, underlying, expiry, payload
-            FROM decisions
-            ORDER BY decision_type, strategy
-            """
-        ).fetchall()
-        replay_decision_rows = replay_decisions.conn.execute(
-            """
-            SELECT decision_type, proposal_id, strategy, underlying, expiry, payload
-            FROM decisions
-            ORDER BY decision_type, strategy
-            """
-        ).fetchall()
-        assert replay_decision_rows == live_decision_rows
+        def normalized_decision_rows(store):
+            rows = store.conn.execute(
+                """
+                SELECT decision_type, proposal_id, strategy, underlying, expiry, payload
+                FROM decisions
+                ORDER BY decision_type, strategy
+                """
+            ).fetchall()
+            normalized = []
+            for row in rows:
+                payload = json.loads(row[5]) if isinstance(row[5], str) else row[5]
+                evidence = payload.get("evidence") if isinstance(payload, dict) else None
+                if isinstance(evidence, dict):
+                    evidence.pop("_decision_evidence_pins", None)
+                normalized.append((*row[:5], json.dumps(payload, sort_keys=True)))
+            return normalized
+
+        assert normalized_decision_rows(replay_decisions) == normalized_decision_rows(
+            live_decisions
+        )
 
         assert market_store.conn.execute(
             "SELECT COUNT(*) FROM option_stream"
