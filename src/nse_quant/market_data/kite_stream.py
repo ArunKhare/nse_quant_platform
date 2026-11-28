@@ -81,6 +81,17 @@ def _persist_option_feature_snapshot(
     """Persist the canonical option feature row beside its captured chain batch."""
     if not snapshots:
         return None
+    chain_status = store.conn.execute(
+        """
+        SELECT complete
+        FROM option_chain_snapshots
+        WHERE underlying = ? AND run_id = ? AND ts = ?
+        LIMIT 1
+        """,
+        [snapshots[0].underlying, run_id, snapshots[0].ts],
+    ).fetchone()
+    if chain_status is None or chain_status[0] is not True:
+        return None
     combined_snapshot = snapshots[0].model_copy(
         update={
             "expiry": min(snapshot.expiry for snapshot in snapshots),
