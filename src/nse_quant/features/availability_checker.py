@@ -13,7 +13,6 @@ from nse_quant.features.availability import (
     FeatureAvailabilityReport,
 )
 
-
 from nse_quant.research.candle_resampler import latest_completed_candles
 
 
