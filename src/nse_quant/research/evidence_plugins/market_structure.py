@@ -7,6 +7,7 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.research.candle_resampler import (
+    ResampledCandle,
     latest_completed_candles,
 )
 from nse_quant.research.evidence_plugins.base import (
