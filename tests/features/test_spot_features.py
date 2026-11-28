@@ -29,7 +29,9 @@ def make_minute_candles() -> pd.DataFrame:
         tz="UTC",
     )
     closes = [
-        25_000.0 if ts.hour == 9 else 25_100.0
+        25_000.0
+        if ts.hour == 9 and ts.minute < 15
+        else 25_100.0 if ts.hour == 9 else 25_200.0
         for ts in timestamps
     ]
     return pd.DataFrame(
@@ -65,4 +67,4 @@ def test_higher_timeframe_features_are_resampled_from_one_minute_and_lookahead_s
 
     # The first 60m bucket closes at 10:00; trend needs a second completed bucket.
     assert pd.isna(features.loc[60, "trend_60m"])
-    assert features.loc[120, "trend_60m"] == pytest.approx(25_100.0 / 25_000.0 - 1)
+    assert features.loc[120, "trend_60m"] == pytest.approx(25_200.0 / 25_100.0 - 1)
