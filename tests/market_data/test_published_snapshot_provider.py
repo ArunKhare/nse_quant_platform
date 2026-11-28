@@ -145,3 +145,17 @@ def test_provider_requires_loaded_snapshot_and_matching_symbol() -> None:
     provider.update(_payload())
     with pytest.raises(PublishedMarketStateError, match="snapshot_symbol_mismatch"):
         provider.resolve_spot_instrument_token("BANKNIFTY")
+
+
+
+def test_provider_rejects_source_watermark_regression() -> None:
+    provider = PublishedMarketStateProvider(required_expiries=2)
+    provider.update(_payload())
+    earlier = SOURCE_TS - timedelta(seconds=1)
+    invalid = _payload()
+    invalid["source_ts"] = earlier.isoformat()
+
+    with pytest.raises(PublishedMarketStateError, match="snapshot_source_watermark_regressed"):
+        provider.update(invalid)
+
+    assert provider.source_ts == SOURCE_TS
