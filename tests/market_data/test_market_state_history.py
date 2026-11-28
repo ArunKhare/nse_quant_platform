@@ -269,9 +269,9 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
                 snapshot_store.completed_daily_closes(
                     instrument_token=256265,
                     before=datetime.combine(
-                        source_ts.astimezone().date(),
+                        source_ts.astimezone(IST).date(),
                         time.min,
-                        tzinfo=source_ts.tzinfo,
+                        tzinfo=IST,
                     ),
                     limit=5,
                 )
@@ -293,7 +293,7 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
 def test_history_manifest_rejects_tampered_parquet(tmp_path: Path) -> None:
     store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
     source_ts = datetime.now(UTC) - timedelta(seconds=2)
-    near_expiry = source_ts.date() + timedelta(days=5)
+    near_expiry = source_ts.astimezone(IST).date() + timedelta(days=5)
     root = tmp_path / "market_state"
     try:
         _seed_market_data(store, source_ts, near_expiry)
@@ -336,7 +336,7 @@ def test_history_manifest_rejects_path_escape_and_stale_source(tmp_path: Path) -
                 root,
                 reference,
                 max_age_seconds=0.1,
-                now=source_ts + timedelta(seconds=2),
+                now=datetime.now(UTC) + timedelta(seconds=1),
             )
     finally:
         store.close()
