@@ -217,7 +217,7 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
         assert manifest["source_counts"]["option_iv_days_inclusive"] == 1
         assert manifest["source_counts"]["iv_rv_aligned_observations_inclusive"] == 1
         assert manifest["history_coverage"]["spot_1m"]["available_source_rows"] == 20
-        assert manifest["history_coverage"]["spot_1m"]["truncated"] is False
+        assert manifest["history_coverage"]["spot_1m"]["har_truncated"] is False
         assert manifest["history_coverage"]["option_iv_availability"]["sufficient"] is False
         assert manifest["history_coverage"]["iv_rv_alignment"]["sufficient"] is False
 
