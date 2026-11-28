@@ -50,7 +50,11 @@ from nse_quant.persistence.store_factory import (
     open_decisions_store,
     open_paper_orders_store,
 )
-from nse_quant.persistence.store_paths import market_data_store_path
+from nse_quant.persistence.store_paths import (
+    decisions_store_path,
+    market_data_store_path,
+    paper_orders_store_path,
+)
 from nse_quant.strategy.decision_loop import DecisionLoop
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -225,9 +229,14 @@ def main() -> int:
         replay_source_db = Path(args.replay_market_data_db).expanduser().resolve()
         if not replay_source_db.is_file():
             raise FileNotFoundError(f"replay market-data database not found: {replay_source_db}")
-        if replay_source_db == market_data_store_path().resolve():
+        operational_store_paths = {
+            market_data_store_path().resolve(),
+            decisions_store_path().resolve(),
+            paper_orders_store_path().resolve(),
+        }
+        if replay_source_db in operational_store_paths:
             raise ValueError(
-                "replay source must be a separate quiescent copy, not the operational market-data database"
+                "replay source must be a separate quiescent copy, not an operational database"
             )
         provider = ReplayMarketDataProvider.from_json(
             args.replay_file,
