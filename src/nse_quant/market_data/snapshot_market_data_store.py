@@ -98,6 +98,30 @@ class SnapshotMarketDataStore:
         self._create_view("option_iv_history", self._dataset_paths("option_iv_history"))
 
     def _validate_view_contract(self) -> None:
+        schema_sources = {
+            "spot_candles": "spot_candles_1m",
+            "option_stream": "option_stream_prior",
+            "feature_snapshots": "feature_snapshots_prior",
+            "option_iv_history": "option_iv_history",
+            "underlying_iv_observations": "underlying_iv_observations",
+            "daily_rv_observations": "daily_rv_observations",
+            "spot_features": "spot_features",
+            "market_regimes": "market_regimes",
+            "regime_policies": "regime_policies",
+        }
+        for table, dataset_name in schema_sources.items():
+            expected_columns = self.manifest["datasets"][dataset_name]["columns"]
+            actual_columns = [
+                str(row[0])
+                for row in self.conn.execute(f"DESCRIBE {table}").fetchall()
+            ]
+            if actual_columns != expected_columns:
+                raise MarketStateHistoryError(f"snapshot_dataset_schema_mismatch:{table}")
+
+        daily_columns = self.manifest["datasets"]["spot_candles_day"]["columns"]
+        if daily_columns != self.manifest["datasets"]["spot_candles_1m"]["columns"]:
+            raise MarketStateHistoryError("spot_candle_interval_schema_mismatch")
+
         expected_counts = {
             "spot_candles": (
                 int(self.manifest["datasets"]["spot_candles_1m"]["row_count"])
