@@ -57,10 +57,18 @@ def _payload() -> dict:
         "artifact_scope": "live_capture_observation",
         "source_ts": SOURCE_TS.isoformat(),
         "decision_eligibility_asserted": False,
-        "capture": {"symbol": "NIFTY", "spot_instrument_token": 256265},
+        "capture": {
+            "symbol": "NIFTY",
+            "spot_instrument_token": 256265,
+            "max_age_seconds": 30,
+        },
         "option_features": {"underlying": "NIFTY", "ts": SOURCE_TS.isoformat()},
         "spot": {
-            "latest_tick": {"instrument_token": 256265, "ltp": 25_000.0},
+            "latest_tick": {
+                "instrument_token": 256265,
+                "ltp": 25_000.0,
+                "received_at": SOURCE_TS.isoformat(),
+            },
             "latest_feature": {
                 "symbol": "NIFTY",
                 "ts": (SOURCE_TS - timedelta(seconds=1)).isoformat(),
