@@ -58,6 +58,16 @@ def _payload() -> dict:
         "source_ts": SOURCE_TS.isoformat(),
         "decision_eligibility_asserted": False,
         "capture": {"symbol": "NIFTY", "spot_instrument_token": 256265},
+        "option_features": {"underlying": "NIFTY", "ts": SOURCE_TS.isoformat()},
+        "spot": {
+            "latest_tick": {"instrument_token": 256265, "ltp": 25_000.0},
+            "latest_feature": {
+                "symbol": "NIFTY",
+                "ts": (SOURCE_TS - timedelta(seconds=1)).isoformat(),
+                "refreshed_at": SOURCE_TS.isoformat(),
+                "close": 25_000.0,
+            },
+        },
         "completeness": {
             "complete": True,
             "chain": {"complete": True, "expiry_count": 2, "quote_count": 2},
