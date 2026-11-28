@@ -77,6 +77,8 @@ def _load_previous_manifest(root: Path) -> dict[str, Any] | None:
         raise MarketStateHistoryError("previous_history_pointer_invalid")
     if pointer.get("schema_version") != MARKET_STATE_HISTORY_SCHEMA_VERSION:
         raise MarketStateHistoryError("previous_history_pointer_schema_unsupported")
+    if pointer.get("complete") is not True:
+        raise MarketStateHistoryError("previous_history_pointer_incomplete")
     manifest_path = _resolve_manifest_path(root, pointer.get("manifest_path"))
     if not manifest_path.is_file() or _sha256(manifest_path) != pointer.get("manifest_sha256"):
         raise MarketStateHistoryError("previous_history_manifest_hash_mismatch")
@@ -89,6 +91,7 @@ def _load_previous_manifest(root: Path) -> dict[str, Any] | None:
         or manifest.get("schema_version") != MARKET_STATE_HISTORY_SCHEMA_VERSION
         or manifest.get("manifest_id") != pointer.get("manifest_id")
         or manifest.get("source_ts") != pointer.get("source_ts")
+        or manifest.get("complete") is not True
     ):
         raise MarketStateHistoryError("previous_history_manifest_identity_mismatch")
     return manifest
@@ -396,7 +399,7 @@ def publish_market_state_history(
             [
                 symbol, source_ts,
                 symbol, source_ts,
-                symbol, source_ts, settings.evidence.plugins.institutional_regime.iv_history_limit,
+                symbol, source_ts, settings.evidence.plugins.institutional_regime.iv_history_limit + 1,
             ],
             "strftime(ts, '%Y-%m')",
             "ts",
@@ -599,6 +602,9 @@ def publish_market_state_history(
             "underlying_iv_history_limit_per_expiry": (
                 settings.evidence.plugins.institutional_regime.iv_history_limit
             ),
+            "underlying_iv_rows_per_expiry_including_current": (
+                settings.evidence.plugins.institutional_regime.iv_history_limit + 1
+            ),
         },
         "source_counts": {
             "option_iv_observations_exclusive": option_iv_count_exclusive,
@@ -728,6 +734,8 @@ def read_market_state_history_manifest(
         dataset = datasets[name]
         if not isinstance(dataset, dict) or dataset.get("complete") is not True:
             raise MarketStateHistoryError(f"history_dataset_incomplete:{name}")
+        if dataset.get("source_watermark") != manifest.get("source_ts"):
+            raise MarketStateHistoryError(f"history_dataset_watermark_mismatch:{name}")
         files = dataset.get("files")
         if not isinstance(files, list) or not files:
             raise MarketStateHistoryError(f"history_dataset_files_missing:{name}")
@@ -742,6 +750,8 @@ def read_market_state_history_manifest(
                 raise MarketStateHistoryError(f"history_artifact_size_mismatch:{name}")
             if _sha256(artifact_path) != item.get("sha256"):
                 raise MarketStateHistoryError(f"history_artifact_hash_mismatch:{name}")
+            if item.get("schema_sha256") != dataset.get("schema_sha256"):
+                raise MarketStateHistoryError(f"history_artifact_schema_mismatch:{name}")
             actual_rows += int(item.get("row_count", -1))
         if actual_rows != dataset.get("row_count"):
             raise MarketStateHistoryError(f"history_dataset_row_count_mismatch:{name}")
