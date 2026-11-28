@@ -28,6 +28,21 @@ class EventImpactMapper(EvidencePlugin):
     def build(self, context: DecisionContext) -> dict[str, Any]:
         as_of = context.ts
         symbol = context.symbol
+        if not has_table(self._store.conn, "market_events"):
+            return {
+                "available": False,
+                "complete": False,
+                "as_of": as_of.isoformat(),
+                "symbol": symbol,
+                "events_considered": None,
+                "mapped_events": 0,
+                "instrument_mappings": [],
+                "recommended_action": "UNAVAILABLE",
+                "block_new_entries": False,
+                "decision_eligibility_asserted": False,
+                "reason": "market_events_source_not_provisioned",
+            }
+
         rows = self._store.conn.execute(
             """
             SELECT
