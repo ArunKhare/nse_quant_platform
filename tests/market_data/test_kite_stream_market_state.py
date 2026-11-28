@@ -182,3 +182,33 @@ def test_kite_capture_owner_persists_option_features_for_exact_chain_batch(tmp_p
         assert row[3] is not None
     finally:
         store.close()
+
+
+def test_kite_capture_owner_does_not_publish_option_features_for_incomplete_chain(tmp_path) -> None:
+    store = open_market_data_store(base_path=tmp_path / "legacy.duckdb")
+    source_ts = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
+    snapshots = [
+        _snapshot(date(2026, 12, 3), 101, source_ts),
+        _snapshot(date(2026, 12, 10), 102, source_ts),
+    ]
+    for snapshot in snapshots:
+        for quote in snapshot.quotes:
+            quote.iv = None
+            quote.delta = None
+            quote.gamma = None
+            quote.vega = None
+            quote.theta = None
+        store.write_option_stream("capture-run", snapshot, {})
+    store.write_chain_snapshot_summary(run_id="capture-run", snapshots=snapshots)
+
+    try:
+        feature_id = _persist_option_feature_snapshot(
+            store=store,
+            run_id="capture-run",
+            snapshots=snapshots,
+            spot_token=256265,
+        )
+        assert feature_id is None
+        assert store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 0
+    finally:
+        store.close()
