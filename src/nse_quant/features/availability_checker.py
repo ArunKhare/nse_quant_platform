@@ -141,7 +141,7 @@ class FeatureAvailabilityChecker:
             FROM spot_candles
             WHERE instrument_token = ?
               AND interval = '1m'
-              AND ts < ?
+              AND ts + INTERVAL '1 minute' <= ?
             ORDER BY ts DESC
             LIMIT ?
             """,
