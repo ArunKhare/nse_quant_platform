@@ -273,6 +273,8 @@ def test_market_state_payload_rejects_old_candle_even_when_feature_refresh_is_re
 
         assert payload["complete"] is False
         assert payload["completeness"]["spot"]["feature_age_seconds"] == 0
+        assert payload["completeness"]["spot"]["feature_source_age_seconds"] == 1_200
+        assert payload["completeness"]["spot"]["feature_refreshed_at"] == source_ts.isoformat()
         assert payload["completeness"]["spot"]["candle_age_seconds"] == 1_200
         assert payload["completeness"]["spot"]["complete"] is False
     finally:
