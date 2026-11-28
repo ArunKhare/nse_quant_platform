@@ -729,3 +729,64 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         live_orders.close()
         replay_decisions.close()
         replay_orders.close()
+
+
+
+def test_snapshot_store_refresh_swaps_validated_generation_atomically(tmp_path: Path) -> None:
+    market_store = open_market_data_store(base_path=tmp_path / "market_data.duckdb")
+    source_ts = datetime.now(UTC) - timedelta(seconds=2)
+    near_expiry = source_ts.astimezone(IST).date() + timedelta(days=5)
+    root = tmp_path / "market_state"
+    snapshot_store = None
+    try:
+        _seed_market_data(market_store, source_ts, near_expiry)
+        reference = _publish(market_store, root, source_ts, near_expiry)
+        snapshot = {
+            "complete": True,
+            "artifact_scope": "live_capture_observation",
+            "source_ts": source_ts.isoformat(),
+            "decision_eligibility_asserted": False,
+            "history_manifest": reference,
+            "capture": {"symbol": "NIFTY", "spot_instrument_token": 256265},
+        }
+        now = datetime.now(UTC) + timedelta(seconds=1)
+        snapshot_store = open_market_state_snapshot_store(
+            root,
+            snapshot,
+            max_age_seconds=30,
+            now=now,
+        )
+        previous_connection = snapshot_store.conn
+
+        snapshot_store.refresh_from_snapshot(
+            snapshot,
+            max_age_seconds=30,
+            now=now,
+        )
+
+        assert snapshot_store.conn is not previous_connection
+        assert snapshot_store.source_ts == source_ts
+        assert snapshot_store.conn.execute(
+            "SELECT COUNT(*) FROM option_stream"
+        ).fetchone()[0] == 1
+
+        invalid_snapshot = {**snapshot, "artifact_scope": "unsupported"}
+        active_connection = snapshot_store.conn
+        with pytest.raises(
+            MarketStateHistoryError,
+            match="unsupported_market_state_artifact_scope",
+        ):
+            snapshot_store.refresh_from_snapshot(
+                invalid_snapshot,
+                max_age_seconds=30,
+                now=now,
+            )
+
+        assert snapshot_store.conn is active_connection
+        assert snapshot_store.conn.execute(
+            "SELECT COUNT(*) FROM option_stream"
+        ).fetchone()[0] == 1
+    finally:
+        if snapshot_store is not None:
+            snapshot_store.close()
+        market_store.close()
