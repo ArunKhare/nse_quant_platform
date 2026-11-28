@@ -14,7 +14,7 @@ from uuid import uuid4
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import Settings, get_settings
 from nse_quant.market_data.market_state_publication import atomic_write_json
-from nse_quant.research.candle_resampler import CANDLE_RESAMPLER_VERSION
+from nse_quant.market_data.candle_resampler import CANDLE_RESAMPLER_VERSION
 
 MARKET_STATE_HISTORY_SCHEMA_VERSION = "market_state_history_v1"
 _OPTION_HISTORY_SNAPSHOT_LIMIT = 252
