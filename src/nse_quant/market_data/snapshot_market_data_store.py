@@ -31,6 +31,11 @@ def _safe_sql_string(value: str) -> str:
     return value.replace("'", "''")
 
 
+def _normalize_column_type(value: str) -> str:
+    normalized = value.upper().strip()
+    return "VARCHAR" if normalized == "JSON" else normalized
+
+
 class SnapshotMarketDataStore:
     """Read-only store facade exposing the market-data reads used by DecisionLoop."""
 
@@ -115,14 +120,30 @@ class SnapshotMarketDataStore:
             actual_columns = [str(row[0]) for row in describe_rows]
             actual_types = [str(row[1]) for row in describe_rows]
             expected_types = self.manifest["datasets"][dataset_name]["column_types"]
-            if actual_columns != expected_columns or actual_types != expected_types:
+            normalized_actual_types = [
+                _normalize_column_type(value) for value in actual_types
+            ]
+            normalized_expected_types = [
+                _normalize_column_type(value) for value in expected_types
+            ]
+            if (
+                actual_columns != expected_columns
+                or normalized_actual_types != normalized_expected_types
+            ):
                 raise MarketStateHistoryError(f"snapshot_dataset_schema_mismatch:{table}")
 
         daily_dataset = self.manifest["datasets"]["spot_candles_day"]
         minute_dataset = self.manifest["datasets"]["spot_candles_1m"]
         if (
             daily_dataset["columns"] != minute_dataset["columns"]
-            or daily_dataset["column_types"] != minute_dataset["column_types"]
+            or [
+                _normalize_column_type(value)
+                for value in daily_dataset["column_types"]
+            ]
+            != [
+                _normalize_column_type(value)
+                for value in minute_dataset["column_types"]
+            ]
         ):
             raise MarketStateHistoryError("spot_candle_interval_schema_mismatch")
 
