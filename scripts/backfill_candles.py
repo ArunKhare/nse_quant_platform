@@ -30,8 +30,6 @@ from nse_quant.persistence.duckdb_store import DuckDBStore
 
 KITE_MAX_RANGE_DAYS = {
     "1m": 60,
-    "15m": 200,
-    "60m": 400,
     "day": 2000,
 }
 
