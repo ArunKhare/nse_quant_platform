@@ -265,7 +265,7 @@ def publish_market_state_history(
                 SELECT instrument_token, symbol, interval, ts, open, high, low, close, volume, oi
                 FROM spot_candles
                 WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
-                  AND ts <= ?
+                  AND ts >= ? AND ts <= ?
                 ORDER BY ts DESC
                 LIMIT ?
             )
@@ -280,7 +280,7 @@ def publish_market_state_history(
             [
                 symbol, spot_instrument_token, source_start, session_start,
                 _HAR_RV_SOURCE_LIMIT,
-                symbol, spot_instrument_token, source_ts,
+                symbol, spot_instrument_token, source_start, source_ts,
                 settings.evidence.plugins.multi_timeframe.history_limit,
             ],
             "strftime(ts, '%Y-%m')",
