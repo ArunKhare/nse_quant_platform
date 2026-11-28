@@ -270,14 +270,29 @@ class MarketDataSettings(BaseModel):
 
     index_instrument_tokens: dict[str, int] = Field(default_factory=dict)
 
+    # Provider-captured canonical candle inputs only. Higher intraday intervals
+    # are derived from 1m by the shared, versioned resampler.
     candle_intervals: dict[str, CandleIntervalSettings] = Field(
         default_factory=lambda: {
             "1m": CandleIntervalSettings(kite_interval="minute"),
-            "15m": CandleIntervalSettings(kite_interval="15minute"),
-            "60m": CandleIntervalSettings(kite_interval="60minute"),
             "day": CandleIntervalSettings(kite_interval="day"),
         }
     )
+
+    @model_validator(mode="after")
+    def validate_canonical_candle_inputs(self) -> Self:
+        required = {"1m", "day"}
+        configured = set(self.candle_intervals)
+        if configured != required:
+            missing = sorted(required - configured)
+            unsupported = sorted(configured - required)
+            details = []
+            if missing:
+                details.append(f"missing canonical inputs: {', '.join(missing)}")
+            if unsupported:
+                details.append(f"provider intervals must not include derived intervals: {', '.join(unsupported)}")
+            raise ValueError("candle_intervals must contain exactly 1m and day (" + "; ".join(details) + ")")
+        return self
 
 
 class KiteSecrets(BaseSettings):
