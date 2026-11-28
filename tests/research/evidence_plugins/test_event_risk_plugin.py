@@ -22,14 +22,21 @@ class FakeResult:
     def fetchall(self) -> list[tuple[Any, ...]]:
         return self._rows
 
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._rows[0] if self._rows else None
+
 
 class FakeConnection:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+    def __init__(self, rows: list[tuple[Any, ...]], *, has_market_events: bool = True) -> None:
         self._rows = rows
+        self._has_market_events = has_market_events
         self.queries: list[tuple[str, list[Any]]] = []
 
     def execute(self, query: str, params: list[Any]) -> Any:
         self.queries.append((query, params))
+
+        if "information_schema.tables" in query:
+            return FakeResult([(1,)] if self._has_market_events else [])
 
         lower_bound, upper_bound = params[0], params[1]
 
@@ -39,8 +46,8 @@ class FakeConnection:
 
 
 class FakeStore:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
-        self.conn = FakeConnection(rows)
+    def __init__(self, rows: list[tuple[Any, ...]], *, has_market_events: bool = True) -> None:
+        self.conn = FakeConnection(rows, has_market_events=has_market_events)
 
 
 def build_context() -> DecisionContext:
@@ -79,8 +86,9 @@ def build_plugin(
     rows: list[tuple[Any, ...]],
     *,
     settings: EventRiskSettings | None = None,
+    has_market_events: bool = True,
 ) -> tuple[EventRiskPlugin, FakeStore]:
-    store = FakeStore(rows)
+    store = FakeStore(rows, has_market_events=has_market_events)
     plugin = EventRiskPlugin(
         store=store,
         settings=settings or EventRiskSettings(),
@@ -199,9 +207,10 @@ def test_query_is_look_ahead_safe() -> None:
 
     plugin.build(build_context())
 
-    assert store.conn.queries, "Expected plugin to query the event store"
+    event_queries = [(query, params) for query, params in store.conn.queries if "FROM market_events" in query]
+    assert event_queries, "Expected plugin to query the event store"
 
-    _query, params = store.conn.queries[0]
+    _query, params = event_queries[0]
     lower_bound, upper_bound = params[0], params[1]
 
     assert lower_bound == DECISION_TS - timedelta(minutes=30)
@@ -286,3 +295,15 @@ def test_unrelated_or_missing_affected_symbols_do_not_block(
     result = plugin.build(build_context())
 
     assert result["block_new_entries"] is False
+
+
+def test_missing_event_source_is_unavailable_not_empty() -> None:
+    settings = EventRiskSettings(enabled=True, block_new_entries=True)
+    plugin, store = build_plugin([], settings=settings, has_market_events=False)
+    result = plugin.build(build_context())
+    assert result["available"] is False
+    assert result["complete"] is False
+    assert result["reason"] == "market_events_source_not_provisioned"
+    assert result["recommended_action"] == "UNAVAILABLE"
+    assert result["block_new_entries"] is None
+    assert not any("FROM market_events" in query for query, _ in store.conn.queries)
