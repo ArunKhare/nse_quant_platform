@@ -75,10 +75,10 @@ At the inspected HEAD:
 5. `PositionRepository` writes `strategy_positions`, `positions`, `exit_events`, and `post_trade_reviews`.
 6. `kite_stream.py` now opens `open_market_data_store()` and is the designated writer for the target market-data store.
 7. `scripts/run_paper_loop.py` currently constructs one `DuckDBStore()`, passes it to `DecisionLoop`, and performs market-data capture from that process.
-8. `DecisionLoop` now supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Market-data reads and chain persistence remain on its primary `store` dependency. Omitting the two new arguments preserves legacy single-store behavior.
+8. `DecisionLoop` supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Split-store mode now requires an explicit chain-snapshot provider and disables both fetched-option-stream and feature-snapshot writes from the paper-loop process. Legacy single-store mode retains its compatibility writes.
 9. `kite_stream.py` now aggregates completed WebSocket ticks into canonical 1m spot candles, refreshes `spot_features`, and supports explicit provider warm-up for configured canonical intervals (`1m` and `day`). The aggregator discards the first partial minute after startup, ignores out-of-order ticks, derives per-minute volume from Kite's cumulative `volume_traded` counter, and drops unconfirmed bars across gaps or session breaks.
-10. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, latest spot tick/features, source provenance, and chain/spot completeness. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
-11. The paper loop still uses the legacy monolithic store and still captures market data. It does not yet consume `market_state_v1`; Stage C is therefore partial and Stage D must not begin until the snapshot contract is extended to supply all required point-in-time history and the reader/replay tests pass.
+11. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, and chain/spot/feature completeness. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
+12. The paper loop still uses the legacy monolithic store and still captures market data. It does not yet consume `market_state_v1`; Stage C is therefore partial and Stage D must not begin until the snapshot contract is extended to supply all required point-in-time history and the reader/replay tests pass.
 
 ## 4. Required migration sequence
 
@@ -96,6 +96,7 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 ### Stage B — Repository and service dependency separation
 
 - [x] `DecisionLoop` accepts distinct market-data, decisions, and paper-orders dependencies (legacy single-store fallback retained).
+- [x] Require an explicit chain-snapshot provider in split-store mode and disable paper-loop writes to `option_stream` and `feature_snapshots`.
 - [x] Bind `DecisionRepository` to the decisions role.
 - [x] Bind `PositionRepository`, `RiskEngine` portfolio reads, and paper-order persistence to the paper-orders role.
 - [ ] Inspect and migrate every remaining `DuckDBStore()` construction and direct SQL/table consumer.
@@ -105,7 +106,7 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 ### Stage C — Capture owner cutover
 
 - [x] Migrate `kite_stream` to the role-scoped market-data store as its designated writer.
-- [x] Keep option stream and chain snapshot persistence under this owner.
+- [x] Keep option stream, chain snapshots, and their associated option feature snapshots under this owner.
 - [x] Aggregate completed WebSocket ticks into canonical 1m spot candles and refresh `spot_features` under this owner.
 - [x] Support explicit provider warm-up for the configured canonical `1m` and `day` intervals.
 - [x] Publish immutable `market_state_v1` capture-observation snapshots under the configured data root with an atomic latest pointer.
