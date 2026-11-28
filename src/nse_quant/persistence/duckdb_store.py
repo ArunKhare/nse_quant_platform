@@ -351,11 +351,13 @@ class DuckDBStore:
                 trend_60m DOUBLE,
                 atr_60m_14 DOUBLE,
                 range_position_60m DOUBLE,
+                refreshed_at TIMESTAMPTZ,
                 PRIMARY KEY (symbol, ts)
             )
             """
         )
 
+        self.conn.execute("ALTER TABLE spot_features ADD COLUMN IF NOT EXISTS refreshed_at TIMESTAMPTZ")
         self.conn.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_spot_features_symbol_ts
@@ -1798,9 +1800,10 @@ class DuckDBStore:
                 range_position_15m,
                 trend_60m,
                 atr_60m_14,
-                range_position_60m
+                range_position_60m,
+                refreshed_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 symbol,
@@ -1818,6 +1821,7 @@ class DuckDBStore:
                 trend_60m,
                 atr_60m_14,
                 range_position_60m,
+                as_of,
             ],
         )
 
