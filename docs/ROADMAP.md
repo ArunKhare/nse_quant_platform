@@ -57,9 +57,12 @@ Remaining implementation sequence:
 1. Complete named-store schema/table ownership and writer/reader migration.
 2. Wire live 1m spot capture and option-stream capture to the charter-owned
    market-data process boundary.
-3. Complete daily VIX capture retention and Silver normalization wiring.
-4. Derive/materialize only consumer-approved higher intervals and Gold features.
-5. Reconcile daily market context and remove unneeded legacy feature/regime paths
+3. Replace the legacy EOD workflow's 1m-to-daily aggregation with provider-fetched
+   canonical daily candles; do not let the legacy aggregator overwrite that series.
+4. Complete daily VIX capture retention and Silver normalization wiring.
+5. Consolidate higher-interval derivation behind one shared, versioned resampler;
+   materialize only consumer-approved intervals and Gold features.
+6. Reconcile daily market context and remove unneeded legacy feature/regime paths
    only after decision-consumer tests prove safe replacement.
 
 ## FS5 — Multi-day paper-loop reliability evidence
