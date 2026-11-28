@@ -94,3 +94,16 @@ def test_reader_rejects_pointer_path_escape(tmp_path) -> None:
 
     with pytest.raises(MarketStateSnapshotError, match="snapshot_path_outside_root"):
         read_latest_market_state_snapshot(tmp_path, max_age_seconds=30, now=AT)
+
+
+def test_old_source_timestamp_fails_even_if_snapshot_was_just_published(tmp_path) -> None:
+    old_source = payload()
+    old_source["source_ts"] = (AT - timedelta(seconds=31)).isoformat()
+    publish_market_state_snapshot(tmp_path, old_source, published_at=AT)
+
+    with pytest.raises(MarketStateSnapshotError, match="stale_market_state_snapshot"):
+        read_latest_market_state_snapshot(
+            tmp_path,
+            max_age_seconds=30,
+            now=AT + timedelta(seconds=1),
+        )
