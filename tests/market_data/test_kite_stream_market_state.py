@@ -71,6 +71,12 @@ def _seed_complete_capture(store, source_ts: datetime) -> list[ChainSnapshot]:
         instrument_token=256265,
         as_of=source_ts,
     )
+    _persist_option_feature_snapshot(
+        store=store,
+        run_id="capture-run",
+        snapshots=snapshots,
+        spot_token=256265,
+    )
     return snapshots
 
 
@@ -103,6 +109,8 @@ def test_market_state_payload_requires_chain_and_spot_completeness(tmp_path) -> 
         assert payload["completeness"]["chain"]["expiry_count"] == 2
         assert payload["completeness"]["chain"]["quote_count"] == 2
         assert payload["spot"]["latest_feature"]["symbol"] == "NIFTY"
+        assert payload["option_features"]["underlying"] == "NIFTY"
+        assert payload["completeness"]["option_features"]["complete"] is True
         assert len(payload["option_chain"]) == 2
     finally:
         store.close()
