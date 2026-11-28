@@ -7,11 +7,13 @@ paper_loop can run concurrently in separate terminals.
 - decisions.duckdb: written by paper_loop
 - paper_orders.duckdb: written by paper_loop
 
-Readers must open a store they do not own in read-only mode.
+Readers must open a store they do not own in read-only mode. All operational
+stores are rooted beneath TRADING_DATA_ROOT when it is configured.
 """
 
 from __future__ import annotations
 
+import os
 from enum import StrEnum
 from pathlib import Path
 
@@ -27,15 +29,23 @@ class OperationalStore(StrEnum):
 
 
 def operational_store_path(store: OperationalStore, *, base_path: Path | None = None) -> Path:
-    """Resolve the path for a named operational DuckDB store.
+    """Resolve a named operational store beneath the configured data root.
 
-    The legacy configured database remains the compatibility fallback for
-    existing callers until each process is migrated to its owned store.
+    An explicit base_path is a test/migration override and takes
+    precedence over the process environment. Otherwise TRADING_DATA_ROOT
+    is authoritative. The legacy configured database parent remains the
+    compatibility fallback until all callers use named stores.
     """
-    settings = get_settings()
-    configured_path = Path(base_path or settings.storage.db_path)
-    operational_dir = configured_path.parent / "operational"
-    return operational_dir / f"{store.value}.duckdb"
+    if base_path is not None:
+        data_root = Path(base_path).expanduser().parent
+    else:
+        configured_root = os.environ.get("TRADING_DATA_ROOT")
+        if configured_root:
+            data_root = Path(configured_root).expanduser()
+        else:
+            data_root = Path(get_settings().storage.db_path).expanduser().parent
+
+    return data_root / "operational" / f"{store.value}.duckdb"
 
 
 def market_data_store_path(*, base_path: Path | None = None) -> Path:
