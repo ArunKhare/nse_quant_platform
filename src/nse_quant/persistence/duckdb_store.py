@@ -21,6 +21,7 @@ from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
 from nse_quant.core.regime_registry import is_canonical_regime_label, validate_regime_labels
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
+from nse_quant.persistence.operational_schema import StoreSchemaRole, initialize_role_schema
 
 
 def _as_json_object(value: Any) -> Any:
@@ -40,9 +41,16 @@ def _as_json_object(value: Any) -> Any:
 class DuckDBStore:
     """Owns the DuckDB connection and schema."""
 
-    def __init__(self, path: str | Path | None = None, *, read_only: bool = False) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        read_only: bool = False,
+        schema_role: StoreSchemaRole = StoreSchemaRole.LEGACY,
+    ) -> None:
         self.settings = get_settings()
         self.path = Path(path or self.settings.storage.db_path)
+        self.schema_role = StoreSchemaRole(schema_role)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.history_limit = self.settings.evidence.plugins.multi_timeframe.history_limit
         self.conn = duckdb.connect(
@@ -55,6 +63,13 @@ class DuckDBStore:
             self._create_schema()
 
     def _create_schema(self) -> None:
+        """Initialize only the schema assigned to this store role."""
+        if self.schema_role is StoreSchemaRole.LEGACY:
+            self._create_legacy_schema()
+            return
+        initialize_role_schema(self.conn, self.schema_role)
+
+    def _create_legacy_schema(self) -> None:
         self.conn.execute(
             """
             CREATE TABLE IF NOT EXISTS option_stream (
