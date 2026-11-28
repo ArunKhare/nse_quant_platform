@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import threading
+import tempfile
 import time
 import traceback
 from datetime import UTC, datetime
@@ -22,17 +23,32 @@ from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
-from nse_quant.integrations.kite_session import get_cached_kite
-from nse_quant.market_data.kite_provider import KiteMarketDataProvider
+from nse_quant.market_data.market_state_history import MarketStateHistoryError
+from nse_quant.market_data.market_state_publication import (
+    MarketStateSnapshotError,
+    read_latest_market_state_snapshot,
+)
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
+from nse_quant.market_data.published_snapshot_provider import (
+    PublishedMarketStateError,
+    PublishedMarketStateProvider,
+)
 from nse_quant.market_data.replay_provider import (
     ReplayExhaustedError,
     ReplayMarketDataProvider,
+)
+from nse_quant.market_data.snapshot_market_data_store import (
+    open_market_state_snapshot_store,
 )
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.persistence.repositories import DecisionRepository
+from nse_quant.persistence.store_factory import (
+    open_decisions_store,
+    open_paper_orders_store,
+)
+from nse_quant.persistence.store_paths import market_data_store_path
 from nse_quant.strategy.decision_loop import DecisionLoop
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -170,29 +186,59 @@ def main() -> int:
     if settings.safety.trading_enabled:
         raise RuntimeError("Live trading is blocked in v0.3.0. Set TRADING_ENABLED=false.")
 
-    if args.replay_file:
+    replay_mode = bool(args.replay_file)
+    symbols: list[str] = args.symbol if args.symbol else [settings.market_data.default_symbol]
+    if not replay_mode and len(symbols) != 1:
+        raise ValueError("published market-state paper loop accepts exactly one captured underlying")
+    if args.warmup_from or args.warmup_to:
+        raise ValueError(
+            "historical warm-up belongs to the kite_stream capture owner; "
+            "run the capture process with --warmup-from/--warmup-to"
+        )
+    if args.allow_stale_features and not replay_mode:
+        raise ValueError("--allow-stale-features is restricted to isolated replay mode")
+
+    replay_directory: tempfile.TemporaryDirectory[str] | None = None
+    active_snapshot_id: str | None = None
+    snapshot_payload: dict[str, Any] | None = None
+
+    if replay_mode:
+        if args.spot_token is None:
+            raise ValueError("--spot-token is required with --replay-file")
         provider = ReplayMarketDataProvider.from_json(
             args.replay_file,
-            spot_instrument_tokens=(
-                {settings.market_data.default_symbol: args.spot_token} if args.spot_token is not None else None
-            ),
+            spot_instrument_tokens={settings.market_data.default_symbol: args.spot_token},
         )
-
         spot_token: int | None = args.spot_token
-
+        replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
+        market_store = DuckDBStore(path=Path(replay_directory.name) / "market_data.duckdb")
     else:
-        kite = get_cached_kite(settings=settings)
-        provider = KiteMarketDataProvider(kite)
-
-        provider.underlying = settings.market_data.default_symbol
-
-        spot_token = provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
-
-        print(
-            "Live spot token:",
-            settings.market_data.default_symbol,
-            spot_token,
+        provider = PublishedMarketStateProvider(
+            required_expiries=settings.analytics.expiries_per_snapshot,
         )
+        market_data_root = market_data_store_path().parent.parent
+        market_state_root = market_data_root / "market_state"
+        snapshot_payload = read_latest_market_state_snapshot(
+            market_state_root,
+            max_age_seconds=float(settings.runtime.stale_seconds),
+        )
+        market_store = open_market_state_snapshot_store(
+            market_state_root,
+            snapshot_payload,
+            max_age_seconds=float(settings.runtime.stale_seconds),
+            settings=settings,
+        )
+        provider.update(snapshot_payload)
+        active_snapshot_id = str(snapshot_payload["snapshot_id"])
+        spot_token = provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
+        if symbols[0] != settings.market_data.default_symbol:
+            raise ValueError("requested symbol does not match the configured market-state capture symbol")
+        if settings.universe.underlying != settings.market_data.default_symbol:
+            raise ValueError("universe underlying and market-data capture symbol must match")
+
+        print("Published market-state root:", market_state_root)
+        print("Published market-state snapshot:", active_snapshot_id)
+        print("Live spot token:", settings.market_data.default_symbol, spot_token)
 
     stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
     stale_feature_max_age_seconds = 7 * 24 * 60 * 60
@@ -216,15 +262,18 @@ def main() -> int:
     if warmup_from is not None and warmup_to is not None and warmup_to <= warmup_from:
         raise ValueError("--warmup-to must be later than --warmup-from")
 
-    intervals = list(settings.market_data.candle_intervals)
-
-    store = DuckDBStore()
     db_lock = threading.RLock()
+    decisions_store = open_decisions_store(
+        base_path=Path(replay_directory.name) / "decisions.duckdb"
+    ) if replay_directory is not None else open_decisions_store()
+    paper_orders_store = open_paper_orders_store(
+        base_path=Path(replay_directory.name) / "paper_orders.duckdb"
+    ) if replay_directory is not None else open_paper_orders_store()
     broker = PaperBroker()
     kill_switch = KillSwitch()
     notifier = Notifier() if settings.notifier.enabled else NullNotifier()
     run_id = uuid4().hex
-    decision = DecisionRepository(store.conn)
+    decision = DecisionRepository(decisions_store.conn)
 
     print(
         "provider:",
@@ -234,26 +283,31 @@ def main() -> int:
         hasattr(provider, "resolve_spot_instrument_token"),
     )
 
+    chain_snapshot_provider = (
+        PersistedChainSnapshotProvider(
+            store=market_store,
+            underlying=settings.universe.underlying,
+            required_expiries=settings.analytics.expiries_per_snapshot,
+        )
+        if replay_mode
+        else provider
+    )
     loop = DecisionLoop(
-        store=store,
+        store=market_store,
         provider=provider,
         broker=broker,
         run_id=run_id,
         settings=settings,
-        spot_instrument_token_resolver=(
-            provider.resolve_spot_instrument_token if isinstance(provider, KiteMarketDataProvider) else None
+        spot_instrument_token_resolver=lambda symbol: (
+            int(spot_token)
+            if symbol == settings.market_data.default_symbol and spot_token is not None
+            else provider.resolve_spot_instrument_token(symbol)
         ),
         feature_gate=feature_gate,
-        # Decisions read complete snapshots persisted by the background
-        # capture thread; the loop never fetches the live chain synchronously.
-        chain_snapshot_provider=PersistedChainSnapshotProvider(
-            store=store,
-            underlying=settings.universe.underlying,
-            required_expiries=settings.analytics.expiries_per_snapshot,
-        ),
+        chain_snapshot_provider=chain_snapshot_provider,
+        decisions_store=decisions_store,
+        paper_orders_store=paper_orders_store,
     )
-
-    symbols: list[str] = args.symbol if args.symbol else [settings.market_data.default_symbol]
 
     primary_symbol = symbols[0]
 
@@ -262,7 +316,7 @@ def main() -> int:
         f"Run ID: {run_id}\n"
         f"Symbol: {primary_symbol}\n"
         f"Duration: {args.seconds}s\n"
-        f"Mode: {'replay' if args.replay_file else 'live-paper'}",
+        f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
     )
 
     feature_snapshot = loop.feature_service.latest(primary_symbol)
@@ -286,87 +340,47 @@ def main() -> int:
     failure_error: BaseException | None = None
 
     try:
-        if isinstance(provider, KiteMarketDataProvider) and warmup_from is not None and warmup_to is not None:
-            for symbol in symbols:
-                if spot_token is None:
-                    spot_token = provider.resolve_spot_instrument_token(primary_symbol)
-
-                for interval in intervals:
-                    candles = provider.get_historical_candles(
-                        symbol=symbol,
-                        interval=interval,
-                        from_dt=warmup_from,
-                        to_dt=warmup_to,
-                    )
-
-                    if not candles:
-                        print(f"No candles: {symbol} {interval}")
-                        continue
-
-                    rows = store.write_spot_candles(
-                        candles=candles,
-                        symbol=symbol,
-                        instrument_token=spot_token,
-                        interval=interval,
-                    )
-
-                    print(f"{symbol} {interval}: fetched={len(candles)} persisted={rows}")
-
-        elif warmup_from is None:
-            print(
-                "Skipping historical warm-up; supply --warmup-from and "
-                "--warmup-to or pre-import candles with "
-                "scripts/import_candle.py."
-            )
+        if replay_mode:
+            print("Replay mode uses isolated temporary market-data storage.")
 
         stop_capture = threading.Event()
+        capture_thread: threading.Thread | None = None
 
         def chain_capture_worker() -> None:
             next_capture = 0.0
 
             while not stop_capture.is_set():
-                # if not isinstance(provider, KiteMarketDataProvider):  threaded capture only runs for live Kite data
-                # return
-                if not is_market_open_now():
-                    time.sleep(1)
-                    continue
-
                 if time.monotonic() < next_capture:
-                    time.sleep(1)
+                    time.sleep(0.25)
                     continue
 
                 capture_started = time.perf_counter()
-
                 try:
                     captured_expiries = capture_chain_snapshots(
                         provider=provider,
-                        store=store,
+                        store=market_store,
                         run_id=run_id,
                         settings=settings,
                         db_lock=db_lock,
                     )
-
-                    capture_elapsed = time.perf_counter() - capture_started
-
                     print(
-                        "Chain capture elapsed seconds:",
-                        f"{capture_elapsed:.3f}",
+                        "Replay chain capture elapsed seconds:",
+                        f"{time.perf_counter() - capture_started:.3f}",
                         "expiries:",
                         captured_expiries,
                     )
-
                 except Exception:  # noqa: BLE001
-                    print("Chain capture failed:")
+                    print("Replay chain capture failed:")
                     traceback.print_exc()
-
                 next_capture = time.monotonic() + CHAIN_CAPTURE_INTERVAL_SECONDS
 
-        capture_thread = threading.Thread(
-            target=chain_capture_worker,
-            name="chain-capture-worker",
-            daemon=True,
-        )
-        capture_thread.start()
+        if replay_mode:
+            capture_thread = threading.Thread(
+                target=chain_capture_worker,
+                name="replay-chain-capture-worker",
+                daemon=True,
+            )
+            capture_thread.start()
         end_time = time.monotonic() + args.seconds
         result: dict[str, Any] = {}
         candle_minute: datetime | None = None
@@ -388,57 +402,10 @@ def main() -> int:
             if not is_market_open_now() and settings.runtime.allow_out_of_hours_testing:
                 print("NSE Market is closed. Out-of-hours strategy testing enabled.")
 
-            if isinstance(provider, KiteMarketDataProvider) and spot_token and is_market_open_now():
-                try:
-                    now = datetime.now(UTC)
-
-                    candle_minute = now.replace(
-                        second=0,
-                        microsecond=0,
-                    )
-                    candle_minute_ist = to_ist(candle_minute)
-
-                    spot_price = provider.get_spot()
-
-                    with db_lock:
-                        rows_written = store.write_spot_candles(
-                            candles=[
-                                {
-                                    "date": candle_minute,
-                                    "open": spot_price,
-                                    "high": spot_price,
-                                    "low": spot_price,
-                                    "close": spot_price,
-                                    "volume": 0,
-                                    "oi": None,
-                                }
-                            ],
-                            symbol=primary_symbol,
-                            instrument_token=spot_token,
-                            interval="1m",
-                        )
-
-                        print(
-                            "Persisted 1m candle:",
-                            candle_minute_ist.isoformat(),
-                            "close:",
-                            spot_price,
-                            "rows:",
-                            rows_written,
-                        )
-
-                        store.refresh_latest_spot_feature(
-                            symbol=primary_symbol,
-                            instrument_token=spot_token,
-                            as_of=now,
-                        )
-
-                except Exception:  # noqa:BLE001
-                    print("Spot candle capture failed:")
-                    traceback.print_exc()
-
             market_open = is_market_open_now()
-            allow_stale_features = args.allow_stale_features or not market_open
+            allow_stale_features = replay_mode and (
+                args.allow_stale_features or not market_open
+            )
 
             loop.feature_gate = build_feature_gate(
                 allow_stale=allow_stale_features,
@@ -452,9 +419,51 @@ def main() -> int:
                 )
 
             try:
+                if not replay_mode:
+                    snapshot_payload = read_latest_market_state_snapshot(
+                        market_data_store_path().parent.parent / "market_state",
+                        max_age_seconds=float(settings.runtime.stale_seconds),
+                    )
+                    snapshot_id = str(snapshot_payload["snapshot_id"])
+                    if snapshot_id != active_snapshot_id:
+                        market_store.refresh_from_snapshot(
+                            snapshot_payload,
+                            max_age_seconds=float(settings.runtime.stale_seconds),
+                        )
+                        provider.update(snapshot_payload)
+                        active_snapshot_id = snapshot_id
+                    latest_feature = snapshot_payload.get("spot", {}).get("latest_feature")
+                    if isinstance(latest_feature, dict):
+                        feature_ts = latest_feature.get("ts")
+                        if isinstance(feature_ts, str):
+                            candle_minute = datetime.fromisoformat(feature_ts)
+                        spot_price_value = latest_feature.get("close")
+                        if isinstance(spot_price_value, (int, float)):
+                            spot_price = float(spot_price_value)
+
                 with db_lock:
                     result = loop.run_once()
                 print(result)
+
+            except (
+                MarketStateSnapshotError,
+                MarketStateHistoryError,
+                PublishedMarketStateError,
+            ) as exc:
+                result = {
+                    "status": "market_state_snapshot_unavailable",
+                    "symbol": primary_symbol,
+                    "reasons": [str(exc)],
+                    "checks": {"snapshot_validated": False},
+                    "evidence": {},
+                }
+                print(result)
+                notifier.send(f"NSE Quant: market-state snapshot unavailable: {exc}")
+                decision.save_system_event(
+                    run_id,
+                    event_type="market_state_snapshot_unavailable",
+                    payload={"error": str(exc), "error_type": type(exc).__name__},
+                )
 
             except ReplayExhaustedError:
                 print("Replay exhausted. Paper loop stopped.")
@@ -565,7 +574,8 @@ def main() -> int:
 
     finally:
         stop_capture.set()
-        capture_thread.join(timeout=5)
+        if capture_thread is not None:
+            capture_thread.join(timeout=5)
         end_status = "failed" if loop_failed and failure_error is not None else "completed"
 
         notifier.send(
@@ -575,7 +585,11 @@ def main() -> int:
             f"Ended at: {to_ist(datetime.now(UTC)).isoformat()}",
         )
 
-        store.conn.close()
+        market_store.close()
+        decisions_store.close()
+        paper_orders_store.close()
+        if replay_directory is not None:
+            replay_directory.cleanup()
 
     return 0
 
