@@ -121,6 +121,12 @@ MARKET_DATA_DDL = (
     "ALTER TABLE regime_policies ADD COLUMN IF NOT EXISTS risk_limits JSON",
     "ALTER TABLE regime_policies ADD COLUMN IF NOT EXISTS regime_vocabulary VARCHAR",
     """
+    CREATE TABLE IF NOT EXISTS daily_rv_observations (
+        symbol VARCHAR NOT NULL, trading_date DATE NOT NULL, rv DOUBLE NOT NULL,
+        observation_count BIGINT NOT NULL, PRIMARY KEY (symbol, trading_date)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS option_chain_snapshots (
         underlying VARCHAR NOT NULL, ts TIMESTAMPTZ NOT NULL, run_id VARCHAR NOT NULL,
         spot DOUBLE, expiry_count INTEGER NOT NULL, quote_count INTEGER NOT NULL,
