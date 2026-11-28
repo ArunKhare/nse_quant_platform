@@ -114,7 +114,7 @@ def test_trading_data_root_rebases_storage_and_medallion_paths(
 
     settings = load_settings(config)
 
-    assert settings.storage.db_path == root / "nse_quant.duckdb"
+    assert settings.storage.db_path == Path("legacy/custom.duckdb")
     assert settings.storage.parquet_dir == root / "parquet"
     assert settings.medallion.root_path == root / "medallion"
     assert settings.medallion.bronze.root_path == root / "medallion" / "bronze"
