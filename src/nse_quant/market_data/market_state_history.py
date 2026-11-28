@@ -240,6 +240,10 @@ def publish_market_state_history(
     source_ts = source_ts.astimezone(UTC)
     settings = settings or get_settings()
     previous_manifest = _load_previous_manifest(root)
+    if previous_manifest is not None:
+        previous_source_ts = _utc_timestamp(previous_manifest.get("source_ts"), "previous_source_ts")
+        if source_ts < previous_source_ts:
+            raise MarketStateHistoryError("market_state_history_source_watermark_regressed")
     previous_datasets = (previous_manifest or {}).get("datasets", {})
 
     session_date = source_ts.astimezone(IST).date()
