@@ -25,6 +25,9 @@ from nse_quant.strategy.decision_loop import DecisionLoop
 
 
 class SyntheticProvider:
+    def get_chain_snapshots(self):
+        return [self.get_chain_snapshot()]
+
     def get_chain_snapshot(self):
         expiry = datetime.now(UTC).date() + timedelta(days=5)
         spot = 25000.0
@@ -132,11 +135,13 @@ def test_decision_loop_routes_persistence_to_separate_operational_stores(
     seed_spot_features(market_store)
     settings = get_settings()
     settings.research.enforce_feature_availability = False
+    provider = SyntheticProvider()
     loop = DecisionLoop(
         store=market_store,
         decisions_store=decisions_store,
         paper_orders_store=paper_orders_store,
-        provider=SyntheticProvider(),
+        provider=provider,
+        chain_snapshot_provider=provider,
         broker=PaperBroker(),
         run_id="split-store-test",
         settings=settings,
@@ -173,6 +178,8 @@ def test_decision_loop_routes_persistence_to_separate_operational_stores(
             ).fetchall()
         }
         assert "feature_snapshots" in market_tables
+        assert market_store.conn.execute("SELECT COUNT(*) FROM option_stream").fetchone()[0] == 0
+        assert market_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 0
         assert "decisions" not in market_tables
         assert decisions_store.conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] >= 1
         assert decisions_store.conn.execute("SELECT COUNT(*) FROM gate_results").fetchone()[0] >= 1
