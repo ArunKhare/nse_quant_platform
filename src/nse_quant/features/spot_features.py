@@ -71,6 +71,14 @@ class SpotFeatureBuilder:
             return frame
 
         frame["ts"] = pd.to_datetime(frame["ts"], utc=True)
+        cutoff = (
+            pd.to_datetime(to_ts, utc=True)
+            if to_ts is not None
+            else pd.Timestamp.now(tz="UTC")
+        )
+        frame = frame.loc[
+            frame["ts"] + pd.Timedelta(minutes=1) <= cutoff
+        ]
         return frame.sort_values("ts").reset_index(drop=True)
 
     def _build_minute_features(self, candles: pd.DataFrame) -> pd.DataFrame:
