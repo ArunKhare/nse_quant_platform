@@ -201,6 +201,9 @@ def main() -> int:
     replay_directory: tempfile.TemporaryDirectory | None = None
     active_snapshot_id: str | None = None
     snapshot_payload: dict[str, Any] | None = None
+    published_provider: PublishedMarketStateProvider | None = None
+    provider: ReplayMarketDataProvider | PublishedMarketStateProvider
+    market_store: Any
 
     if replay_mode:
         if args.spot_token is None:
@@ -215,9 +218,10 @@ def main() -> int:
     else:
         if settings.universe.underlying != settings.market_data.default_symbol:
             raise ValueError("universe underlying and market-data capture symbol must match")
-        provider = PublishedMarketStateProvider(
+        published_provider = PublishedMarketStateProvider(
             required_expiries=settings.analytics.expiries_per_snapshot,
         )
+        provider = published_provider
         market_data_root = market_data_store_path().parent.parent
         market_state_root = market_data_root / "market_state"
         snapshot_payload = read_latest_market_state_snapshot(
@@ -230,9 +234,9 @@ def main() -> int:
             max_age_seconds=float(settings.runtime.stale_seconds),
             settings=settings,
         )
-        provider.update(snapshot_payload)
+        published_provider.update(snapshot_payload)
         active_snapshot_id = str(snapshot_payload["snapshot_id"])
-        spot_token = provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
+        spot_token = published_provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
         if symbols[0] != settings.market_data.default_symbol:
             raise ValueError("requested symbol does not match the configured market-state capture symbol")
         print("Published market-state root:", market_state_root)
@@ -272,6 +276,11 @@ def main() -> int:
         hasattr(provider, "resolve_spot_instrument_token"),
     )
 
+    def resolve_spot_token(symbol: str) -> int:
+        if symbol != settings.market_data.default_symbol or spot_token is None:
+            raise ValueError("spot instrument token is unavailable for the requested symbol")
+        return int(spot_token)
+
     chain_snapshot_provider = (
         PersistedChainSnapshotProvider(
             store=market_store,
@@ -287,11 +296,7 @@ def main() -> int:
         broker=broker,
         run_id=run_id,
         settings=settings,
-        spot_instrument_token_resolver=lambda symbol: (
-            int(spot_token)
-            if symbol == settings.market_data.default_symbol and spot_token is not None
-            else provider.resolve_spot_instrument_token(symbol)
-        ),
+        spot_instrument_token_resolver=resolve_spot_token,
         feature_gate=feature_gate,
         chain_snapshot_provider=chain_snapshot_provider,
         decisions_store=decisions_store,
@@ -419,7 +424,9 @@ def main() -> int:
                             max_age_seconds=float(settings.runtime.stale_seconds),
                         )
                         active_snapshot_id = snapshot_id
-                    provider.update(snapshot_payload)
+                    if published_provider is None:
+                        raise PublishedMarketStateError("published_snapshot_provider_unavailable")
+                    published_provider.update(snapshot_payload)
                     latest_feature = snapshot_payload.get("spot", {}).get("latest_feature")
                     if isinstance(latest_feature, dict):
                         feature_ts = latest_feature.get("ts")
