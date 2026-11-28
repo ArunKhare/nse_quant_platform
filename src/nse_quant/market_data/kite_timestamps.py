@@ -12,6 +12,7 @@ def normalize_kite_timestamp(
     value: Any,
     *,
     field: str,
+    source_label: str = "Kite",
 ) -> datetime | None:
     """Interpret naive Kite wall-clock timestamps as Asia/Kolkata and return UTC."""
     if value is None:
@@ -23,10 +24,10 @@ def normalize_kite_timestamp(
         try:
             parsed = datetime.fromisoformat(value)
         except ValueError as exc:
-            raise ValueError(f"Invalid Kite timestamp for {field}: {value!r}") from exc
+            raise ValueError(f"Invalid {source_label} timestamp for {field}: {value!r}") from exc
     else:
         raise ValueError(
-            f"Unsupported Kite timestamp type for {field}: {type(value).__name__}"
+            f"Unsupported {source_label} timestamp type for {field}: {type(value).__name__}"
         )
 
     if parsed.tzinfo is None or parsed.utcoffset() is None:
@@ -41,4 +42,4 @@ def normalize_kite_rest_timestamp(
     field: str,
 ) -> datetime | None:
     """Backward-compatible REST timestamp normalization entry point."""
-    return normalize_kite_timestamp(value, field=field)
+    return normalize_kite_timestamp(value, field=field, source_label="Kite REST")
