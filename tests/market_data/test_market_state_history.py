@@ -221,7 +221,7 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
 
         assert manifest["complete"] is True
         assert manifest["decision_eligibility_asserted"] is False
-        assert manifest["resampler_version"] == "utc_wall_clock_complete_bucket_v2"
+        assert manifest["resampler_version"] == "utc_1m_bar_end_wall_clock_bucket_v2"
         assert manifest["datasets"]["spot_candles_1m"]["row_count"] == 20
         assert manifest["datasets"]["spot_candles_day"]["row_count"] == 1
         assert manifest["datasets"]["option_stream_prior"]["row_count"] == 1
