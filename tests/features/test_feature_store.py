@@ -76,6 +76,66 @@ def test_iv_history_orders_values(tmp_path):
     store.close()
 
 
+def test_market_history_reads_respect_as_of_cutoff(tmp_path):
+    store = DuckDBStore(tmp_path / "point-in-time.duckdb")
+    first_ts = datetime(2026, 10, 16, 10, 0, tzinfo=UTC)
+    later_ts = first_ts + timedelta(minutes=1)
+    as_of = first_ts + timedelta(seconds=30)
+
+    for ts, iv in ((first_ts, 14.0), (later_ts, 18.0)):
+        store.conn.execute(
+            """
+            INSERT INTO option_stream (
+                run_id, ts, underlying, expiry, strike, option_type,
+                tradingsymbol, instrument_token, lot_size, spot, ltp, bid,
+                ask, volume, oi, iv, delta, gamma, vega, theta,
+                quote_status, payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                f"run-{iv}", ts, "NIFTY", ts.date() + timedelta(days=7),
+                25000.0, "CE", f"NIFTY{iv}CE", int(iv), 75, 25000.0,
+                100.0, 99.0, 101.0, 1000, 10000, iv, None, None, None,
+                None, "ready", "{}",
+            ],
+        )
+
+    store.write_spot_candles(
+        candles=[
+            {
+                "date": first_ts,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.0,
+                "volume": 100,
+            },
+            {
+                "date": later_ts,
+                "open": 101.0,
+                "high": 102.0,
+                "low": 100.0,
+                "close": 101.0,
+                "volume": 100,
+            },
+        ],
+        symbol="NIFTY",
+        instrument_token=256265,
+        interval="1m",
+    )
+
+    try:
+        assert store.latest_iv_history("NIFTY", as_of=as_of) == [14.0]
+        assert store.latest_spot_closes(
+            256265,
+            interval="1m",
+            limit=60,
+            as_of=as_of,
+        ) == [100.0]
+    finally:
+        store.close()
+
+
 def _legacy_feature_store(tmp_path):
     conn = duckdb.connect(str(tmp_path / "legacy-features.duckdb"))
     columns = ", ".join(f'"{name}" {kind}' for name, kind in legacy_codec.SCHEMA)
