@@ -3,7 +3,7 @@
 **Status:** Implementation inventory — schema cutover not yet complete  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
-**Inspected HEAD:** `fb2cd19f527eda288e56df990ac2b821d9613c08`
+**Implementation baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
 
 ## 1. Purpose
 
