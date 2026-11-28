@@ -50,6 +50,7 @@ class SnapshotMarketDataStore:
         self.history_limit = self.settings.evidence.plugins.multi_timeframe.history_limit
         self.read_only = True
         self._source_counts = manifest["source_counts"]
+        self.history_coverage = manifest["history_coverage"]
         self.conn = duckdb.connect(":memory:")
         self.conn.execute("SET TimeZone = 'UTC'")
         self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
@@ -411,6 +412,8 @@ def open_market_state_snapshot_store(
     """Open the exact validated history manifest referenced by a market-state JSON snapshot."""
     if snapshot.get("complete") is not True:
         raise MarketStateHistoryError("capture_observation_snapshot_incomplete")
+    if snapshot.get("artifact_scope") != "live_capture_observation":
+        raise MarketStateHistoryError("unsupported_market_state_artifact_scope")
     if snapshot.get("decision_eligibility_asserted") is not False:
         raise MarketStateHistoryError("decision_eligibility_must_remain_false")
     reference = snapshot.get("history_manifest")
