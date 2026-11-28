@@ -222,9 +222,13 @@ def main() -> int:
             raise ValueError(
                 "--replay-market-data-db is required so replay history is isolated from operational stores"
             )
-        replay_source_db = Path(args.replay_market_data_db).expanduser()
+        replay_source_db = Path(args.replay_market_data_db).expanduser().resolve()
         if not replay_source_db.is_file():
             raise FileNotFoundError(f"replay market-data database not found: {replay_source_db}")
+        if replay_source_db == market_data_store_path().resolve():
+            raise ValueError(
+                "replay source must be a separate quiescent copy, not the operational market-data database"
+            )
         provider = ReplayMarketDataProvider.from_json(
             args.replay_file,
             spot_instrument_tokens={settings.market_data.default_symbol: args.spot_token},
@@ -232,7 +236,7 @@ def main() -> int:
         spot_token: int | None = args.spot_token
         replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
         replay_market_data_copy = Path(replay_directory.name) / "market_data.duckdb"
-        shutil.copy2(replay_source_db.resolve(), replay_market_data_copy)
+        shutil.copy2(replay_source_db, replay_market_data_copy)
         market_store = DuckDBStore(
             path=replay_market_data_copy,
             schema_role=StoreSchemaRole.MARKET_DATA,
