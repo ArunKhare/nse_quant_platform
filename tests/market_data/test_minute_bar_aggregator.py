@@ -87,7 +87,9 @@ def test_volume_counter_reset_does_not_create_negative_or_spurious_volume() -> N
     aggregator.update(instrument_token=token, tick=tick(start.replace(second=10), 101.0, 5))
     aggregator.update(instrument_token=token, tick=tick(start.replace(second=20), 102.0, 9))
 
-    assert aggregator.current(token)["volume"] == 4
+    current = aggregator.current(token)
+    assert current is not None
+    assert current["volume"] == 4
 
 
 def test_invalid_prices_and_missing_prices_are_ignored() -> None:
