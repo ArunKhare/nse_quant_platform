@@ -78,6 +78,8 @@ def _load_previous_manifest(root: Path) -> dict[str, Any] | None:
     if pointer.get("schema_version") != MARKET_STATE_HISTORY_SCHEMA_VERSION:
         raise MarketStateHistoryError("previous_history_pointer_schema_unsupported")
     manifest_path = _resolve_manifest_path(root, pointer.get("manifest_path"))
+    if not manifest_path.is_file() or _sha256(manifest_path) != pointer.get("manifest_sha256"):
+        raise MarketStateHistoryError("previous_history_manifest_hash_mismatch")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -667,6 +669,8 @@ def read_market_state_history_manifest(
     if reference.get("complete") is not True:
         raise MarketStateHistoryError("history_manifest_reference_incomplete")
     manifest_path = _resolve_manifest_path(root, reference.get("manifest_path"))
+    if not manifest_path.is_file():
+        raise MarketStateHistoryError("history_manifest_missing")
     if _sha256(manifest_path) != reference.get("manifest_sha256"):
         raise MarketStateHistoryError("history_manifest_hash_mismatch")
     try:
