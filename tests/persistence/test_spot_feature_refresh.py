@@ -69,8 +69,8 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
         )
         assert row[6] is not None
         assert row[7] == pytest.approx(
-            (candles[-1]["close"] - candles[-1]["low"])
-            / (candles[-1]["high"] - candles[-1]["low"])
+            (candles[-2]["close"] - candles[-2]["low"])
+            / (candles[-2]["high"] - candles[-2]["low"])
         )
         assert store.conn.execute(
             """
