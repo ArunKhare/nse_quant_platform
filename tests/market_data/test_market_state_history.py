@@ -272,6 +272,29 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
                 interval="1m",
                 limit=3,
             ) == [25_012.0, 25_013.0, 25_014.0]
+            prior_spot_closes = snapshot_store.latest_spot_closes(
+                256265,
+                interval="1m",
+                limit=60,
+                as_of=source_ts - timedelta(minutes=5),
+            )
+            assert prior_spot_closes[-6:] == [
+                25_005.0, 25_006.0, 25_007.0,
+                25_008.0, 25_009.0, 25_010.0,
+            ]
+            assert snapshot_store.latest_iv_history(
+                "NIFTY",
+                as_of=source_ts - timedelta(seconds=2),
+            ) == []
+            with pytest.raises(
+                MarketStateHistoryError,
+                match="snapshot_history_as_of_after_source_watermark",
+            ):
+                snapshot_store.latest_spot_closes(
+                    256265,
+                    interval="1m",
+                    as_of=source_ts + timedelta(seconds=1),
+                )
             assert snapshot_store.get_market_regime_as_of("NIFTY", source_ts)["regime"] == "BULL|NORMAL"
             assert snapshot_store.latest_regime_policy("NIFTY", source_ts)["policy_id"] == "policy-1"
             assert len(
