@@ -522,6 +522,8 @@ def publish_market_state_history(
             dataset["cutoff"] = {"source_ts_exclusive": source_ts.isoformat()}
         elif name == "daily_rv_observations":
             dataset["cutoff"] = {"trading_date_exclusive": daily_cutoff.isoformat()}
+        elif name == "market_regimes":
+            dataset["cutoff"] = {"trade_date_exclusive": daily_cutoff.isoformat()}
         elif name == "regime_policies":
             dataset["cutoff"] = {"created_at_inclusive": source_ts.isoformat()}
         else:
@@ -665,6 +667,7 @@ def publish_market_state_history(
             "har_rv_before_exclusive": session_start.isoformat(),
             "daily_bars_before_exclusive": daily_cutoff.isoformat(),
             "daily_rv_trade_date_before_exclusive": daily_cutoff.isoformat(),
+            "daily_regime_trade_date_before_exclusive": daily_cutoff.isoformat(),
             "one_minute_row_limit": _HAR_RV_SOURCE_LIMIT,
             "one_minute_plugin_history_limit": settings.evidence.plugins.multi_timeframe.history_limit,
             "daily_price_action_history_limit": _DAILY_PRICE_ACTION_LIMIT,
@@ -737,6 +740,15 @@ def publish_market_state_history(
                 "published_observations": datasets["daily_rv_observations"]["row_count"],
                 "trade_date_cutoff_exclusive": daily_cutoff.isoformat(),
                 "current_trade_date_excluded": True,
+            },
+            "daily_market_regime": {
+                "published_observations": datasets["market_regimes"]["row_count"],
+                "trade_date_cutoff_exclusive": daily_cutoff.isoformat(),
+                "current_trade_date_excluded": True,
+            },
+            "regime_policy": {
+                "published_observations": datasets["regime_policies"]["row_count"],
+                "created_at_cutoff_inclusive": source_ts.isoformat(),
             },
         },
         "resampler_version": CANDLE_RESAMPLER_VERSION,
