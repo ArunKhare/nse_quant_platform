@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import tempfile
 import threading
 import time
@@ -173,6 +174,14 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=("Spot instrument token used in replay mode; required when --replay-file is supplied"),
     )
+    parser.add_argument(
+        "--replay-market-data-db",
+        default=None,
+        help=(
+            "Quiescent copy of a market-data database used only as the seed for isolated replay; "
+            "the source file must not be open by a writer"
+        ),
+    )
     return parser.parse_args()
 
 
@@ -208,13 +217,22 @@ def main() -> int:
     if replay_mode:
         if args.spot_token is None:
             raise ValueError("--spot-token is required with --replay-file")
+        if args.replay_market_data_db is None:
+            raise ValueError(
+                "--replay-market-data-db is required so replay history is isolated from operational stores"
+            )
+        replay_source_db = Path(args.replay_market_data_db).expanduser()
+        if not replay_source_db.is_file():
+            raise FileNotFoundError(f"replay market-data database not found: {replay_source_db}")
         provider = ReplayMarketDataProvider.from_json(
             args.replay_file,
             spot_instrument_tokens={settings.market_data.default_symbol: args.spot_token},
         )
         spot_token: int | None = args.spot_token
         replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
-        market_store = DuckDBStore(path=Path(replay_directory.name) / "market_data.duckdb")
+        replay_market_data_copy = Path(replay_directory.name) / "market_data.duckdb"
+        shutil.copy2(replay_source_db.resolve(), replay_market_data_copy)
+        market_store = DuckDBStore(path=replay_market_data_copy)
     else:
         if settings.universe.underlying != settings.market_data.default_symbol:
             raise ValueError("universe underlying and market-data capture symbol must match")
