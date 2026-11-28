@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -331,3 +331,38 @@ def test_15m_structure_uses_completed_buckets() -> None:
 
     _query, params = store.conn.queries[0]
     assert params[1] == decision_ts
+
+
+
+def test_daily_structure_uses_provider_daily_candles() -> None:
+    highs = [10, 11, 15, 12, 13, 16, 14, 15, 17, 18]
+    lows = [8, 7, 6, 4, 6, 7, 5, 8, 9, 10]
+    daily_rows = [
+        (
+            date(2026, 10, 20) + timedelta(days=index),
+            100.0,
+            highs[index],
+            lows[index],
+            highs[index],
+            1000,
+        )
+        for index in range(len(highs))
+    ]
+    plugin, store = build_plugin(
+        [],
+        settings=MarketStructureSettings(timeframes=["day"], swing_lookback=2),
+        daily_rows=daily_rows,
+    )
+
+    result = plugin.build(build_context())
+    daily = result["timeframes"]["day"]
+
+    assert result["complete"] is True
+    assert daily["source_interval"] == "day"
+    assert daily["market_structure"] == "HH_HL"
+    assert daily["available_bars"] == 10
+    assert daily["opening_range"] is None
+    assert daily["bar_cutoff_exclusive"] == "2026-10-31"
+    query, params = store.conn.queries[0]
+    assert "interval = 'day'" in query
+    assert params[1] == date(2026, 10, 31)
