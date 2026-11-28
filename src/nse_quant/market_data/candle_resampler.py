@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-CANDLE_RESAMPLER_VERSION = "utc_wall_clock_complete_bucket_v2"
+CANDLE_RESAMPLER_VERSION = "utc_1m_bar_end_wall_clock_bucket_v2"
 
 
 @dataclass(frozen=True)
@@ -94,12 +94,14 @@ def latest_completed_candles(
     if not candles or limit == 0:
         return []
 
-    latest_ts = max(_naive_utc_wall_time(candle["date"]) for candle in candles)
+    latest_bar_end = max(
+        _naive_utc_wall_time(candle["date"]) for candle in candles
+    ) + timedelta(minutes=1)
     completed = [
         candle
         for candle in resample_candles(candles, interval_minutes=interval_minutes)
         if candle.candle_count == interval_minutes
-        and candle.bucket_start + timedelta(minutes=interval_minutes) <= latest_ts
+        and candle.bucket_start + timedelta(minutes=interval_minutes) <= latest_bar_end
     ]
     return completed[-limit:]
 
