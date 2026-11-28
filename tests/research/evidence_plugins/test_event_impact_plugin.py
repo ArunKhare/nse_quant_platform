@@ -172,3 +172,15 @@ def test_plugin_error_is_contained_by_runner():
     assert results[0].payload["available"] is False
     assert results[0].payload["error"] == "database unavailable"
     assert results[0].payload["error_type"] == "RuntimeError"
+
+
+def test_missing_event_source_is_unavailable_not_empty():
+    with duckdb.connect() as conn:
+        mapper = EventImpactMapper(store=SimpleNamespace(conn=conn), settings=settings())
+        result = mapper.build(context())
+
+    assert result["available"] is False
+    assert result["complete"] is False
+    assert result["reason"] == "market_events_source_not_provisioned"
+    assert result["recommended_action"] == "UNAVAILABLE"
+    assert result["decision_eligibility_asserted"] is False
