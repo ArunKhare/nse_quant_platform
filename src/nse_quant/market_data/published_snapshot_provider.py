@@ -1,0 +1,138 @@
+"""Validated reconstruction of current chain batches from published market-state snapshots."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from nse_quant.core.models import ChainSnapshot
+
+
+class PublishedMarketStateError(ValueError):
+    """Published capture observation cannot be used as a chain input."""
+
+
+def _aware_timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise PublishedMarketStateError(f"invalid_snapshot_timestamp:{field}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise PublishedMarketStateError(f"invalid_snapshot_timestamp:{field}") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise PublishedMarketStateError(f"timezone_required:{field}")
+    return parsed.astimezone(UTC)
+
+
+class PublishedMarketStateProvider:
+    """Expose the exact current option-chain batch carried by a published snapshot.
+
+    This adapter is deliberately read-only. It does not open DuckDB, fetch from
+    Kite, repair incomplete capture state, or assert decision eligibility.
+    The caller must validate snapshot freshness and its referenced history
+    manifest before calling update().
+    """
+
+    def __init__(self, *, required_expiries: int) -> None:
+        if isinstance(required_expiries, bool) or required_expiries < 1:
+            raise ValueError("required_expiries must be a positive integer")
+        self.required_expiries = required_expiries
+        self._symbol: str | None = None
+        self._spot_token: int | None = None
+        self._source_ts: datetime | None = None
+        self._snapshot: ChainSnapshot | None = None
+
+    def update(self, payload: dict[str, Any]) -> None:
+        """Validate and atomically replace the in-memory current chain batch."""
+        if payload.get("complete") is not True:
+            raise PublishedMarketStateError("capture_observation_snapshot_incomplete")
+        if payload.get("artifact_scope") != "live_capture_observation":
+            raise PublishedMarketStateError("unsupported_market_state_artifact_scope")
+        if payload.get("decision_eligibility_asserted") is not False:
+            raise PublishedMarketStateError("decision_eligibility_must_remain_false")
+
+        capture = payload.get("capture")
+        if not isinstance(capture, dict):
+            raise PublishedMarketStateError("snapshot_capture_metadata_missing")
+        symbol = capture.get("symbol")
+        spot_token = capture.get("spot_instrument_token")
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise PublishedMarketStateError("snapshot_symbol_missing")
+        if type(spot_token) is not int or spot_token <= 0:
+            raise PublishedMarketStateError("snapshot_spot_instrument_token_invalid")
+
+        completeness = payload.get("completeness")
+        if not isinstance(completeness, dict) or completeness.get("complete") is not True:
+            raise PublishedMarketStateError("snapshot_completeness_not_asserted")
+        for section in ("chain", "option_features", "spot"):
+            item = completeness.get(section)
+            if not isinstance(item, dict) or item.get("complete") is not True:
+                raise PublishedMarketStateError(f"snapshot_component_incomplete:{section}")
+
+        source_ts = _aware_timestamp(payload.get("source_ts"), "source_ts")
+        raw_snapshots = payload.get("option_chain")
+        if not isinstance(raw_snapshots, list) or not raw_snapshots:
+            raise PublishedMarketStateError("snapshot_option_chain_missing")
+
+        try:
+            snapshots = [ChainSnapshot.model_validate(item) for item in raw_snapshots]
+        except (TypeError, ValueError) as exc:
+            raise PublishedMarketStateError("snapshot_option_chain_invalid") from exc
+
+        expiries = {snapshot.expiry for snapshot in snapshots}
+        if len(expiries) < self.required_expiries:
+            raise PublishedMarketStateError("snapshot_option_chain_expiry_coverage_insufficient")
+        if len(expiries) != len(snapshots):
+            raise PublishedMarketStateError("snapshot_option_chain_duplicate_expiry")
+
+        first = snapshots[0]
+        tokens: set[int] = set()
+        quotes = []
+        for snapshot in snapshots:
+            if snapshot.underlying != symbol:
+                raise PublishedMarketStateError("snapshot_option_chain_symbol_mismatch")
+            if snapshot.ts.astimezone(UTC) != source_ts:
+                raise PublishedMarketStateError("snapshot_option_chain_timestamp_mismatch")
+            if snapshot.spot != first.spot:
+                raise PublishedMarketStateError("snapshot_option_chain_spot_mismatch")
+            for quote in snapshot.quotes:
+                if quote.instrument.underlying != symbol or quote.instrument.expiry != snapshot.expiry:
+                    raise PublishedMarketStateError("snapshot_option_quote_instrument_mismatch")
+                if quote.instrument_token in tokens:
+                    raise PublishedMarketStateError("snapshot_option_chain_duplicate_instrument")
+                tokens.add(quote.instrument_token)
+                quotes.append(quote)
+
+        if not quotes:
+            raise PublishedMarketStateError("snapshot_option_chain_has_no_quotes")
+
+        combined = first.model_copy(
+            update={
+                "expiry": min(expiries),
+                "quotes": quotes,
+            },
+            deep=True,
+        )
+        # Commit state only after every contract check has passed.
+        self._symbol = symbol
+        self._spot_token = spot_token
+        self._source_ts = source_ts
+        self._snapshot = combined
+
+    @property
+    def source_ts(self) -> datetime:
+        if self._source_ts is None:
+            raise PublishedMarketStateError("no_published_market_state_loaded")
+        return self._source_ts
+
+    def resolve_spot_instrument_token(self, symbol: str) -> int:
+        if self._symbol is None or self._spot_token is None:
+            raise PublishedMarketStateError("no_published_market_state_loaded")
+        if symbol != self._symbol:
+            raise PublishedMarketStateError("snapshot_symbol_mismatch")
+        return self._spot_token
+
+    def get_chain_snapshots(self) -> list[ChainSnapshot]:
+        if self._snapshot is None:
+            raise PublishedMarketStateError("no_published_market_state_loaded")
+        return [self._snapshot.model_copy(deep=True)]
