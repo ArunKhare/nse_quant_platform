@@ -43,6 +43,8 @@ class RuntimeSettings(BaseModel):
 
 
 class StorageSettings(BaseModel):
+    # Transitional legacy monolithic DB path. New operational writers must use
+    # the charter-owned named-store factories instead.
     db_path: Path = Path("data/nse_quant.duckdb")
     parquet_dir: Path = Path("data/parquet")
     dashboard_host: str = "127.0.0.1"
