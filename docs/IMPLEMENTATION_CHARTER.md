@@ -139,6 +139,10 @@ The paper loop must not capture market data while `kite_stream` is active. Marke
 
 DuckDB Quack server-based access is optional. It must be validated on Windows and Linux before adoption. It may later be introduced as a storage adapter if concurrent analytical access becomes necessary.
 
+
+
+Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). That document is an implementation inventory; the named factories are not considered schema-isolated until role-specific schema tests pass.
+
 ### Multi-terminal validation boundary
 
 The target remains a single-user platform with independent capture, paper-loop, dashboard, Medallion, and research processes. Connection-count wording must not force these roles into one process or make research block live capture/decisions.
