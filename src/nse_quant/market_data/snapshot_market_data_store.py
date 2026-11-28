@@ -230,6 +230,16 @@ class SnapshotMarketDataStore:
             if latest_policy_created_at > self.source_ts:
                 raise MarketStateHistoryError("future_regime_policy_in_snapshot")
 
+    def _read_cutoff(self, as_of: datetime | None) -> datetime:
+        if as_of is None:
+            return self.source_ts
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("snapshot_history_as_of_must_be_timezone_aware")
+        cutoff = as_of.astimezone(UTC)
+        if cutoff > self.source_ts:
+            raise MarketStateHistoryError("snapshot_history_as_of_after_source_watermark")
+        return cutoff
+
     def _as_of_count(self, key: str, as_of: datetime) -> int:
         if as_of.tzinfo is None or as_of.utcoffset() is None:
             raise ValueError("snapshot_count_as_of_must_be_timezone_aware")
@@ -273,19 +283,23 @@ class SnapshotMarketDataStore:
         self,
         underlying: str,
         limit: int | None = None,
+        *,
+        as_of: datetime | None = None,
     ) -> list[float]:
         if underlying != self.symbol:
             return []
+        cutoff = self._read_cutoff(as_of)
         limit = limit or self.settings.analytics.iv_history_limit
         rows = self.conn.execute(
             """
             SELECT atm_iv
             FROM option_iv_history
-            WHERE atm_iv IS NOT NULL
+            WHERE ts <= ?
+              AND atm_iv IS NOT NULL
             ORDER BY atm_iv
             LIMIT ?
             """,
-            [limit],
+            [cutoff, limit],
         ).fetchall()
         return [float(row[0]) for row in rows if row[0] is not None]
 
@@ -294,9 +308,12 @@ class SnapshotMarketDataStore:
         instrument_token: int,
         interval: str = "minute",
         limit: int = 60,
+        *,
+        as_of: datetime | None = None,
     ) -> list[float]:
         if instrument_token != self.spot_instrument_token:
             return []
+        cutoff = self._read_cutoff(as_of)
         rows = self.conn.execute(
             """
             SELECT close
@@ -307,7 +324,7 @@ class SnapshotMarketDataStore:
             ORDER BY ts DESC
             LIMIT ?
             """,
-            [instrument_token, interval, self.source_ts, limit],
+            [instrument_token, interval, cutoff, limit],
         ).fetchall()
         return [float(row[0]) for row in reversed(rows)]
 
