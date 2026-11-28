@@ -109,9 +109,13 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         instrument_token=spot_token,
         interval="day",
     )
+    rv_trade_date = store.conn.execute(
+        "SELECT CAST(? AS DATE)",
+        [prior_ts],
+    ).fetchone()[0]
     store.write_daily_rv_observation(
         symbol=symbol,
-        trading_date=prior_ts.date(),
+        trading_date=rv_trade_date,
         rv=0.15,
         observation_count=375,
     )
