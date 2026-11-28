@@ -1,6 +1,6 @@
 # Institutional regime walk-forward calibration
 
-**Status:** Diagnostic-only implementation  
+**Status:** Diagnostic-only implementation; source-pinned report execution and calibration review pending  
 **Version:** institutional_regime_walk_forward_calibration_v1  
 **Underlying:** NIFTY  
 **Decision authority:** None
@@ -71,3 +71,40 @@ The runner writes Markdown and a same-basename JSON report. A report with insuff
 - The HAR-RV calibration's internal gate-margin eligibility is suppressed in this report; sufficiency is retained only as a review diagnostic.
 - No classifier settings, strategy gates, risk limits, published Gold artifacts, or paper/live permissions are modified.
 - Any proposed threshold change requires a separate review of the complete report, explicit rationale, a versioned configuration/classifier update, and fresh out-of-sample validation.
+
+
+## Current acceptance status — 2026-11-28
+
+S6 is implemented as a diagnostic walk-forward report. Implementation is not
+the same as calibration acceptance.
+
+No source-pinned production NIFTY CSV has been reported as processed by this
+runner, and no resulting out-of-sample report has been reported as reviewed.
+Accordingly, this document does not claim that any provisional threshold has
+been validated, optimized, calibrated, or promoted.
+
+The owner-reported passing QA for
+`tests/research/test_institutional_regime_evidence.py`, its Ruff checks and
+its mypy checks applies to the separate institutional-regime evidence-bundle
+workflow. It must not be treated as S6 calibration-runner QA.
+
+### Remaining S6 acceptance gates
+
+1. Run the focused S6 tests:
+   `uv run pytest -q tests/research/test_institutional_regime_calibration.py`.
+2. Run Ruff and mypy against the S6 runner, implementation module and tests.
+3. Prepare a governed NIFTY daily CSV with completed-session continuity,
+   point-in-time feature construction and a source manifest that identifies
+   the upstream inputs and transformations.
+4. Run the report and retain the input SHA-256, source manifest, JSON output
+   and Markdown output together.
+5. Review fold boundaries, training/test separation, data coverage,
+   unavailable observations, state distributions, confidence diagnostics,
+   HAR-RV forecast errors and any fold-level insufficiency.
+6. Record human review and any proposed follow-up separately. A threshold
+   change requires its own versioned implementation and fresh out-of-sample
+   validation.
+
+Until these gates are complete, thresholds remain frozen provisional defaults.
+No decision eligibility, paper-trading approval, risk-limit change, Gold
+publication or live-trading permission follows from S6.
