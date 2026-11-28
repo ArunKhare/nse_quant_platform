@@ -1,4 +1,4 @@
-"""Timestamp normalization for Kite REST quote responses."""
+"""Timestamp normalization for Kite REST and WebSocket observations."""
 
 from __future__ import annotations
 
@@ -8,12 +8,12 @@ from typing import Any
 from nse_quant.core.constants import IST
 
 
-def normalize_kite_rest_timestamp(
+def normalize_kite_timestamp(
     value: Any,
     *,
     field: str,
 ) -> datetime | None:
-    """Interpret naive Kite REST wall-clock timestamps as Asia/Kolkata."""
+    """Interpret naive Kite wall-clock timestamps as Asia/Kolkata and return UTC."""
     if value is None:
         return None
 
@@ -23,13 +23,22 @@ def normalize_kite_rest_timestamp(
         try:
             parsed = datetime.fromisoformat(value)
         except ValueError as exc:
-            raise ValueError(f"Invalid Kite REST timestamp for {field}: {value!r}") from exc
+            raise ValueError(f"Invalid Kite timestamp for {field}: {value!r}") from exc
     else:
         raise ValueError(
-            f"Unsupported Kite REST timestamp type for {field}: {type(value).__name__}"
+            f"Unsupported Kite timestamp type for {field}: {type(value).__name__}"
         )
 
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         parsed = parsed.replace(tzinfo=IST)
 
     return parsed.astimezone(UTC)
+
+
+def normalize_kite_rest_timestamp(
+    value: Any,
+    *,
+    field: str,
+) -> datetime | None:
+    """Backward-compatible REST timestamp normalization entry point."""
+    return normalize_kite_timestamp(value, field=field)
