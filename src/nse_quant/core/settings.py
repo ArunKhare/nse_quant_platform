@@ -864,7 +864,9 @@ def _apply_trading_data_root(settings: Settings) -> Settings:
     medallion_root = root / "medallion"
     storage = settings.storage.model_copy(
         update={
-            "db_path": root / "nse_quant.duckdb",
+            # db_path is a legacy monolithic-store setting. Do not silently
+            # rebase it to a new monolithic database: operational processes
+            # must migrate to the three charter-owned store factories.
             "parquet_dir": root / "parquet",
         }
     )
