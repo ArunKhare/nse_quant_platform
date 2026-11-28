@@ -748,12 +748,16 @@ class DecisionLoop:
     def _build_features(
         self, snapshot: ChainSnapshot, instrument_token: int
     ) -> tuple[MarketFeatures, int, dict[str, Any]]:
-        iv_history = self.store.latest_iv_history(snapshot.underlying)
+        iv_history = self.store.latest_iv_history(
+            snapshot.underlying,
+            as_of=snapshot.ts,
+        )
 
         spot_history = self.store.latest_spot_closes(
             instrument_token=instrument_token,
             interval="1m",
             limit=60,
+            as_of=snapshot.ts,
         )
 
         features = build_features(
