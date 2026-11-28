@@ -91,6 +91,21 @@ class PublishedMarketStateProvider:
             raise PublishedMarketStateError("snapshot_spot_payload_incomplete")
         if latest_tick.get("instrument_token") != spot_token:
             raise PublishedMarketStateError("snapshot_spot_token_mismatch")
+        max_age_seconds = capture.get("max_age_seconds")
+        if (
+            isinstance(max_age_seconds, bool)
+            or not isinstance(max_age_seconds, (int, float))
+            or not math.isfinite(max_age_seconds)
+            or max_age_seconds <= 0
+        ):
+            raise PublishedMarketStateError("snapshot_max_age_policy_invalid")
+        tick_timestamp_value = (
+            latest_tick.get("exchange_ts")
+            or latest_tick.get("trade_ts")
+            or latest_tick.get("received_at")
+        )
+        tick_timestamp = _aware_timestamp(tick_timestamp_value, "spot_tick.ts")
+        tick_age_seconds = (source_ts - tick_timestamp).total_seconds()
         spot_ltp = latest_tick.get("ltp")
         feature_close = latest_feature.get("close")
         if (
@@ -108,6 +123,14 @@ class PublishedMarketStateProvider:
         refreshed_at = _aware_timestamp(latest_feature.get("refreshed_at"), "spot_feature.refreshed_at")
         if feature_ts > source_ts or refreshed_at > source_ts:
             raise PublishedMarketStateError("snapshot_spot_feature_from_future")
+        feature_age_seconds = (source_ts - refreshed_at).total_seconds()
+        if (
+            tick_age_seconds < 0
+            or tick_age_seconds > max_age_seconds
+            or feature_age_seconds < 0
+            or feature_age_seconds > max_age_seconds
+        ):
+            raise PublishedMarketStateError("snapshot_spot_component_stale")
 
         raw_snapshots = payload.get("option_chain")
         if not isinstance(raw_snapshots, list) or not raw_snapshots:
