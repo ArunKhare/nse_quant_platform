@@ -112,3 +112,26 @@ def test_invalid_prices_and_missing_prices_are_ignored() -> None:
         tick={"volume": 100, "exchange_ts": start},
     ) == []
     assert aggregator.current(token) is None
+
+
+def test_gap_longer_than_one_minute_discards_unconfirmed_bar() -> None:
+    aggregator = SpotMinuteBarAggregator()
+    token = 256265
+    start = datetime(2026, 11, 28, 4, 0, tzinfo=UTC)
+    aggregator.update(instrument_token=token, tick=tick(start, 100.0, 100))
+
+    completed = aggregator.update(
+        instrument_token=token,
+        tick=tick(start + timedelta(minutes=2), 101.0, 120),
+    )
+
+    assert completed == []
+    assert aggregator.current(token) == {
+        "date": start + timedelta(minutes=2),
+        "open": 101.0,
+        "high": 101.0,
+        "low": 101.0,
+        "close": 101.0,
+        "volume": 20,
+        "oi": 10,
+    }
