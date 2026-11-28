@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import threading
 import tempfile
+import threading
 import time
 import traceback
 from datetime import UTC, datetime
@@ -198,7 +198,7 @@ def main() -> int:
     if args.allow_stale_features and not replay_mode:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
 
-    replay_directory: tempfile.TemporaryDirectory[str] | None = None
+    replay_directory: tempfile.TemporaryDirectory | None = None
     active_snapshot_id: str | None = None
     snapshot_payload: dict[str, Any] | None = None
 
@@ -213,6 +213,8 @@ def main() -> int:
         replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
         market_store = DuckDBStore(path=Path(replay_directory.name) / "market_data.duckdb")
     else:
+        if settings.universe.underlying != settings.market_data.default_symbol:
+            raise ValueError("universe underlying and market-data capture symbol must match")
         provider = PublishedMarketStateProvider(
             required_expiries=settings.analytics.expiries_per_snapshot,
         )
@@ -233,9 +235,6 @@ def main() -> int:
         spot_token = provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
         if symbols[0] != settings.market_data.default_symbol:
             raise ValueError("requested symbol does not match the configured market-state capture symbol")
-        if settings.universe.underlying != settings.market_data.default_symbol:
-            raise ValueError("universe underlying and market-data capture symbol must match")
-
         print("Published market-state root:", market_state_root)
         print("Published market-state snapshot:", active_snapshot_id)
         print("Live spot token:", settings.market_data.default_symbol, spot_token)
@@ -252,16 +251,6 @@ def main() -> int:
     feature_gate = build_feature_gate(
         allow_stale=args.allow_stale_features,
     )
-    warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
-
-    warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
-
-    if (warmup_from is None) != (warmup_to is None):
-        raise ValueError("--warmup-from and --warmup-to must be supplied together")
-
-    if warmup_from is not None and warmup_to is not None and warmup_to <= warmup_from:
-        raise ValueError("--warmup-to must be later than --warmup-from")
-
     db_lock = threading.RLock()
     decisions_store = open_decisions_store(
         base_path=Path(replay_directory.name) / "decisions.duckdb"
@@ -385,7 +374,6 @@ def main() -> int:
         result: dict[str, Any] = {}
         candle_minute: datetime | None = None
         spot_price: float | None = None
-        rows_written: int | None = 0
 
         while time.monotonic() < end_time:
             if kill_switch.is_active():
@@ -430,8 +418,8 @@ def main() -> int:
                             snapshot_payload,
                             max_age_seconds=float(settings.runtime.stale_seconds),
                         )
-                        provider.update(snapshot_payload)
                         active_snapshot_id = snapshot_id
+                    provider.update(snapshot_payload)
                     latest_feature = snapshot_payload.get("spot", {}).get("latest_feature")
                     if isinstance(latest_feature, dict):
                         feature_ts = latest_feature.get("ts")
@@ -514,11 +502,6 @@ def main() -> int:
                     current_status = json.loads(status_path.read_text(encoding="utf-8"))
                 except (json.JSONDecodeError, OSError):
                     current_status = {}
-            if rows_written:
-                current_status["candles_written_this_session"] = (
-                    current_status.get("candles_written_this_session", 0) + rows_written
-                )
-
             eligibility = result.get("strategy_eligibility", {})
             features = result.get("features", {})
 
