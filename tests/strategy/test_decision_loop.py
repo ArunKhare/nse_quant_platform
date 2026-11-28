@@ -14,6 +14,11 @@ from nse_quant.market_data.replay_provider import (
     ReplayMarketDataProvider,
 )
 from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import (
+    open_decisions_store,
+    open_market_data_store,
+    open_paper_orders_store,
+)
 from nse_quant.research.har_realized_volatility import DailyRVObservation
 from nse_quant.strategy import decision_loop as decision_loop_module
 from nse_quant.strategy.decision_loop import DecisionLoop
@@ -114,6 +119,70 @@ def test_decision_loop_persists_feature_and_decision(
     finally:
         store.close()
 
+
+
+def test_decision_loop_routes_persistence_to_separate_operational_stores(
+    tmp_path,
+    seed_spot_features,
+):
+    base_path = tmp_path / "legacy.duckdb"
+    market_store = open_market_data_store(base_path=base_path)
+    decisions_store = open_decisions_store(base_path=base_path)
+    paper_orders_store = open_paper_orders_store(base_path=base_path)
+    seed_spot_features(market_store)
+    settings = get_settings()
+    settings.research.enforce_feature_availability = False
+    loop = DecisionLoop(
+        store=market_store,
+        decisions_store=decisions_store,
+        paper_orders_store=paper_orders_store,
+        provider=SyntheticProvider(),
+        broker=PaperBroker(),
+        run_id="split-store-test",
+        settings=settings,
+        spot_instrument_token_resolver=lambda symbol: 256265,
+        live_snapshot_path=tmp_path / "live_snapshot.json",
+    )
+    loop.settings.research.enforce_strategy_eligibility = False
+
+    try:
+        result = loop.run_once()
+        assert result["status"] in {
+            "no_proposal",
+            "risk_rejected",
+            "dry_run",
+            "strategy_eligibility_rejected",
+            "vrp_gate_rejected",
+        }
+        market_tables = {
+            row[0]
+            for row in market_store.conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_type='BASE TABLE'"
+            ).fetchall()
+        }
+        decision_tables = {
+            row[0]
+            for row in decisions_store.conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_type='BASE TABLE'"
+            ).fetchall()
+        }
+        paper_tables = {
+            row[0]
+            for row in paper_orders_store.conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_type='BASE TABLE'"
+            ).fetchall()
+        }
+        assert "feature_snapshots" in market_tables
+        assert "decisions" not in market_tables
+        assert decisions_store.conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] >= 1
+        assert decisions_store.conn.execute("SELECT COUNT(*) FROM gate_results").fetchone()[0] >= 1
+        assert "positions" in paper_tables
+        assert "positions" not in decision_tables
+        assert "orders" in paper_tables
+    finally:
+        market_store.close()
+        decisions_store.close()
+        paper_orders_store.close()
 
 def test_feature_gate_rejection_does_not_call_chain_provider(
     decision_loop,
