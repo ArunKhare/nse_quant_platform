@@ -153,7 +153,9 @@ def _publish_dataset(
                 f"SELECT {aggregate_columns} FROM {temp_table} AS t WHERE {where}"
             ).fetchone()
             row_count = int(aggregate[0] or 0)
-            fingerprint = f"{row_count}-{int(aggregate[3] or 0)}"
+            fingerprint = (
+                f"{row_count}-{int(aggregate[3] or 0)}-{schema_digest[:12]}"
+            )
 
             prior_file = previous_files.get(partition_key)
             if (
