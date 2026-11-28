@@ -9,6 +9,7 @@ from typing import Any
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
+    has_table,
 )
 
 
@@ -22,6 +23,20 @@ class EventRiskPlugin(EvidencePlugin):
     def build(self, context: DecisionContext) -> dict[str, Any]:
         as_of = context.ts
         symbol = context.symbol
+        if not has_table(self._store.conn, "market_events"):
+            return {
+                "available": False,
+                "complete": False,
+                "as_of": as_of.isoformat(),
+                "symbol": symbol,
+                "events_considered": None,
+                "relevant_events": [],
+                "blocking_events": None,
+                "recommended_action": "UNAVAILABLE",
+                "block_new_entries": None,
+                "reason": "market_events_source_not_provisioned",
+            }
+
         rows = self._store.conn.execute(
             """
             SELECT
