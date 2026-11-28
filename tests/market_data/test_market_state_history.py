@@ -60,7 +60,7 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
     session_start = datetime.combine(session_date, time.min, tzinfo=IST)
     historical_candles = [
         {
-            "date": session_start - timedelta(minutes=10 - index),
+            "date": session_start - timedelta(days=1, minutes=10 - index),
             "open": 24_990.0 + index,
             "high": 25_010.0 + index,
             "low": 24_980.0 + index,
