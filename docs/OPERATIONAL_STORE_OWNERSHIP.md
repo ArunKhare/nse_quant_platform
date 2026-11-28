@@ -82,8 +82,9 @@ At the inspected HEAD:
 12. `snapshot_market_data_store.py` validates the exact manifest referenced by the JSON snapshot, verifies artifact paths/hashes/row counts/schemas/freshness and point-in-time cutoffs, then exposes an in-memory DuckDB read facade over Parquet. It does not open the live `market_data.duckdb` file and does not create another operational database.
 13. `FeatureAvailabilityChecker` now obtains exact option-IV observation/day counts from the snapshot manifest when using the snapshot facade. Its 15m/60m counts derive from canonical 1m candles through the shared resampler.
 14. `MarketStructurePlugin` now consumes provider daily candles for its daily timeframe; the current IST date is excluded. Intraday timeframes remain derived from canonical 1m candles.
-15. Daily India VIX remains a separate external input, but `india_vix_recording.py` is not yet wired into the operational launcher/publication path and the configured capture remains disabled. It is not included in this history bundle; option IV must not be substituted for India VIX.
-16. The paper loop still uses the legacy monolithic store and still captures market data. The snapshot reader is not yet wired into the paper-loop replay or live decision path; Stage C is therefore not accepted and Stage D must not begin.
+15. Daily RV observations have no point-in-time creation timestamp. The history publisher therefore excludes the current IST trade date from the daily-RV artifact and IV/RV alignment counts; this is deliberately conservative.
+16. Daily India VIX remains a separate external input, but `india_vix_recording.py` is not yet wired into the operational launcher/publication path and the configured capture remains disabled. It is not included in this history bundle; option IV must not be substituted for India VIX.
+17. The paper loop still uses the legacy monolithic store and still captures market data. The snapshot reader is not yet wired into the paper-loop replay or live decision path; Stage C is therefore not accepted and Stage D must not begin.
 
 ## 3.1 Stage C point-in-time read-dependency inventory
 
