@@ -111,15 +111,19 @@ class SnapshotMarketDataStore:
         }
         for table, dataset_name in schema_sources.items():
             expected_columns = self.manifest["datasets"][dataset_name]["columns"]
-            actual_columns = [
-                str(row[0])
-                for row in self.conn.execute(f"DESCRIBE {table}").fetchall()
-            ]
-            if actual_columns != expected_columns:
+            describe_rows = self.conn.execute(f"DESCRIBE {table}").fetchall()
+            actual_columns = [str(row[0]) for row in describe_rows]
+            actual_types = [str(row[1]) for row in describe_rows]
+            expected_types = self.manifest["datasets"][dataset_name]["column_types"]
+            if actual_columns != expected_columns or actual_types != expected_types:
                 raise MarketStateHistoryError(f"snapshot_dataset_schema_mismatch:{table}")
 
-        daily_columns = self.manifest["datasets"]["spot_candles_day"]["columns"]
-        if daily_columns != self.manifest["datasets"]["spot_candles_1m"]["columns"]:
+        daily_dataset = self.manifest["datasets"]["spot_candles_day"]
+        minute_dataset = self.manifest["datasets"]["spot_candles_1m"]
+        if (
+            daily_dataset["columns"] != minute_dataset["columns"]
+            or daily_dataset["column_types"] != minute_dataset["column_types"]
+        ):
             raise MarketStateHistoryError("spot_candle_interval_schema_mismatch")
 
         expected_counts = {
