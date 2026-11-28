@@ -19,6 +19,7 @@ from nse_quant.integrations.kite_auth import get_authenticated_kite
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
 from ..market_data.kite_provider import KiteMarketDataProvider
+from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,
     publish_market_state_snapshot,
@@ -437,19 +438,39 @@ def main() -> int:
             )
 
             if time.monotonic() >= next_publication:
-                payload = _market_state_payload(
-                    store=store,
-                    run_id=run_id,
-                    symbol=provider.underlying,
-                    spot_token=spot_token,
-                    snapshots=snapshots,
-                    ticks=current,
-                    connected=connected.is_set(),
-                    source_ts=capture_ts,
-                    max_age_seconds=int(settings.runtime.stale_seconds),
-                )
-                publish_market_state_snapshot(market_state_root, payload, published_at=capture_ts)
-                next_publication = time.monotonic() + 15
+                try:
+                    history_manifest = publish_market_state_history(
+                        store,
+                        market_state_root,
+                        symbol=provider.underlying,
+                        spot_instrument_token=spot_token,
+                        near_expiry=min(snapshot.expiry for snapshot in snapshots),
+                        source_ts=capture_ts,
+                        settings=settings,
+                    )
+                    payload = _market_state_payload(
+                        store=store,
+                        run_id=run_id,
+                        symbol=provider.underlying,
+                        spot_token=spot_token,
+                        snapshots=snapshots,
+                        ticks=current,
+                        connected=connected.is_set(),
+                        source_ts=capture_ts,
+                        max_age_seconds=int(settings.runtime.stale_seconds),
+                    )
+                    payload["history_manifest"] = history_manifest
+                    publish_market_state_snapshot(
+                        market_state_root,
+                        payload,
+                        published_at=capture_ts,
+                    )
+                    next_publication = time.monotonic() + 15
+                except Exception as exc:
+                    print(
+                        "Market-state publication failed; latest pointer was not advanced: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
 
     except KeyboardInterrupt:
         pass
