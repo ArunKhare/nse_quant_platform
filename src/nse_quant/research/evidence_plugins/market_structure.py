@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 from typing import Any
 
+from nse_quant.core.constants import IST
 from nse_quant.research.candle_resampler import (
     latest_completed_candles,
 )
