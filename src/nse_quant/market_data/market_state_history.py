@@ -252,9 +252,9 @@ def publish_market_state_history(
             WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
               AND ts >= ? AND ts <= ?
             ORDER BY ts
-            LIMIT 210000
+            LIMIT ?
             """,
-            [symbol, spot_instrument_token, source_start, source_ts],
+            [symbol, spot_instrument_token, source_start, source_ts, _HAR_RV_SOURCE_LIMIT],
             "strftime(ts, '%Y-%m')",
             "ts",
             "ts",
@@ -354,7 +354,7 @@ def publish_market_state_history(
                                ORDER BY ts DESC
                            ) AS observation_rank
                     FROM underlying_iv_observations
-                    WHERE underlying = ? AND ts >= ? AND ts <= ?
+                    WHERE underlying = ? AND ts <= ?
                       AND source <> 'atm_average_live'
                 )
                 WHERE observation_rank = 1
@@ -369,7 +369,7 @@ def publish_market_state_history(
                            ) AS observation_rank
                     FROM underlying_iv_observations
                     WHERE underlying = ? AND source = 'atm_average_live'
-                      AND ts >= ? AND ts <= ?
+                      AND ts <= ?
                 )
                 WHERE observation_rank = 1
             ),
@@ -391,8 +391,8 @@ def publish_market_state_history(
             )
             """,
             [
-                symbol, source_start, source_ts,
-                symbol, source_start, source_ts,
+                symbol, source_ts,
+                symbol, source_ts,
                 symbol, source_ts, settings.evidence.plugins.institutional_regime.iv_history_limit,
             ],
             "strftime(ts, '%Y-%m')",
@@ -404,10 +404,10 @@ def publish_market_state_history(
             """
             SELECT symbol, trading_date, rv, observation_count
             FROM daily_rv_observations
-            WHERE symbol = ? AND trading_date >= ? AND trading_date <= ?
+            WHERE symbol = ? AND trading_date <= ?
             ORDER BY trading_date
             """,
-            [symbol, source_start.date(), daily_cutoff],
+            [symbol, daily_cutoff],
             "strftime(trading_date, '%Y-%m')",
             "trading_date",
             "trading_date",
@@ -459,7 +459,7 @@ def publish_market_state_history(
 
     datasets: dict[str, Any] = {}
     for name, query, params, partition_expression, min_column, max_column in dataset_queries:
-        datasets[name] = _publish_dataset(
+        dataset = _publish_dataset(
             conn=store.conn,
             root=root,
             dataset_name=name,
@@ -470,6 +470,12 @@ def publish_market_state_history(
             min_column=min_column,
             max_column=max_column,
         )
+        dataset["source_watermark"] = source_ts.isoformat()
+        dataset["cutoff"] = {
+            "inclusive": source_ts.isoformat(),
+            "daily_date_exclusive": daily_cutoff.isoformat(),
+        }
+        datasets[name] = dataset
 
     option_iv_count = int(
         store.conn.execute(
@@ -522,7 +528,7 @@ def publish_market_state_history(
             "one_minute_plugin_history_limit": settings.evidence.plugins.multi_timeframe.history_limit,
             "daily_price_action_history_limit": _DAILY_PRICE_ACTION_LIMIT,
             "option_iv_history_limit": settings.analytics.iv_history_limit,
-            "option_iv_availability_minimum": 252,
+            "option_iv_availability_minimum": _OPTION_HISTORY_SNAPSHOT_LIMIT,
             "underlying_iv_history_limit_per_expiry": (
                 settings.evidence.plugins.institutional_regime.iv_history_limit
             ),
