@@ -62,9 +62,11 @@ MARKET_DATA_DDL = (
         vwap_distance_1m DOUBLE, volume_zscore_1m_30 DOUBLE,
         trend_15m DOUBLE, atr_15m_14 DOUBLE, range_position_15m DOUBLE,
         trend_60m DOUBLE, atr_60m_14 DOUBLE, range_position_60m DOUBLE,
+        refreshed_at TIMESTAMPTZ,
         PRIMARY KEY (symbol, ts)
     )
     """,
+    "ALTER TABLE spot_features ADD COLUMN IF NOT EXISTS refreshed_at TIMESTAMPTZ",
     """
     CREATE INDEX IF NOT EXISTS idx_spot_features_symbol_ts
     ON spot_features (symbol, ts)
