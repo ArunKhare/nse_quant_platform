@@ -1084,7 +1084,7 @@ class DuckDBStore:
             WHERE instrument_token = ?
               AND interval = '1m'
               AND ts >= ?
-              AND ts < ?
+              AND ts + INTERVAL '1 minute' <= ?
               AND isfinite(open) AND open > 0
               AND isfinite(close) AND close > 0
             ORDER BY ts
