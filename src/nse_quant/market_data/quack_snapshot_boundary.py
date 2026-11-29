@@ -75,6 +75,8 @@ def serve(
     service: Literal["market_snapshot", "gold_feature_snapshot"] = "market_snapshot",
 ) -> tuple[str, str]:
     """Serve one allowlisted in-memory snapshot slot over loopback Quack."""
+    if service not in {"market_snapshot", "gold_feature_snapshot"}:
+        raise ValueError("unsupported_quack_service")
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("invalid_loopback_port")
     if not isinstance(memory_limit, str) or re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", memory_limit) is None:
@@ -89,8 +91,6 @@ def serve(
         authorized_sql = READ_SQL
     elif service == "gold_feature_snapshot":
         authorized_sql = GOLD_FEATURE_READ_SQL
-    else:
-        raise ValueError("unsupported_quack_service")
     query = authorized_sql.replace("'", "''")
     connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
