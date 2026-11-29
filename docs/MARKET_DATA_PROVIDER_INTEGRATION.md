@@ -7,7 +7,9 @@ External provider adapters remain unselected pending vendor selection.
 
 The provider integration is a vendor-neutral acquisition boundary. It supports
 broker-connected market data today and future independent sources for historical
-backfill and research across index/equity cash and index/equity options.
+backfill and research across index/equity cash and index/equity options, plus
+separate reference-data feeds such as expiry calendars, rates, forward
+observations and corporate actions.
 
 A provider adapter owns vendor-specific authentication, transport, pagination,
 streaming, rate limits, retries and native-response decoding. It does not own
@@ -22,9 +24,12 @@ before contributing to canonical datasets.
 ## Provider contract
 
 The provider_registry module defines MarketDataProviderAdapter,
-ProviderCapability, ProviderRequest and MarketDataProviderRegistry.
+ProviderCapability, ProviderRequest, ProviderPayload, ReferenceDataProvider
+and MarketDataProviderRegistry.
 Capabilities are declared per asset class, dataset, acquisition mode and
-interval. The registry is process-local, not a credentials store or service
+interval. The reference asset class is distinct from market-price asset classes;
+reference payloads preserve the source record ID, original bytes, source
+availability time when supplied, and receipt time. The registry is process-local, not a credentials store or service
 discovery mechanism. Capability-specific protocols define the method
 contracts consumed by historical-candle backfill, live option-chain capture,
 and future historical option-chain adapters.
@@ -49,10 +54,11 @@ kite. Current declarations:
 | Index, equity | historical_ohlcv | historical | configured candle intervals |
 | Index options, equity options | option_chain_snapshot | snapshot | not applicable |
 
-Historical option-chain backfill is deliberately not declared because the
-current Kite adapter does not implement it. A typed HistoricalOptionChainProvider
-protocol defines the extension contract for a future adapter, but no current
-provider advertises or implements historical option-chain acquisition. This
+Historical option-chain backfill and reference-data capabilities are not
+declared for Kite because the current adapter does not implement them. A typed HistoricalOptionChainProvider protocol defines the extension contract
+for a future options adapter, and ReferenceDataProvider defines the external
+reference-data contract. No current provider advertises or implements either
+historical option-chain acquisition or reference-data acquisition. This
 declaration does not expand Kite's API or imply that returned data is
 decision-eligible.
 
