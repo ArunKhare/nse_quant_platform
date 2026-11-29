@@ -211,6 +211,12 @@ Focused command (Linux):
 NSE_RUN_QUACK_INTEGRATION=1 uv run --extra quack pytest tests/market_data/test_quack_snapshot_integration.py -q -k market_state_service
 ```
 
+File-publication process/restart test (PowerShell or Linux):
+
+```bash
+uv run pytest tests/market_data/test_market_state_process_integration.py -q
+```
+
 The test uses spawned processes and temporary in-memory DuckDB instances only; it never opens operational databases or enables trading. Passing on one OS does not satisfy the other OS acceptance requirement.
 
 - [x] Harden the optional Quack snapshot boundary with process/thread ownership,
