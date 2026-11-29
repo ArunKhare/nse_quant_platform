@@ -140,10 +140,18 @@ class DecisionLoop:
                 raise ValueError("split-store DecisionLoop requires three connection-owning store adapters")
             if len({id(connection) for connection in connections}) != 3:
                 raise ValueError("split-store DecisionLoop requires three independent database connections")
+            market_role = getattr(getattr(store, "schema_role", None), "value", None)
+            if market_role != "market_data" and getattr(store, "read_only", False) is not True:
+                raise ValueError("split-store DecisionLoop requires a market-data store or read-only market snapshot")
             decision_role = getattr(getattr(decisions_store, "schema_role", None), "value", None)
             paper_role = getattr(getattr(paper_orders_store, "schema_role", None), "value", None)
             if decision_role != "decisions" or paper_role != "paper_orders":
                 raise ValueError("split-store DecisionLoop requires decisions and paper_orders schema roles")
+            decision_path = getattr(decisions_store, "path", None)
+            paper_path = getattr(paper_orders_store, "path", None)
+            if decision_path is not None and paper_path is not None:
+                if Path(decision_path).resolve() == Path(paper_path).resolve():
+                    raise ValueError("split-store DecisionLoop requires distinct decisions and paper-orders databases")
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
