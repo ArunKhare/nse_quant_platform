@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -218,7 +219,6 @@ def read_market_state_snapshot(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Read the one authorized market_state_v1 slot; never fall back locally."""
-    import math
     from datetime import UTC
 
     if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
