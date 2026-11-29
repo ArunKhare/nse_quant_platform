@@ -85,6 +85,7 @@ def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> No
         settings,
         underlying="NIFTY",
         snapshot_ts=AT,
+        expiry=date(2026, 12, 3),
         run_id="capture-live-001",
         rows=_rows(),
         actor_id="kite_stream",
