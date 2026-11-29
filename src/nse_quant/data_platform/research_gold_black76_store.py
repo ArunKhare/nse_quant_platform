@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from typing import Any
+
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
