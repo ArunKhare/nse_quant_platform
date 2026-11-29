@@ -1,7 +1,9 @@
 # India VIX as an NIFTY 30-day option-IV proxy — research contract
 
 Status: diagnostic evaluator implemented; empirical suitability NOT established.
-No publication, decision eligibility, VRP gate change, or trading authority.
+No publication, decision eligibility, or trading authority. The separate VRP
+consumer now requires replay-validated native `internal_cm` IV30; India VIX is
+not an eligible input or fallback.
 
 ## Research question
 
