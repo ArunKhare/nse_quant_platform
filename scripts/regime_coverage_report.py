@@ -90,9 +90,8 @@ def _regime_at(
     regime_labels: list[str],
 ) -> str:
     """Return the latest regime observation at or before the decision time."""
-    return regime_labels[bisect_right(regime_times, decision_ts) - 1] if (
-        bisect_right(regime_times, decision_ts) > 0
-    ) else "UNKNOWN"
+    index = bisect_right(regime_times, decision_ts) - 1
+    return regime_labels[index] if index >= 0 else "UNKNOWN"
 
 
 def main() -> int:
