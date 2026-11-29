@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock
@@ -51,3 +52,44 @@ def test_lock_release_is_idempotent_and_reacquirable(tmp_path: Path) -> None:
 
     with PaperLoopProcessLock(tmp_path / "paper-loop.lock"):
         pass
+
+
+def test_process_lock_is_released_after_owner_process_is_terminated(tmp_path: Path) -> None:
+    lock_path = tmp_path / "paper-loop-crash.lock"
+    project_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    source_root = str(project_root / "src")
+    env["PYTHONPATH"] = source_root + os.pathsep + env.get("PYTHONPATH", "")
+    code = (
+        "import time; "
+        "from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock; "
+        f"lock = PaperLoopProcessLock({str(lock_path)!r}); "
+        "lock.acquire(); time.sleep(60)"
+    )
+    owner = subprocess.Popen(
+        [sys.executable, "-c", code],
+        cwd=project_root,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if lock_path.exists() and lock_path.stat().st_size > 1:
+                break
+            if owner.poll() is not None:
+                raise AssertionError("lock owner exited before acquiring the process lock")
+            time.sleep(0.05)
+        else:
+            raise AssertionError("lock owner did not publish its owner metadata")
+
+        owner.terminate()
+        owner.wait(timeout=10)
+        restarted = _attempt_lock_from_child(lock_path)
+        assert restarted.returncode == 0, restarted.stderr
+    finally:
+        if owner.poll() is None:
+            owner.kill()
+            owner.wait(timeout=10)
