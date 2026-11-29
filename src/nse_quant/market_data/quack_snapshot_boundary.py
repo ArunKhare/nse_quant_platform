@@ -15,6 +15,7 @@ from nse_quant.market_data.market_snapshot_service import MAX_BYTES, READ_SQL, r
 GOLD_FEATURE_READ_SQL = "SELECT payload FROM gold_feature_snapshot_slot WHERE slot = 1"
 RESEARCH_GOLD_READ_SQL = "SELECT payload FROM research_gold_option_chain_slot WHERE slot = 1"
 RESEARCH_BLACK76_READ_SQL = "SELECT payload FROM research_black76_surface_slot WHERE slot = 1"
+MARKET_STATE_READ_SQL = "SELECT payload FROM market_state_snapshot_slot WHERE slot = 1"
 
 
 class SnapshotPublisher:
@@ -74,9 +75,10 @@ def serve(
     port: int,
     memory_limit: str = "512MB",
     threads: int = 2,
+    token: str | None = None,
     service: Literal[
         "market_snapshot", "gold_feature_snapshot", "research_gold_option_chain",
-        "research_black76_surface"
+        "research_black76_surface", "market_state_snapshot"
     ] = "market_snapshot",
 ) -> tuple[str, str]:
     """Serve one allowlisted in-memory snapshot slot over loopback Quack."""
@@ -102,11 +104,15 @@ def serve(
         "gold_feature_snapshot": GOLD_FEATURE_READ_SQL,
         "research_gold_option_chain": RESEARCH_GOLD_READ_SQL,
         "research_black76_surface": RESEARCH_BLACK76_READ_SQL,
+        "market_state_snapshot": MARKET_STATE_READ_SQL,
     }[service]
     query = authorized_sql.replace("'", "''")
     connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
-    uri, token = f"quack:127.0.0.1:{port}", secrets.token_urlsafe(32)
+    token = token or secrets.token_urlsafe(32)
+    if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
+        raise ValueError("invalid_quack_token")
+    uri = f"quack:127.0.0.1:{port}"
     connection.execute("CALL quack_serve(?, token => ?)", [uri, token]).fetchall()
     return uri, token
 
@@ -185,3 +191,133 @@ class SnapshotRows:
         rows = self._rows[self._offset :]
         self._offset = len(self._rows)
         return rows
+
+
+
+class MarketStateSnapshotUnavailable(ValueError):
+    """The Quack market-state slot is missing, stale, or invalid."""
+
+
+def _market_state_timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise MarketStateSnapshotUnavailable(f"invalid_market_state_timestamp:{field}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise MarketStateSnapshotUnavailable(f"invalid_market_state_timestamp:{field}") from None
+    if parsed.utcoffset() is None:
+        raise MarketStateSnapshotUnavailable(f"naive_market_state_timestamp:{field}")
+    return parsed
+
+
+def read_market_state_snapshot(
+    session: Any,
+    *,
+    max_age_seconds: float,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Read the one authorized market_state_v1 slot; never fall back locally."""
+    import math
+    from datetime import UTC
+
+    if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
+        raise ValueError("market_state_max_age_must_be_positive")
+    clock = now or datetime.now(UTC)
+    if clock.utcoffset() is None:
+        raise ValueError("market_state_read_clock_must_be_aware")
+    clock = clock.astimezone(UTC)
+    try:
+        rows = session.execute(MARKET_STATE_READ_SQL).fetchmany(2)
+    except Exception:
+        raise MarketStateSnapshotUnavailable("quack_market_state_service_unavailable") from None
+    if not rows:
+        raise MarketStateSnapshotUnavailable("quack_market_state_slot_empty")
+    if len(rows) != 1 or not isinstance(rows[0][0], str):
+        raise MarketStateSnapshotUnavailable("quack_market_state_slot_invalid")
+    raw = rows[0][0]
+    if len(raw.encode("utf-8")) > MAX_BYTES:
+        raise MarketStateSnapshotUnavailable("quack_market_state_payload_too_large")
+    try:
+        payload = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        raise MarketStateSnapshotUnavailable("quack_market_state_payload_invalid_json") from None
+    if not isinstance(payload, dict):
+        raise MarketStateSnapshotUnavailable("quack_market_state_payload_not_object")
+    if (
+        payload.get("schema_version") != "market_state_v1"
+        or not isinstance(payload.get("snapshot_id"), str)
+        or not payload["snapshot_id"]
+        or not isinstance(payload.get("run_id"), str)
+        or not payload["run_id"]
+        or type(payload.get("complete")) is not bool
+        or payload.get("decision_eligibility_asserted") is not False
+        or not isinstance(payload.get("history_manifest"), dict)
+    ):
+        raise MarketStateSnapshotUnavailable("quack_market_state_identity_or_contract_invalid")
+    source_ts = _market_state_timestamp(payload.get("source_ts"), "source_ts").astimezone(UTC)
+    published_at = _market_state_timestamp(payload.get("published_at"), "published_at").astimezone(UTC)
+    if source_ts > published_at or published_at > clock:
+        raise MarketStateSnapshotUnavailable("quack_market_state_timestamp_order_invalid")
+    age = (clock - published_at).total_seconds()
+    source_age = (clock - source_ts).total_seconds()
+    if age > max_age_seconds or source_age > max_age_seconds:
+        raise MarketStateSnapshotUnavailable("quack_market_state_snapshot_stale")
+    if payload["complete"] is not True:
+        raise MarketStateSnapshotUnavailable("quack_market_state_snapshot_incomplete")
+    return payload
+
+
+class MarketStateSnapshotPublisher:
+    """Publish the exact immutable market_state_v1 payload to an authorized Quack slot."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.pid = os.getpid()
+        self.thread_id = threading.get_ident()
+        self.last_source_ts: datetime | None = None
+        self.last_published_at: datetime | None = None
+
+    def _owned(self) -> None:
+        if os.getpid() != self.pid:
+            raise RuntimeError("market_state_publisher_process_mismatch")
+        if threading.get_ident() != self.thread_id:
+            raise RuntimeError("market_state_publisher_thread_mismatch")
+
+    def initialize(self) -> None:
+        self._owned()
+        self.connection.execute(
+            "CREATE TABLE IF NOT EXISTS market_state_snapshot_slot "
+            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+        )
+
+    def publish(self, payload: dict[str, Any], *, max_age_seconds: float) -> None:
+        from datetime import UTC
+
+        self._owned()
+        raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if len(raw.encode("utf-8")) > MAX_BYTES:
+            raise ValueError("market_state_snapshot_size")
+        # Validate the candidate before replacing the last known-good slot.
+        candidate = json.loads(raw)
+        source_ts = _market_state_timestamp(candidate.get("source_ts"), "source_ts").astimezone(UTC)
+        published_at = _market_state_timestamp(candidate.get("published_at"), "published_at").astimezone(UTC)
+        if self.last_source_ts is not None and source_ts <= self.last_source_ts:
+            raise ValueError("market_state_source_watermark_not_advancing")
+        if self.last_published_at is not None and published_at <= self.last_published_at:
+            raise ValueError("market_state_publication_timestamp_not_advancing")
+        now = datetime.now(UTC)
+        self.connection.execute("BEGIN TRANSACTION")
+        try:
+            self.connection.execute("DELETE FROM market_state_snapshot_slot")
+            self.connection.execute("INSERT INTO market_state_snapshot_slot VALUES (1, ?)", [raw])
+            read_market_state_snapshot(
+                self.connection,
+                max_age_seconds=max_age_seconds,
+                now=now,
+            )
+            self.connection.execute("COMMIT")
+        except BaseException:
+            self.connection.execute("ROLLBACK")
+            raise
+        self.last_source_ts = source_ts
+        self.last_published_at = published_at
