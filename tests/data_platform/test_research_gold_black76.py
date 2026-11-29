@@ -286,6 +286,17 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
         as_of=at,
     )
     assert retrieved["status"] == "AVAILABLE"
+    serving_connection = duckdb.connect(":memory:")
+    quack_publisher = quack.ResearchBlack76SnapshotPublisher(serving_connection)
+    quack_publisher.initialize()
+    quack_hash = quack_publisher.publish_from_gold(
+        reader,
+        artifact_id=receipt["artifact_id"],
+        expected_sha256=receipt["artifact_sha256"],
+        as_of=at,
+    )
+    assert quack_hash == receipt["artifact_sha256"]
+    serving_connection.close()
     replay = store.replay_research_gold_black76(
         retrieved["artifact"],
         source_artifact=source,
