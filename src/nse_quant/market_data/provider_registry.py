@@ -38,7 +38,7 @@ class ProviderCapability:
     intervals: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        assets = {"index", "equity", "index_options", "equity_options"}
+        assets = {"index", "equity", "index_options", "equity_options", "reference"}
         modes = {"snapshot", "streaming", "historical", "reference"}
         if not self.asset_classes or not set(self.asset_classes) <= assets:
             raise ValueError("provider_capability_asset_classes_invalid")
@@ -68,7 +68,7 @@ class ProviderRequest:
     interval: str | None = None
 
     def __post_init__(self) -> None:
-        if self.asset_class not in {"index", "equity", "index_options", "equity_options"}:
+        if self.asset_class not in {"index", "equity", "index_options", "equity_options", "reference"}:
             raise ValueError("provider_request_asset_class_invalid")
         if not self.dataset or self.dataset.strip() != self.dataset:
             raise ValueError("provider_request_dataset_required")
@@ -87,6 +87,41 @@ class MarketDataProviderAdapter(Protocol):
 
     @property
     def capabilities(self) -> tuple[ProviderCapability, ...]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderPayload:
+    """Immutable provider response envelope retaining source and receipt clocks."""
+
+    source_record_id: str
+    payload: bytes
+    source_available_at: datetime | None
+    received_at: datetime
+
+    def __post_init__(self) -> None:
+        if not self.source_record_id or self.source_record_id.strip() != self.source_record_id:
+            raise ValueError("provider_payload_source_record_id_required")
+        if not isinstance(self.payload, bytes) or not self.payload:
+            raise ValueError("provider_payload_non_empty_bytes_required")
+        if self.source_available_at is not None and (
+            self.source_available_at.tzinfo is None or self.source_available_at.utcoffset() is None
+        ):
+            raise ValueError("provider_payload_source_clock_must_be_timezone_aware")
+        if self.received_at.tzinfo is None or self.received_at.utcoffset() is None:
+            raise ValueError("provider_payload_receipt_clock_must_be_timezone_aware")
+
+
+@runtime_checkable
+class ReferenceDataProvider(MarketDataProviderAdapter, Protocol):
+    """External calendar, rate, corporate-action and other reference-data feed."""
+
+    def fetch_reference_data(
+        self,
+        dataset: str,
+        subject: str,
+        from_dt: datetime,
+        to_dt: datetime,
+    ) -> tuple[ProviderPayload, ...]: ...
 
 
 @runtime_checkable
