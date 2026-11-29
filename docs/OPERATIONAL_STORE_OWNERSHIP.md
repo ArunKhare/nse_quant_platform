@@ -355,3 +355,21 @@ acceptance, and simultaneous production-entrypoint validation remain deferred.
 Prior user-confirmed QA for constituent Quack, snapshot-consumer,
 process/restart, and reader migrations remains recorded above; it must not be
 interpreted as completion of the deferred live operational acceptance.
+
+## 3.4 Loop-status multi-store reader
+
+`scripts/loop_status.py` now opens three independent named read-only
+connections and routes every query to its table owner:
+
+- `spot_features`, `market_regimes` → `open_market_data_store(read_only=True)`.
+- `decisions`, `risk_decisions` → `open_decisions_store(read_only=True)`.
+- `orders`, `positions`, `exit_events` → `open_paper_orders_store(read_only=True)`.
+
+The report does not use cross-database SQL, a legacy monolithic connection, or
+exception-driven table probing. It closes every successfully opened store in a
+`finally` block, including when a later open or query fails. Regression tests
+verify read-only factory selection, SQL routing, and cleanup on query failure.
+
+**Status:** Implemented; local focused and full QA pending user execution.
+This migration does not validate migrated database contents or live operational
+concurrency; those remain deferred under the P0 acceptance boundary.
