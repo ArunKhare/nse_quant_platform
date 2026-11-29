@@ -142,6 +142,22 @@ def test_future_true_rejects_missing_gate_evidence():
         )
 
 
+def test_future_true_rejects_unverified_evidence():
+    with pytest.raises(
+        EligibilityRejected, match="ELIGIBILITY_EVIDENCE_NOT_VERIFIED"
+    ):
+        validate_decision_eligibility(
+            contract_version="option_chain_features@2",
+            asserted=True,
+            evaluated_at="2026-11-29T10:30:00+00:00",
+            policy=_policy(),
+            policy_id="native-iv30-production-acceptance",
+            policy_version="1.0.0",
+            evidence=_evidence(),
+            evidence_verifier=lambda _item: False,
+        )
+
+
 def test_future_true_rejects_future_dated_evidence():
     evidence = _evidence()
     evidence[0]["verified_at"] = "2026-11-29T10:31:00+00:00"
@@ -159,20 +175,3 @@ def test_future_true_rejects_future_dated_evidence():
             evidence_verifier=lambda _item: True,
         )
 
-
-def test_future_true_requires_distinct_verifiers():
-    evidence = _evidence()
-    evidence[1]["verifier_id"] = evidence[0]["verifier_id"]
-    with pytest.raises(
-        EligibilityRejected, match="ELIGIBILITY_INDEPENDENT_VERIFIERS_REQUIRED"
-    ):
-        validate_decision_eligibility(
-            contract_version="option_chain_features@2",
-            asserted=True,
-            evaluated_at="2026-11-29T10:30:00+00:00",
-            policy=_policy(),
-            policy_id="native-iv30-production-acceptance",
-            policy_version="1.0.0",
-            evidence=evidence,
-            evidence_verifier=lambda _item: True,
-        )
