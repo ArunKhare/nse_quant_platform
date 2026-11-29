@@ -14,8 +14,11 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform.audit import AuditLedger
+
 VERSION = "research_option_chain_observations@1"
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+BUILD_COMMAND = "publish.research_option_chain_gold@1"
 _ARTIFACT_KEYS = frozenset(
     {
         "version",
@@ -148,6 +151,7 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
 
 def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
     """Explicitly initialize the Research Gold artifact namespace."""
+    AuditLedger(gold).initialize()
     gold.execute("CREATE SCHEMA IF NOT EXISTS gold")
     gold.execute(
         """
@@ -156,7 +160,8 @@ def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
             artifact_sha256 VARCHAR NOT NULL,
             payload BLOB NOT NULL,
             available_at TIMESTAMPTZ NOT NULL,
-            recorded_at TIMESTAMPTZ NOT NULL
+            recorded_at TIMESTAMPTZ NOT NULL,
+            job_id VARCHAR NOT NULL
         )
         """
     )
@@ -334,6 +339,44 @@ def _build_payload(
     return artifact_id, payload, available_at
 
 
+def _verify_publication_audit(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    job_id: str,
+    artifact_id: str,
+    digest: str,
+    recorded_at: datetime,
+) -> None:
+    jobs = gold.execute(
+        """
+        SELECT command_name, scope_ref, config_hash, parent_job_id, created_at
+        FROM medallion_audit.jobs WHERE job_id = ? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    events = gold.execute(
+        """
+        SELECT event_index, state, recorded_at, reason_code
+        FROM medallion_audit.job_events
+        WHERE job_id = ? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    if (
+        len(jobs) != 1
+        or jobs[0][:4] != (BUILD_COMMAND, artifact_id, digest, None)
+        or len(events) != 3
+        or [(row[0], row[1], row[3]) for row in events]
+        != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+    ):
+        raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_INVALID")
+    timestamps = [jobs[0][4], *(row[2] for row in events), recorded_at]
+    if any(not isinstance(value, datetime) or value.tzinfo is None for value in timestamps):
+        raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_TIME_INVALID")
+    if timestamps != sorted(timestamps):
+        raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_TIME_ORDER")
+
+
 def build_research_gold_option_chain(
     silver: duckdb.DuckDBPyConnection,
     gold: duckdb.DuckDBPyConnection,
@@ -341,8 +384,10 @@ def build_research_gold_option_chain(
     underlying: str,
     start_date: date,
     end_date: date,
+    actor_id: str,
+    code_revision: str,
 ) -> dict[str, Any]:
-    """Build or exactly retry an immutable Research Gold observation artifact."""
+    """Build or exactly retry an immutable, audited Research Gold artifact."""
     _same_store(silver, gold)
     artifact_id, payload, available_at = _build_payload(
         silver,
@@ -351,9 +396,13 @@ def build_research_gold_option_chain(
         end_date=end_date,
     )
     digest = _sha(payload)
+    if not isinstance(actor_id, str) or not actor_id.strip():
+        raise ResearchGoldRejected("RESEARCH_GOLD_ACTOR_REQUIRED")
+    if not isinstance(code_revision, str) or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None:
+        raise ResearchGoldRejected("RESEARCH_GOLD_CODE_REVISION_REQUIRED")
     existing = gold.execute(
         """
-        SELECT artifact_sha256, payload, available_at
+        SELECT artifact_sha256, payload, available_at, recorded_at, job_id
         FROM gold.research_option_chain_artifacts
         WHERE artifact_id = ?
         """,
@@ -367,6 +416,10 @@ def build_research_gold_option_chain(
             or existing[0][2] != available_at
         ):
             raise ResearchGoldRejected("RESEARCH_GOLD_IMMUTABLE_CONFLICT")
+        _verify_publication_audit(
+            gold, job_id=str(existing[0][4]), artifact_id=artifact_id,
+            digest=digest, recorded_at=existing[0][3],
+        )
         return {
             "status": "EXACT_RETRY",
             "artifact_id": artifact_id,
@@ -375,35 +428,51 @@ def build_research_gold_option_chain(
             "decision_eligibility_asserted": False,
         }
 
-    gold.execute("BEGIN TRANSACTION")
-    try:
-        gold.execute(
-            """
-            INSERT INTO gold.research_option_chain_artifacts
-                (artifact_id, artifact_sha256, payload, available_at, recorded_at)
-            VALUES (?, ?, ?, ?, current_timestamp)
-            """,
-            [artifact_id, digest, payload, available_at],
-        )
-        readback = gold.execute(
-            """
-            SELECT artifact_sha256, payload, available_at
-            FROM gold.research_option_chain_artifacts
-            WHERE artifact_id = ?
-            """,
-            [artifact_id],
-        ).fetchall()
-        if (
-            len(readback) != 1
-            or readback[0][0] != digest
-            or bytes(readback[0][1]) != payload
-            or readback[0][2] != available_at
-        ):
-            raise ResearchGoldRejected("RESEARCH_GOLD_READBACK_MISMATCH")
-        gold.execute("COMMIT")
-    except BaseException:
-        gold.execute("ROLLBACK")
-        raise
+    ledger = AuditLedger(gold)
+    job_id = ledger.plan_job(
+        command_name=BUILD_COMMAND,
+        actor_id=actor_id,
+        scope_ref=artifact_id,
+        code_revision=code_revision,
+        config_hash=digest,
+    )
+    recorded_at = datetime.now(UTC)
+    with ledger.execution(job_id):
+        gold.execute("BEGIN TRANSACTION")
+        try:
+            gold.execute(
+                """
+                INSERT INTO gold.research_option_chain_artifacts
+                    (artifact_id, artifact_sha256, payload, available_at, recorded_at, job_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [artifact_id, digest, payload, available_at, recorded_at, job_id],
+            )
+            readback = gold.execute(
+                """
+                SELECT artifact_sha256, payload, available_at, recorded_at, job_id
+                FROM gold.research_option_chain_artifacts
+                WHERE artifact_id = ?
+                """,
+                [artifact_id],
+            ).fetchall()
+            if (
+                len(readback) != 1
+                or readback[0][0] != digest
+                or bytes(readback[0][1]) != payload
+                or readback[0][2] != available_at
+                or readback[0][3] != recorded_at
+                or readback[0][4] != job_id
+            ):
+                raise ResearchGoldRejected("RESEARCH_GOLD_READBACK_MISMATCH")
+            gold.execute("COMMIT")
+        except BaseException:
+            gold.execute("ROLLBACK")
+            raise
+    _verify_publication_audit(
+        gold, job_id=job_id, artifact_id=artifact_id, digest=digest,
+        recorded_at=recorded_at,
+    )
     return {
         "status": "PUBLISHED",
         "artifact_id": artifact_id,
@@ -428,7 +497,7 @@ def retrieve_research_gold_option_chain(
         raise ResearchGoldRejected("AWARE_DECISION_TIME_REQUIRED")
     rows = gold.execute(
         """
-        SELECT artifact_sha256, payload, available_at
+        SELECT artifact_sha256, payload, available_at, recorded_at, job_id
         FROM gold.research_option_chain_artifacts
         WHERE artifact_id = ?
         """,
@@ -436,12 +505,16 @@ def retrieve_research_gold_option_chain(
     ).fetchall()
     if len(rows) != 1:
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_NOT_FOUND_OR_CONFLICTED")
-    digest, raw, available_at = rows[0]
+    digest, raw, available_at, recorded_at, job_id = rows[0]
     payload = bytes(raw)
     if digest != expected_sha256 or _sha(payload) != digest:
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
     if available_at > as_of:
         raise ResearchGoldRejected("RESEARCH_GOLD_NOT_AVAILABLE_AS_OF")
+    _verify_publication_audit(
+        gold, job_id=str(job_id), artifact_id=artifact_id, digest=digest,
+        recorded_at=recorded_at,
+    )
     try:
         document = json.loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
