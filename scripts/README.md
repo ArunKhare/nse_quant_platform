@@ -13,8 +13,6 @@ cd /c/Projects/nse_quant_platform
 | Script | Purpose | How to run |
 |---|---|---|
 | `run_paper_loop.py` | Consumes validated published market-state snapshots, evaluates gates, creates proposals, and writes only decisions/paper orders. It does not capture market data. | `python scripts/run_paper_loop.py` |
-
-
 | `loop_status.py` | Summarizes the latest loop cycle: features, regime, gates, proposal, orders, positions, exits, and expected-move diagnostics. | `python scripts/loop_status.py` |
 | `iv_progress.py` | Reports IV-history, IV-RV alignment, and feature availability. | `python scripts/iv_progress.py` |
 | `check_iv_capture.py` | Checks whether IV observations are being captured. | `python scripts/check_iv_capture.py` |
