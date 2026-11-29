@@ -175,11 +175,9 @@ def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Pa
 
 def test_reference_silver_retains_quarantine_without_promoting_it(tmp_path: Path) -> None:
     bronze, bronze_path, silver_path = _connections(tmp_path)
-    try:
-        receipt = _ingest(bronze)
-        persisted = _persist(bronze, silver_path, receipt, QuarantineNormalizer())
-    finally:
-        bronze.close()
+    receipt = _ingest(bronze)
+    bronze.close()
+    persisted = _persist(bronze_path, silver_path, receipt, QuarantineNormalizer())
 
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
@@ -199,18 +197,15 @@ def test_reference_silver_retains_quarantine_without_promoting_it(tmp_path: Path
 
 
 def test_new_normalizer_version_supersedes_old_assessment(tmp_path: Path) -> None:
-    global _receipt
     bronze, bronze_path, silver_path = _connections(tmp_path)
-    try:
-        receipt = _ingest(bronze)
-        old = _persist(bronze, silver_path, receipt, RateNormalizer())
+    receipt = _ingest(bronze)
+    bronze.close()
+    old = _persist(bronze_path, silver_path, receipt, RateNormalizer())
 
-        class RateNormalizerV2(RateNormalizer):
-            version = "canonical-rate@2"
+    class RateNormalizerV2(RateNormalizer):
+        version = "canonical-rate@2"
 
-        new = _persist(bronze, silver_path, receipt, RateNormalizerV2())
-    finally:
-        bronze.close()
+    new = _persist(bronze_path, silver_path, receipt, RateNormalizerV2())
 
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
@@ -240,26 +235,23 @@ def test_new_normalizer_version_supersedes_old_assessment(tmp_path: Path) -> Non
 
 
 def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -> None:
-    global _receipt
-    bronze, _bronze_path, silver_path = _connections(tmp_path)
-    try:
-        receipt = _ingest(bronze)
-        _persist(bronze, silver_path, receipt, RateNormalizer())
-        with (
-            duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
-            duckdb.connect(str(silver_path)) as silver,
+    bronze, bronze_path, silver_path = _connections(tmp_path)
+    receipt = _ingest(bronze)
+    bronze.close()
+    _persist(bronze_path, silver_path, receipt, RateNormalizer())
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path)) as silver,
+    ):
+        with pytest.raises(
+            ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"
         ):
-            with pytest.raises(
-                ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"
-            ):
-                normalize_reference_data_batch(
-                    bronze_reader,
-                    silver,
-                    batch_key=receipt["batch_key"],
-                    manifest_sha256=receipt["manifest_sha256"],
-                    normalizer=RateNormalizer(adjustment=0.001),
-                    actor_id="test-operator",
-                    code_revision="b" * 40,
-                )
-    finally:
-        bronze.close()
+            normalize_reference_data_batch(
+                bronze_reader,
+                silver,
+                batch_key=receipt["batch_key"],
+                manifest_sha256=receipt["manifest_sha256"],
+                normalizer=RateNormalizer(adjustment=0.001),
+                actor_id="test-operator",
+                code_revision="b" * 40,
+            )
