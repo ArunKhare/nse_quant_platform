@@ -447,9 +447,14 @@ def _research_gold_receipt():
         "end_date": "2026-01-02",
         "silver_revision_ids": ["a" * 64],
     }
-    canonical = lambda value: json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
+    def canonical(value):
+        return json.dumps(
+            value,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+            ensure_ascii=False,
+        ).encode("utf-8")
     artifact = {
         **scope,
         "artifact_id": hashlib.sha256(canonical(scope)).hexdigest(),
