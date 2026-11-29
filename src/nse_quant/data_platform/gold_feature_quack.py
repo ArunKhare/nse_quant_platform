@@ -15,6 +15,7 @@ import threading
 from datetime import datetime
 from typing import Any
 
+from nse_quant.data_platform.gold_feature_retrieval import retrieve_gold_feature
 from nse_quant.market_data.quack_snapshot_boundary import (
     GOLD_FEATURE_READ_SQL,
     QuackSnapshotSession,
@@ -159,7 +160,18 @@ class GoldFeatureSnapshotPublisher:
             "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
         )
 
+    def publish_from_gold(
+        self, gold: Any, *, underlying: str, as_of: datetime
+    ) -> str:
+        """Retrieve and serve a verified point-in-time bundle from the Gold owner."""
+        self._owned()
+        receipt = retrieve_gold_feature(gold, underlying=underlying, as_of=as_of)
+        if receipt.get("status") != "FEATURE_AVAILABLE":
+            raise ValueError("GOLD_FEATURE_NOT_AVAILABLE")
+        return self.publish(receipt)
+
     def publish(self, receipt: object) -> str:
+        """Publish a receipt; callers should prefer publish_from_gold()."""
         self._owned()
         bundle, raw = validate_gold_feature_receipt(receipt)
         payload = raw.decode("utf-8")
