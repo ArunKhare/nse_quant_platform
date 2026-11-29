@@ -31,10 +31,10 @@ The following mapping is the target ownership derived from the current table def
 | `spot_candles` | Canonical 1m and provider daily candles | Market-data source series |
 | `spot_features` | Latest operational spot feature snapshot | Refreshed by capture/feature-refresh owner |
 | `feature_snapshots` | Option/market feature snapshots | Market observation/features consumed by decisions |
-| `market_regimes` | Existing market-regime observations | Market context; legacy status does not change store ownership |
-| `daily_iv_regime` | Existing daily IV regime observations | Market context; must not replace canonical options regime |
-| `regime_policies` | Existing regime policy records | Current runtime persists these beside market regimes; revisit if policies become governed Gold artifacts |
-| `daily_rv_observations` | Daily realized-volatility observations used by the VRP path | Existing runtime reads/writes these through the market-data store; future Medallion migration may supersede this operational cache |
+| `market_regimes` | Target operational canonical options-regime observations only | Rebuilt from current approved inputs/classifier; legacy daily/context labels are excluded from the clean target migration |
+| `daily_iv_regime` | No legacy daily-IV regime labels in the clean target | Historical legacy labels are excluded; any required current regime state must be produced by the canonical four-component options-regime implementation |
+| `regime_policies` | Current operational policy state only where explicitly approved by the policy contract | Legacy derived policy rows are not migrated as current state; governed/versioned policy artifacts retain their separate publication contract |
+| `daily_rv_observations` | Approved captured RV observations and/or explicitly versioned current operational RV outputs | Preserve the live-stream RV observations that cannot otherwise be reconstructed; retain units, window, as-of/capture clocks and provenance. Do not import legacy RV calculations as current outputs without source and formula validation |
 
 ### 2.2 Decision store — `decisions.duckdb`
 
@@ -334,6 +334,17 @@ The remaining mixed-store/reporting work is intentionally not covered by a blind
 - `scripts/loop_status.py` reads market features/regimes, decisions/risk decisions, and paper-order lifecycle tables; it needs three separately owned read-only connections.
 - `scripts/regime_coverage_report.py` now opens the decisions, market-data, and paper-orders stores independently. It resolves point-in-time regime attribution in timestamp order and joins proposals to positions and reviews by exact identifiers in memory; it does not issue cross-store SQL. Focused regression coverage verifies store routing, exact joins, review selection, and cleanup.
 - `scripts/evaluate_regime_policy.py` currently opens a legacy DuckDB connection that is unused in the script, while `evaluate_regime_policy()` itself reads the legacy monolithic path and joins decision evidence to paper positions/reviews. Removing the unused handle alone would not migrate the underlying data dependency; a separate multi-store research-read design is required.
+
+
+## 3.6 Clean operational market-data migration contract
+
+The target market-data database is to be populated from provider-captured source observations plus the specifically approved live-stream RV observations. Legacy calculated features, feature snapshots, daily regime labels, partial regime labels, and derived market-state caches are not migrated as current outputs. Current features and the canonical four-component options regimes are rebuilt from eligible source observations using the approved implementations.
+
+The detailed, staged migration contract—including source/field classification, captured-RV handling, exclusion rules, rebuild dependencies, reconciliation, backup, rollback, cutover, and separate operational acceptance—is maintained in [docs/MARKET_DATA_MIGRATION_PLAN.md](MARKET_DATA_MIGRATION_PLAN.md).
+
+This supersedes any interpretation of the earlier inventory rows as approval to carry legacy regime labels or derived feature values into the clean target. The table names above describe target responsibilities, not permission to migrate every row currently found under those names.
+
+The current `regime_coverage_report.py` implementation reads legacy daily `market_regimes`. That source is contextual legacy data, not the canonical options-regime dataset. The report must not be treated as canonical regime coverage or decision evidence until its source is redesigned around the approved canonical regime artifact and its point-in-time lineage. No fallback to legacy labels is permitted.
 
 ## 8. P0 implementation closure and deferred acceptance
 
