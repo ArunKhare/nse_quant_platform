@@ -527,27 +527,27 @@ Run the full repository quality gates before consumer migration:
     uv run pytest -q
 
 
-## Versioned Black-76 research model
+## Research Gold Black-76 analytics integration
 
-The research Black-76 kernel is implemented in
-`src/nse_quant/data_platform/research_black76_model.py` as
-`research-european-black76-iv@1`. It is deliberately separate from the
-legacy Black-Scholes option-stream enrichment and the existing BSM research
-scenario model. It accepts explicit forward, discount factor, strike, time to
-expiry and premium inputs; it does not derive a forward from spot or a discount
-factor from the configured risk-free-rate parameter.
+The canonical Black-76 implementation already exists in
+`src/nse_quant/analytics/constant_maturity_inputs.py` as
+`constant_maturity_black76_inputs_v1`. It calculates European option prices,
+solves IV from two-sided premiums, derives undiscounted forward delta, and
+builds constant-maturity IV30/IV90 and 25-delta risk-reversal inputs. The
+native S2 recording path pins calendar, forward and rate artifacts and replays
+the resulting surface bundle.
 
-The kernel prices European calls and puts, returns forward delta, forward
-gamma and vega per 1.00 absolute volatility unit, and solves IV with a bounded
-Brent profile. It validates strict discounted no-arbitrage bounds, solver
-convergence, price residual and local vega identifiability. Model/runtime and
-solver settings are included in the calculation fingerprint. Failed solves
-remain review-required; no IV is imputed. All results assert
-`decision_eligibility_asserted=false`.
+Research Gold analytics must reuse this canonical kernel and evidence bundle;
+a parallel Black-76 implementation is prohibited. The Research Gold raw
+observation artifact does not itself establish the independent expiry-calendar,
+forward or rate evidence needed by the model. A Gold analytics builder must
+therefore require exact pinned calendar/forward/rate evidence, preserve source
+availability and observation timestamps, and fail closed when evidence is
+missing, stale, future-dated, conflicted or not replayable. It must not
+substitute spot for forward or configured risk-free-rate parameters for rate
+evidence.
 
-This is the numerical model layer, not yet a published Gold analytics dataset.
-The next layer must supply separately pinned, replay-verifiable forward,
-discount-factor, expiry/calendar and observation-time evidence for each
-snapshot. Until those evidence contracts exist, this kernel must not be used
-to manufacture historical inputs or populate decision features. Native IV30
-acceptance and its independent calibration gates remain unchanged.
+The Gold analytics artifact is a separate immutable, audited contract that
+pins the exact raw Research Gold artifact and all Black-76 evidence inputs.
+Its Quack boundary is read-only and non-authoritative. The existing native IV30
+calibration and independent decision-eligibility gates remain unchanged.
