@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, and the provider-neutral historical option-chain Bronze ingestion boundary implemented. No external provider adapter is selected; vendor/source authority remains open.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, and provider-neutral raw reference-data Bronze ingestion implemented. No external provider adapter is selected; vendor/source authority remains open.
 
 ## Purpose and boundary
 
@@ -72,6 +72,34 @@ provider advertises or implements historical option-chain acquisition or
 reference-data acquisition. This
 declaration does not expand Kite's API or imply that returned data is
 decision-eligible.
+
+## Reference-data Bronze ingestion
+
+`nse_quant.market_data.reference_data_ingestion.ingest_reference_data`
+implements the provider-neutral raw reference-data boundary. It selects one
+explicit provider for the requested `reference` dataset, verifies the
+`ReferenceDataProvider` runtime protocol, and validates the complete response
+before writing. The provider must return a non-empty bounded tuple of
+`ProviderPayload` records with unique source-record IDs, non-empty original
+bytes, timezone-aware receipt clocks, and an optional timezone-aware
+source-availability clock. A supplied source-availability clock cannot be later
+than its receipt clock.
+
+The exact provider bytes are stored unchanged in Bronze event variants.
+`source_available_at` is retained as the event exchange/source clock when
+present; `received_at` remains the provider receipt clock. A bounded canonical
+manifest records request identity, source-record IDs, payload hashes and clock
+metadata. The batch uses the explicit `reference_import` origin kind and the
+existing append-only Bronze event store and audit ledger.
+
+The first-write scope is provider + dataset + subject + requested time window.
+A repeated request for the same scope is rejected rather than overwritten or
+silently reconciled. The receipt exposes exact event identities and payload
+hashes. This tranche does not parse or normalize vendor bytes, decide whether a
+record is authoritative, reconcile conflicting sources, create Silver
+reference datasets, or assert research/decision eligibility. Those steps require
+dataset-specific schemas, source policy and quality rules. Kite remains
+unsupported for reference-data acquisition.
 
 ## Source authority and execution separation
 
