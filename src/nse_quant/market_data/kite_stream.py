@@ -49,7 +49,6 @@ from ..persistence.store_factory import open_market_data_store
 from ..persistence.store_paths import market_data_store_path
 
 
-
 def _start_optional_redis_heartbeat(
     redis_url: str | None,
     *,
@@ -69,7 +68,10 @@ def _start_optional_redis_heartbeat(
             candidate.publish("starting")
         return candidate
     except Exception as exc:  # noqa: BLE001
-        print("Optional Redis heartbeat unavailable; Kite capture continues without telemetry:", type(exc).__name__)
+        print(
+            "Optional Redis heartbeat unavailable; Kite capture continues without telemetry:",
+            type(exc).__name__,
+        )
         if candidate is not None:
             try:
                 candidate.close()
@@ -89,7 +91,10 @@ def _publish_optional_redis_heartbeat(
         heartbeat.publish(status)
         return heartbeat
     except Exception as exc:  # noqa: BLE001
-        print("Optional Redis heartbeat lost; Kite capture continues without telemetry:", type(exc).__name__)
+        print(
+            "Optional Redis heartbeat lost; Kite capture continues without telemetry:",
+            type(exc).__name__,
+        )
         try:
             heartbeat.close()
         except Exception:  # noqa: BLE001
