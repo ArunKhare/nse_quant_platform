@@ -137,7 +137,6 @@ class NativeIV30StoreOwner:
         )
 
 
-
 def configured_native_iv30_provider(settings: Any) -> NativeSurfaceIV30Provider | None:
     """Build the exact-pin read-only provider; no configured pin means unavailable.
 
