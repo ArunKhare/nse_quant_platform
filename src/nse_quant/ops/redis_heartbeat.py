@@ -106,7 +106,6 @@ class RedisProcessHeartbeat:
         self._client.close()
 
 
-
 class RedisProcessHeartbeatWorker:
     """Keep optional Redis connection and heartbeat I/O off application hot paths.
 
