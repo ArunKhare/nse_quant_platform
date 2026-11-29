@@ -48,7 +48,7 @@ from nse_quant.market_data.snapshot_market_data_store import (
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
 from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock
-from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat
+from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeatWorker
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.persistence.operational_schema import StoreSchemaRole
 from nse_quant.persistence.repositories import DecisionRepository, PositionRepository
@@ -218,7 +218,7 @@ def main() -> int:
     if args.allow_stale_features and not replay_mode:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
 
-    heartbeat: RedisProcessHeartbeat | None = None
+    heartbeat: RedisProcessHeartbeatWorker | None = None
     quack_session: Any | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(paper_orders_store_path().with_suffix(".lock"))
     if process_lock is not None:
@@ -382,26 +382,24 @@ def main() -> int:
             settings.runtime.loop_interval_seconds * 3,
             settings.runtime.market_closed_wait_seconds * 2,
         )
-        candidate_heartbeat: RedisProcessHeartbeat | None = None
+        candidate_heartbeat: RedisProcessHeartbeatWorker | None = None
         try:
             if not replay_mode:
-                candidate_heartbeat = RedisProcessHeartbeat.from_url(
+                candidate_heartbeat = RedisProcessHeartbeatWorker.from_url(
                     settings.redis_url,
                     role="paper_loop",
                     run_id=run_id,
                     ttl_seconds=heartbeat_ttl,
                 )
-            if candidate_heartbeat is not None:
-                candidate_heartbeat.publish("starting")
-                heartbeat = candidate_heartbeat
+            heartbeat = candidate_heartbeat
         except Exception as exc:  # noqa: BLE001
             print(
-                "Optional Redis heartbeat unavailable; paper loop continues without telemetry:",
+                "Optional Redis heartbeat worker unavailable; paper loop continues without telemetry:",
                 type(exc).__name__,
             )
             if candidate_heartbeat is not None:
                 try:
-                    candidate_heartbeat.close()
+                    candidate_heartbeat.close(final_status="failed")
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
 
@@ -438,11 +436,7 @@ def main() -> int:
                 traceback.print_exc()
         if heartbeat is not None:
             try:
-                heartbeat.publish("failed")
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
-            try:
-                heartbeat.close()
+                heartbeat.close(final_status="failed")
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
         for owned_store in (paper_orders_store, decisions_store, market_store):
@@ -517,7 +511,7 @@ def main() -> int:
                     heartbeat.publish("running")
                 except Exception as exc:  # noqa: BLE001
                     print(
-                        "Optional Redis heartbeat lost; paper loop continues without telemetry:",
+                        "Optional Redis heartbeat worker unavailable; paper loop continues without telemetry:",
                         type(exc).__name__,
                     )
                     try:
@@ -718,11 +712,7 @@ def main() -> int:
                 traceback.print_exc()
         if heartbeat is not None:
             try:
-                heartbeat.publish("failed" if loop_failed else "stopped")
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
-            try:
-                heartbeat.close()
+                heartbeat.close(final_status="failed" if loop_failed else "stopped")
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
         stop_capture.set()
