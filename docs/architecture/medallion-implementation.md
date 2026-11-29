@@ -359,15 +359,22 @@ research entry points still require explicit migration and concurrency
 acceptance. If Quack is unavailable, callers must not silently open a
 writer-owned DuckDB file as a fallback.
 
-Redis remains optional and non-authoritative. The paper-loop now publishes an
-expiring `process_heartbeat_v1` status only when `REDIS_URL` is configured
-(install with `uv sync --extra redis`). Heartbeats include process/run identity,
-status and UTC update time; they carry no market, decision, order or position
-state. TTL is derived from the loop and market-closed wait intervals. Redis
-connection or write failure disables telemetry for that process and does not
-change paper-loop decisions. A process restart naturally expires the prior
-heartbeat; Redis is not used for locks or replay. The optional extra is kept
-out of the core dependency set.
+Redis remains optional and non-authoritative. Both `kite_stream` and
+`paper_loop` publish an expiring `process_heartbeat_v1` status only when
+`REDIS_URL` is configured (install with `uv sync --extra redis`). Heartbeats
+include process/run identity, status and UTC update time; they carry no market,
+decision, order or position state. Kite uses a 90-second TTL; paper-loop TTL is
+derived from its loop and market-closed wait intervals.
+
+RD-02 moves Redis connection setup, PING, SET and client close to a dedicated
+process-owned background worker. Application loops submit statuses through a
+bounded, non-blocking latest-status queue; slow Redis operations therefore do
+not hold up capture or decision evaluation. The worker creates, uses and closes
+its client on one thread. Startup or write failure disables telemetry for that
+process without changing market capture or paper decisions. Shutdown submits
+the terminal status and joins the worker for a bounded interval. The optional
+Redis extra remains outside the core dependency set. Redis is not used for
+locks, replay, trading state or decision authority.
 
 The real Redis integration test is opt-in and verifies status publication and
 TTL against the configured service. Run the Quack and Redis integration suites
