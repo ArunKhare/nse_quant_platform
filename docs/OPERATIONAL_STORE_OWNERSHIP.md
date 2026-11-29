@@ -1,6 +1,6 @@
 # Operational DuckDB Store Ownership
 
-**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; local QA and Stage E cross-process acceptance pending  
+**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; Stage E production-entrypoint acceptance pending  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
 **Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
@@ -195,6 +195,7 @@ Do not enable Quack merely because the extension installs or the synthetic capab
 - [x] Add the authenticated Quack market-state reader to the paper-loop entry point; compare the exact Quack snapshot identity with the validated local pointer and fail closed on service failure or mismatch.
 - [x] Keep Quack disabled by default and move its extension into the optional `quack` installation extra; require a shared URL-safe token when enabled.
 - [x] Add an opt-in real multi-process integration test for the exact `market_state_snapshot` service used by `kite_stream` and `run_paper_loop.py`. It verifies advancing writer publications, three concurrent spawned readers, rejection of unauthorized slot reads/writes, wrong-token rejection, continued authorized reads, and explicit service shutdown.
+- [x] Add a spawned-process acceptance test for immutable file publication: a separate reader observes advancing capture snapshots, and a restarted writer advances the pointer without relying on mutable database access.
 - [ ] Run the market-state Quack integration test with the optional extra on Windows and supported Linux before enabling the transport.
 
 Focused command (PowerShell):
@@ -225,7 +226,7 @@ The test uses spawned processes and temporary in-memory DuckDB instances only; i
       Windows environment and a supported Linux environment before consumer wiring.
 - [ ] Execute the real Quack integration suite on supported Windows and Linux
       environments before any runner is migrated to the service.
-- Test simultaneous capture and paper-loop operation in separate processes.
+- Test simultaneous capture and paper-loop operation in separate processes. The file-publication process test is supporting boundary coverage; it does not replace validation through both production entry points.
 - Prove the capture writer progresses while the paper loop consumes published snapshots.
 - Prove dashboard/research access does not open a mutable writer-owned file.
 - Validate restart, stale/missing snapshot, partial capture, writer failure, and cleanup behavior.
