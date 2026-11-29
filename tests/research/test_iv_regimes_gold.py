@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
+
 import pandas as pd
 import pytest
 
 from nse_quant.research.iv_regimes import CLASSIFIER_VERSION, classify_iv_regimes
+import scripts.classify_iv_regimes as cli
 
 
 def _daily() -> pd.DataFrame:
@@ -54,3 +56,23 @@ def test_invalid_percentile_policy_is_rejected(low: float, high: float) -> None:
 
 def test_empty_input_returns_empty_report() -> None:
     assert classify_iv_regimes(pd.DataFrame()).empty
+
+
+def test_cli_requires_pinned_gold_inputs_and_has_no_legacy_persist_flag(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "classify_iv_regimes.py",
+            "--gold-db", "gold.duckdb",
+            "--artifact-id", "a" * 64,
+            "--artifact-sha256", "b" * 64,
+            "--as-of", "2026-01-03T12:00:00+00:00",
+            "--from", "2026-01-02",
+            "--to", "2026-01-03",
+        ],
+    )
+    args = cli.parse_args()
+    assert args.gold_db == "gold.duckdb"
+    assert args.artifact_id == "a" * 64
+    assert args.artifact_sha256 == "b" * 64
+    assert not hasattr(args, "persist")
