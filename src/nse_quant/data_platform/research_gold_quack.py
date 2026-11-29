@@ -1,0 +1,292 @@
+"""Read-only Quack serving for immutable Research Gold option-chain artifacts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import threading
+from datetime import datetime
+from typing import Any
+
+from nse_quant.data_platform.research_gold_option_chain import (
+    VERSION,
+    retrieve_research_gold_option_chain,
+)
+from nse_quant.market_data.quack_snapshot_boundary import (
+    RESEARCH_GOLD_READ_SQL,
+    QuackSnapshotSession,
+    connect_reader,
+    serve,
+)
+
+MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+RECEIPT_KEYS = frozenset({"status", "artifact", "artifact_sha256"})
+ARTIFACT_KEYS = frozenset(
+    {
+        "version",
+        "underlying",
+        "start_date",
+        "end_date",
+        "silver_revision_ids",
+        "artifact_id",
+        "available_at",
+        "decision_eligibility_asserted",
+        "source_revisions",
+        "quality",
+        "observations",
+    }
+)
+REVISION_KEYS = frozenset(
+    {
+        "revision_id",
+        "bronze_snapshot_id",
+        "bronze_capture_event_id",
+        "bronze_envelope_hash",
+        "bronze_recording_fingerprint",
+        "bronze_source_label",
+        "silver_context_sha256",
+        "observation_count",
+        "quarantined_count",
+        "recorded_at",
+    }
+)
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def _pin(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"[a-f0-9]{64}", value) is not None
+    )
+
+
+def _aware(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("RESEARCH_GOLD_TIME_INVALID")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("RESEARCH_GOLD_TIME_INVALID") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("RESEARCH_GOLD_TIME_MUST_BE_AWARE")
+    return parsed
+
+
+def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], bytes]:
+    """Validate the exact historical observation artifact before serving."""
+    if not isinstance(receipt, dict) or set(receipt) != RECEIPT_KEYS:
+        raise ValueError("RESEARCH_GOLD_RECEIPT_SCHEMA_MISMATCH")
+    if receipt["status"] != "AVAILABLE" or not _pin(receipt["artifact_sha256"]):
+        raise ValueError("RESEARCH_GOLD_RECEIPT_NOT_SERVABLE")
+    artifact = receipt["artifact"]
+    if not isinstance(artifact, dict) or set(artifact) != ARTIFACT_KEYS:
+        raise ValueError("RESEARCH_GOLD_ARTIFACT_SCHEMA_MISMATCH")
+    if (
+        artifact["version"] != VERSION
+        or artifact["decision_eligibility_asserted"] is not False
+        or not isinstance(artifact["underlying"], str)
+        or not artifact["underlying"].strip()
+        or not _pin(artifact["artifact_id"])
+        or not isinstance(artifact["silver_revision_ids"], list)
+        or not all(_pin(item) for item in artifact["silver_revision_ids"])
+        or artifact["silver_revision_ids"]
+        != sorted(set(artifact["silver_revision_ids"]))
+        or not isinstance(artifact["source_revisions"], list)
+        or not isinstance(artifact["observations"], list)
+        or not artifact["observations"]
+    ):
+        raise ValueError("RESEARCH_GOLD_ARTIFACT_NOT_SERVABLE")
+    if (
+        hashlib.sha256(_canonical(artifact)).hexdigest()
+        != receipt["artifact_sha256"]
+    ):
+        raise ValueError("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
+    available_at = _aware(artifact["available_at"])
+    source_revisions = artifact["source_revisions"]
+    if len(source_revisions) != len(artifact["silver_revision_ids"]):
+        raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
+
+    manifest: dict[str, dict[str, Any]] = {}
+    for item in source_revisions:
+        if not isinstance(item, dict) or set(item) != REVISION_KEYS:
+            raise ValueError("RESEARCH_GOLD_REVISION_SCHEMA_INVALID")
+        if (
+            not _pin(item["revision_id"])
+            or item["revision_id"] not in artifact["silver_revision_ids"]
+            or not all(
+                _pin(item[key])
+                for key in (
+                    "bronze_snapshot_id",
+                    "bronze_capture_event_id",
+                    "bronze_envelope_hash",
+                    "bronze_recording_fingerprint",
+                    "silver_context_sha256",
+                )
+            )
+            or not isinstance(item["bronze_source_label"], str)
+            or not item["bronze_source_label"].strip()
+        ):
+            raise ValueError("RESEARCH_GOLD_REVISION_LINEAGE_INVALID")
+        _aware(item["recorded_at"])
+        manifest[item["revision_id"]] = item
+    if set(manifest) != set(artifact["silver_revision_ids"]):
+        raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
+
+    for observation in artifact["observations"]:
+        if not isinstance(observation, dict):
+            raise ValueError("RESEARCH_GOLD_OBSERVATION_SCHEMA_INVALID")
+        source = manifest.get(observation.get("revision_id"))
+        if source is None:
+            raise ValueError("RESEARCH_GOLD_OBSERVATION_REVISION_MISSING")
+        if (
+            observation.get("underlying") != artifact["underlying"]
+            or observation.get("quality_status") != "VALID"
+            or observation.get("bronze_snapshot_id") != source["bronze_snapshot_id"]
+            or observation.get("bronze_capture_event_id")
+            != source["bronze_capture_event_id"]
+            or observation.get("bronze_envelope_hash") != source["bronze_envelope_hash"]
+            or observation.get("bronze_recording_fingerprint")
+            != source["bronze_recording_fingerprint"]
+            or observation.get("bronze_source_label") != source["bronze_source_label"]
+        ):
+            raise ValueError("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
+        _aware(observation["ts"])
+        _aware(observation["recorded_at"])
+    raw = _canonical(receipt)
+    if len(raw) > MAX_ARTIFACT_BYTES:
+        raise ValueError("RESEARCH_GOLD_RECEIPT_SIZE_LIMIT")
+    if available_at > max(
+        _aware(item["recorded_at"]) for item in artifact["source_revisions"]
+    ):
+        raise ValueError("RESEARCH_GOLD_AVAILABILITY_MISMATCH")
+    return artifact, raw
+
+
+class ResearchGoldSnapshotPublisher:
+    """One process/thread owns the disposable Quack serving connection."""
+
+    def __init__(self, connection: Any) -> None:
+        self._connection = connection
+        self._pid = os.getpid()
+        self._thread_id = threading.get_ident()
+
+    def _owned(self) -> None:
+        if os.getpid() != self._pid:
+            raise RuntimeError("research_gold_publisher_process_mismatch")
+        if threading.get_ident() != self._thread_id:
+            raise RuntimeError("research_gold_publisher_thread_mismatch")
+
+    def initialize(self) -> None:
+        self._owned()
+        self._connection.execute(
+            "CREATE TABLE research_gold_option_chain_slot "
+            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+        )
+
+    def publish_from_gold(
+        self,
+        gold: Any,
+        *,
+        artifact_id: str,
+        expected_sha256: str,
+        as_of: datetime,
+    ) -> str:
+        """Retrieve an exact point-in-time artifact from the Gold owner and publish it."""
+        self._owned()
+        receipt = retrieve_research_gold_option_chain(
+            gold,
+            artifact_id=artifact_id,
+            expected_sha256=expected_sha256,
+            as_of=as_of,
+        )
+        return self.publish(receipt)
+
+    def publish(self, receipt: object) -> str:
+        """Publish only a validated immutable Research Gold receipt."""
+        self._owned()
+        artifact, raw = validate_research_gold_receipt(receipt)
+        payload = raw.decode("utf-8")
+        self._connection.execute("BEGIN TRANSACTION")
+        try:
+            self._connection.execute("DELETE FROM research_gold_option_chain_slot")
+            self._connection.execute(
+                "INSERT INTO research_gold_option_chain_slot VALUES (1, ?)",
+                [payload],
+            )
+            rows = self._connection.execute(RESEARCH_GOLD_READ_SQL).fetchmany(2)
+            if len(rows) != 1 or rows[0][0] != payload:
+                raise ValueError("RESEARCH_GOLD_SNAPSHOT_READBACK_MISMATCH")
+            self._connection.execute("COMMIT")
+        except BaseException:
+            self._connection.execute("ROLLBACK")
+            raise
+        return hashlib.sha256(_canonical(artifact)).hexdigest()
+
+
+def serve_research_gold_option_chain(
+    connection: Any,
+    *,
+    port: int,
+    memory_limit: str = "512MB",
+    threads: int = 2,
+) -> tuple[str, str]:
+    """Serve only the fixed Research Gold observation query."""
+    return serve(
+        connection,
+        port=port,
+        memory_limit=memory_limit,
+        threads=threads,
+        service="research_gold_option_chain",
+    )
+
+
+def connect_research_gold_reader(uri: str, token: str) -> QuackSnapshotSession:
+    """Open a process/thread-owned Quack reader session."""
+    return connect_reader(uri, token)
+
+
+def _strict_json(raw: str) -> Any:
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("RESEARCH_GOLD_DUPLICATE_JSON_KEY")
+            result[key] = value
+        return result
+
+    def invalid(_value: str) -> Any:
+        raise ValueError("RESEARCH_GOLD_NONFINITE_JSON")
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+
+
+def read_research_gold_option_chain_snapshot(
+    session: QuackSnapshotSession,
+) -> dict[str, Any]:
+    """Read and revalidate the exact historical Research Gold receipt."""
+    rows = session.execute(RESEARCH_GOLD_READ_SQL).fetchmany(2)
+    if len(rows) != 1 or not isinstance(rows[0][0], str):
+        raise ValueError("RESEARCH_GOLD_SNAPSHOT_UNAVAILABLE")
+    try:
+        receipt = _strict_json(rows[0][0])
+    except ValueError as exc:
+        if str(exc).startswith("RESEARCH_GOLD_"):
+            raise
+        raise ValueError("RESEARCH_GOLD_SNAPSHOT_MALFORMED") from exc
+    except (TypeError, RecursionError) as exc:
+        raise ValueError("RESEARCH_GOLD_SNAPSHOT_MALFORMED") from exc
+    validate_research_gold_receipt(receipt)
+    if _canonical(receipt).decode("utf-8") != rows[0][0]:
+        raise ValueError("RESEARCH_GOLD_SNAPSHOT_NOT_CANONICAL")
+    return receipt
