@@ -33,22 +33,25 @@ def _unlock_posix(handle: IO[bytes]) -> None:
     locking.flock(handle.fileno(), locking.LOCK_UN)
 
 
-class PaperLoopProcessLock:
-    """Hold an OS-released lock for the lifetime of one paper-loop process.
+class OperationalProcessLock:
+    """Hold an OS-released single-writer lock for one operational process role.
 
     The lock file is intentionally persistent: ownership is represented by the
     kernel lock, not by file existence or a stale PID record. The OS releases
     the lock after normal exit, termination, or process crash.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, role: str) -> None:
+        if not role or not role.replace("_", "").isalnum() or not role[0].islower():
+            raise ValueError("invalid_operational_lock_role")
         self.path = Path(path).expanduser().resolve()
+        self.role = role
         self._handle: IO[bytes] | None = None
         self.owner_id = uuid4().hex
 
     def acquire(self) -> None:
         if self._handle is not None:
-            raise RuntimeError("paper_loop_process_lock_already_acquired")
+            raise RuntimeError(f"{self.role}_process_lock_already_acquired")
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
         handle = self.path.open("a+b")
@@ -67,7 +70,7 @@ class PaperLoopProcessLock:
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                     locked = True
                 except OSError as exc:
-                    raise RuntimeError("paper_loop_already_running") from exc
+                    raise RuntimeError(f"{self.role}_already_running") from exc
             else:
                 try:
                     _lock_posix(handle)
@@ -76,6 +79,7 @@ class PaperLoopProcessLock:
                     raise RuntimeError("paper_loop_already_running") from exc
 
             metadata = {
+                "role": self.role,
                 "owner_id": self.owner_id,
                 "pid": os.getpid(),
                 "hostname": socket.gethostname(),
@@ -118,9 +122,16 @@ class PaperLoopProcessLock:
         finally:
             handle.close()
 
-    def __enter__(self) -> PaperLoopProcessLock:
+    def __enter__(self) -> OperationalProcessLock:
         self.acquire()
         return self
 
     def __exit__(self, *_: object) -> None:
         self.release()
+
+
+class PaperLoopProcessLock(OperationalProcessLock):
+    """Compatibility wrapper for the paper-loop single-writer lock."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__(path, role="paper_loop")
