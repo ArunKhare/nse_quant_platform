@@ -178,6 +178,12 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 - [x] Retain risk, kill-switch, audit, and paper-only controls.
 - [x] Run the published-snapshot adapter, facade-refresh, and launcher regression tests locally, then run all quality gates. User confirmed all tests passed on 2026-11-28; Stage D local validation is accepted.
 
+### Dashboard and research read isolation
+
+- `scripts/run_dashboard.py` serves `nse_quant.ui.dash_app`, which reads the published live-status JSON artifact and does not open an operational DuckDB file.
+- `scripts/build_research_panel.py` now opens the named `market_data.duckdb` through `open_market_data_store(read_only=True)` rather than opening the legacy monolithic default database. Its ownership regression test verifies the read-only factory call and connection cleanup.
+- Continue auditing standalone reporting/research scripts that construct `DuckDBStore()` directly. A `read_only=True` flag alone is insufficient if the constructor resolves the legacy monolithic path; readers must select the correct named store or a governed immutable artifact.
+
 ### Optional Quack deployment contract
 
 Quack is disabled by default and is not a trading-eligibility dependency. To exercise the optional market-state transport:
