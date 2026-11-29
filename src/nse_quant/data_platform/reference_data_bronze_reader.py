@@ -306,9 +306,12 @@ def read_reference_data_batch(
                 or manifest_record["source_record_id"] != record_id
                 or manifest_record["payload_sha256"] != payload_hash
                 or manifest_record["payload_bytes"] != len(payload)
-                or manifest_record["source_available_at"]
-                != (source_available_at.isoformat() if source_available_at else None)
-                or manifest_record["received_at"] != received_at.isoformat()
+                or (
+                    _clock(manifest_record["source_available_at"]) != source_available_at.astimezone(UTC)
+                    if source_available_at is not None
+                    else manifest_record["source_available_at"] is not None
+                )
+                or _clock(manifest_record["received_at"]) != received_at.astimezone(UTC)
             ):
                 raise ValueError("REFERENCE_MANIFEST_EVENT_MISMATCH")
 
