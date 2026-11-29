@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nse_quant.analytics.constant_maturity_inputs import VERSION as SURFACE_VERSION
@@ -102,8 +102,24 @@ def resolve_replayed_internal_iv30(
         return None, {**unavailable, "reason": "native_surface_iv30_stale"}
     if (decision_clock - surface_as_of).total_seconds() > max_age_seconds:
         return None, {**unavailable, "reason": "native_surface_iv30_observation_stale"}
-    if not (surface_as_of < lower_expiry <= upper_expiry):
+    target_expiry = surface_as_of + timedelta(days=30)
+    if not (surface_as_of < lower_expiry <= target_expiry <= upper_expiry):
         return None, {**unavailable, "reason": "native_surface_iv30_expiry_bracket_invalid"}
+    if not isinstance(result.get("calendar_reference_id"), str) or not _SHA256.fullmatch(
+        result["calendar_reference_id"]
+    ):
+        return None, {**unavailable, "reason": "native_surface_calendar_provenance_missing"}
+    forward_refs = result.get("forward_reference_ids")
+    used_tokens = result.get("used_tokens")
+    if (
+        not isinstance(forward_refs, (list, tuple))
+        or not forward_refs
+        or any(not isinstance(ref, str) or not _SHA256.fullmatch(ref) for ref in forward_refs)
+        or not isinstance(used_tokens, (list, tuple))
+        or not used_tokens
+        or any(type(token) is not int or token <= 0 for token in used_tokens)
+    ):
+        return None, {**unavailable, "reason": "native_surface_market_provenance_missing"}
     weight = iv30.get("upper_weight")
     if (
         isinstance(weight, bool)
