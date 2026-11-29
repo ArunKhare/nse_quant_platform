@@ -344,3 +344,13 @@ connection or write failure disables telemetry for that process and does not
 change paper-loop decisions. A process restart naturally expires the prior
 heartbeat; Redis is not used for locks or replay. The optional extra is kept
 out of the core dependency set.
+
+The real Redis integration test is opt-in and verifies status publication and
+TTL against the configured service. Run the Quack and Redis integration suites
+explicitly on each supported OS before considering either adapter operational:
+
+    NSE_RUN_QUACK_INTEGRATION=1 uv run pytest -q tests/market_data/test_quack_snapshot_integration.py
+    NSE_RUN_REDIS_INTEGRATION=1 uv run pytest -q tests/ops/test_redis_heartbeat_integration.py
+
+On Windows PowerShell, set each environment variable with `$env:NAME="1"`
+before invoking its command.
