@@ -196,6 +196,25 @@ those existing records. Do not change the producer schema or heartbeat cadence.
 - CLI output is JSON, uses bounded Redis socket timeouts and closes its client.
 - Focused Windows QA plus full Ruff, mypy and pytest gates pass.
 
+**Operator command (PowerShell):**
+
+```powershell
+$env:REDIS_URL = "redis://localhost:6379/0"
+uv run python scripts/inspect/redis_process_health.py --expected-role kite_stream --expected-role paper_loop
+```
+
+With no `REDIS_URL`, the command reports `DISABLED` and exits successfully.
+A non-healthy observation exits with code 2; inspect the JSON status and
+process-level details before taking any separate operational action.
+
+**Focused QA:**
+
+```powershell
+uv run pytest tests/ops/test_redis_health.py tests/ops/test_redis_heartbeat.py -q
+uv run ruff check src/nse_quant/ops/redis_health.py scripts/inspect/redis_process_health.py tests/ops/test_redis_health.py
+uv run mypy src/nse_quant/ops/redis_health.py scripts/inspect/redis_process_health.py tests/ops/test_redis_health.py
+```
+
 ### 5.5 RD-04 — recovery visibility
 
 RD-04 remains pending a separate focused inspection. Do not infer automated
