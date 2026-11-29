@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock
+from nse_quant.ops.paper_loop_lock import OperationalProcessLock, PaperLoopProcessLock
 
 
 def _attempt_lock_from_child(path: Path) -> subprocess.CompletedProcess[str]:
@@ -93,3 +93,35 @@ def test_process_lock_is_released_after_owner_process_is_terminated(tmp_path: Pa
         if owner.poll() is None:
             owner.kill()
             owner.wait(timeout=10)
+
+
+
+def test_kite_stream_lock_excludes_a_second_market_data_writer(tmp_path: Path) -> None:
+    lock_path = tmp_path / "market-data.lock"
+    owner = OperationalProcessLock(lock_path, role="kite_stream")
+    owner.acquire()
+    try:
+        project_root = Path(__file__).resolve().parents[2]
+        env = os.environ.copy()
+        source_root = str(project_root / "src")
+        env["PYTHONPATH"] = source_root + os.pathsep + env.get("PYTHONPATH", "")
+        code = (
+            "from nse_quant.ops.paper_loop_lock import OperationalProcessLock; "
+            f"lock = OperationalProcessLock({str(lock_path)!r}, role='kite_stream'); "
+            "lock.acquire(); lock.release()"
+        )
+        competing = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=project_root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert competing.returncode != 0
+        assert "kite_stream_already_running" in competing.stderr
+    finally:
+        owner.release()
+
+    with OperationalProcessLock(lock_path, role="kite_stream"):
+        pass
