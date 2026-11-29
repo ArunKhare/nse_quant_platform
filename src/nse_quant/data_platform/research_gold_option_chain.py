@@ -435,6 +435,7 @@ def retrieve_research_gold_option_chain(
         or not isinstance(document.get("silver_revision_ids"), list)
         or not isinstance(document.get("observations"), list)
         or not isinstance(document.get("source_revisions"), list)
+        or not all(isinstance(item, dict) for item in document["source_revisions"])
         or [item.get("revision_id") for item in document["source_revisions"]]
         != document["silver_revision_ids"]
         or _sha(
