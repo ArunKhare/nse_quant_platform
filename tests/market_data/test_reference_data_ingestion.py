@@ -208,7 +208,7 @@ def test_reference_ingestion_scope_is_first_write_only(tmp_path: Path) -> None:
     registry.register(provider)
     bronze = _bronze(tmp_path / "bronze.duckdb")
     try:
-        kwargs = dict(
+        kwargs: dict[str, Any] = dict(
             provider_id="reference_archive",
             dataset="expiry_calendar",
             subject="NIFTY",
