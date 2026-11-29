@@ -1,6 +1,6 @@
 """Export daily realized-volatility observations to a research CSV.
 
-Reads daily_rv_observations from the legacy DuckDB store and writes a
+Reads daily_rv_observations from the named market-data store and writes a
 sorted CSV for downstream Milestone 2 RV-regime research.
 
 Example:
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import open_market_data_store
 
 
 def main() -> int:
@@ -28,7 +28,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    store = DuckDBStore(read_only=True)
+    store = open_market_data_store(read_only=True)
 
     try:
         frame = store.conn.execute(
