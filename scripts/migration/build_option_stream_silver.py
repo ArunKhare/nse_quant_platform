@@ -481,17 +481,19 @@ def build_silver_snapshot(
         not in {BRONZE_PAYLOAD_FORMAT, LIVE_BRONZE_PAYLOAD_FORMAT}
     ):
         raise ValueError("OPTION_STREAM_BRONZE_PAYLOAD_CONTRACT_MISMATCH")
+    live_payload = document["artifact_format"] == LIVE_BRONZE_PAYLOAD_FORMAT
     snapshot = document.get("snapshot")
-    if (
-        not isinstance(snapshot, dict)
-        or set(snapshot) != {"underlying", "trading_date", "snapshot_ts", "rows"}
-    ):
+    expected_snapshot_keys = {"underlying", "trading_date", "snapshot_ts", "rows"}
+    if live_payload:
+        expected_snapshot_keys.add("expiry")
+    if not isinstance(snapshot, dict) or set(snapshot) != expected_snapshot_keys:
         raise ValueError("OPTION_STREAM_BRONZE_SNAPSHOT_SCHEMA_MISMATCH")
     snapshot_ts = datetime.fromisoformat(snapshot["snapshot_ts"])
     if snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
         raise ValueError("OPTION_STREAM_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
     underlying = snapshot["underlying"]
     rows = snapshot["rows"]
+    live_expiry = date.fromisoformat(snapshot["expiry"]) if live_payload else None
     expected_trading_date = (
         snapshot_ts.astimezone(UTC).date()
         if document["artifact_format"] == LIVE_BRONZE_PAYLOAD_FORMAT
@@ -508,6 +510,8 @@ def build_silver_snapshot(
     for row in rows:
         if not isinstance(row, dict) or row.get("underlying") != underlying:
             raise ValueError("OPTION_STREAM_BRONZE_ROW_UNDERLYING_MISMATCH")
+        if live_payload and date.fromisoformat(row["expiry"]) != live_expiry:
+            raise ValueError("OPTION_STREAM_BRONZE_ROW_EXPIRY_MISMATCH")
         row_ts = row.get("ts")
         if not isinstance(row_ts, str):
             raise ValueError("OPTION_STREAM_BRONZE_ROW_TIMESTAMP_MISSING")
