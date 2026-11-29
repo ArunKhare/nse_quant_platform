@@ -177,11 +177,14 @@ def _normalized_documents(
     ):
         raise ValueError("REFERENCE_SILVER_NORMALIZER_IDENTITY_INVALID")
     raw_records = source["records"]
+    normalizer_records = tuple(dict(row) for row in raw_records)
     output = normalizer.normalize(
         dataset=source["dataset"],
         subject=source["subject"],
-        records=raw_records,
+        records=normalizer_records,
     )
+    if (normalizer.normalizer_id, normalizer.version) != (normalizer_id, normalizer_version):
+        raise ValueError("REFERENCE_SILVER_NORMALIZER_IDENTITY_CHANGED_DURING_RUN")
     if not isinstance(output, tuple) or not 1 <= len(output) <= MAX_RECORDS:
         raise ValueError("REFERENCE_SILVER_NORMALIZER_OUTPUT_BOUND")
     if any(not isinstance(row, NormalizedReferenceRecord) for row in output):
