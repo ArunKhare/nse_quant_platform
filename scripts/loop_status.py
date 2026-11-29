@@ -252,9 +252,16 @@ def main() -> int:
     finally:
         # Close every successfully opened store even if a later open or query
         # fails. Do not mask the original exception with an ownership fallback.
-        for store in (paper_orders_store, decisions_store, market_store):
-            if store is not None:
-                store.close()
+        try:
+            if paper_orders_store is not None:
+                paper_orders_store.close()
+        finally:
+            try:
+                if decisions_store is not None:
+                    decisions_store.close()
+            finally:
+                if market_store is not None:
+                    market_store.close()
 
 
 if __name__ == "__main__":
