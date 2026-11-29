@@ -50,7 +50,7 @@ These activities require a separate migration and operational-acceptance plan wi
 
 ## 5. QA and sign-off
 
-The implementation baseline has focused regression coverage and prior user-confirmed QA for several constituent changes, as recorded in `docs/OPERATIONAL_STORE_OWNERSHIP.md`. The user confirmed the combined P0 implementation QA passed on 2026-11-29. This records code-level QA only; it does not satisfy operational acceptance. The repository quality gates used were:
+The implementation baseline has focused regression coverage and prior user-confirmed QA for several constituent changes, as recorded in `docs/OPERATIONAL_STORE_OWNERSHIP.md`. The user confirmed the combined P0 implementation QA passed on 2026-11-29. This records code-level QA only; it does not satisfy operational acceptance. Subsequent reader-ownership hardening is tracked separately in `docs/OPERATIONAL_STORE_OWNERSHIP.md` and requires its own QA. The repository quality gates used were:
 
 ```powershell
 uv run ruff check .
