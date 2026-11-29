@@ -90,6 +90,7 @@ def test_future_true_accepts_complete_independent_evidence():
         policy_id="native-iv30-production-acceptance",
         policy_version="1.0.0",
         evidence=_evidence(),
+        evidence_verifier=lambda _item: True,
     )
 
 
@@ -105,7 +106,6 @@ def test_future_true_requires_an_independent_evidence_verifier():
             policy_id="native-iv30-production-acceptance",
             policy_version="1.0.0",
             evidence=_evidence(),
-            evidence_verifier=lambda _item: True,
         )
 
 
