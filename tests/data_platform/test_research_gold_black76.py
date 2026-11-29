@@ -41,7 +41,10 @@ def _evidence(at: datetime):
             }
         )
         for kind in ("CE", "PE"):
-            for strike in (21000.0, 21500.0, 22000.0, 22500.0, 23000.0):
+            for strike in (
+                20000.0, 20500.0, 21000.0, 21500.0, 22000.0,
+                22500.0, 23000.0, 23500.0, 24000.0,
+            ):
                 premium = cm.black76_price(
                     22000.0, strike, expiry_days / 365, 0.05, 0.25, kind
                 )
