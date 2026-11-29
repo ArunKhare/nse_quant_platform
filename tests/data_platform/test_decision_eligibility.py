@@ -192,3 +192,22 @@ def test_research_gold_v1_true_is_permanently_rejected():
             evidence=_evidence(),
             evidence_verifier=lambda _item: True,
         )
+
+
+
+def test_future_true_rejects_reused_evidence_across_gates():
+    evidence = _evidence()
+    evidence[1]["evidence_id"] = evidence[0]["evidence_id"]
+    with pytest.raises(
+        EligibilityRejected, match="ELIGIBILITY_EVIDENCE_REUSED_ACROSS_GATES"
+    ):
+        validate_decision_eligibility(
+            contract_version="option_chain_features@2",
+            asserted=True,
+            evaluated_at="2026-11-29T10:30:00+00:00",
+            policy=_policy(),
+            policy_id="native-iv30-production-acceptance",
+            policy_version="1.0.0",
+            evidence=evidence,
+            evidence_verifier=lambda _item: True,
+        )
