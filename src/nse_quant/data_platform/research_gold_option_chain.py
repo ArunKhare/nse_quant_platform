@@ -281,7 +281,13 @@ def _build_payload(
             raise ResearchGoldRejected("OBSERVATION_UNDERLYING_MISMATCH")
         record["ts"] = _iso(record["ts"])
         record["expiry"] = _iso(record["expiry"]) if record["expiry"] is not None else None
-        record["recorded_at"] = _iso(record["recorded_at"])
+        observation_recorded_at = record["recorded_at"]
+        if not isinstance(observation_recorded_at, datetime):
+            raise ResearchGoldRejected("OBSERVATION_RECORDED_TIME_INVALID")
+        if observation_recorded_at.tzinfo is None or observation_recorded_at.utcoffset() is None:
+            raise ResearchGoldRejected("OBSERVATION_RECORDED_TIME_INVALID")
+        available_at = max(available_at, observation_recorded_at)
+        record["recorded_at"] = _iso(observation_recorded_at)
         observations.append(record)
 
     assert available_at is not None
