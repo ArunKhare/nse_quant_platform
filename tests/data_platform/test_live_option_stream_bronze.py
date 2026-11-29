@@ -132,6 +132,7 @@ def test_live_option_stream_rejects_timestamp_mismatch_before_bronze_write(tmp_p
             settings,
             underlying="NIFTY",
             snapshot_ts=AT,
+            expiry=date(2026, 12, 3),
             run_id="capture-003",
             rows=rows,
             actor_id="kite_stream",
