@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,13 @@ def read_published_market_state_payload(
     )
     if quack_session is None:
         return file_payload
-    if quack_max_age_seconds is None or quack_max_age_seconds <= 0:
-        raise ValueError("quack_max_age_seconds must be positive when Quack is enabled")
+    if (
+        isinstance(quack_max_age_seconds, bool)
+        or not isinstance(quack_max_age_seconds, (int, float))
+        or not math.isfinite(quack_max_age_seconds)
+        or quack_max_age_seconds <= 0
+    ):
+        raise ValueError("quack_max_age_seconds must be finite and positive when Quack is enabled")
 
     from nse_quant.market_data.quack_snapshot_boundary import (
         read_market_state_snapshot,
