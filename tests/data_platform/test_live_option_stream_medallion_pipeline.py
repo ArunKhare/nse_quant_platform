@@ -125,6 +125,10 @@ def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> No
             "SELECT count(*) FROM silver.option_stream_observations WHERE revision_id=?",
             [silver_receipt["revision_id"]],
         ).fetchone()[0] == 2
+        assert silver.execute(
+            "SELECT DISTINCT expiry FROM silver.option_stream_observations WHERE revision_id=?",
+            [silver_receipt["revision_id"]],
+        ).fetchall() == [(date(2026, 12, 3),)]
 
         with duckdb.connect(str(gold_path)) as gold:
             initialize_option_chain_gold(gold)
