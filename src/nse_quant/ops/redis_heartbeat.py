@@ -133,6 +133,9 @@ class RedisProcessHeartbeatWorker:
         self._run_id = run_id
         self._ttl_seconds = ttl_seconds
         self._pid = os.getpid()
+        self.key = (
+            f"nse_quant:runtime:{role}:{socket.gethostname()}:{self._pid}:{run_id}"
+        )
         self._queue: queue.Queue[str] = queue.Queue(maxsize=1)
         self._stop = threading.Event()
         self._lock = threading.Lock()
