@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import date as Date
 from datetime import time
 from enum import StrEnum
@@ -51,6 +52,37 @@ class StorageSettings(BaseModel):
     dashboard_port: int = 8050
     db_memory_limit: str = "512MB"
     db_threads: int = 2
+
+
+class QuackSettings(BaseModel):
+    """Optional, loopback-only Quack transport for immutable market-state snapshots."""
+
+    enabled: bool = False
+    port: int = Field(default=8765, ge=1024, le=65535)
+    memory_limit: str = "512MB"
+    threads: int = Field(default=2, ge=1, le=32)
+    max_age_seconds: float = Field(default=60.0, gt=0)
+    token: str | None = Field(default=None, repr=False)
+
+    @field_validator("memory_limit")
+    @classmethod
+    def validate_memory_limit(cls, value: str) -> str:
+        if re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", value) is None:
+            raise ValueError("quack_memory_limit_must_be_bounded_MB_or_GB")
+        return value
+
+    @field_validator("token")
+    @classmethod
+    def validate_token(cls, value: str | None) -> str | None:
+        if value is not None and re.fullmatch(r"[A-Za-z0-9_-]{43}", value) is None:
+            raise ValueError("quack_token_must_be_32_byte_urlsafe_token")
+        return value
+
+    @model_validator(mode="after")
+    def require_token_when_enabled(self) -> Self:
+        if self.enabled and not self.token:
+            raise ValueError("quack_enabled_requires_QUACK__TOKEN")
+        return self
 
 
 class AnalyticsSettings(BaseModel):
@@ -659,6 +691,7 @@ class Settings(BaseSettings):
     market_data: MarketDataSettings = Field(default_factory=MarketDataSettings)
     notifier: NotifierSettings = Field(default_factory=NotifierSettings)
     redis_url: str | None = Field(default=None, repr=False)
+    quack: QuackSettings = Field(default_factory=QuackSettings)
     secrets: KiteSecrets = Field(default_factory=KiteSecrets)
     trading_calendar: TradingCalendarSettings = Field(default_factory=TradingCalendarSettings)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
