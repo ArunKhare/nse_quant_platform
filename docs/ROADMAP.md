@@ -35,12 +35,13 @@ consumer migration and Quack activation remain separate gates. See
 
 | Order | ID | Workstream | Current state |
 |---:|---|---|---|
-| 1 | RD-01 | Redis process heartbeat | Code exists; target-environment/full-suite/real-Redis acceptance remains |
-| 2 | RD-02–RD-04 | Redis operational capabilities | Inspect configuration, namespaces/TTL, failure/reconnect semantics and cache use; map to approved requirement wording before implementation |
-| 3 | MD-01–MD-03 | Medallion capture, processing and publication | Target architecture and migration contract defined; implementation/consolidation remains |
-| 4 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
-| 5 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
-| 6 | EV-01 | Evidence-path safety | Audit writers and enforce isolated destinations |
+| 1 | RD-01 | Redis process heartbeat | Implemented; target-environment QA/tests confirmed 2026-11-29. Opt-in real-Redis acceptance remains separate |
+| 2 | RD-02 | Redis runtime dependency and lifecycle isolation | Background process-owned worker implemented; target-environment QA pending |
+| 3 | RD-03–RD-04 | Redis health, degraded-state and recovery visibility | Pending focused inspection against charter and actual consumers; no cache/coordination features inferred |
+| 4 | MD-01–MD-03 | Medallion capture, processing and publication | Target architecture and migration contract defined; implementation/consolidation remains |
+| 5 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
+| 6 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
+| 7 | EV-01 | Evidence-path safety | Audit writers and enforce isolated destinations |
 
 Work is sequential, one bounded tranche at a time. No parallel
 implementation. The P1 scope and acceptance rules are maintained in
