@@ -6,7 +6,7 @@ import argparse
 from datetime import UTC, datetime
 
 from nse_quant.market_data.replay_exporter import ReplayExporter
-from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import open_market_data_store
 
 
 def parse_args() -> argparse.Namespace:
@@ -59,7 +59,7 @@ def main() -> int:
     if args.minutes is not None and (args.from_dt or args.to_dt):
         raise SystemExit("Use either --minutes or --from/--to, not both")
 
-    store = DuckDBStore(read_only=True)
+    store = open_market_data_store(read_only=True)
     exporter = ReplayExporter(store)
 
     try:
