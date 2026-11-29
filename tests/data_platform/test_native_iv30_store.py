@@ -101,7 +101,6 @@ def test_native_iv30_owner_requires_enabled_medallion_layers(
         NativeIV30StoreOwner(settings)
 
 
-
 def test_configured_provider_requires_an_exact_pin_pair(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     settings.native_iv30 = SimpleNamespace(observation_id=None, expected_sha256=None)
