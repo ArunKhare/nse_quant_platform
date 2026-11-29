@@ -129,8 +129,21 @@ class DecisionLoop:
         # Operational mode must consume a separately captured chain snapshot;
         # it must never write market observations through the paper-loop process.
         split_store_mode = decisions_store is not None or paper_orders_store is not None
+        if split_store_mode and (decisions_store is None or paper_orders_store is None):
+            raise ValueError("split-store DecisionLoop requires both decisions_store and paper_orders_store")
         if split_store_mode and chain_snapshot_provider is None:
             raise ValueError("split-store DecisionLoop requires an explicit chain_snapshot_provider")
+        if split_store_mode:
+            stores = (store, decisions_store, paper_orders_store)
+            connections = tuple(getattr(item, "conn", None) for item in stores)
+            if any(connection is None for connection in connections):
+                raise ValueError("split-store DecisionLoop requires three connection-owning store adapters")
+            if len({id(connection) for connection in connections}) != 3:
+                raise ValueError("split-store DecisionLoop requires three independent database connections")
+            decision_role = getattr(getattr(decisions_store, "schema_role", None), "value", None)
+            paper_role = getattr(getattr(paper_orders_store, "schema_role", None), "value", None)
+            if decision_role != "decisions" or paper_role != "paper_orders":
+                raise ValueError("split-store DecisionLoop requires decisions and paper_orders schema roles")
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
