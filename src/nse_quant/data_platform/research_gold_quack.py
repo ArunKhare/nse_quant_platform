@@ -162,7 +162,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
 
     manifest: dict[str, dict[str, Any]] = {}
-    availability_times = [_aware(item["recorded_at"]) for item in source_revisions if isinstance(item, dict) and "recorded_at" in item]
+    availability_times: list[datetime] = []
     for item in source_revisions:
         if not isinstance(item, dict) or set(item) != REVISION_KEYS:
             raise ValueError("RESEARCH_GOLD_REVISION_SCHEMA_INVALID")
@@ -181,11 +181,22 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
             )
             or not isinstance(item["bronze_source_label"], str)
             or not item["bronze_source_label"].strip()
+            or type(item["observation_count"]) is not int
+            or item["observation_count"] < 0
+            or type(item["quarantined_count"]) is not int
+            or item["quarantined_count"] < 0
+            or item["quarantined_count"] > item["observation_count"]
         ):
             raise ValueError("RESEARCH_GOLD_REVISION_LINEAGE_INVALID")
-        _aware(item["recorded_at"])
+        availability_times.append(_aware(item["recorded_at"]))
         manifest[item["revision_id"]] = item
-    if set(manifest) != set(artifact["silver_revision_ids"]):
+    if (
+        set(manifest) != set(artifact["silver_revision_ids"])
+        or [item["revision_id"] for item in source_revisions]
+        != artifact["silver_revision_ids"]
+        or sum(item["quarantined_count"] for item in source_revisions)
+        != artifact["quality"]["quarantined_observation_count"]
+    ):
         raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
 
     for observation in artifact["observations"]:
