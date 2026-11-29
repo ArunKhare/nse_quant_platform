@@ -255,3 +255,14 @@ def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -
                 actor_id="test-operator",
                 code_revision="b" * 40,
             )
+
+
+def test_reference_silver_exact_retry_reuses_original_audit_job(tmp_path: Path) -> None:
+    bronze, bronze_path, silver_path = _connections(tmp_path)
+    receipt = _ingest(bronze)
+    bronze.close()
+    first = _persist(bronze_path, silver_path, receipt, RateNormalizer())
+    second = _persist(bronze_path, silver_path, receipt, RateNormalizer())
+    assert second["inserted"] is False
+    assert second["revision_id"] == first["revision_id"]
+    assert second["job_id"] == first["job_id"]
