@@ -515,7 +515,8 @@ def main() -> int:
                 except Exception as exc:
                     next_publication = time.monotonic() + 15
                     print(
-                        f"Market-state publication failed; latest pointer was not advanced: {type(exc).__name__}: {exc}"
+                        "Market-state file/Quack publication failed; paper-loop consumers must reject "
+                        f"missing or mismatched service state: {type(exc).__name__}: {exc}"
                     )
 
     except KeyboardInterrupt:
