@@ -34,6 +34,7 @@ from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
     connect_reader,
     read_market_state_snapshot,
+    require_exact_market_state_snapshot,
 )
 from nse_quant.market_data.published_snapshot_provider import (
     PublishedMarketStateError,
@@ -291,12 +292,10 @@ def main() -> int:
                     quack_session,
                     max_age_seconds=settings.quack.max_age_seconds,
                 )
-                if (
-                    quack_payload.get("snapshot_id") != file_snapshot_payload.get("snapshot_id")
-                    or quack_payload.get("published_at") != file_snapshot_payload.get("published_at")
-                ):
-                    raise MarketStateSnapshotUnavailable("quack_snapshot_pointer_identity_mismatch")
-                snapshot_payload = quack_payload
+                snapshot_payload = require_exact_market_state_snapshot(
+                    quack_payload,
+                    file_snapshot_payload,
+                )
             market_store = open_market_state_snapshot_store(
                 market_state_root,
                 snapshot_payload,
@@ -572,12 +571,10 @@ def main() -> int:
                             quack_session,
                             max_age_seconds=settings.quack.max_age_seconds,
                         )
-                        if (
-                            quack_payload.get("snapshot_id") != file_snapshot_payload.get("snapshot_id")
-                            or quack_payload.get("published_at") != file_snapshot_payload.get("published_at")
-                        ):
-                            raise MarketStateSnapshotUnavailable("quack_snapshot_pointer_identity_mismatch")
-                        snapshot_payload = quack_payload
+                        snapshot_payload = require_exact_market_state_snapshot(
+                            quack_payload,
+                            file_snapshot_payload,
+                        )
                     snapshot_id = str(snapshot_payload["snapshot_id"])
                     if snapshot_id != active_snapshot_id:
                         market_store.refresh_from_snapshot(
