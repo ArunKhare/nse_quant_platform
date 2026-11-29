@@ -7,24 +7,21 @@ mixing calculated IV/Greeks into the source evidence.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
-
-import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.native_iv30_store import NativeIV30StoreOwner
 from nse_quant.data_platform.native_option_chain_snapshot import (
-    CODEC_VERSION as NATIVE_CODEC_VERSION,
+    VERSION as NATIVE_CODEC_VERSION,
     derive_records,
     make_snapshot,
-    sha,
     snapshot_id,
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     SOURCE as NATIVE_BRONZE_SOURCE,
-    capture_option_chain_snapshot,
     preserve_option_chain_snapshot,
     read_recording_bytes,
     scope_id,
@@ -92,7 +89,11 @@ def preserve_live_native_option_chain_snapshots(
     """Persist one native live Bronze event per expiry with verified idempotent retry."""
     if not snapshots:
         raise ValueError("NATIVE_OPTION_CHAIN_SNAPSHOT_REQUIRED")
-    if not run_id or not actor_id or len(code_revision) != 40:
+    if (
+        not run_id
+        or not actor_id
+        or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None
+    ):
         raise ValueError("NATIVE_OPTION_CHAIN_CAPTURE_IDENTITY_REQUIRED")
 
     owner = NativeIV30StoreOwner(settings)
