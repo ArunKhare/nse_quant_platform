@@ -120,7 +120,10 @@ def _aware(value: object) -> datetime:
 
 def _catalog_name(conn: duckdb.DuckDBPyConnection) -> str:
     """Resolve and validate the active DuckDB catalog name."""
-    catalog = conn.execute("SELECT current_database()").fetchone()[0]
+    row = conn.execute("SELECT current_database()").fetchone()
+    if row is None or not row:
+        raise ResearchGoldRejected("GOLD_CATALOG_UNAVAILABLE")
+    catalog = row[0]
     if not isinstance(catalog, str) or not catalog:
         raise ResearchGoldRejected("GOLD_CATALOG_UNAVAILABLE")
     if not catalog.replace("_", "").isalnum():
