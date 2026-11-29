@@ -386,6 +386,20 @@ explicitly on each supported OS before considering either adapter operational:
 On Windows PowerShell, set each environment variable with `$env:NAME="1"`
 before invoking its command.
 
+RD-03 adds an operator-invoked, read-only process-health observer at
+`src/nse_quant/ops/redis_health.py` and
+`scripts/inspect/redis_process_health.py`. It inspects only the existing
+heartbeat namespace using SCAN, GET and TTL. It classifies process heartbeats
+as HEALTHY, STARTING, STALE, STOPPED or FAILED and aggregates discovered
+processes by role. Missing-role reporting requires explicit repeated
+`--expected-role` arguments; it never assumes a process inventory. Redis
+connection failure is reported as REDIS_UNAVAILABLE, distinct from missing
+processes. With no `REDIS_URL`, the CLI reports DISABLED.
+
+This is operational observability only. It does not mutate Redis, restart
+processes, alter heartbeat cadence, or affect strategy/evidence/order
+eligibility. Target-environment QA remains pending.
+
 ## 14. Quack serving for exact Gold feature bundles (P1)
 
 The first Gold-serving adapter is deliberately limited to the existing
