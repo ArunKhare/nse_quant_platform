@@ -62,9 +62,9 @@ def validate_decision_eligibility(
     """
     if type(asserted) is not bool:
         raise EligibilityRejected("ELIGIBILITY_ASSERTION_MUST_BE_BOOLEAN")
-    evaluation_time = _aware_timestamp(evaluated_at)
     if not asserted:
         return
+    evaluation_time = _aware_timestamp(evaluated_at)
     if contract_version in {"option_chain_features@1", "gold_decision_bundle@1"}:
         raise EligibilityRejected("V1_DECISION_ELIGIBILITY_IMMUTABLY_FALSE")
     if policy is None:
