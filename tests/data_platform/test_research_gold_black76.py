@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 
+import duckdb
 import pytest
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import research_gold_black76 as adapter
+from nse_quant.data_platform import research_gold_black76_store as store
 from nse_quant.data_platform.native_option_chain_snapshot import canonical
 
 
@@ -213,3 +215,82 @@ def test_research_gold_black76_rejects_rehashed_bundle_mutation():
     digest = adapter._sha(adapter._canonical(mutated))
     with pytest.raises(adapter.ResearchGoldBlack76Rejected):
         adapter.replay_research_gold_black76_bundle(mutated, expected_sha256=digest)
+
+
+def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path):
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    source_sha = adapter._sha(adapter._canonical(source))
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    candidate = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+
+    gold_path = tmp_path / "gold.duckdb"
+    gold = duckdb.connect(str(gold_path))
+    store.initialize_research_gold_black76_store(gold)
+    receipt = store.publish_research_gold_black76(
+        gold,
+        candidate,
+        actor_id="research-black76-tests",
+        code_revision="b" * 40,
+    )
+    assert receipt["status"] == "PUBLISHED"
+    retry = store.publish_research_gold_black76(
+        gold,
+        candidate,
+        actor_id="research-black76-tests",
+        code_revision="b" * 40,
+    )
+    assert retry["status"] == "EXACT_RETRY"
+    gold.close()
+
+    reader = duckdb.connect(str(gold_path), read_only=True)
+    retrieved = store.retrieve_research_gold_black76(
+        reader,
+        artifact_id=receipt["artifact_id"],
+        expected_sha256=receipt["artifact_sha256"],
+        as_of=at,
+    )
+    assert retrieved["status"] == "AVAILABLE"
+    replay = store.replay_research_gold_black76(
+        retrieved["artifact"],
+        source_artifact=source,
+        expected_source_sha256=source_sha,
+        expected_sha256=receipt["artifact_sha256"],
+    )
+    assert replay["status"] == "REPLAYED"
+    assert replay["decision_eligibility_asserted"] is False
+    with pytest.raises(store.ResearchGoldBlack76StoreRejected):
+        store.retrieve_research_gold_black76(
+            reader,
+            artifact_id=receipt["artifact_id"],
+            expected_sha256=receipt["artifact_sha256"],
+            as_of=at - timedelta(seconds=1),
+        )
+    reader.close()
