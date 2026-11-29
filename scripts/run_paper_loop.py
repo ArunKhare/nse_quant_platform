@@ -27,20 +27,16 @@ from nse_quant.data_platform.native_iv30_store import configured_native_iv30_pro
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
 from nse_quant.market_data.market_state_history import MarketStateHistoryError
-from nse_quant.market_data.market_state_publication import (
-    MarketStateSnapshotError,
-    read_latest_market_state_snapshot,
-)
+from nse_quant.market_data.market_state_publication import MarketStateSnapshotError
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
 from nse_quant.market_data.published_snapshot_provider import (
     PublishedMarketStateError,
     PublishedMarketStateProvider,
 )
+from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
     connect_reader,
-    read_market_state_snapshot,
-    require_exact_market_state_snapshot,
 )
 from nse_quant.market_data.replay_provider import (
     ReplayExhaustedError,
@@ -282,24 +278,19 @@ def main() -> int:
             provider = published_provider
             market_data_root = market_data_store_path().parent.parent
             market_state_root = market_data_root / "market_state"
-            file_snapshot_payload = read_latest_market_state_snapshot(
-                market_state_root,
-                max_age_seconds=float(settings.runtime.stale_seconds),
-            )
-            snapshot_payload = file_snapshot_payload
             if settings.quack.enabled:
                 quack_session = connect_reader(
                     f"quack:127.0.0.1:{settings.quack.port}",
                     str(settings.quack.token),
                 )
-                quack_payload = read_market_state_snapshot(
-                    quack_session,
-                    max_age_seconds=settings.quack.max_age_seconds,
-                )
-                snapshot_payload = require_exact_market_state_snapshot(
-                    quack_payload,
-                    file_snapshot_payload,
-                )
+            snapshot_payload = read_published_market_state_payload(
+                market_state_root=market_state_root,
+                max_age_seconds=float(settings.runtime.stale_seconds),
+                quack_session=quack_session,
+                quack_max_age_seconds=(
+                    settings.quack.max_age_seconds if quack_session is not None else None
+                ),
+            )
             market_store = open_market_state_snapshot_store(
                 market_state_root,
                 snapshot_payload,
@@ -565,20 +556,14 @@ def main() -> int:
 
             try:
                 if not replay_mode:
-                    file_snapshot_payload = read_latest_market_state_snapshot(
-                        market_data_store_path().parent.parent / "market_state",
+                    snapshot_payload = read_published_market_state_payload(
+                        market_state_root=market_data_store_path().parent.parent / "market_state",
                         max_age_seconds=float(settings.runtime.stale_seconds),
+                        quack_session=quack_session,
+                        quack_max_age_seconds=(
+                            settings.quack.max_age_seconds if quack_session is not None else None
+                        ),
                     )
-                    snapshot_payload = file_snapshot_payload
-                    if quack_session is not None:
-                        quack_payload = read_market_state_snapshot(
-                            quack_session,
-                            max_age_seconds=settings.quack.max_age_seconds,
-                        )
-                        snapshot_payload = require_exact_market_state_snapshot(
-                            quack_payload,
-                            file_snapshot_payload,
-                        )
                     snapshot_id = str(snapshot_payload["snapshot_id"])
                     if snapshot_id != active_snapshot_id:
                         market_store.refresh_from_snapshot(
