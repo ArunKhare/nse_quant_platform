@@ -162,8 +162,12 @@ def test_vrp_rv_input_excludes_minute_realized_vol(decision_loop_environment, re
 
     vrp = result["variance_risk_premium"]
     assert vrp["expected_realized_volatility_input"]["source_table"] == "spot_candles"
-    assert vrp["implied_volatility_input"]["source"] == "features.atm_iv"
-    assert vrp["implied_volatility_input"]["constant_maturity_30d"] is False
+    # The VRP gate consumes only replay-validated native 30-day constant-
+    # maturity IV. Near-expiry ATM IV remains a separate diagnostic.
+    assert vrp["implied_volatility_input"]["source"] == "internal_cm"
+    assert vrp["implied_volatility_input"]["constant_maturity_30d"] is True
+    assert vrp["diagnostic_near_expiry_atm_iv"]["source"] == "features.atm_iv"
+    assert vrp["diagnostic_near_expiry_atm_iv"]["used_for_gate"] is False
 
 
 # --- timing filter -----------------------------------------------------------
@@ -276,12 +280,22 @@ def test_eligibility_uses_institutional_regime_label_only(
 ):
     loop = _loop(decision_loop_environment, replay_snapshots, enforce_strategy_eligibility=True)
     _inject_evidence(monkeypatch, loop, "institutional_regime", _institutional(institutional_label))
-    trend_regime, volatility_regime = daily_regime.split("|", maxsplit=1)
+    # The persisted daily `regime` field may contain a canonical-looking
+    # institutional label, but its separate daily trend/volatility components
+    # remain a two-part context value. Never parse the institutional label as
+    # a daily trend/volatility pair.
+    if "|" in daily_regime:
+        trend_regime, volatility_regime = daily_regime.split("|", maxsplit=1)
+        daily_regime_label = daily_regime
+    else:
+        trend_regime, volatility_regime = "BULL", "NORMAL"
+        daily_regime_label = daily_regime
+    daily_trend_vol = f"{trend_regime}|{volatility_regime}"
     monkeypatch.setattr(
         loop.store,
         "get_market_regime_as_of",
         lambda **_kwargs: {
-            "regime": daily_regime,
+            "regime": daily_regime_label,
             "trend_regime": trend_regime,
             "volatility_regime": volatility_regime,
             "regime_vocabulary": "legacy_daily_v0",
@@ -301,7 +315,7 @@ def test_eligibility_uses_institutional_regime_label_only(
 
     assert captured["regime_allowed"] is expected_allowed
     assert captured["regime_source"] == "institutional_regime"
-    assert captured["market_context_daily_trend_vol"] == daily_regime
+    assert captured["market_context_daily_trend_vol"] == daily_trend_vol
     if not expected_allowed:
         assert captured["regime_label"] in {"UNKNOWN", institutional_label}
 
