@@ -44,6 +44,7 @@ from nse_quant.market_data.snapshot_market_data_store import (
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
 from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock
+from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.persistence.operational_schema import StoreSchemaRole
 from nse_quant.persistence.repositories import DecisionRepository, PositionRepository
@@ -213,6 +214,7 @@ def main() -> int:
     if args.allow_stale_features and not replay_mode:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
 
+    heartbeat: RedisProcessHeartbeat | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(
         paper_orders_store_path().with_suffix(".lock")
     )
@@ -356,6 +358,31 @@ def main() -> int:
         )
 
         primary_symbol = symbols[0]
+        heartbeat_ttl = max(
+            90,
+            settings.runtime.loop_interval_seconds * 3,
+            settings.runtime.market_closed_wait_seconds * 2,
+        )
+        try:
+            candidate_heartbeat = RedisProcessHeartbeat.from_environment(
+                role="paper_loop",
+                run_id=run_id,
+                ttl_seconds=heartbeat_ttl,
+            )
+            if candidate_heartbeat is not None:
+                candidate_heartbeat.publish("starting")
+                heartbeat = candidate_heartbeat
+        except Exception as exc:  # noqa: BLE001
+            print(
+                "Optional Redis heartbeat unavailable; paper loop continues without telemetry:",
+                type(exc).__name__,
+            )
+            if "candidate_heartbeat" in locals() and candidate_heartbeat is not None:
+                try:
+                    candidate_heartbeat.close()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+
 
         notifier.send(
             "NSE Quant paper loop started\n"
@@ -384,6 +411,15 @@ def main() -> int:
 
 
     except BaseException:
+        if heartbeat is not None:
+            try:
+                heartbeat.publish("failed")
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            try:
+                heartbeat.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         for owned_store in (paper_orders_store, decisions_store, market_store):
             if owned_store is not None:
                 try:
@@ -451,6 +487,20 @@ def main() -> int:
         spot_price: float | None = None
 
         while time.monotonic() < end_time:
+            if heartbeat is not None:
+                try:
+                    heartbeat.publish("running")
+                except Exception as exc:  # noqa: BLE001
+                    print(
+                        "Optional Redis heartbeat lost; paper loop continues without telemetry:",
+                        type(exc).__name__,
+                    )
+                    try:
+                        heartbeat.close()
+                    except Exception:  # noqa: BLE001
+                        traceback.print_exc()
+                    heartbeat = None
+
             if kill_switch.is_active():
                 loop.handle_kill_switch()
                 print("Kill switch active. Paper loop stopped.")
@@ -633,6 +683,15 @@ def main() -> int:
         )
 
     finally:
+        if heartbeat is not None:
+            try:
+                heartbeat.publish("failed" if loop_failed else "stopped")
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            try:
+                heartbeat.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         stop_capture.set()
         if capture_thread is not None:
             # Do not close the market-data connection while its owner thread
