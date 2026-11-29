@@ -57,6 +57,7 @@ def initialize_research_gold_black76_store(
     gold: duckdb.DuckDBPyConnection,
 ) -> None:
     """Initialize the dedicated immutable analytics artifact table."""
+    _writable(gold)
     AuditLedger(gold).initialize()
     catalog = _catalog_name(gold)
     gold.execute(f'CREATE SCHEMA IF NOT EXISTS "{catalog}"."gold"')
