@@ -180,8 +180,11 @@ def inspect_redis_process_health(
             healthy_count = sum(item.health == "HEALTHY" for item in matching)
             if not matching:
                 health = "MISSING"
-            elif healthy_count:
+            elif healthy_count == len(matching):
                 health = "HEALTHY"
+            elif healthy_count:
+                # A healthy instance must not mask an unhealthy sibling instance.
+                health = "DEGRADED"
             elif any(item.health == "FAILED" for item in matching):
                 health = "FAILED"
             elif any(item.health == "STALE" for item in matching):
