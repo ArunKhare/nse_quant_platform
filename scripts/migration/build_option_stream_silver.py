@@ -34,7 +34,7 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 SILVER_COMMAND = "normalize.option_stream_silver@2"
 SILVER_VERSION = "option-stream-silver@2"
 BRONZE_PAYLOAD_FORMAT = "legacy-option-stream-snapshot@1"
-LIVE_BRONZE_PAYLOAD_FORMAT = "live-option-stream-snapshot@1"
+LIVE_BRONZE_PAYLOAD_FORMAT = "live-option-stream-snapshot@2"
 LIVE_BRONZE_SOURCE = "kite_live_option_stream"
 
 SILVER_DDL = """
