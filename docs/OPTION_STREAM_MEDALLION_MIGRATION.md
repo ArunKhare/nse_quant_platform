@@ -1,78 +1,132 @@
 # Option Stream Medallion Migration
 
+**Status:** Transitional implementation contract; consolidation into the target Medallion store is pending  
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
+
 ## Purpose
 
-This document covers two distinct ingestion routes for the option stream:
+This document records the existing option-stream capture and migration contracts
+and defines their transition to the target Medallion architecture.
 
-- Existing legacy rows are migrated as immutable `historical_import` Bronze artifacts.
-- New live capture batches are written by `kite_stream` as immutable `live_provider` Bronze artifacts, then independently normalized into Silver and derived into Gold.
+The target does not retain `market_data.duckdb` as a separate operational
+database. New live source observations must flow from the single Kite capture
+owner through the durable intake handoff into Bronze. Silver and Gold are
+written by the single Medallion store owner. The target Medallion database
+contains governed Bronze, Silver and Gold schemas.
 
-The live route does not replace the operational option stream. `market_data.duckdb` remains the low-latency operational source and is still owned exclusively by `kite_stream`.
+Two existing artifact families must remain distinct:
 
-## Live capture route
+- Native raw option-chain snapshots preserve quote marks, contract identity and
+  source clocks. They are the appropriate source observations for native
+  Black-76/IV30 replay.
+- Enriched option-stream snapshots preserve legacy operational rows that
+  already contain calculated IV/Greeks. They are not pristine raw provider
+  observations and must not be reclassified as such.
+
+## Current implementation — transitional
+
+The current implementation has two live capture paths:
+
+1. `kite_stream` writes the operational `market_data.duckdb.option_stream`
+   and periodically records an enriched option-stream snapshot into a
+   standalone option-stream Bronze database.
+2. In the same capture cycle, `kite_stream` records native option-chain
+   snapshots directly from its in-memory source snapshot/tick data into the
+   standalone native-IV30 Bronze database. This native path does not require
+   reading the enriched `option_stream` table.
+
+The current independent worker reads the option-stream Bronze events and writes
+separate Silver and Gold databases. These standalone stores are transitional
+and must be consolidated under the v1.2.0 Medallion store-owner contract.
+
+The enriched option-stream Bronze path is retained only as explicitly labelled
+legacy/derived evidence. It must not be used as a substitute for native raw
+option-chain source observations or treated as a pristine provider payload.
+
+## Target live capture route
 
 ```text
-kite_stream
-  ├── writes market_data.duckdb.option_stream (operational state)
-  ├── snapshots exact persisted rows every 30 seconds
-  └── appends live_provider Bronze event
-          ↓
-data/medallion/bronze/option_stream/option_stream_bronze.duckdb
-          ↓ read-only
-scripts/run_option_stream_medallion.py
-  ├── writes audited option_stream Silver revisions
-  └── writes versioned option_chain_features Gold revisions
+Kite provider
+    |
+    v
+kite_stream — sole capture owner
+    |
+    v
+durable append-only capture intake journal
+    |
+    v
+Medallion store owner — sole writer of medallion.duckdb
+    |
+    v
+bronze.option_chain_observations
+    |
+    v
+silver.option_quotes / silver.option_chain_revisions
+    |
+    v
+gold.contract_analytics / gold.surface / gold.iv30
+    |
+    v
+published point-in-time decision context
 ```
 
-The live Bronze payload format is `live-option-stream-snapshot@2`. Each per-expiry snapshot binds the underlying, expiry, capture run, exact capture timestamp, and all option-stream rows for that expiry persisted in that cycle. Its receipt carries the snapshot hash, event ID, envelope hash, batch recording fingerprint, and audit job ID. The market-state publication includes the latest receipt/status as observational lineage metadata.
+The exact target table names and schemas must be registered in their versioned
+dataset contracts; names in the diagram are logical examples, not authorization
+to create unreviewed schemas.
 
-Both live Bronze append paths require a real 40-character lowercase Git
-revision. The process resolves it from `NSE_QUANT_CODE_REVISION`,
-`GIT_COMMIT`, or `SOURCE_VERSION`, then falls back to `git rev-parse HEAD`.
-Deployments without a Git checkout must set `NSE_QUANT_CODE_REVISION`; the
-capture process reports Bronze as unavailable rather than inventing a revision.
+The intake journal must preserve event identity, source clocks, receipt/durable
+clocks, source payload/envelope hashes, schema version, ordering, acknowledgement
+and restart recovery. It is a durable transport/recovery boundary, not another
+database or a second capture owner.
 
-The same capture cycle also preserves each expiry through the existing native
-option-chain snapshot codec in the dedicated native IV30 Bronze store:
+## Native raw option-chain contract
 
-```text
-data/medallion/bronze/native_iv30/option_chain_bronze.duckdb
-```
+The existing `native-option-chain-snapshot@1` contract retains raw option
+quote marks, contract identity and quote source clocks required by the
+exact-pinned native surface/IV30 workflow. It does not store calculated
+IV/Greeks. Its original event identity, payload/envelope hashes, audit
+references and source clocks must be preserved during consolidation.
 
-These `native-option-chain-snapshot@1` artifacts retain the raw option quote
-marks, contract identity, and quote source clocks required by the exact-pinned
-native surface/IV30 workflow. They are recorded as `live_provider` and use
-the existing `preserve_option_chain_snapshot` contract. This is a distinct
-evidence contract from the enriched option-stream snapshot: the native codec
-does not store calculated IV/Greeks, while the option-stream Bronze artifact
-preserves the exact operational rows including those calculated fields. The
-two recordings serve different consumers and are not silently substituted for
-one another.
-
-The native raw-chain Bronze append does not by itself create a native IV30
-surface observation or decision-time input. The existing reviewed expiry
-calendar, forward/rate evidence, native surface Silver recording, and exact
+A raw-chain Bronze append does not by itself create a native IV30 surface
+observation or a decision-time input. The reviewed expiry calendar,
+forward/rate evidence, native surface Silver recording, calibration and exact
 observation/hash pin requirements remain in force. No latest-row discovery or
-automatic IV30 eligibility is introduced here.
+automatic decision eligibility is introduced by migration.
 
-Bronze connections are short-lived and closed for each append; `kite_stream` does not hold the Bronze file lock for its lifetime. The independent worker opens Bronze read-only only while copying a bounded batch into memory, closes it before Silver writes, and owns the Silver and Gold writers. A short cross-process Bronze lock collision is retried. A pending capture is retained in memory and retried; operational market-state publication and paper-loop evaluation do not wait for Silver or Gold.
+## Enriched option-stream artifact contract
 
-Run the independent worker in a separate terminal:
+The existing `live-option-stream-snapshot@2` artifact snapshots exact
+persisted option-stream rows and includes calculated IV/Greeks. It is a
+historical operational/derived snapshot contract, not the raw native-chain
+contract. Preserve its existing contract version, origin, hashes and audit
+lineage if retained for historical research or reconciliation. Do not copy its
+calculated columns into the target raw Bronze dataset.
 
-```powershell
-uv run python scripts/run_option_stream_medallion.py
-```
+New live Bronze capture must originate from the source observations before
+analytical enrichment. If the provider transport does not expose original
+wire bytes, document the earliest retained decoded representation rather than
+claiming byte-for-byte provider payload preservation.
 
-It polls every five seconds by default. Use `--once` to process one bounded batch and exit, or `--poll-seconds 10` to change the polling cadence. It never authenticates to Kite or opens `market_data.duckdb`.
+## Transitional worker
 
-The worker writes:
+The existing `scripts/run_option_stream_medallion.py` worker currently reads
+the standalone option-stream Bronze store in bounded batches and writes
+separate Silver/Gold stores. It is a transitional implementation and must not
+be extended into a competing Medallion pipeline.
 
-- `data/medallion/silver/option_stream/option_stream_silver.duckdb`
-- `data/medallion/gold/option_stream/option_stream_gold.duckdb`
+The target worker/service will:
 
-Paths follow the configured Medallion layer roots and therefore honor `TRADING_DATA_ROOT`.
+- Consume the durable intake journal.
+- Write Bronze, Silver and Gold through one Medallion database owner.
+- Preserve exact Bronze event and source pins.
+- Normalize and validate raw quote observations into Silver.
+- Reuse the canonical option analytics and Black-76/IV30 kernels.
+- Publish versioned Gold artifacts with point-in-time availability.
+- Never block Kite capture or synchronously run inside the paper-loop hot path.
 
-The Silver builder verifies exact Bronze payload, event envelope, source/origin, batch fingerprint, and live-ingestion audit job before normalization. Silver revisions have their own audit job and attempt record. Gold refuses a live Silver revision whose audit job, revision binding, or attempt record does not verify.
+The current worker's polling cadence and standalone DB paths are not target
+architecture guarantees. Their migration requires a versioned operational
+change and tests for single-writer behavior, retry, lag and restart recovery.
 
 ## Historical migration safety
 
@@ -170,16 +224,21 @@ Replace `<git-sha>` with the output of:
 git rev-parse HEAD
 ```
 
-## Database separation
+## Transitional database separation
 
-The script requires two distinct database files:
+The historical importer currently requires separate source and Bronze database
+files:
 
 ```text
 --source-db   legacy nse_quant.duckdb, read-only
---bronze-db   dedicated medallion_bronze.duckdb, write target
+--bronze-db   transitional standalone Bronze database
 ```
 
-The script refuses to run if both paths resolve to the same file.
+This is a constraint of the existing migration utility, not the target
+architecture. Do not point it at the final `medallion.duckdb` until the
+importer is explicitly migrated to the single Medallion store-owner API and
+its target schema/transaction behavior is tested. The final target uses one
+`medallion.duckdb` with Bronze/Silver/Gold schemas and one writer owner.
 
 ## Bronze initialization
 
@@ -248,6 +307,11 @@ git diff --check
 
 ## Next step
 
-After Bronze migration succeeds, derive Silver option-chain observations from Bronze.
+The next migration work is not to add another standalone Bronze/Silver/Gold
+pipeline. First reconcile the existing raw native-chain capture and enriched
+option-stream artifact contracts, then move the source-observation path and
+its downstream Silver/Gold processing under the single Medallion store owner.
 
-Do **not** derive Silver directly from `option_stream`; that would bypass Bronze provenance and weaken Medallion lineage.
+Do **not** derive target Silver directly from the legacy enriched
+`option_stream` table; that would bypass the target Bronze provenance boundary.
+Do not treat the enriched option-stream snapshot as raw provider data.
