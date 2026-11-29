@@ -1786,11 +1786,11 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
-redis = [
-    { name = "redis" },
-]
 quack = [
     { name = "duckdb-extension-quack" },
+]
+redis = [
+    { name = "redis" },
 ]
 
 [package.dev-dependencies]
@@ -1840,7 +1840,7 @@ requires-dist = [
     { name = "tenacity", specifier = ">=9.0.0" },
     { name = "vectorbt", specifier = ">=0.26.0" },
 ]
-provides-extras = ["dev", "redis", "quack"]
+provides-extras = ["dev", "quack", "redis"]
 
 [package.metadata.requires-dev]
 dev = [
