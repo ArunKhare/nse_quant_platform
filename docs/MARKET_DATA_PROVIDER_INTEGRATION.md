@@ -1,7 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration and acquisition-entry-point selection implemented.
-External provider adapters remain unselected pending vendor selection.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, and the provider-neutral historical option-chain Bronze ingestion boundary implemented. No external provider adapter is selected; vendor/source authority remains open.
 
 ## Purpose and boundary
 
@@ -21,7 +20,13 @@ research eligibility, decision eligibility or trading authority.
 The platform owns canonical schemas, instrument/contract identity, timestamps,
 availability semantics, provenance, quality gates and publication policy.
 Provider-native payloads retain source identity and pass governed ingestion
-before contributing to canonical datasets.
+before contributing to canonical datasets. The current ChainSnapshot-based
+historical option protocol carries normalized canonical observations, not an
+arbitrary vendor response body; therefore the native snapshot artifact does
+not claim byte-for-byte raw vendor payload retention. A provider must not be
+approved for governed research ingestion until its raw-payload retention and
+source-clock contract is resolved (including a versioned Bronze artifact
+extension if required).
 
 ## Provider contract
 
@@ -57,11 +62,14 @@ kite. Current declarations:
 | Index options, equity options | option_chain_snapshot | snapshot | not applicable |
 
 Historical option-chain backfill and reference-data capabilities are not
-declared for Kite because the current adapter does not implement them. A typed
-HistoricalOptionChainProvider protocol defines the extension contract for a
-future options adapter, and ReferenceDataProvider defines the external
-reference-data contract. No current provider advertises or implements either
-historical option-chain acquisition or reference-data acquisition. This
+declared for Kite because the current adapter does not implement them. A typed HistoricalOptionChainProvider protocol defines the extension contract. The
+historical_option_chain_ingestion service selects one explicitly named provider,
+validates its historical option-chain capability and runtime protocol, then
+preserves each normalized ChainSnapshot through the native option-chain Bronze
+recording contract with origin_kind=historical_import. The existing native
+option-chain Silver builder can then consume the exact Bronze pins. No current
+provider advertises or implements historical option-chain acquisition or
+reference-data acquisition. This
 declaration does not expand Kite's API or imply that returned data is
 decision-eligible.
 
@@ -87,7 +95,7 @@ not silently change the selected market-data source.
 2. Add tests for supported and explicitly unsupported capabilities.
 3. Preserve original vendor payloads, source clocks, receipt clocks and IDs.
 4. Normalize through existing canonical Bronze/Silver contracts.
-5. Add source-specific quality, coverage, licensing and reconciliation tests.
+5. Add source-specific raw-payload retention, quality, coverage, licensing and reconciliation tests.
 6. Register the adapter only in the process/use case that needs it.
 7. Add a separate approved source-selection policy before using it for
    backfill, research evidence or decision inputs.
