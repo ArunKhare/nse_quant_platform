@@ -40,12 +40,13 @@ def _settings(root: Path):
 
 
 def _rows(expiry: date, token_offset: int = 0):
+    tradingsymbol = f"NIFTY{expiry:%y%b}{expiry.day:02d}25000"
     base = {
         "ts": AT,
         "underlying": "NIFTY",
         "expiry": expiry,
         "strike": 25_000.0,
-        "tradingsymbol": f"NIFTY{expiry:%y%b}{expiry.day:02d}25000",
+        "tradingsymbol": tradingsymbol,
         "lot_size": 75,
         "spot": 25_000.0,
         "bid": 99.0,
@@ -59,7 +60,7 @@ def _rows(expiry: date, token_offset: int = 0):
             **base,
             "option_type": "CE",
             "instrument_token": 101 + token_offset,
-            "tradingsymbol": base["tradingsymbol"] + "CE",
+            "tradingsymbol": tradingsymbol + "CE",
             "ltp": 100.0,
             "oi": 1_000,
             "iv": 0.20,
@@ -72,7 +73,7 @@ def _rows(expiry: date, token_offset: int = 0):
             **base,
             "option_type": "PE",
             "instrument_token": 102 + token_offset,
-            "tradingsymbol": base["tradingsymbol"] + "PE",
+            "tradingsymbol": tradingsymbol + "PE",
             "ltp": 110.0,
             "oi": 2_000,
             "iv": 0.22,
