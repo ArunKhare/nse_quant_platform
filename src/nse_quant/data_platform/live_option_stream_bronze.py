@@ -33,7 +33,6 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-
 def resolve_code_revision() -> str:
     """Resolve the deployed Git revision without inventing a synthetic identity."""
     for name in ("NSE_QUANT_CODE_REVISION", "GIT_COMMIT", "SOURCE_VERSION"):
