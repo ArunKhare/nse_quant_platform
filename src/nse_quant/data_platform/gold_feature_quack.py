@@ -15,6 +15,10 @@ import threading
 from datetime import datetime
 from typing import Any
 
+from nse_quant.data_platform.decision_eligibility import (
+    EligibilityRejected,
+    validate_decision_eligibility,
+)
 from nse_quant.data_platform.gold_feature_retrieval import retrieve_gold_feature
 from nse_quant.market_data.quack_snapshot_boundary import (
     GOLD_FEATURE_READ_SQL,
@@ -88,21 +92,35 @@ def validate_gold_feature_receipt(receipt: object) -> tuple[dict[str, Any], byte
         raise ValueError("GOLD_FEATURE_RECEIPT_SCHEMA_MISMATCH")
     if (
         receipt["status"] != "FEATURE_AVAILABLE"
-        or receipt["decision_eligibility_asserted"] is not False
         or not _pin(receipt["bundle_sha256"])
     ):
         raise ValueError("GOLD_FEATURE_RECEIPT_NOT_SERVABLE")
+    try:
+        validate_decision_eligibility(
+            contract_version=BUNDLE_VERSION,
+            asserted=receipt["decision_eligibility_asserted"],
+            evaluated_at=receipt["bundle"].get("as_of", ""),
+        )
+    except (EligibilityRejected, AttributeError) as exc:
+        raise ValueError("GOLD_FEATURE_RECEIPT_NOT_SERVABLE") from exc
     bundle = receipt["bundle"]
     if not isinstance(bundle, dict) or set(bundle) != BUNDLE_KEYS:
         raise ValueError("GOLD_FEATURE_BUNDLE_SCHEMA_MISMATCH")
     if (
         bundle["version"] != BUNDLE_VERSION
         or bundle["feature_set"] != FEATURE_SET
-        or bundle["decision_eligibility_asserted"] is not False
         or not isinstance(bundle["underlying"], str)
         or not bundle["underlying"].strip()
     ):
         raise ValueError("GOLD_FEATURE_BUNDLE_NOT_SERVABLE")
+    try:
+        validate_decision_eligibility(
+            contract_version=bundle["version"],
+            asserted=bundle["decision_eligibility_asserted"],
+            evaluated_at=bundle["as_of"],
+        )
+    except EligibilityRejected as exc:
+        raise ValueError("GOLD_FEATURE_BUNDLE_NOT_SERVABLE") from exc
     for key in (
         "feature_revision_id",
         "feature_context_sha256",
@@ -124,9 +142,16 @@ def validate_gold_feature_receipt(receipt: object) -> tuple[dict[str, Any], byte
         not isinstance(feature, dict)
         or feature.get("version") != FEATURE_SET
         or feature.get("underlying") != bundle["underlying"]
-        or feature.get("decision_eligibility_asserted") is not False
     ):
         raise ValueError("GOLD_FEATURE_RECORD_MISMATCH")
+    try:
+        validate_decision_eligibility(
+            contract_version=FEATURE_SET,
+            asserted=feature.get("decision_eligibility_asserted"),
+            evaluated_at=bundle["as_of"],
+        )
+    except EligibilityRejected as exc:
+        raise ValueError("GOLD_FEATURE_RECORD_MISMATCH") from exc
     as_of = _aware(bundle["as_of"])
     available_at = _aware(bundle["available_at"])
     if available_at > as_of:
