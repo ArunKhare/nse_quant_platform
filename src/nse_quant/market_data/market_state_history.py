@@ -13,8 +13,8 @@ from uuid import uuid4
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import Settings, get_settings
-from nse_quant.market_data.market_state_publication import atomic_write_json
 from nse_quant.market_data.candle_resampler import CANDLE_RESAMPLER_VERSION
+from nse_quant.market_data.market_state_publication import atomic_write_json
 
 MARKET_STATE_HISTORY_SCHEMA_VERSION = "market_state_history_v1"
 _OPTION_HISTORY_SNAPSHOT_LIMIT = 252
@@ -116,8 +116,7 @@ def _publish_dataset(
         columns = [str(row[1]) for row in schema_rows]
         column_types = [str(row[2]) for row in schema_rows]
         schema_descriptor = "|".join(
-            f"{name}:{column_type}"
-            for name, column_type in zip(columns, column_types, strict=True)
+            f"{name}:{column_type}" for name, column_type in zip(columns, column_types, strict=True)
         )
         schema_digest = hashlib.sha256(schema_descriptor.encode("utf-8")).hexdigest()
         if partition_expression is None:
@@ -129,9 +128,7 @@ def _publish_dataset(
             partition_keys = [str(row[0]) for row in partition_rows] or ["empty"]
 
         previous_files = {
-            str(item.get("partition_key")): item
-            for item in (previous or {}).get("files", [])
-            if isinstance(item, dict)
+            str(item.get("partition_key")): item for item in (previous or {}).get("files", []) if isinstance(item, dict)
         }
         files: list[dict[str, Any]] = []
 
@@ -152,13 +149,9 @@ def _publish_dataset(
                 aggregate_columns += ", NULL"
             aggregate_columns += ", BIT_XOR(HASH(TO_JSON(t)))"
 
-            aggregate = conn.execute(
-                f"SELECT {aggregate_columns} FROM {temp_table} AS t WHERE {where}"
-            ).fetchone()
+            aggregate = conn.execute(f"SELECT {aggregate_columns} FROM {temp_table} AS t WHERE {where}").fetchone()
             row_count = int(aggregate[0] or 0)
-            fingerprint = (
-                f"{row_count}-{int(aggregate[3] or 0)}-{schema_digest[:12]}"
-            )
+            fingerprint = f"{row_count}-{int(aggregate[3] or 0)}-{schema_digest[:12]}"
 
             prior_file = previous_files.get(partition_key)
             if (
@@ -289,9 +282,15 @@ def publish_market_state_history(
             ORDER BY ts
             """,
             [
-                symbol, spot_instrument_token, source_start, session_start,
+                symbol,
+                spot_instrument_token,
+                source_start,
+                session_start,
                 _HAR_RV_SOURCE_LIMIT,
-                symbol, spot_instrument_token, source_start, source_ts,
+                symbol,
+                spot_instrument_token,
+                source_start,
+                source_ts,
                 settings.evidence.plugins.multi_timeframe.history_limit,
             ],
             "strftime(ts, '%Y-%m')",
@@ -430,9 +429,13 @@ def publish_market_state_history(
             )
             """,
             [
-                symbol, source_ts,
-                symbol, source_ts,
-                symbol, source_ts, settings.evidence.plugins.institutional_regime.iv_history_limit + 1,
+                symbol,
+                source_ts,
+                symbol,
+                source_ts,
+                symbol,
+                source_ts,
+                settings.evidence.plugins.institutional_regime.iv_history_limit + 1,
             ],
             "strftime(ts, '%Y-%m')",
             "ts",
@@ -675,9 +678,7 @@ def publish_market_state_history(
             "daily_price_action_history_limit": _DAILY_PRICE_ACTION_LIMIT,
             "option_iv_history_limit": settings.analytics.iv_history_limit,
             "option_iv_availability_minimum": _OPTION_HISTORY_SNAPSHOT_LIMIT,
-            "underlying_iv_history_limit_per_expiry": (
-                settings.evidence.plugins.institutional_regime.iv_history_limit
-            ),
+            "underlying_iv_history_limit_per_expiry": (settings.evidence.plugins.institutional_regime.iv_history_limit),
             "underlying_iv_rows_per_expiry_including_current": (
                 settings.evidence.plugins.institutional_regime.iv_history_limit + 1
             ),
@@ -697,9 +698,7 @@ def publish_market_state_history(
                 "har_source_rows_available": har_source_rows_available,
                 "published_rows": datasets["spot_candles_1m"]["row_count"],
                 "har_row_limit": _HAR_RV_SOURCE_LIMIT,
-                "plugin_recent_row_limit": (
-                    settings.evidence.plugins.multi_timeframe.history_limit
-                ),
+                "plugin_recent_row_limit": (settings.evidence.plugins.multi_timeframe.history_limit),
                 "har_truncated": har_source_rows_available > _HAR_RV_SOURCE_LIMIT,
                 "first_published_bar": datasets["spot_candles_1m"]["coverage_start"],
                 "last_published_bar": datasets["spot_candles_1m"]["coverage_end"],
@@ -715,8 +714,7 @@ def publish_market_state_history(
                 "published_observations": datasets["option_iv_history"]["row_count"],
                 "minimum_required": settings.analytics.min_iv_history_observations,
                 "sufficient": (
-                    datasets["option_iv_history"]["row_count"]
-                    >= settings.analytics.min_iv_history_observations
+                    datasets["option_iv_history"]["row_count"] >= settings.analytics.min_iv_history_observations
                 ),
             },
             "option_iv_availability": {
@@ -726,17 +724,13 @@ def publish_market_state_history(
             },
             "underlying_iv_history": {
                 "published_rows": datasets["underlying_iv_observations"]["row_count"],
-                "prior_observations_per_expiry": (
-                    settings.evidence.plugins.institutional_regime.iv_history_limit
-                ),
+                "prior_observations_per_expiry": (settings.evidence.plugins.institutional_regime.iv_history_limit),
                 "current_observation_included": True,
             },
             "iv_rv_alignment": {
                 "observations": aligned_iv_rv_count,
                 "minimum_required": settings.analytics.min_iv_history_observations,
-                "sufficient": (
-                    aligned_iv_rv_count >= settings.analytics.min_iv_history_observations
-                ),
+                "sufficient": (aligned_iv_rv_count >= settings.analytics.min_iv_history_observations),
             },
             "daily_rv": {
                 "published_observations": datasets["daily_rv_observations"]["row_count"],
@@ -845,10 +839,9 @@ def read_market_state_history_manifest(
     clock = clock.astimezone(UTC)
     if source_ts > clock or published_at > clock:
         raise MarketStateHistoryError("future_history_manifest_timestamp")
-    if (
-        (clock - source_ts).total_seconds() > max_age_seconds
-        or (clock - published_at).total_seconds() > max_age_seconds
-    ):
+    if (clock - source_ts).total_seconds() > max_age_seconds or (
+        clock - published_at
+    ).total_seconds() > max_age_seconds:
         raise MarketStateHistoryError("stale_market_state_history")
 
     coverage = manifest.get("history_coverage")

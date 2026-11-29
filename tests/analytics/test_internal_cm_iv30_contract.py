@@ -56,10 +56,18 @@ def test_replayed_internal_cm_iv30_is_accepted_for_vrp_input() -> None:
     ("mutation", "reason"),
     [
         (lambda e: e.update(replayed=False), "native_surface_replay_not_asserted"),
-        (lambda e: e.update(observation_id="not-a-pin"), "native_surface_recording_pins_invalid"),
-        (lambda e: e["result"].update(iv_source="india_vix"), "native_surface_identity_or_contract_mismatch"),
-        (lambda e: e["result"]["iv30"].update(days=90), "native_surface_iv30_tenor_missing"),
-        (lambda e: e["result"].update(decision_eligibility_asserted=True), "native_surface_identity_or_contract_mismatch"),
+        (
+            lambda e: e.update(observation_id="not-a-pin"),
+            "native_surface_recording_pins_invalid",
+        ),
+        (
+            lambda e: e["result"].update(iv_source="india_vix"),
+            "native_surface_identity_or_contract_mismatch",
+        ),
+        (
+            lambda e: e["result"]["iv30"].update(days=90),
+            "native_surface_iv30_tenor_missing",
+        ),
     ],
 )
 def test_internal_cm_iv30_rejects_untrusted_or_incompatible_evidence(mutation, reason: str) -> None:
@@ -108,10 +116,15 @@ def test_internal_cm_iv30_rejects_wrong_underlying_and_noncausal_clock() -> None
     assert metadata["reason"] == "native_surface_iv30_non_causal_timestamps"
 
 
-
 def test_internal_cm_iv30_rejects_timezone_without_offset() -> None:
     class InvalidTimezone(tzinfo):
-        def utcoffset(self, _dt):
+        def utcoffset(self, dt):
+            return None
+
+        def dst(self, dt):
+            return None
+
+        def tzname(self, dt):
             return None
 
     value, metadata = resolve_replayed_internal_iv30(

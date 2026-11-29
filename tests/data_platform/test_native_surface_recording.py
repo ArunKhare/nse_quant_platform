@@ -15,9 +15,9 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
 from nse_quant.data_platform import native_surface_recording as surface
-from nse_quant.data_platform.native_surface_iv30_provider import NativeSurfaceIV30Provider
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.native_surface_iv30_provider import NativeSurfaceIV30Provider
 
 REVISION = "a" * 40
 IST = ZoneInfo("Asia/Kolkata")
@@ -275,7 +275,6 @@ def test_native_surface_replay_requires_successful_original_audit(surface_case):
             observation_id="b" * 64,
             expected_sha256=surface.bundle.sha256(expected),
         )
-
 
 
 def test_native_surface_iv30_provider_returns_only_exact_replayed_recording(surface_case):

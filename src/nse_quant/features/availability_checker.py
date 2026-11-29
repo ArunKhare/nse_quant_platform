@@ -12,7 +12,6 @@ from nse_quant.features.availability import (
     FeatureAvailability,
     FeatureAvailabilityReport,
 )
-
 from nse_quant.market_data.candle_resampler import latest_completed_candles
 
 
@@ -72,12 +71,8 @@ class FeatureAvailabilityChecker:
 
         if core_status == FeatureAvailability.UNAVAILABLE:
             overall_status = FeatureAvailability.UNAVAILABLE
-        elif (
-            htf_status == FeatureAvailability.WARMING_UP
-            or iv_status == FeatureAvailability.WARMING_UP
-        ) or (
-            htf_status == FeatureAvailability.UNAVAILABLE
-            or iv_status == FeatureAvailability.UNAVAILABLE
+        elif (htf_status == FeatureAvailability.WARMING_UP or iv_status == FeatureAvailability.WARMING_UP) or (
+            htf_status == FeatureAvailability.UNAVAILABLE or iv_status == FeatureAvailability.UNAVAILABLE
         ):
             overall_status = FeatureAvailability.WARMING_UP
         else:
@@ -130,9 +125,7 @@ class FeatureAvailabilityChecker:
         configured_limit = getattr(self._store, "history_limit", 6000)
         history_limit = (
             configured_limit
-            if isinstance(configured_limit, int)
-            and not isinstance(configured_limit, bool)
-            and configured_limit > 0
+            if isinstance(configured_limit, int) and not isinstance(configured_limit, bool) and configured_limit > 0
             else 6000
         )
         rows = self._store.conn.execute(
@@ -177,9 +170,7 @@ class FeatureAvailabilityChecker:
     ) -> dict[str, int]:
         count_method = getattr(type(self._store), "count_option_iv_observations", None)
         if callable(count_method):
-            iv_observations = int(
-                count_method(self._store, symbol=symbol, as_of=as_of)
-            )
+            iv_observations = int(count_method(self._store, symbol=symbol, as_of=as_of))
         else:
             iv_observations = int(
                 self._store.conn.execute(
@@ -279,11 +270,7 @@ class FeatureAvailabilityChecker:
 
         for requirement in requirements:
             available = requirement.required_observations
-            observation_key = (
-                requirement.interval
-                if requirement.source == "spot_candles"
-                else requirement.feature
-            )
+            observation_key = requirement.interval if requirement.source == "spot_candles" else requirement.feature
 
             if requirement.feature == "iv_rank":
                 count = observations.get("iv_observations", 0)

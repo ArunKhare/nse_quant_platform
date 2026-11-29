@@ -5,6 +5,7 @@ caller supplies connection factories owned by the appropriate data service.
 Each call reads one explicitly pinned Silver recording and replays it against
 its retained Bronze evidence before exposing the observation envelope.
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -13,7 +14,6 @@ from datetime import datetime
 from typing import Any
 
 from nse_quant.data_platform import native_surface_recording as recording
-
 
 ConnectionFactory = Callable[[], AbstractContextManager[Any]]
 
@@ -44,7 +44,11 @@ class NativeSurfaceIV30Provider:
         """Return only a replay-verified envelope matching the requested symbol."""
         if not isinstance(underlying, str) or not underlying.strip():
             raise ValueError("SURFACE_UNDERLYING_REQUIRED")
-        if not isinstance(decision_as_of, datetime) or decision_as_of.tzinfo is None or decision_as_of.utcoffset() is None:
+        if (
+            not isinstance(decision_as_of, datetime)
+            or decision_as_of.tzinfo is None
+            or decision_as_of.utcoffset() is None
+        ):
             raise ValueError("DECISION_CLOCK_MUST_BE_TIMEZONE_AWARE")
         with self._bronze_reader() as bronze, self._silver_reader() as silver:
             document, job_id = recording.read_recording_metadata(

@@ -10,7 +10,6 @@ from nse_quant.market_data.published_snapshot_provider import (
     PublishedMarketStateProvider,
 )
 
-
 SOURCE_TS = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
 
 
@@ -165,7 +164,6 @@ def test_provider_requires_loaded_snapshot_and_matching_symbol() -> None:
         provider.resolve_spot_instrument_token("BANKNIFTY")
 
 
-
 def test_provider_rejects_source_watermark_regression() -> None:
     provider = PublishedMarketStateProvider(required_expiries=2)
     provider.update(_payload())
@@ -177,7 +175,6 @@ def test_provider_rejects_source_watermark_regression() -> None:
         provider.update(invalid)
 
     assert provider.source_ts == SOURCE_TS
-
 
 
 def test_provider_rejects_quote_and_instrument_token_mismatch() -> None:

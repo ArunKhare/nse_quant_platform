@@ -71,7 +71,6 @@ def _refresh_snapshot_quotes(
         )
 
 
-
 def _persist_option_feature_snapshot(
     *,
     store: Any,
@@ -117,6 +116,7 @@ def _persist_option_feature_snapshot(
     )
     return FeatureStore(store.conn).save(run_id, features)
 
+
 def atomic_write(
     path: Path,
     payload: dict[str, Any],
@@ -157,10 +157,22 @@ def _market_state_payload(
         [symbol, run_id, source_ts],
     ).fetchone()
     feature_columns = (
-        "symbol", "ts", "close", "return_1m", "rv_1m_30", "atr_1m_14",
-        "vwap_1m", "vwap_distance_1m", "volume_zscore_1m_30",
-        "trend_15m", "atr_15m_14", "range_position_15m",
-        "trend_60m", "atr_60m_14", "range_position_60m", "refreshed_at",
+        "symbol",
+        "ts",
+        "close",
+        "return_1m",
+        "rv_1m_30",
+        "atr_1m_14",
+        "vwap_1m",
+        "vwap_distance_1m",
+        "volume_zscore_1m_30",
+        "trend_15m",
+        "atr_15m_14",
+        "range_position_15m",
+        "trend_60m",
+        "atr_60m_14",
+        "range_position_60m",
+        "refreshed_at",
     )
     feature_row = store.conn.execute(
         """
@@ -185,11 +197,28 @@ def _market_state_payload(
     ).fetchone()
 
     option_feature_columns = (
-        "feature_id", "ts", "run_id", "underlying", "expiry", "spot", "atm_iv",
-        "iv_rank", "iv_percentile", "realized_vol", "iv_rv_spread", "pcr",
-        "total_call_oi", "total_put_oi", "max_pain", "liquidity_score",
-        "intraday_shape", "short_momentum", "straddle_price",
-        "expected_move_pct", "expected_move_points", "diagnostics",
+        "feature_id",
+        "ts",
+        "run_id",
+        "underlying",
+        "expiry",
+        "spot",
+        "atm_iv",
+        "iv_rank",
+        "iv_percentile",
+        "realized_vol",
+        "iv_rv_spread",
+        "pcr",
+        "total_call_oi",
+        "total_put_oi",
+        "max_pain",
+        "liquidity_score",
+        "intraday_shape",
+        "short_momentum",
+        "straddle_price",
+        "expected_move_pct",
+        "expected_move_points",
+        "diagnostics",
     )
     option_feature_row = store.conn.execute(
         """
@@ -215,11 +244,7 @@ def _market_state_payload(
     feature_refreshed_at = _aware_datetime(feature_row[15]) if feature_row else None
     candle_ts = _aware_datetime(candle_row[0]) if candle_row else None
     tick_age = (source_ts - tick_ts).total_seconds() if tick_ts else None
-    feature_age = (
-        (source_ts - feature_refreshed_at).total_seconds()
-        if feature_refreshed_at
-        else None
-    )
+    feature_age = (source_ts - feature_refreshed_at).total_seconds() if feature_refreshed_at else None
     feature_source_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
     candle_age = (source_ts - candle_ts).total_seconds() if candle_ts else None
     chain_complete = bool(header and header[0])
@@ -255,9 +280,7 @@ def _market_state_payload(
             "latest_candle_ts": candle_ts.isoformat() if candle_ts else None,
             "candle_age_seconds": candle_age,
             "latest_feature_ts": feature_ts.isoformat() if feature_ts else None,
-            "feature_refreshed_at": (
-                feature_refreshed_at.isoformat() if feature_refreshed_at else None
-            ),
+            "feature_refreshed_at": (feature_refreshed_at.isoformat() if feature_refreshed_at else None),
             "feature_age_seconds": feature_age,
             "feature_source_age_seconds": feature_source_age,
         },
@@ -269,9 +292,7 @@ def _market_state_payload(
         "complete": completeness["complete"],
         "artifact_scope": "live_capture_observation",
         "option_features": (
-            dict(zip(option_feature_columns, option_feature_row, strict=True))
-            if option_feature_row
-            else None
+            dict(zip(option_feature_columns, option_feature_row, strict=True)) if option_feature_row else None
         ),
         "decision_eligibility_asserted": False,
         "capture": {
@@ -309,9 +330,10 @@ def main() -> int:
     warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
     if (warmup_from is None) != (warmup_to is None):
         raise ValueError("--warmup-from and --warmup-to must be supplied together")
-    if warmup_from is not None and warmup_to is not None:
-        if warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from:
-            raise ValueError("warm-up range must be increasing and timezone-aware")
+    if (warmup_from is not None and warmup_to is not None) and (
+        warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from
+    ):
+        raise ValueError("warm-up range must be increasing and timezone-aware")
 
     store = open_market_data_store()
     ws: KiteTicker | None = None
@@ -327,10 +349,7 @@ def main() -> int:
         if not snapshots:
             raise RuntimeError("Kite provider returned no option-chain snapshots")
         spot_token = provider.resolve_spot_instrument_token(provider.underlying)
-        tokens = sorted(
-            {quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes}
-            | {spot_token}
-        )
+        tokens = sorted({quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes} | {spot_token})
         state: dict[int, dict[str, Any]] = {}
         lock = threading.Lock()
         connected = threading.Event()
@@ -474,8 +493,7 @@ def main() -> int:
                 except Exception as exc:
                     next_publication = time.monotonic() + 15
                     print(
-                        "Market-state publication failed; latest pointer was not advanced: "
-                        f"{type(exc).__name__}: {exc}"
+                        f"Market-state publication failed; latest pointer was not advanced: {type(exc).__name__}: {exc}"
                     )
 
     except KeyboardInterrupt:

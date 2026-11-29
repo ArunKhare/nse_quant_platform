@@ -9,7 +9,6 @@ from nse_quant.market_data.market_state_publication import (
     read_latest_market_state_snapshot,
 )
 
-
 AT = datetime(2026, 11, 28, 10, 0, tzinfo=UTC)
 
 

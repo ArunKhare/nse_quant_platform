@@ -2,6 +2,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from nse_quant.core.models import (
     ChainSnapshot,
     Instrument,
@@ -69,6 +71,7 @@ class SyntheticProvider:
             )
 
         return ChainSnapshot(
+            ts=datetime.now(UTC) - timedelta(seconds=1),
             underlying="NIFTY",
             spot=spot,
             expiry=expiry,
@@ -121,7 +124,6 @@ def test_decision_loop_persists_feature_and_decision(
         assert decision_count >= 1
     finally:
         store.close()
-
 
 
 def test_decision_loop_routes_persistence_to_separate_operational_stores(
@@ -202,6 +204,7 @@ def test_decision_loop_routes_persistence_to_separate_operational_stores(
         decisions_store.close()
         paper_orders_store.close()
 
+
 def test_feature_gate_rejection_does_not_call_chain_provider(
     decision_loop,
     monkeypatch,
@@ -266,7 +269,6 @@ def test_active_kill_switch_blocks_order_submission(
     assert result["status"] == "kill_switch_active"
     assert result["kill_switch_active"] is True
     submit.assert_not_called()
-
 
 
 def test_decision_loop_uses_calibrated_har_forecast_and_keeps_atm_iv_fail_closed(
@@ -345,9 +347,7 @@ def test_decision_loop_uses_calibrated_har_forecast_and_keeps_atm_iv_fail_closed
 
     assert result["expected_realized_volatility"] == 0.15
     assert result["forecast_error_margin"] == 0.003
-    assert result["minimum_vrp"] == settings.get_strategy_profile(
-        "iron_condor_monitor"
-    ).vrp_gate.minimum_vrp + 0.003
+    assert result["minimum_vrp"] == settings.get_strategy_profile("iron_condor_monitor").vrp_gate.minimum_vrp + 0.003
     assert result["estimator_gate_eligible"] is True
     assert result["implied_volatility_gate_eligible"] is False
     assert result["gate_passed"] is False

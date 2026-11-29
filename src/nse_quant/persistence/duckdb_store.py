@@ -1016,10 +1016,7 @@ class DuckDBStore:
         as_of_clause = ""
         params: list[Any] = [instrument_token, interval]
         if as_of is not None:
-            if interval in {"1m", "minute"}:
-                as_of_clause = "AND ts + INTERVAL '1 minute' <= ?"
-            else:
-                as_of_clause = "AND ts <= ?"
+            as_of_clause = "AND ts + INTERVAL '1 minute' <= ?" if interval in {"1m", "minute"} else "AND ts <= ?"
             params.append(as_of)
         params.append(limit)
 
@@ -1306,9 +1303,7 @@ class DuckDBStore:
         policy: Any,
         risk_limits: dict[str, Any] | None = None,
     ) -> None:
-        allowed_labels = validate_regime_labels(
-            list(policy.allowed_regimes), context="regime_policy.allowed_regimes"
-        )
+        allowed_labels = validate_regime_labels(list(policy.allowed_regimes), context="regime_policy.allowed_regimes")
         metrics = policy.regime_metrics
         if not isinstance(metrics, dict) or any(not is_canonical_regime_label(k) for k in metrics):
             raise ValueError("regime_policy.regime_metrics must use canonical_v1 labels")
@@ -1681,16 +1676,10 @@ class DuckDBStore:
             return_1m = (closes[-1] / closes[-2]) - 1
 
         if len(closes) >= 3:
-            returns = [
-                (closes[index] / closes[index - 1]) - 1
-                for index in range(1, len(closes))
-                if closes[index - 1]
-            ]
+            returns = [(closes[index] / closes[index - 1]) - 1 for index in range(1, len(closes)) if closes[index - 1]]
             if len(returns) >= 2:
                 mean_return = sum(returns) / len(returns)
-                variance = sum(
-                    (value - mean_return) ** 2 for value in returns
-                ) / (len(returns) - 1)
+                variance = sum((value - mean_return) ** 2 for value in returns) / (len(returns) - 1)
                 rv_1m_30 = (variance**0.5) * ((252 * 375) ** 0.5)
 
         if len(rows) >= 2:
@@ -1724,9 +1713,7 @@ class DuckDBStore:
             recent_volumes = volumes[-30:]
             mean_volume = sum(recent_volumes) / len(recent_volumes)
             if mean_volume > 0:
-                variance = sum(
-                    (value - mean_volume) ** 2 for value in recent_volumes
-                ) / len(recent_volumes)
+                variance = sum((value - mean_volume) ** 2 for value in recent_volumes) / len(recent_volumes)
                 std_volume = variance**0.5
                 if std_volume > 0:
                     volume_zscore_1m_30 = (latest_volume - mean_volume) / std_volume
