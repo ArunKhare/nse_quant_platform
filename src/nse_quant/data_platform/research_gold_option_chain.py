@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -436,8 +437,8 @@ def build_research_gold_option_chain(
         code_revision=code_revision,
         config_hash=digest,
     )
-    recorded_at = datetime.now(UTC)
     with ledger.execution(job_id):
+        recorded_at = datetime.now(UTC)
         gold.execute("BEGIN TRANSACTION")
         try:
             gold.execute(
