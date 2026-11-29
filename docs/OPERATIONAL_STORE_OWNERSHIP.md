@@ -175,6 +175,18 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 - [x] Retain risk, kill-switch, audit, and paper-only controls.
 - [x] Run the published-snapshot adapter, facade-refresh, and launcher regression tests locally, then run all quality gates. User confirmed all tests passed on 2026-11-28; Stage D local validation is accepted.
 
+### Optional Quack deployment contract
+
+Quack is disabled by default and is not a trading-eligibility dependency. To exercise the optional market-state transport:
+
+1. Install the adapter with `uv sync --extra quack` (or `pip install -e ".[quack]"`).
+2. Set the same private token in both process environments as `QUACK__TOKEN`; generate it with `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+3. Set `quack.enabled: true` in the active settings file only after the Windows/Linux integration acceptance has passed.
+4. Start `kite_stream` before `run_paper_loop.py`. Kite owns the Quack service and the market-data database; the paper loop owns its separate decisions and paper-orders databases.
+5. The paper loop compares the Quack snapshot identity with the validated local immutable snapshot pointer. Service failure, stale data, authorization rejection, or identity mismatch produces an unavailable market-state result; there is no local-file fallback in Quack-enabled mode.
+
+Do not enable Quack merely because the extension installs or the synthetic capability probe passes. The optional real integration suite remains an acceptance gate on each supported OS.
+
 ### Stage E — Operational acceptance
 
 - [x] Add the optional market-state Quack publisher to the Kite capture entry point, preserving the immutable file/Parquet publication as the local lineage and history contract.
