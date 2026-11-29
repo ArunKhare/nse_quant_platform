@@ -565,5 +565,22 @@ maturity interpolation and replay to the existing canonical Black-76
 `constant_maturity_inputs` and `surface_evidence_bundle` implementations.
 Unsupported historical payload shapes, missing clocks, missing expiries,
 stale/future evidence, incomplete maturity brackets and mismatched hashes fail
-closed. This adapter is a deterministic transformation boundary; durable Gold
-publication and its Quack serving slot are the next implementation slice.
+closed. The deterministic adapter is now paired with
+`data_platform.research_gold_black76_store`, which initializes a dedicated
+`gold.research_black76_surface_artifacts` table in the existing Gold database.
+Publication first replays and validates the candidate, then writes the canonical
+artifact transactionally with readback verification and the standard
+PLANNED → RUNNING → STAGED → VALIDATED → PUBLISHED → SUCCEEDED audit lifecycle.
+Artifact identity is immutable; an exact retry is idempotent and a conflicting
+payload is rejected. Retrieval requires exact artifact ID and SHA-256, verifies
+the publication audit and artifact replay, and enforces
+`available_at <= as_of`. Exact analytics replay requires the exact raw Research
+Gold source artifact and its SHA-256; calendar, forward and rate evidence are
+reconstructed from the retained bundle and checked against their original pins.
+The adapter also rejects a raw Research Gold artifact whose own availability
+clock is later than the requested surface snapshot.
+
+The durable v1 artifact remains research-only with
+`decision_eligibility_asserted=false`. This is not native IV30 calibration
+evidence and does not authorize strategy decisions. A dedicated Quack serving
+slot and consumer migration remain separate implementation slices.
