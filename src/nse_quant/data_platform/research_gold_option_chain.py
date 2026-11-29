@@ -700,7 +700,10 @@ def retrieve_research_gold_option_chain(
             raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
         _aware(observation["ts"])
         availability_times.append(_aware(observation["recorded_at"]))
-        if observation["option_type"] not in {"CE", "PE"}:
+        if (
+            not isinstance(observation["option_type"], str)
+            or observation["option_type"] not in {"CE", "PE"}
+        ):
             raise ResearchGoldRejected("RESEARCH_GOLD_OPTION_TYPE_INVALID")
         if observation["expiry"] is not None:
             try:
