@@ -9,6 +9,12 @@ from typing import Any
 from nse_quant.core.settings import get_settings
 from nse_quant.integrations.kite_session import get_cached_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
+from nse_quant.market_data.provider_registry import (
+    HistoricalCandleProvider,
+    MarketDataProviderRegistry,
+    ProviderRequest,
+    select_provider_for_requests,
+)
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 
@@ -18,7 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--symbol",
         action="append",
-        default="NIFTY",
+        default=None,
         help="Underlying symbol; repeat for multiple symbols",
     )
 
@@ -62,8 +68,31 @@ def main() -> None:
     if end_dt <= start_dt:
         raise ValueError("--to must be later than --from")
 
+    unsupported_intervals = [
+        interval for interval in intervals if interval not in settings.market_data.candle_intervals
+    ]
+    if unsupported_intervals:
+        raise ValueError(f"Unsupported interval(s): {unsupported_intervals}")
+    if not intervals:
+        raise ValueError("At least one candle interval is required")
+
     kite = get_cached_kite(settings=settings)
-    provider = KiteMarketDataProvider(kite=kite, underlying=symbols[0])
+    candidate = KiteMarketDataProvider(kite=kite, underlying=symbols[0])
+    required_capabilities = tuple(
+        ProviderRequest(
+            "index" if symbol in set(settings.market_data.index_symbols) else "equity",
+            "historical_ohlcv",
+            "historical",
+            interval,
+        )
+        for symbol in symbols
+        for interval in intervals
+    )
+    registry = MarketDataProviderRegistry()
+    registry.register(candidate)
+    provider = select_provider_for_requests(registry, "kite", required_capabilities)
+    if not isinstance(provider, HistoricalCandleProvider):
+        raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
     store = DuckDBStore()
 
     try:
@@ -72,9 +101,6 @@ def main() -> None:
             print(f"{symbol}: instrument_token={instrument_token}")
 
             for interval_key in intervals:
-                if interval_key not in settings.market_data.candle_intervals:
-                    raise ValueError(f"Unsupported interval: {interval_key!r}")
-
                 candles: list[dict[str, Any]] = provider.get_historical_candles(
                     symbol=symbol,
                     interval=interval_key,

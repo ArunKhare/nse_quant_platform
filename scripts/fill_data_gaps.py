@@ -30,6 +30,12 @@ from zoneinfo import ZoneInfo
 from nse_quant.core.settings import get_settings
 from nse_quant.integrations.kite_session import get_cached_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
+from nse_quant.market_data.provider_registry import (
+    HistoricalCandleProvider,
+    MarketDataProviderRegistry,
+    ProviderRequest,
+    select_provider_for_requests,
+)
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -114,12 +120,20 @@ def main() -> int:
 
     kite_interval = KITE_INTERVALS[args.interval]
 
-    store = DuckDBStore()
     kite = get_cached_kite(settings=settings)
-    provider = KiteMarketDataProvider(kite)
+    candidate = KiteMarketDataProvider(kite, underlying=args.symbol)
+    asset_class = "index" if args.symbol in set(settings.market_data.index_symbols) else "equity"
+    registry = MarketDataProviderRegistry()
+    registry.register(candidate)
+    provider = select_provider_for_requests(
+        registry,
+        "kite",
+        (ProviderRequest(asset_class, "historical_ohlcv", "historical", args.interval),),
+    )
+    if not isinstance(provider, HistoricalCandleProvider):
+        raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
 
-    provider.underlying = args.symbol
-
+    store = DuckDBStore()
     try:
         spot_token = provider.resolve_spot_instrument_token(args.symbol)
 

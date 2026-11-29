@@ -27,10 +27,11 @@ Capabilities are declared per asset class, dataset, acquisition mode and
 interval. The registry is process-local, not a credentials store or service
 discovery mechanism. Capability-specific protocols define the method
 contracts consumed by historical-candle backfill and live option-chain capture.
-The live Kite stream owner and historical candle backfill both register their
-adapter, select the named provider against every capability required by the
-run, and reject an adapter that does not implement the corresponding method
-contract before opening the market-data store or beginning acquisition.
+The live Kite stream owner and historical candle backfill, gap-repair and
+multi-symbol import entry points register their adapter, select the named
+provider against every capability required by the run, and reject an adapter
+that does not implement the corresponding method contract before opening the
+market-data store or beginning acquisition.
 
 Selection always names a provider explicitly. Unknown providers and
 unsupported capabilities raise errors. Registration order never selects a
