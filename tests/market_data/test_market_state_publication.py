@@ -120,6 +120,17 @@ def test_medallion_bronze_receipt_is_preserved_as_observational_metadata(tmp_pat
             "recording_fingerprint": "d" * 64,
             "decision_eligibility_asserted": False,
         },
+        "native_option_chain": {
+            "status": "RECORDED",
+            "recordings": [
+                {
+                    "source_label": "kite_live_option_chain:capture-run-1:2026-11-28T10:00:00+00:00:2026-12-03",
+                    "snapshot_id": "e" * 64,
+                    "decision_eligibility_asserted": False,
+                }
+            ],
+            "decision_eligibility_asserted": False,
+        },
         "decision_eligibility_asserted": False,
     }
     published = publish_market_state_snapshot(tmp_path, source, published_at=AT)
