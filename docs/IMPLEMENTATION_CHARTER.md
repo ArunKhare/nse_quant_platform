@@ -789,10 +789,13 @@ The approved P1 work items are:
 
 Implementation order is sequential:
 
-1. RD-01 through RD-04, one requirement at a time. RD-01 heartbeat code is
-   present; its target-environment/full-suite/real-Redis acceptance remains
-   to be recorded. RD-02 through RD-04 require source/config/test inspection
-   before their exact changes are selected.
+1. RD-01 through RD-04, one requirement at a time. RD-01 heartbeat code and
+   target-environment QA/tests were user-confirmed on 2026-11-29; opt-in
+   real-Redis acceptance remains separate. RD-02 isolates Redis connection
+   and heartbeat I/O in a process-owned background worker so capture and
+   decision loops submit bounded non-blocking status updates. RD-02 target
+   environment QA remains pending. RD-03 and RD-04 require focused
+   source/config/test inspection before their exact changes are selected.
 2. MD-01 through MD-03 in dependency order: durable direct-capture handoff,
    Bronze preservation, Silver normalization/quality, continuous Gold
    computation, publication and exact retrieval.
