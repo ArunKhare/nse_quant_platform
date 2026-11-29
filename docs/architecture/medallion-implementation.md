@@ -606,11 +606,9 @@ run on supported Windows and Linux environments before operational use:
     $env:NSE_RUN_QUACK_INTEGRATION="1"
     uv run pytest -q tests/market_data/test_quack_snapshot_integration.py
 
-A dedicated Quack serving
-slot and consumer migration remain separate implementation slices.
+Consumer migration remains separate implementation work; this serving adapter
+is not wired into the dashboard, daily research runner or paper decision loop.
 
-The durable-store regression covers publication, exact retry, read-only retrieval,
-point-in-time rejection and exact replay against the pinned raw Research Gold
-source. Run the focused suite before proceeding to Quack serving:
+The focused durable-store and Quack-boundary regression suite is:
 
     uv run pytest -q tests/data_platform/test_research_gold_black76.py tests/data_platform/test_surface_evidence_bundle.py
