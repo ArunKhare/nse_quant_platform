@@ -1,7 +1,7 @@
 """Contract and explicit-selection tests for market-data providers."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -19,7 +19,9 @@ from nse_quant.market_data.provider_registry import (
     MarketDataProviderRegistry,
     ProviderCapability,
     ProviderRegistryError,
+    ProviderPayload,
     ProviderRequest,
+    ReferenceDataProvider,
     UnknownProviderError,
     UnsupportedProviderCapability,
     kite_market_data_capabilities,
@@ -129,6 +131,73 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
     assert registry.select("kite", ProviderRequest("index_options", "option_chain_snapshot", "snapshot")) is adapter
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("kite", ProviderRequest("equity_options", "option_chain_snapshot", "historical"))
+    with pytest.raises(UnsupportedProviderCapability):
+        registry.select("kite", ProviderRequest("reference", "expiry_calendar", "reference"))
+
+
+class FakeReferenceDataProvider:
+    provider_id = "reference_archive"
+    capabilities = (
+        ProviderCapability(
+            ("reference",),
+            ("expiry_calendar", "risk_free_rate", "forward_observation", "corporate_actions"),
+            ("reference",),
+        ),
+    )
+
+    def fetch_reference_data(
+        self, dataset: str, subject: str, from_dt: datetime, to_dt: datetime
+    ) -> tuple[ProviderPayload, ...]:
+        return (
+            ProviderPayload(
+                source_record_id=f"{dataset}:{subject}",
+                payload=b'{"source":"fixture"}',
+                source_available_at=from_dt,
+                received_at=datetime.now(UTC),
+            ),
+        )
+
+
+def test_reference_data_provider_preserves_raw_payload_and_source_clocks() -> None:
+    provider = FakeReferenceDataProvider()
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+
+    selected = registry.select(
+        "reference_archive",
+        ProviderRequest("reference", "expiry_calendar", "reference"),
+    )
+    assert isinstance(selected, ReferenceDataProvider)
+    payload = selected.fetch_reference_data(
+        "expiry_calendar",
+        "NIFTY",
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 12, 31, tzinfo=UTC),
+    )[0]
+    assert payload.source_record_id == "expiry_calendar:NIFTY"
+    assert payload.payload == b'{"source":"fixture"}'
+    assert payload.source_available_at == datetime(2026, 1, 1, tzinfo=UTC)
+    assert payload.received_at.tzinfo is not None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"source_record_id": "", "payload": b"x", "source_available_at": None,
+          "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "source_record_id"),
+        ({"source_record_id": "id", "payload": b"", "source_available_at": None,
+          "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "non_empty_bytes"),
+        ({"source_record_id": "id", "payload": b"x", "source_available_at": None,
+          "received_at": datetime(2026, 1, 1)}, "receipt_clock"),
+        ({"source_record_id": "id", "payload": b"x",
+          "source_available_at": datetime(2026, 1, 1),
+          "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "source_clock"),
+    ],
+)
+def test_reference_payload_requires_identity_bytes_and_aware_clocks(kwargs, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        ProviderPayload(**kwargs)
+
 
 
 class FakeHistoricalOptionsProvider:
