@@ -58,9 +58,9 @@ class QuackSettings(BaseModel):
     """Optional, loopback-only Quack transport for immutable market-state snapshots."""
 
     enabled: bool = False
-    port: int = Field(default=8765, ge=1024, le=65535)
+    port: int = Field(default=8765, ge=1024, le=65535, strict=True)
     memory_limit: str = "512MB"
-    threads: int = Field(default=2, ge=1, le=32)
+    threads: int = Field(default=2, ge=1, le=32, strict=True)
     max_age_seconds: float = Field(default=60.0, gt=0)
     token: str | None = Field(default=None, repr=False)
 
