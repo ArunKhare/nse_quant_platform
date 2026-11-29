@@ -162,7 +162,6 @@ def test_paper_lifecycle_fill_mark_exit_close(
     assert row[4] == pytest.approx(3000.0)
 
 
-
 def test_failed_leg_insert_rolls_back_parent_and_previous_legs(
     test_store,
     decision_loop_environment,
@@ -294,7 +293,6 @@ def test_failed_post_trade_review_rolls_back_position_closure(
     monkeypatch.setattr(loop.positions, "save_post_trade_review", original_save_review)
 
 
-
 def test_nested_position_transaction_cannot_commit_after_inner_failure(tmp_path) -> None:
     store = open_paper_orders_store(base_path=tmp_path / "nested-transaction.duckdb")
     repository = PositionRepository(store.conn)
@@ -309,7 +307,6 @@ def test_nested_position_transaction_cannot_commit_after_inner_failure(tmp_path)
         assert repository.get_open_strategy_positions() == []
     finally:
         store.close()
-
 
 
 def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
