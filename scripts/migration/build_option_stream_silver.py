@@ -21,6 +21,10 @@ import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.live_option_stream_bronze import (
+    COMMAND as LIVE_BRONZE_COMMAND,
+    VERSION as LIVE_BRONZE_VERSION,
+)
 from nse_quant.data_platform.native_option_chain_snapshot import (
     canonical,
     json_safe,
@@ -173,7 +177,9 @@ def read_bronze_payload(
         SELECT e.payload, e.payload_hash, e.source, e.capture_session_id,
                e.source_record_id, e.received_at, e.exchange_ts,
                e.payload_format, e.origin_kind, e.envelope_json,
-               e.first_batch_key, b.batch_fingerprint
+               e.first_batch_key, e.first_job_id, b.batch_fingerprint,
+               b.input_file_hash, b.input_events, b.inserted_variants,
+               b.exact_retries, b.conflict_variants, b.job_id, b.committed_at
         FROM bronze.event_variants AS e
         INNER JOIN bronze.ingest_batches AS b
             ON b.batch_key = e.first_batch_key
@@ -187,7 +193,9 @@ def read_bronze_payload(
     (
         raw, payload_hash, source, session_id, source_record_id, received_at,
         exchange_ts, payload_format, origin_kind, envelope_json, batch_key,
-        batch_fingerprint,
+        first_job_id, batch_fingerprint, input_file_hash, input_events,
+        inserted_variants, exact_retries, conflict_variants, batch_job_id,
+        batch_committed_at,
     ) = rows[0]
     payload = bytes(raw)
     if (
@@ -234,6 +242,53 @@ def read_bronze_payload(
         or decoded.get("artifact_format") != payload_format
     ):
         raise ValueError("Bronze payload source label or format does not match pins")
+    if origin_kind == "live_provider":
+        expected_batch_key = sha(canonical([LIVE_BRONZE_COMMAND, source_label, snapshot_id]))
+        expected_scope = sha(canonical([LIVE_BRONZE_VERSION, source_label]))
+        expected_config = sha(canonical([LIVE_BRONZE_VERSION, LIVE_BRONZE_PAYLOAD_FORMAT, snapshot_id]))
+        if (
+            batch_key != expected_batch_key
+            or first_job_id != batch_job_id
+            or input_file_hash != snapshot_id
+            or input_events != 1
+            or inserted_variants != 1
+            or exact_retries != 0
+            or conflict_variants != 0
+            or exchange_ts is not None
+        ):
+            raise ValueError("LIVE_OPTION_STREAM_BRONZE_BATCH_CONTRACT_MISMATCH")
+        audit = bronze_conn.execute(
+            "SELECT command_name,scope_ref,config_hash,code_revision,parent_job_id,created_at "
+            "FROM medallion_audit.jobs WHERE job_id=? LIMIT 2",
+            [batch_job_id],
+        ).fetchall()
+        if len(audit) != 1:
+            raise ValueError("LIVE_OPTION_STREAM_BRONZE_AUDIT_JOB_MISSING")
+        command, scope_ref, config_hash, code_revision, parent_job_id, created_at = audit[0]
+        history = bronze_conn.execute(
+            "SELECT event_index,state,recorded_at FROM medallion_audit.job_events "
+            "WHERE job_id=? ORDER BY event_index",
+            [batch_job_id],
+        ).fetchall()
+        if (
+            command != LIVE_BRONZE_COMMAND
+            or scope_ref != "sha256:" + expected_scope
+            or config_hash != expected_config
+            or not isinstance(code_revision, str)
+            or len(code_revision) != 40
+            or parent_job_id is not None
+            or [(item[0], item[1]) for item in history]
+            != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+        ):
+            raise ValueError("LIVE_OPTION_STREAM_BRONZE_AUDIT_BINDING_MISMATCH")
+        planned_at, running_at, succeeded_at = (item[2] for item in history)
+        snapshot_ts = datetime.fromisoformat(decoded["snapshot"]["snapshot_ts"])
+        if (
+            not created_at <= planned_at <= running_at <= succeeded_at
+            or not running_at <= batch_committed_at <= succeeded_at
+            or received_at.astimezone(UTC) != snapshot_ts.astimezone(UTC)
+        ):
+            raise ValueError("LIVE_OPTION_STREAM_BRONZE_AUDIT_CLOCK_MISMATCH")
     return payload
 
 
