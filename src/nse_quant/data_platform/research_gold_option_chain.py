@@ -264,6 +264,23 @@ def _build_payload(
         )
 
     manifest_by_revision = {item["revision_id"]: item for item in manifest}
+    latest_source_row_time = silver.execute(
+        f"""
+        SELECT max(recorded_at)
+        FROM silver.option_stream_observations
+        WHERE revision_id IN ({placeholders})
+          AND underlying = ?
+          AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
+        """,
+        [*revision_ids, underlying, start_date, end_date],
+    ).fetchone()
+    if (
+        latest_source_row_time is None
+        or not isinstance(latest_source_row_time[0], datetime)
+        or latest_source_row_time[0].tzinfo is None
+        or latest_source_row_time[0] > available_at
+    ):
+        raise ResearchGoldRejected("SILVER_REVISION_TIME_PRECEDES_OBSERVATIONS")
     placeholders = ",".join("?" for _ in revision_ids)
     columns = ", ".join(_REQUIRED_COLUMNS)
     rows = silver.execute(
@@ -316,7 +333,8 @@ def _build_payload(
             raise ResearchGoldRejected("OBSERVATION_RECORDED_TIME_INVALID")
         if observation_recorded_at.tzinfo is None or observation_recorded_at.utcoffset() is None:
             raise ResearchGoldRejected("OBSERVATION_RECORDED_TIME_INVALID")
-        available_at = max(available_at, observation_recorded_at)
+        if observation_recorded_at > available_at:
+            raise ResearchGoldRejected("SILVER_REVISION_TIME_PRECEDES_OBSERVATIONS")
         record["recorded_at"] = _iso(observation_recorded_at)
         observations.append(record)
 
