@@ -52,10 +52,14 @@ def test_daily_rv_export_uses_named_read_only_market_store(monkeypatch, tmp_path
         )
     )
     calls: list[dict[str, object]] = []
+    def open_store(**kwargs):
+        calls.append(kwargs)
+        return store
+
     monkeypatch.setattr(
         export_daily_rv,
         "open_market_data_store",
-        lambda **kwargs: calls.append(kwargs) or store,
+        open_store,
     )
     monkeypatch.setattr(
         "argparse.ArgumentParser.parse_args",
@@ -75,10 +79,14 @@ def test_iv_capture_check_uses_named_read_only_market_store(monkeypatch) -> None
     store = _Store(row=(1,))
     calls: list[dict[str, object]] = []
     notifications: list[str] = []
+    def open_store(**kwargs):
+        calls.append(kwargs)
+        return store
+
     monkeypatch.setattr(
         check_iv_capture,
         "open_market_data_store",
-        lambda **kwargs: calls.append(kwargs) or store,
+        open_store,
     )
     monkeypatch.setattr(check_iv_capture, "date", SimpleNamespace(today=lambda: date(2026, 11, 27)))
     monkeypatch.setattr(
@@ -97,10 +105,14 @@ def test_replay_export_uses_named_read_only_market_store(monkeypatch) -> None:
     store = _Store()
     calls: list[dict[str, object]] = []
     exporter_stores: list[object] = []
+    def open_store(**kwargs):
+        calls.append(kwargs)
+        return store
+
     monkeypatch.setattr(
         export_replay,
         "open_market_data_store",
-        lambda **kwargs: calls.append(kwargs) or store,
+        open_store,
     )
 
     class _Exporter:
