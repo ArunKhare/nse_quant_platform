@@ -198,12 +198,53 @@ def preserve_live_option_stream_snapshots(
                 if existing[0] != expected_fingerprint:
                     raise ValueError("OPTION_STREAM_BRONZE_BATCH_IDENTITY_CONFLICT")
                 variants = bronze.execute(
-                    "SELECT capture_event_id,envelope_hash FROM bronze.event_variants "
-                    "WHERE capture_event_id=? AND envelope_hash=?",
+                    "SELECT payload,payload_hash,capture_event_id,envelope_hash,origin_kind,"
+                    "first_job_id,envelope_json FROM bronze.event_variants "
+                    "WHERE capture_event_id=? AND envelope_hash=? LIMIT 2",
                     [event.capture_event_id, event.envelope_hash],
                 ).fetchall()
-                if variants != [(event.capture_event_id, event.envelope_hash)]:
-                    raise ValueError("OPTION_STREAM_BRONZE_EXISTING_VARIANT_MISSING")
+                artifacts = bronze.execute(
+                    "SELECT artifact_bytes,first_job_id FROM bronze.input_artifacts "
+                    "WHERE artifact_hash=? LIMIT 2",
+                    [snapshot_id],
+                ).fetchall()
+                audit = bronze.execute(
+                    "SELECT command_name,scope_ref,config_hash,code_revision,parent_job_id "
+                    "FROM medallion_audit.jobs WHERE job_id=? LIMIT 2",
+                    [existing[1]],
+                ).fetchall()
+                history = bronze.execute(
+                    "SELECT event_index,state FROM medallion_audit.job_events "
+                    "WHERE job_id=? ORDER BY event_index",
+                    [existing[1]],
+                ).fetchall()
+                expected_scope = _sha(canonical([VERSION, source_label]))
+                expected_config = _sha(canonical([VERSION, PAYLOAD_FORMAT, snapshot_id]))
+                if (
+                    len(variants) != 1
+                    or bytes(variants[0][0]) != payload
+                    or variants[0][1] != snapshot_id
+                    or variants[0][2:5] != (
+                        event.capture_event_id,
+                        event.envelope_hash,
+                        "live_provider",
+                    )
+                    or variants[0][5] != existing[1]
+                    or variants[0][6] != event.envelope_json
+                    or len(artifacts) != 1
+                    or bytes(artifacts[0][0]) != payload
+                    or artifacts[0][1] != existing[1]
+                    or len(audit) != 1
+                    or audit[0][0] != COMMAND
+                    or audit[0][1] != "sha256:" + expected_scope
+                    or audit[0][2] != expected_config
+                    or not isinstance(audit[0][3], str)
+                    or re.fullmatch(r"[a-f0-9]{40}", audit[0][3]) is None
+                    or audit[0][4] is not None
+                    or [(item[0], item[1]) for item in history]
+                    != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+                ):
+                    raise ValueError("OPTION_STREAM_BRONZE_EXISTING_RECORDING_INVALID")
                 receipts.append(
                     {
                         "source_label": source_label,
