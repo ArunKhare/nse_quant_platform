@@ -794,7 +794,8 @@ Implementation order is sequential:
    real-Redis acceptance remains separate. RD-02 isolates Redis connection
    and heartbeat I/O in a process-owned background worker so capture and
    decision loops submit bounded non-blocking status updates. RD-02 target
-   environment QA remains pending. RD-03 and RD-04 require focused
+   environment QA/tests were user-confirmed on 2026-11-29; opt-in real-Redis
+   acceptance remains a separate environment-level check. RD-03 and RD-04 require focused
    source/config/test inspection before their exact changes are selected.
 2. MD-01 through MD-03 in dependency order: durable direct-capture handoff,
    Bronze preservation, Silver normalization/quality, continuous Gold
