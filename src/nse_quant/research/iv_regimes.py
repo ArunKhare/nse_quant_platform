@@ -43,7 +43,9 @@ def classify_iv_regimes(
 
     frame = daily_report.copy()
     frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="raise")
-    frame = frame.sort_values(["trade_date", "underlying"], kind="stable").reset_index(drop=True)
+    frame = frame.sort_values(
+        ["trade_date", "underlying"], kind="stable"
+    ).reset_index(drop=True)
 
     metric_columns = (
         "median_atm_iv_near",
@@ -52,7 +54,10 @@ def classify_iv_regimes(
     )
     for column in metric_columns:
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
-        frame.loc[~frame[column].map(lambda value: pd.notna(value) and math.isfinite(float(value))), column] = float("nan")
+        finite = frame[column].map(
+            lambda value: pd.notna(value) and math.isfinite(float(value))
+        )
+        frame.loc[~finite, column] = float("nan")
 
     valid_iv = frame["median_atm_iv_near"].dropna()
     if valid_iv.empty:
