@@ -44,6 +44,7 @@ from pathlib import Path
 import pandas as pd
 
 from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import open_market_data_store
 
 
 def parse_args() -> argparse.Namespace:
@@ -165,7 +166,7 @@ def load_csv(
 def main() -> int:
     args = parse_args()
 
-    store = DuckDBStore(read_only=True)
+    store = open_market_data_store(read_only=True)
 
     candles = build_daily_candles(
         store,
