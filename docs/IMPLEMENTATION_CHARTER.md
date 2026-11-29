@@ -815,3 +815,13 @@ No implementation may silently deviate from this charter.
   batch and recomputes the exact normalizer version. This is not a universal
   reference schema, source-authority decision, Gold publication, or research/
   decision eligibility assertion. Vendor and source authority remain open.
+
+## P0 implementation baseline and acceptance boundary
+
+The code-level implementation baseline for OP-01–03, QK-01–03 and VR-01 is
+tracked in [`docs/P0_IMPLEMENTATION_CLOSURE.md`](P0_IMPLEMENTATION_CLOSURE.md).
+That document distinguishes implementation from operational acceptance.
+Existing operational database migration, historical/native evidence migration,
+live-data capture, and simultaneous production-entrypoint validation are
+explicitly deferred; no operational acceptance, production cutover or live
+trading authority is implied by the implementation status.
