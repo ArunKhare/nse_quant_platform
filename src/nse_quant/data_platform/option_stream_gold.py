@@ -292,6 +292,7 @@ def build_option_chain_features(
     code_revision: str,
     start_date: str | None = None,
     end_date: str | None = None,
+    revision_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     if not actor_id.strip() or not code_revision.strip():
         raise ValueError("ACTOR_AND_CODE_REVISION_REQUIRED")
@@ -309,6 +310,17 @@ def build_option_chain_features(
     if end_date:
         filters.append("CAST(r.recorded_at AT TIME ZONE 'Asia/Kolkata' AS DATE) <= ?")
         params.append(end_date)
+    if revision_ids is not None:
+        if (
+            not revision_ids
+            or len(revision_ids) > 500
+            or len(set(revision_ids)) != len(revision_ids)
+            or any(not isinstance(value, str) or not value for value in revision_ids)
+        ):
+            raise ValueError("INVALID_GOLD_SOURCE_REVISION_SELECTION")
+        placeholders = ", ".join("?" for _ in revision_ids)
+        filters.append(f"r.revision_id IN ({placeholders})")
+        params.extend(revision_ids)
     where = ("WHERE " + " AND ".join(filters)) if filters else ""
     revision_columns = {
         row[0]
