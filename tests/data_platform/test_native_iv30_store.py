@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
-from nse_quant.data_platform.native_iv30_store import NativeIV30StoreOwner
+from nse_quant.data_platform.native_iv30_store import (
+    NativeIV30StoreOwner,
+    configured_native_iv30_provider,
+)
+from nse_quant.data_platform.native_surface_iv30_provider import NativeSurfaceIV30Provider
 
 REVISION = "a" * 40
 
@@ -95,3 +99,24 @@ def test_native_iv30_owner_requires_enabled_medallion_layers(
     )
     with pytest.raises(ValueError, match="MUST_BE_ENABLED"):
         NativeIV30StoreOwner(settings)
+
+
+
+def test_configured_provider_requires_an_exact_pin_pair(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    settings.native_iv30 = SimpleNamespace(observation_id=None, expected_sha256=None)
+    assert configured_native_iv30_provider(settings) is None
+
+    settings.native_iv30 = SimpleNamespace(
+        observation_id="a" * 64,
+        expected_sha256="b" * 64,
+    )
+    provider = configured_native_iv30_provider(settings)
+    assert isinstance(provider, NativeSurfaceIV30Provider)
+
+    settings.native_iv30 = SimpleNamespace(
+        observation_id="a" * 64,
+        expected_sha256=None,
+    )
+    with pytest.raises(ValueError, match="NATIVE_IV30_COMPLETE_CONFIGURED_PIN_REQUIRED"):
+        configured_native_iv30_provider(settings)
