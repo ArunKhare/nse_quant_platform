@@ -433,7 +433,7 @@ def test_split_store_mode_rejects_shared_database_connections() -> None:
 def test_split_store_mode_rejects_misrouted_write_store_roles() -> None:
     with pytest.raises(ValueError, match="requires decisions and paper_orders schema roles"):
         DecisionLoop(
-            store=SimpleNamespace(conn=object()),
+            store=SimpleNamespace(conn=object(), read_only=True),
             decisions_store=SimpleNamespace(
                 conn=object(),
                 schema_role=SimpleNamespace(value="paper_orders"),
@@ -446,5 +446,28 @@ def test_split_store_mode_rejects_misrouted_write_store_roles() -> None:
             chain_snapshot_provider=object(),
             broker=PaperBroker(),
             run_id="misrouted-split-store",
+            settings=get_settings(),
+        )
+
+
+
+def test_split_store_mode_rejects_same_decisions_and_paper_orders_path() -> None:
+    with pytest.raises(ValueError, match="distinct decisions and paper-orders databases"):
+        DecisionLoop(
+            store=SimpleNamespace(conn=object(), read_only=True),
+            decisions_store=SimpleNamespace(
+                conn=object(),
+                schema_role=SimpleNamespace(value="decisions"),
+                path="shared-operational.duckdb",
+            ),
+            paper_orders_store=SimpleNamespace(
+                conn=object(),
+                schema_role=SimpleNamespace(value="paper_orders"),
+                path="shared-operational.duckdb",
+            ),
+            provider=object(),
+            chain_snapshot_provider=object(),
+            broker=PaperBroker(),
+            run_id="aliased-operational-paths",
             settings=get_settings(),
         )
