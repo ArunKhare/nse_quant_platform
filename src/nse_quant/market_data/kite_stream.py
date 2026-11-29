@@ -332,7 +332,6 @@ def _market_state_payload(
     }
 
 
-
 def _option_stream_capture_rows(
     *, store: Any, run_id: str, underlying: str, source_ts: datetime
 ) -> list[dict[str, Any]]:
