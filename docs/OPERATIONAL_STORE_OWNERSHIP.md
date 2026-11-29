@@ -319,3 +319,18 @@ The research-panel reader migration is user-QA-confirmed (see item 30 above). A 
 - `scripts/check_iv_capture.py` — checks `option_stream` IV observations.
 
 Focused store-ownership regression coverage is in `tests/scripts/test_market_data_reader_store_ownership.py`. The user confirmed focused and full QA/test passed on 2026-11-29; this tranche is accepted. It does not resolve the remaining reader audit: decision and paper-order reporting must open their respective named stores, and all other legacy read-only callers must be classified by the tables they consume before migration.
+
+
+## 3.3 Decision and regime-policy report readers
+
+The following reporting readers now use their explicit read-only owners:
+
+- `scripts/decision_report.py` uses `open_decisions_store(read_only=True)` for gate, decision, and risk analytics.
+- `scripts/export_active_policy.py` uses `open_market_data_store(read_only=True)` for the operational regime-policy table.
+
+Focused regression tests are in `tests/scripts/test_operational_report_store_ownership.py`. This tranche is implemented; local QA is pending.
+
+The remaining mixed-store/reporting work is intentionally not covered by a blind replacement:
+- `scripts/loop_status.py` reads market features/regimes, decisions/risk decisions, and paper-order lifecycle tables; it needs three separately owned read-only connections.
+- `scripts/regime_coverage_report.py` combines decisions, market regimes, and post-trade reviews across three stores. Its joins must be redesigned explicitly rather than assuming cross-database SQL visibility.
+- `scripts/evaluate_regime_policy.py` currently opens a legacy DuckDB connection that is unused in the script, while `evaluate_regime_policy()` itself reads the legacy monolithic path and joins decision evidence to paper positions/reviews. Removing the unused handle alone would not migrate the underlying data dependency; a separate multi-store research-read design is required.
