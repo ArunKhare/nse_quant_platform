@@ -386,3 +386,195 @@ def test_real_quack_gold_feature_snapshot_authorizes_one_query():
         status_recv.close()
         output.close()
         output.join_thread()
+
+
+
+def _research_gold_receipt():
+    import hashlib
+    import json
+    from datetime import UTC, datetime
+
+    recorded_at = datetime.now(UTC).isoformat()
+    revision = {
+        "revision_id": "a" * 64,
+        "bronze_snapshot_id": "b" * 64,
+        "bronze_capture_event_id": "c" * 64,
+        "bronze_envelope_hash": "d" * 64,
+        "bronze_recording_fingerprint": "e" * 64,
+        "bronze_source_label": "historical_import",
+        "silver_context_sha256": "f" * 64,
+        "observation_count": 1,
+        "quarantined_count": 0,
+        "recorded_at": recorded_at,
+    }
+    observation = {
+        "revision_id": "a" * 64,
+        "source_ordinal": 0,
+        "bronze_snapshot_id": "b" * 64,
+        "bronze_capture_event_id": "c" * 64,
+        "bronze_envelope_hash": "d" * 64,
+        "bronze_recording_fingerprint": "e" * 64,
+        "bronze_source_label": "historical_import",
+        "ts": "2026-01-02T09:30:00+00:00",
+        "underlying": "NIFTY",
+        "expiry": "2026-01-08",
+        "strike": 22000.0,
+        "option_type": "CE",
+        "tradingsymbol": "NIFTY26JAN22000CE",
+        "instrument_token": 12345,
+        "lot_size": 25,
+        "spot": 22010.0,
+        "ltp": 120.5,
+        "bid": 120.0,
+        "ask": 121.0,
+        "volume": 1000,
+        "oi": 2500,
+        "iv": 0.18,
+        "delta": 0.52,
+        "gamma": 0.01,
+        "vega": 0.12,
+        "theta": -0.03,
+        "quote_status": "VALID",
+        "payload_json": None,
+        "quality_status": "VALID",
+        "quality_reason": None,
+        "recorded_at": recorded_at,
+    }
+    scope = {
+        "version": "research_option_chain_observations@1",
+        "underlying": "NIFTY",
+        "start_date": "2026-01-02",
+        "end_date": "2026-01-02",
+        "silver_revision_ids": ["a" * 64],
+    }
+    canonical = lambda value: json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
+    ).encode("utf-8")
+    artifact = {
+        **scope,
+        "artifact_id": hashlib.sha256(canonical(scope)).hexdigest(),
+        "available_at": recorded_at,
+        "decision_eligibility_asserted": False,
+        "source_revisions": [revision],
+        "quality": {
+            "valid_observation_count": 1,
+            "quarantined_observation_count": 0,
+            "quarantined_rows_included": False,
+            "imputation_performed": False,
+        },
+        "observations": [observation],
+    }
+    return {
+        "status": "AVAILABLE",
+        "artifact": artifact,
+        "artifact_sha256": hashlib.sha256(canonical(artifact)).hexdigest(),
+    }
+
+
+def _research_gold_server(port, status, stop):
+    import duckdb
+
+    from nse_quant.data_platform.research_gold_quack import (
+        ResearchGoldSnapshotPublisher,
+        serve_research_gold_option_chain,
+    )
+
+    conn = duckdb.connect(":memory:")
+    uri = None
+    try:
+        publisher = ResearchGoldSnapshotPublisher(conn)
+        publisher.initialize()
+        publisher.publish(_research_gold_receipt())
+        uri, token = serve_research_gold_option_chain(conn, port=port)
+        status.send(("ready", uri, token))
+        stop.wait(20)
+        status.send(("stopped",))
+    except BaseException as exc:
+        with contextlib.suppress(BrokenPipeError, EOFError, OSError):
+            status.send(("failed", type(exc).__name__))
+        raise
+    finally:
+        try:
+            if uri is not None:
+                conn.execute("CALL quack_stop(?)", [uri])
+        finally:
+            conn.close()
+            status.close()
+
+
+def _research_gold_reader(uri, token, output):
+    from nse_quant.data_platform.research_gold_quack import (
+        connect_research_gold_reader,
+        read_research_gold_option_chain_snapshot,
+    )
+
+    session = None
+    try:
+        session = connect_research_gold_reader(uri, token)
+        receipt = read_research_gold_option_chain_snapshot(session)
+        assert receipt["status"] == "AVAILABLE"
+        assert receipt["artifact"]["observations"][0]["iv"] == 0.18
+        for sql in (
+            "SELECT * FROM research_gold_option_chain_slot",
+            "DELETE FROM research_gold_option_chain_slot",
+        ):
+            try:
+                session.execute(sql).fetchall()
+            except Exception:
+                pass
+            else:
+                raise AssertionError("unauthorized Research Gold SQL succeeded")
+        read_research_gold_option_chain_snapshot(session)
+        output.put("passed")
+    except BaseException as exc:
+        detail = str(exc) if isinstance(exc, AssertionError) else "Research Gold reader failed"
+        output.put(("failed", type(exc).__name__, detail))
+        raise
+    finally:
+        if session is not None:
+            session.close()
+
+
+def test_real_quack_research_gold_snapshot_authorizes_one_query():
+    ctx = mp.get_context("spawn")
+    status_recv, status_send = ctx.Pipe(duplex=False)
+    output = ctx.Queue()
+    stop = ctx.Event()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    server = ctx.Process(
+        target=_research_gold_server, args=(port, status_send, stop)
+    )
+    reader = None
+    server.start()
+    status_send.close()
+    try:
+        assert status_recv.poll(30), "Research Gold Quack readiness timed out"
+        message = status_recv.recv()
+        assert message[0] == "ready", f"Research Gold Quack failed: {message[0]!r}"
+        _, uri, token = message
+        reader = ctx.Process(
+            target=_research_gold_reader, args=(uri, token, output)
+        )
+        reader.start()
+        assert output.get(timeout=30) == "passed"
+        reader.join(timeout=10)
+        assert reader.exitcode == 0
+        stop.set()
+        assert status_recv.poll(20), "Research Gold Quack shutdown timed out"
+        assert status_recv.recv()[0] == "stopped"
+        server.join(timeout=10)
+        assert server.exitcode == 0
+    finally:
+        stop.set()
+        for child in (reader, server):
+            if child is not None:
+                child.join(timeout=5)
+                if child.is_alive():
+                    child.terminate()
+                    child.join(timeout=5)
+        status_recv.close()
+        output.close()
+        output.join_thread()
