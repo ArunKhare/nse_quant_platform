@@ -77,6 +77,7 @@ def test_future_true_requires_registered_policy():
             asserted=True,
             evaluated_at="2026-11-29T10:30:00+00:00",
             evidence=_evidence(),
+            evidence_verifier=lambda _item: True,
         )
 
 
@@ -104,11 +105,12 @@ def test_future_true_requires_an_independent_evidence_verifier():
             policy_id="native-iv30-production-acceptance",
             policy_version="1.0.0",
             evidence=_evidence(),
+            evidence_verifier=lambda _item: True,
         )
 
 
 def test_future_true_rejects_policy_mismatch():
-    with __import__("pytest").raises(
+    with pytest.raises(
         EligibilityRejected, match="ELIGIBILITY_POLICY_MISMATCH"
     ):
         validate_decision_eligibility(
@@ -119,12 +121,13 @@ def test_future_true_rejects_policy_mismatch():
             policy_id="payload-selected-policy",
             policy_version="1.0.0",
             evidence=_evidence(),
+            evidence_verifier=lambda _item: True,
         )
 
 
 def test_future_true_rejects_missing_gate_evidence():
     evidence = _evidence()[:-1]
-    with __import__("pytest").raises(
+    with pytest.raises(
         EligibilityRejected, match="ELIGIBILITY_REQUIRED_GATES_NOT_SATISFIED"
     ):
         validate_decision_eligibility(
@@ -142,7 +145,7 @@ def test_future_true_rejects_missing_gate_evidence():
 def test_future_true_rejects_future_dated_evidence():
     evidence = _evidence()
     evidence[0]["verified_at"] = "2026-11-29T10:31:00+00:00"
-    with __import__("pytest").raises(
+    with pytest.raises(
         EligibilityRejected, match="ELIGIBILITY_EVIDENCE_FROM_FUTURE"
     ):
         validate_decision_eligibility(
@@ -153,13 +156,14 @@ def test_future_true_rejects_future_dated_evidence():
             policy_id="native-iv30-production-acceptance",
             policy_version="1.0.0",
             evidence=evidence,
+            evidence_verifier=lambda _item: True,
         )
 
 
 def test_future_true_requires_distinct_verifiers():
     evidence = _evidence()
     evidence[1]["verifier_id"] = evidence[0]["verifier_id"]
-    with __import__("pytest").raises(
+    with pytest.raises(
         EligibilityRejected, match="ELIGIBILITY_INDEPENDENT_VERIFIERS_REQUIRED"
     ):
         validate_decision_eligibility(
@@ -170,4 +174,5 @@ def test_future_true_requires_distinct_verifiers():
             policy_id="native-iv30-production-acceptance",
             policy_version="1.0.0",
             evidence=evidence,
+            evidence_verifier=lambda _item: True,
         )
