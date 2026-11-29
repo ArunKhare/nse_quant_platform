@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from nse_quant.core.settings import Settings
 from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat
 
 
@@ -26,9 +27,8 @@ class FakeRedisClient:
         self.closed = True
 
 
-def test_redis_heartbeat_is_optional_when_url_is_not_configured(monkeypatch) -> None:
-    monkeypatch.delenv("REDIS_URL", raising=False)
-    assert RedisProcessHeartbeat.from_environment(role="paper_loop", run_id="run-1") is None
+def test_redis_heartbeat_is_optional_when_url_is_not_configured() -> None:
+    assert RedisProcessHeartbeat.from_url(None, role="paper_loop", run_id="run-1") is None
 
 
 def test_redis_heartbeat_publishes_expiring_non_authoritative_status() -> None:
@@ -71,8 +71,6 @@ def test_redis_heartbeat_closes_client_when_initial_ping_fails(monkeypatch) -> N
             raise ConnectionError("redis_unavailable")
 
     client = FailingClient()
-    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
-
     class FakeRedisModule:
         class Redis:
             @staticmethod
@@ -81,7 +79,7 @@ def test_redis_heartbeat_closes_client_when_initial_ping_fails(monkeypatch) -> N
 
     monkeypatch.setitem(__import__("sys").modules, "redis", FakeRedisModule)
     with pytest.raises(ConnectionError, match="redis_unavailable"):
-        RedisProcessHeartbeat.from_environment(role="paper_loop", run_id="run-1")
+        RedisProcessHeartbeat.from_url("redis://localhost:6379/0", role="paper_loop", run_id="run-1")
     assert client.closed
 
 
@@ -91,3 +89,8 @@ def test_redis_heartbeat_rejects_use_after_process_fork() -> None:
     with patch("nse_quant.ops.redis_heartbeat.os.getpid", return_value=heartbeat._pid + 1):
         with pytest.raises(RuntimeError, match="heartbeat_process_mismatch"):
             heartbeat.publish("running")
+
+def test_settings_loads_redis_url_from_environment(monkeypatch) -> None:
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+    settings = Settings(_env_file=None)
+    assert settings.redis_url == "redis://localhost:6379/0"
