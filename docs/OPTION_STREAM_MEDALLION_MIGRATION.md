@@ -24,7 +24,7 @@ scripts/run_option_stream_medallion.py
   └── writes versioned option_chain_features Gold revisions
 ```
 
-The live Bronze payload format is `live-option-stream-snapshot@1`. Each snapshot binds the underlying, capture run, exact capture timestamp, and all option-stream rows persisted for that cycle. Its receipt carries the snapshot hash, event ID, envelope hash, batch recording fingerprint, and audit job ID. The market-state publication includes the latest receipt/status as observational lineage metadata.
+The live Bronze payload format is `live-option-stream-snapshot@2`. Each per-expiry snapshot binds the underlying, expiry, capture run, exact capture timestamp, and all option-stream rows for that expiry persisted in that cycle. Its receipt carries the snapshot hash, event ID, envelope hash, batch recording fingerprint, and audit job ID. The market-state publication includes the latest receipt/status as observational lineage metadata.
 
 Both live Bronze append paths require a real 40-character lowercase Git
 revision. The process resolves it from `NSE_QUANT_CODE_REVISION`,
