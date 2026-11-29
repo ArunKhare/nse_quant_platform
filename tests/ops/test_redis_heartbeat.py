@@ -117,11 +117,11 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
     client = FakeHeartbeat()
     calls: list[tuple[str | None, str, str, int]] = []
 
-    def from_url(url, *, role, run_id, ttl_seconds):
+    def from_url(_cls, url, *, role, run_id, ttl_seconds):
         calls.append((url, role, run_id, ttl_seconds))
         return client
 
-    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", from_url)
+    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", classmethod(from_url))
     heartbeat = kite_stream._start_optional_redis_heartbeat(
         "redis://localhost:6379/0",
         run_id="capture-1",
@@ -143,10 +143,10 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
 def test_kite_stream_heartbeat_start_failure_does_not_raise(monkeypatch) -> None:
     from nse_quant.market_data import kite_stream
 
-    def fail_from_url(*_args, **_kwargs):
+    def fail_from_url(_cls, *_args, **_kwargs):
         raise ConnectionError("redis_unavailable")
 
-    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", fail_from_url)
+    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", classmethod(fail_from_url))
     assert kite_stream._start_optional_redis_heartbeat(
         "redis://localhost:6379/0",
         run_id="capture-2",
