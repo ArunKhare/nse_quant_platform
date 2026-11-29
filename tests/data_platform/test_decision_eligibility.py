@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from nse_quant.data_platform.decision_eligibility import (
     EligibilityPolicy,
     EligibilityRejected,
@@ -43,7 +45,7 @@ def test_v1_false_remains_valid_without_policy_or_timestamp():
 
 
 def test_v1_true_is_permanently_rejected_even_with_future_policy():
-    with __import__("pytest").raises(
+    with pytest.raises(
         EligibilityRejected, match="V1_DECISION_ELIGIBILITY_IMMUTABLY_FALSE"
     ):
         validate_decision_eligibility(
