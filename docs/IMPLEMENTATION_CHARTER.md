@@ -1,9 +1,9 @@
 # NSE Quant Platform — Implementation Charter
 
 **Status:** Authoritative implementation contract  
-**Version:** 1.1.2  
+**Version:** 1.2.0  
 **Created:** 2026-11-22  
-**Last updated:** 2026-11-29  
+**Last updated:** 2026-11-30  
 **Owner:** Platform owner  
 
 This charter is the single source of truth for implementation decisions. It prevents architectural, regime, data, execution, and UI drift.
@@ -63,93 +63,114 @@ INFO documents may contain informational guidance, external research, or propose
 
 ## 4. Canonical architecture
 
-```text
-Operational path
-Kite capture → DuckDB → features/evidence → decision loop → paper orders
+### 4.1 Target live data and decision flow
 
-Medallion path
-Capture → Bronze → Silver → Gold → versioned regime/policy artifacts
-
-Live decision path
-Fresh operational data + latest published Gold artifact → decision → audit/replay
-```
-
-The operational path must remain independent of heavy research, backtest, dashboard, and Medallion batch work.
-
-The live decision loop must never synchronously wait for Bronze ingestion, Silver transformation, or Gold rebuilding.
-
-## 5. Process ownership
-
-The platform supports multiple terminal processes. Each mutable store has exactly one designated writer.
+The target architecture removes `market_data.duckdb` as a separate operational
+database. Live market observations are captured once and flow into the governed
+Medallion pipeline. The decision loop consumes published Gold context; it does
+not depend on a mutable market-data database.
 
 ```text
-kite_stream
-├── Owns: market_data.duckdb
-├── Writes: spot candles, option stream, chain snapshots
-├── Refreshes: latest spot features
-├── Publishes: latest market-state artifact
-├── Appends enriched live option-stream Bronze evidence through short-lived writes
-└── Appends native per-expiry option-chain Bronze evidence for IV30 source replay
-
-option_stream_medallion
-├── Reads: option-stream Bronze read-only
-├── Owns: option-stream Silver and Gold databases
-├── Builds: audited Silver revisions and versioned option-chain Gold features
-└── Never opens market_data.duckdb or acquires from Kite
-
-paper_loop
-├── Owns: decisions.duckdb
-├── Owns: paper_orders.duckdb
-├── Reads: published market-state snapshots or a validated read-only storage-service interface
-└── Writes: decisions, paper orders, audit events
-
-dashboard
-├── Reads: operational stores read-only
-├── Reads: Silver/Gold Parquet read-only
-└── Never writes directly to operational stores
-
-tests
-├── Use isolated temporary databases
-├── Use mocked providers
-└── Never touch live operational stores
-
-research / backtest
-├── Reads Silver/Gold Parquet read-only
-└── Never writes operational stores
+Kite provider
+    |
+    v
+kite_stream — sole live market-data capture owner
+    |
+    v
+durable append-only capture handoff / intake journal
+    |
+    v
+Bronze -> Silver -> Gold
+    |        |       |
+    |        |       +-- spot features, option analytics, IV30, RV/VRP,
+    |        |           regimes, and other versioned analytical outputs
+    |        |
+    |        +-- normalized, validated, source-linked observations
+    |
+    +-- immutable original observations and capture provenance
+                     |
+                     v
+       atomic, point-in-time published decision context
+                     |
+              +------+------+
+              |             |
+              v             v
+          paper_loop     dashboard
+              |
+       +------+------+
+       |             |
+       v             v
+ decisions.duckdb  paper_orders.duckdb
 ```
 
-### Required store separation
+The capture handoff is a bounded, durable transport/recovery boundary, not a
+fourth database or an alternative analytical store. It must preserve event
+identity, ordering, source clocks, receipt/durability clocks, payload hashes,
+and acknowledgement/recovery state. Its implementation must not introduce a
+second market-data capture owner.
 
-```text
-data/operational/market_data.duckdb
-data/operational/decisions.duckdb
-data/operational/paper_orders.duckdb
-```
+### 4.2 Three primary DuckDB databases
 
-`kite_stream` and `paper_loop` must be able to run simultaneously in separate terminals without blocking one another.
+The target contains exactly three primary DuckDB databases:
 
-The paper loop must not capture market data while `kite_stream` is active. Market capture and feature refresh belong to the capture/stream path; decision evaluation belongs to the paper loop.
+| Database | Owner | Responsibility |
+|---|---|---|
+| `medallion.duckdb` | Medallion store owner | Bronze, Silver, Gold, evidence evaluations, publication manifests and versioned feature bundles |
+| `decisions.duckdb` | `paper_loop` | Decisions, consumed evidence, policy snapshots, eligibility and decision audit |
+| `paper_orders.duckdb` | `paper_loop` | Paper orders, fills, positions, exits and order lifecycle |
 
-### DuckDB rules
+Bronze, Silver and Gold are separate schemas and governed write contracts
+inside `medallion.duckdb`; they are not separate primary databases in the
+target. A single Medallion store-owner process/service serializes all writes to
+that file. Capture processes must use the durable intake boundary and must not
+open the Medallion DuckDB file as competing writers.
 
-- DuckDB connections and analytical sessions are process-local and explicitly owned; never inherit, serialize, or share them across processes.
-- A process may own separate connections for distinct stores or roles when their ownership, access mode, lifecycle, independent transactions, and combined resource budget are explicit. This does not authorize competing processes to open the same mutable database file.
-- Prefer one reusable connection per store/service role within a process; avoid per-query connection churn.
-- One writer per DuckDB database.
-- Direct-file readers use `read_only=True` only when compatible with file ownership. This flag does not permit an independent reader process to bypass another process's native read/write file lock.
-- While a mutable database is held by its writer process, other processes consume immutable published snapshots/Parquet or a validated storage-service interface. They do not directly open that live file.
-- A Quack service, when validated and enabled, is the sole direct owner of its database files. Client roles retain dataset-level write ownership; local client connection flags are not server-side authorization.
-- Never share a DuckDB connection across process boundaries.
-- Never open a database read/write while another process owns it for writing.
-- Close connections promptly after write transactions.
-- Do not assume WAL solves cross-process writer contention.
-- Use immutable Parquet for analytical access where appropriate.
+Existing standalone Bronze/Silver/Gold and native-IV30 files are transitional
+stores. Their contents and contracts must be inventoried and consolidated
+without changing provenance, evidence identity, replay pins or eligibility.
+Quack's in-memory serving slot and Redis telemetry/cache are not primary
+databases and do not become authoritative stores.
 
-DuckDB Quack server-based access is optional. It must be validated on Windows and Linux before adoption. It may later be introduced as a storage adapter if concurrent analytical access becomes necessary.
+### 4.3 Live decision and publication boundary
 
+- `kite_stream` is the sole live market-data capture owner. It does not own
+  analytical feature calculation or decision evaluation.
+- The Medallion store owner consumes the durable capture handoff and owns all
+  Bronze/Silver/Gold writes. It continuously normalizes observations, builds
+  analytical outputs and publishes validated versions.
+- Gold publication is asynchronous relative to capture. The live decision
+  loop never waits synchronously for Bronze ingestion, Silver transformation
+  or Gold rebuilding.
+- `paper_loop` consumes only a validated, published, point-in-time decision
+  context through an approved read-only interface or immutable snapshot
+  transport. It does not query arbitrary latest rows or read mutable Bronze
+  or Silver data.
+- Missing, stale, incomplete, invalid or incoherent required inputs remain
+  unavailable and are handled by explicit decision policy. No legacy fallback
+  or synthetic value is permitted.
+- The dashboard reads the same published feature/regime/evidence context and
+  decision records consumed by `paper_loop`. It does not independently
+  calculate evidence or make decisions.
+- Quack remains an optional validated snapshot transport. It does not own
+  authoritative analytical data or grant decision eligibility.
+- Redis is optional operational telemetry/cache infrastructure under RD-01
+  through RD-04. It is not a market-data source of truth, database writer
+  coordinator, lease, authorization mechanism or decision authority.
 
+### 4.4 Transitional implementation state
 
-Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). Operational factories initialize role-scoped market-data, decisions, and paper-orders schemas; split-store `DecisionLoop` mode requires an explicit chain-snapshot provider and suppresses market-data writes from the paper-loop process; and `kite_stream` owns option stream, chain, option-feature, 1m spot-candle, and spot-feature capture. It publishes `market_state_v1` capture observations with a reference to `market_state_history_v1`, which carries bounded immutable Parquet history, dataset watermarks, coverage/sufficiency metadata, and content hashes. `SnapshotMarketDataStore` validates the exact manifest/artifacts and exposes a read-only in-memory DuckDB facade without opening the live market-data database. The canonical 15m/60m resampling path is now `market_data.candle_resampler` version `utc_1m_bar_end_wall_clock_bucket_v2`; live and offline spot-feature builders, availability checks, and market-structure evidence use it, with only completed 1m bars admitted. The 1m feature formulas in the live refresh and offline builder are not yet fully reconciled. Daily RV rows have no as-of timestamp, so the published history excludes the current IST trade date from daily-RV data and IV/RV alignment counts. The daily-RV and daily-regime builders still write through the legacy `DuckDBStore()`, and the regime-policy publisher is not yet wired to the operational store or Gold; those datasets may therefore be empty in the snapshot, with no fallback to the legacy database. Full DecisionLoop.run_once() replay equivalence against the live market-data store and immutable snapshot facade has been confirmed passing by the user, including persisted gate/decision parity with a frozen as-of timestamp. The paper-loop launcher has now been migrated for live-paper mode to consume the validated published snapshot and bounded Parquet facade, and to own only the decisions and paper-orders stores. The capture writer remains separate. The previous chain-snapshot replay mode now uses isolated temporary stores. The user confirmed the new Stage D adapter/refresh/launcher tests and full local test run passed on 2026-11-28; Stage D local validation is accepted. Cross-process operational acceptance (Stage E) remains incomplete. The existing `legacy_market_gold_bundle.py` and `legacy_market_publication.py` paths are explicitly `RESEARCH_ONLY` and do not provide decision-eligible Gold publication. Daily India VIX remains a distinct external input and is not yet included because its operational capture/publication wiring is disabled; option-chain IV must not be used as a substitute.
+The P0 implementation baseline OP-01–03 and QK-01–03 is implemented at the
+code level as recorded in `docs/P0_IMPLEMENTATION_CLOSURE.md`. That baseline
+established the three role-owned operational stores, immutable market-state
+handoff and optional authenticated Quack integration. It is not the final
+target database topology and does not authorize operational cutover.
+
+Until the Medallion intake, publication and consumer migration are accepted,
+the existing `market_data.duckdb` path remains a transitional compatibility
+path only. Do not delete it, redirect writers, or cut over consumers until the
+approved migration and rollback gates pass. OP/QK implementation completion
+must not be conflated with data migration, cross-process operational
+acceptance, Quack activation or production authorization.
 
 ### Market-data provider boundary
 
@@ -329,43 +350,74 @@ VRP result
 VRP gate outcome
 ```
 
-## 8. Evidence-plugin contract
+## 8. Evidence and decision-policy contract
 
-Every evidence plugin must declare one runtime mode:
+Evidence is a first-class, independently evaluated input to live decision-making.
+Evidence evaluation and evidence policy resolution are separate operations:
+the same versioned evidence calculation may be used differently by different
+strategy versions without duplicating its calculation.
 
-```yaml
-mode: observation      # evidence only
-mode: risk_sizing      # can adjust size, stops, or risk limits
-mode: hard_gate        # can block new entries
-```
+### 8.1 Evidence evaluation
 
-Initial default:
+Each evaluation must retain, as applicable:
 
-```text
-All optional evidence plugins: observation
-```
+- Stable evidence identity and definition version.
+- Evaluation identity and instrument/decision context.
+- Market-as-of time and actual publication/availability time.
+- Evaluated value and status.
+- Confidence where the evidence definition supports a calibrated confidence.
+- Quality, completeness and freshness.
+- Source lineage and exact input revision references.
+- Unavailable, stale, invalid or conflict reason.
 
-Promotion to `risk_sizing` or `hard_gate` requires:
+Evaluation status and policy role are distinct. A positive/negative/neutral
+result does not itself determine whether the evidence blocks or scores a trade.
 
-- Explicit configuration change.
-- Recorded rationale.
-- Sufficient historical or paper validation.
-- Operator approval where applicable.
-- Audit logging of decision-time evidence and overrides.
+### 8.2 Configurable evidence policy roles
 
-Manual inference at execution or runtime is allowed, but every override must record:
+The policy resolver supports these strategy-configurable roles:
 
-```text
-run_id
-timestamp
-plugin
-mode
-override_reason
-evidence_used
-decision_outcome
-```
+| Role | Decision semantics |
+|---|---|
+| `hard_gate` | Required condition; failure blocks eligibility |
+| `soft_score` | Adds a versioned, bounded contribution to a decision score |
+| `confirmation` | Records/supports agreement with the strategy thesis |
+| `contradiction` | Records evidence against the thesis; configured policy determines its permitted impact |
+| `observation` | Display and audit only; no effect on score, eligibility, sizing or veto |
+| `veto` | Explicit prohibitive condition for the applicable action |
+| `risk_sizing` | May adjust size, stops or risk limits within separately approved bounds |
 
-No plugin may silently replace an instrument-specific regime.
+Existing plugin modes `observation`, `risk_sizing` and `hard_gate` remain
+valid during migration. Mapping existing configurations to the expanded policy
+model must be explicit and versioned; no implicit promotion or semantic change
+is allowed.
+
+### 8.3 Policy resolution and safety
+
+Policy resolution is based on the immutable strategy version, evidence
+definition version, applicable instrument/timeframe/context, configured role,
+thresholds/weights and policy version.
+
+- Evidence evaluation must not depend on the consuming strategy's policy.
+- An observational item must never affect a score, eligibility, sizing or veto.
+- A hard-gate failure cannot be overridden by a positive soft score.
+- A veto is distinct from a failed hard gate and must retain its trigger/reason.
+- Missing, stale, invalid and unavailable evidence are explicit states; each
+  policy defines whether such a state blocks, defers or remains informational.
+- Score contributions must be bounded, versioned and replayable. Correlated
+  evidence must be assessed for double-counting before promotion.
+- Promotion from observation to an active decision role requires a versioned
+  configuration change, documented rationale, validation and approval.
+- Every decision persists the exact evaluation IDs and policy snapshot used,
+  including overrides and their reasons.
+
+### 8.4 Decision Evidence Bundle
+
+A decision context pins the exact Gold feature bundle, regime assessment,
+evidence evaluation IDs, strategy version, evidence policy version, quality
+assessment, market-as-of time, knowledge cutoff and publication boundary.
+Decision replay follows those exact IDs; it must not resolve current/latest
+evidence in place of the original decision inputs.
 
 ## 9. Multi-timeframe trend contract
 
@@ -514,65 +566,107 @@ Daily candles remain a separate canonical EOD series.
 - Every derived feature records source interval, derivation version, source data range, and point-in-time timestamp.
 - Derived candles must be reproducible from 1-minute source data.
 
-## 12. Medallion contract
+## 12. Medallion live analytical contract
+
+Medallion is a continuously operating, governed analytical pipeline. It is
+not an offline-only research archive and it is not a synchronous dependency
+on the decision-loop hot path.
+
+### Bronze — source observations
+
+- Preserve original provider observations or the earliest retained decoded
+  representation where original transport bytes are unavailable.
+- Capture source identity, event identity/sequence where supplied, instrument
+  identifiers, event time, receipt time, durable time, capture session,
+  payload/envelope hashes and schema version.
+- Preserve spot ticks, option ticks, coherent option-chain snapshots,
+  provider-captured candles and approved external/reference observations.
+- Bronze is append-only. Corrections append new observations and retain
+  supersession links where known.
+- Do not put calculated IV, Greeks, IV30, PCR, RV/VRP, spot features or regime
+  labels into Bronze.
+- Do not relabel enriched legacy option_stream rows as pristine raw provider
+  observations.
+
+### Silver — normalized and validated observations
+
+- Normalize source observations into typed, canonical, source-linked records.
+- Resolve stable instrument/contract identity and versioned reference data.
+- Preserve source revision, correction, availability and lineage.
+- Validate quote quality, clocks, session alignment, gaps, completeness and
+  cross-dataset coherence.
+- Quarantine invalid or ambiguous observations without losing their source
+  references.
+- Support exact revision selection and replay at a historical knowledge
+  boundary.
+
+### Gold — continuous analytical computation and publication
+
+Gold continuously builds and publishes versioned analytical outputs, including:
+
+- Spot features and multi-timeframe features.
+- Completed and aggregated candles.
+- Option contract analytics and canonical Black-76 IV/Greeks.
+- Native 30-calendar-day constant-maturity IV30 and volatility surface.
+- Skew, term structure and options-structure analytics.
+- Realized volatility, HAR-RV and VRP.
+- Canonical institutional options regimes and relevant spot/market context.
+- Breadth, sector and cross-asset context when source contracts are approved.
+- Live evidence evaluations and coherent decision-context bundles.
+
+Canonical calculation kernels must be reused. A migration must not introduce
+parallel Black-76, IV30, RV, VRP, feature or regime implementations.
+
+### Point-in-time publication
+
+Every published artifact/bundle pins:
 
 ```text
-Bronze
-├── Immutable raw captures
-├── Source payload and dual timestamps
-└── Append-only storage
-
-Silver
-├── Normalized, validated, point-in-time data
-├── Features and shared context
-└── Reproducible transformations
-
-Gold
-├── Versioned regime artifacts
-├── Approved strategy policies
-├── Published research artifacts
-└── Decision-ready contracts
+artifact_id and contract_version
+feature/evidence definition versions
+code and configuration identity
+exact Bronze/Silver input revisions
+market_as_of
+received_at / durable_at where relevant
+published_at and publication sequence
+knowledge cutoff
+quality, completeness and freshness
+unavailable reasons
+content hash / manifest
 ```
 
-Bronze is for live/raw capture. Silver is for near-real-time normalization and features. Gold is for stable, versioned decision and research artifacts.
+Eligibility requires event/input cutoffs no later than market_as_of,
+publication visibility no later than the decision knowledge cutoff, approved
+quality/completeness, TTL and coherent-input policy. A later-arriving input
+must never alter what was known at an earlier decision time.
 
-The live decision loop reads:
+Gold publication is atomic for every consumer-defined coherent bundle.
+Failed builds do not replace the last valid published version. Retrospective
+research recomputation must be labelled retrospective and must never be
+represented as an artifact that was operationally published at that time.
 
-```text
-fresh operational market-state data
-+ latest published, decision-ready Gold artifact when its consumer contract is approved
-```
+### Live consumption
 
-It does not query Bronze/Silver or synchronously trigger Medallion work on the hot path.
+The paper loop consumes the exact published decision context through a
+read-only provider or approved immutable snapshot/Quack transport. It never
+reads Bronze/Silver directly, triggers synchronous builds, or selects
+unbounded latest rows. The dashboard renders that same published context and
+the decision trace. Stale or incomplete required context is surfaced as
+unavailable and handled by the configured decision policy.
 
-### Artifact requirements
+### Single-writer persistence
 
-Every Gold artifact must include:
+`medallion.duckdb` contains governed `bronze`, `silver`, `gold` and
+publication schemas. One Medallion store-owner process/service serializes all
+writes to this file. `kite_stream` sends identified observations through the
+durable intake journal and does not open this DuckDB file as a competing
+writer. The intake journal must support deterministic acknowledgement,
+retry, deduplication, conflict retention and restart recovery.
 
-```text
-artifact_name
-artifact_version
-published_at
-source_time
-source_data_range
-input_provenance
-classifier_version
-policy_version
-checksum or content hash
-```
-
-A stale, incomplete, or unavailable Gold artifact must block new entries according to the configured freshness policy.
-
-### Live option-stream pipeline ownership
-
-- `kite_stream` remains the sole writer of `market_data.duckdb`. It continues to persist operational `option_stream`, chain summaries, and feature snapshots for low-latency market-state publication.
-- Every 30 seconds, `kite_stream` snapshots the exact persisted option-stream rows for each expiry at that capture timestamp and appends one immutable `live_provider` event per expiry to the dedicated `option_stream_bronze.duckdb`. Bronze carries the full normalized operational row set, including IV/Greeks, with a unique run/timestamp source label, event/envelope hashes, batch fingerprint, and audit job. The Bronze connection is short-lived; it is not held for the Kite process lifetime.
-- In the same capture cycle, `kite_stream` records each expiry through the existing native option-chain snapshot codec into `native_iv30/option_chain_bronze.duckdb`. These exact-pinned `live_provider` artifacts retain raw quote marks, contract identity, and quote source clocks for native surface/IV30 evidence. They remain distinct from the enriched option-stream snapshot and do not substitute for one another.
-- The independent `scripts/run_option_stream_medallion.py` process is the sole Silver/Gold writer. It reads exact Bronze events in bounded batches, closes Bronze before Silver writes, writes audited `option-stream-silver@2` revisions, then reuses `option_chain_features@1` to build versioned Gold feature revisions.
-- Bronze capture failures are reported in market-state publication metadata and retried without blocking operational market-state capture or paper-loop evaluation. Silver/Gold lag or failure does not block the live decision loop.
-- The live Gold feature set remains analytical only. Its `decision_eligibility_asserted` value remains false. It is not the approved decision-ready Gold artifact and is not wired into the paper-loop hot path by this tranche. Decision-ready Gold requires a separate publication, point-in-time/freshness, and consumer acceptance contract.
-- Historical `historical_import` option-stream migration remains separate from live `live_provider` capture. The two origin types are not relabelled or mixed.
-
+Existing standalone layer databases and native IV30 evidence stores are
+transitional. Their consolidation must preserve exact artifact IDs, hashes,
+source pins, audit records and replay semantics. No blind file copy, table
+rename, provenance upgrade or eligibility promotion is permitted.
 
 ## 13. Linux and cloud readiness
 
@@ -592,29 +686,35 @@ Required rules:
 
 ## 14. Dashboard contract
 
-The dashboard is implemented in Plotly Dash and runs as an independent read-only process.
+The dashboard is an independent, read-only Plotly Dash process.
 
-Dash is chosen because it keeps the platform Python-only and avoids a separate React/TypeScript frontend and API contract. It is not a latency optimization; it is a maintainability and integration choice.
+It must present the same published point-in-time context consumed by
+`paper_loop`; it is not a second analytics or decision engine.
+
+### Required live views
+
+1. **Live Context:** instrument, spot, multi-timeframe features, option
+   analytics, IV30, RV/VRP, regime, freshness and completeness.
+2. **Evidence Monitor:** evidence value/status, confidence where meaningful,
+   quality, freshness, policy role, decision impact and lineage.
+3. **Decision Trace:** strategy/version, feature and regime bundle, evidence
+   evaluations, policy resolution, hard-gate results, score contributions,
+   contradictions, vetoes, final outcome and blocking reasons.
+4. **Evidence Configuration:** versioned evidence definitions and
+   strategy-specific policy settings, effective versions and change history.
 
 ### Dashboard rules
 
-- Dashboard reads operational DuckDB stores read-only.
-- Dashboard reads Silver/Gold Parquet read-only.
-- Dashboard reads the latest published Gold artifacts.
-- Dashboard must not directly mutate the paper-loop database or live decision state.
-- Manual kill switch is allowed only through an explicit, audited control interface.
-- Use dropdowns and toggles rather than free-text operational commands where possible.
-
-### Refresh policy
-
-| Panel | Refresh interval |
-|---|---|
-| Kill switch, freshness, spot, VIX | 1–2 seconds |
-| Regime and option-chain metrics | 5–15 seconds |
-| Candle/feature charts | 15–60 seconds |
-| Audit/backtest/research | On demand |
-
-Use `dcc.Interval` for lightweight live panels. Use background callbacks for expensive historical, backtest, or research queries.
+- Read only published Gold bundles and the exact decision/evidence records.
+- Never recalculate or independently select the latest evidence.
+- Display observational evidence distinctly; it must show no decision impact.
+- Explicitly display stale, missing, invalid, conflicting and unavailable
+  evidence.
+- Display the policy role separately from the evaluation result.
+- Preserve historical decision views using the exact original bundle and
+  evaluation IDs.
+- Never mutate decision state or operational stores directly. Any permitted
+  operator control must use a separately authorized, audited interface.
 
 ## 15. Testing and rollout
 
@@ -633,102 +733,83 @@ Paper trading is the primary acceptance mechanism. A stage may proceed only afte
 
 Tests must use isolated temporary storage and mocked providers. They must not write to live operational or paper-trading databases.
 
-## 16. Implementation stages
+## 16. Implementation priorities and sequence
 
-```text
-Stage 0: Freeze contracts — COMPLETE
-Stage 1: Standardize regimes and stabilize NIFTY options — IN PROGRESS
-Stage 2: Medallion foundation
-Stage 3: Shared market context
-Stage 4: Cash-stock research context
-Stage 5: Backtest and promotion
-Stage 6: Live readiness
-```
+### P0 — code-level foundation implemented
 
-### Stage 0 — Freeze contracts
+The following code-level requirements are implemented and recorded in
+`docs/P0_IMPLEMENTATION_CLOSURE.md`:
 
-Status: complete.
+| ID | Requirement | Status |
+|---|---|---|
+| OP-01–OP-03 | Operational store ownership, writer separation and immutable market-state handoff | Implemented; operational acceptance/migration remains separate |
+| QK-01–QK-03 | Optional Quack publication, authenticated consumption and authorization/lifecycle | Implemented; Quack remains disabled by default pending operational acceptance |
+| VR-01 | Exact-pinned native Black-76 30-calendar-day IV30 evidence for VRP | Code baseline implemented; real-data migration and sustained operational acceptance remain separate |
 
-Deliverables:
+P0 implementation completion is not data migration, operational acceptance,
+production cutover or live-trading authorization.
 
-- Implementation charter.
-- Evidence-plugin runtime modes.
-- Operational store paths and factory.
-- Store-ownership tests.
-- Dependency updates.
-- Iron-condor master manual.
-- Configuration repair.
+### P1 — next approved implementation work
 
-### Stage 1 — Standardize regimes and stabilize NIFTY options
+The approved P1 work items are:
 
-Status: in progress.
+| ID | Workstream | Boundary |
+|---|---|---|
+| RD-01–RD-04 | Redis operational capabilities | Optional process telemetry/health and explicitly scoped cache capabilities; never authoritative |
+| MD-01–MD-03 | Medallion | Direct live capture handoff, Bronze/Silver/Gold processing, versioned publication and point-in-time retrieval |
+| PT-01 | Data-root portability | Consistent `TRADING_DATA_ROOT` across stores, artifacts, scripts and subprocesses |
+| TF-01 | Candle policy | Provider-captured 1m source and shared completed-bar resampling |
+| EV-01 | Evidence-path safety | Governed isolated destinations and collision prevention |
 
-Deliverables:
+Implementation order is sequential:
 
-- Canonical regime registry.
-- Playbook-aligned institutional regime classifier.
-- Exact iron-condor regime-label allowlist.
-- Realized-volatility/VRP validation contract.
-- Strategy-specific multi-timeframe timing filter.
-- Removal of implicit multi-timeframe hard gate.
-- Paper-loop audit fields for regime, VRP, timing filter, and evidence provenance.
-- Stale-data and kill-switch guardrails.
+1. RD-01 through RD-04, one requirement at a time. RD-01 heartbeat code is
+   present; its target-environment/full-suite/real-Redis acceptance remains
+   to be recorded. RD-02 through RD-04 require source/config/test inspection
+   before their exact changes are selected.
+2. MD-01 through MD-03 in dependency order: durable direct-capture handoff,
+   Bronze preservation, Silver normalization/quality, continuous Gold
+   computation, publication and exact retrieval.
+3. PT-01: audit and migrate all data-root consumers and subprocess inheritance.
+4. TF-01: enforce the canonical 1m source and completed-bar resampler at all
+   acquisition/build boundaries.
+5. EV-01: audit evidence/research writers and enforce isolated destinations.
 
-### Stage 2 — Medallion foundation
+No parallel implementation. Each tranche requires focused tests,
+documentation updates and the repository quality gates before the next
+tranche starts.
 
-Deliverables:
+### P0 operational acceptance and migration — separate gate
 
-- `TRADING_DATA_ROOT` configuration.
-- Bronze append-only writer with atomic Parquet output.
-- Bronze schemas for option snapshots, spot candles, instrument master, orders, and events.
-- Silver normalized schemas for equity bars, option chains, features, and context.
-- Gold artifact publisher with version, published timestamp, source timestamp, and manifest.
-- Read-only analytical access for dashboard, research, and backtests.
+The following remain separate from P0 code implementation and P1 feature work:
 
-### Stage 3 — Shared context
+- Verify and back up existing operational and analytical stores.
+- Migrate source observations and approved captured RV evidence into the
+  Medallion Bronze intake without importing legacy calculated features or
+  regime labels as current outputs.
+- Consolidate existing standalone Bronze/Silver/Gold and native-IV30 stores
+  under the target Medallion ownership contract.
+- Rebuild Silver and Gold from exact eligible inputs.
+- Prove capture, Medallion publication, paper-loop and dashboard operation
+  across real independent processes.
+- Validate restart/recovery, freshness, partial/missing data, rollback and
+  exact replay.
+- Retire `market_data.duckdb` only after every approved consumer has moved
+  to the published Gold context and migration acceptance is signed off.
 
-Deliverables:
+These gates do not authorize live trading or production cutover.
 
-- Extend market context beyond NIFTY/BANKNIFTY.
-- Add sector-index context.
-- Add cash-stock daily and 1-minute capture.
-- Add NIFTY 200 breadth dataset.
-- Compute advance/decline, percent above moving averages, and sector rotation.
-- Add cross-asset evidence fields to both NIFTY-option and cash-stock decisions.
+### Subsequent P1/P2 product work
 
-### Stage 4 — Cash-stock research
+After the data and decision contracts are accepted:
 
-Deliverables:
-
-- Cash-stock context runner.
-- Daily and 1-minute candle ingestion.
-- Stock feature calculation.
-- Cash-stock regime/evidence model.
-- Research-only signal generators.
-- No execution authority initially.
-
-### Stage 5 — Backtest and promotion
-
-Deliverables:
-
-- Point-in-time backtest harness.
-- Slippage, spread, liquidity, and corporate-action adjustments.
-- Regime-level performance reporting.
-- Minimum-trade and drawdown gates before promotion.
-- Gold publication/admission workflow.
-
-### Stage 6 — Live readiness
-
-Deliverables:
-
-- Explicit live-trading authorization workflow.
-- Broker reconciliation.
-- Order-rate limiting.
-- Kill-switch enforcement.
-- Alerting and dashboard operational views.
-- Final production runbook.
-
-No live trading occurs until this stage is explicitly approved.
+- Evidence Registry and versioned policy resolution.
+- Decision Evidence Bundle integration into `paper_loop`.
+- Decision Intelligence Dashboard panels using the exact decision context.
+- Evidence reliability, incremental-value, correlation and regime-conditional
+  research before promoting observational evidence to active policy roles.
+- Shared context, breadth/sector features, cash-stock research and strategy
+  expansion under their existing strategy and execution restrictions.
 
 ## 17. Prohibited drift
 
@@ -751,14 +832,14 @@ The following are prohibited without a charter amendment:
 
 ## 18. Informational, not binding
 
-The following items are guidance or future research topics, not immediate requirements:
+The following items remain informational or require separate approval; they are not implied by the P1 Redis work:
 
 - Sub-150 ms tick-to-order latency.
 - 50–500 decisions per second.
 - Seven to ten years of 1-minute option history.
 - 100–150 trades per regime bucket.
-- Kafka, Redis Streams, Delta Lake, or Iceberg.
-- Quack server-based multi-process access.
+- Kafka, Redis Streams, Delta Lake, or Iceberg as additional authoritative ingestion/storage infrastructure.
+- Broad Quack server-based database access beyond the exact allowlisted snapshot contracts.
 - External historical option-data vendors.
 - CPU pinning.
 - Global garbage-collection disabling.
@@ -780,6 +861,31 @@ Any change to this charter requires:
 No implementation may silently deviate from this charter.
 
 ## 20. Changelog
+
+### 1.2.0 — 2026-11-30
+
+- Set the target persistence topology to three primary DuckDB databases:
+  `medallion.duckdb`, `decisions.duckdb`, and `paper_orders.duckdb`.
+- Removed `market_data.duckdb` from the target architecture; retained it
+  only as a transitional store until the approved migration and consumer
+  cutover are accepted.
+- Defined a durable capture-intake handoff and one Medallion store owner to
+  preserve single-writer DuckDB semantics while feeding live observations
+  directly into Bronze.
+- Defined Bronze, Silver and Gold as governed schemas in the Medallion
+  database, with continuous Gold publication and point-in-time decision
+  context.
+- Made evidence evaluation independent from strategy-specific policy
+  resolution; added explicit hard-gate, soft-score, confirmation,
+  contradiction, observation, veto and risk-sizing roles.
+- Required the decision loop and dashboard to consume the same published
+  feature/regime/evidence context.
+- Recorded OP-01–03 and QK-01–03 as implemented code-level P0 baseline;
+  operational acceptance, migration and Quack activation remain separate.
+- Set RD-01–RD-04 as the next approved P1 implementation tranche, followed
+  by MD-01–MD-03, PT-01, TF-01 and EV-01 in sequential order.
+- Preserved paper-only execution and all existing eligibility restrictions.
+
 
 ### 1.1.1 — 2026-11-24
 
@@ -821,7 +927,9 @@ No implementation may silently deviate from this charter.
 The code-level implementation baseline for OP-01–03, QK-01–03 and VR-01 is
 tracked in [`docs/P0_IMPLEMENTATION_CLOSURE.md`](P0_IMPLEMENTATION_CLOSURE.md).
 That document distinguishes implementation from operational acceptance.
-Existing operational database migration, historical/native evidence migration,
-live-data capture, and simultaneous production-entrypoint validation are
-explicitly deferred; no operational acceptance, production cutover or live
-trading authority is implied by the implementation status.
+The target architecture in version 1.2.0 removes `market_data.duckdb` and
+consolidates governed analytical ownership into `medallion.duckdb`; existing
+store migration, native evidence consolidation, direct-capture handoff,
+continuous Gold publication and simultaneous production-entrypoint validation
+remain separate acceptance work. No operational acceptance, production
+cutover or live-trading authority is implied by the implementation status.
