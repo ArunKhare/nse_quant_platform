@@ -45,7 +45,17 @@ def capture_spot_features(source: Any, *, source_label: str) -> codec.Snapshot:
             "current_database() AND table_schema='main' AND table_name=?",
             [codec.TABLE],
         ).fetchall()
-        if tuple(schema) != codec.SCHEMA or objects != [("BASE TABLE",)]:
+        # The legacy DuckDBStore owns an operational `refreshed_at` column
+        # in addition to the 15 retained feature fields. It is deliberately
+        # excluded from the evidence snapshot: it is a write-time refresh marker,
+        # not one of the materialized feature values. Also accept the exact
+        # 15-column historical layout used by explicitly constructed legacy
+        # tables. No other columns, types, ordering, or object kinds are allowed.
+        accepted_schemas = (
+            codec.SCHEMA,
+            codec.SCHEMA + (("refreshed_at", "TIMESTAMP WITH TIME ZONE"),),
+        )
+        if tuple(schema) not in accepted_schemas or objects != [("BASE TABLE",)]:
             raise codec.Rejected("EXACT_SPOT_FEATURE_SCHEMA_REQUIRED")
         totals = source.execute(
             f"SELECT count(*),coalesce(sum(octet_length(encode(symbol))),0),"
