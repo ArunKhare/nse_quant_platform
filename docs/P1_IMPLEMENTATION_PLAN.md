@@ -154,22 +154,50 @@ $env:REDIS_URL = "redis://localhost:6379/0"
 uv run --extra redis pytest tests/ops/test_redis_heartbeat_integration.py -q
 ```
 
-### 5.4 RD-03 through RD-04 — controlled discovery and implementation
+### 5.4 RD-03 — read-only process-health visibility
 
-These remain pending focused inspection against the approved charter and
-actual runtime consumers. Do not infer features from the existence of the
-heartbeat or worker.
+**Observed boundary:** the current heartbeat producer writes only
+`process_heartbeat_v1` records under `nse_quant:runtime:{role}:{host}:{pid}:{run_id}`.
+Each record includes role/run/owner identity, PID, hostname, status and UTC
+update time, with a producer-defined Redis TTL. No health reader or consumer
+was present at inspection.
 
-Before each requirement:
+**Approved RD-03 scope:** provide an operator-invoked, read-only snapshot of
+those existing records. Do not change the producer schema or heartbeat cadence.
 
-1. Inspect key namespaces, payload schemas, TTLs and actual consumers.
-2. Inspect health/degraded-state and recovery semantics already implemented.
-3. Map findings to the approved requirement wording before selecting a change.
-4. Define one bounded implementation and explicit tests.
-5. Keep Redis optional and non-authoritative.
+- Classify each discovered process as HEALTHY, STARTING, STALE, STOPPED or
+  FAILED; malformed records are counted and reported as degraded.
+- A running heartbeat is healthy only when its timestamp is aware/not in the
+  future, its age is within the configured observation threshold, and Redis
+  reports a positive TTL.
+- Aggregate discovered processes by role. Only roles explicitly supplied by
+  the operator may be classified MISSING; do not infer an expected process
+  inventory.
+- Distinguish REDIS_UNAVAILABLE from a missing process. If Redis cannot be
+  read, do not report every role as missing.
+- Inspection is read-only: SCAN, GET and TTL only. No key refresh, deletion,
+  write, restart, retry loop, or trading/decision-loop dependency.
+- Redis remains optional. Without REDIS_URL, the CLI reports DISABLED.
+- The health snapshot is operational observability only and must never grant
+  or revoke strategy, evidence, paper-order or execution eligibility.
 
-No Redis Streams, pub/sub, distributed locks, cache-as-source-of-truth or
-writer coordination may be added by inference.
+**Acceptance:**
+
+- Fresh, stale, starting, stopped, failed, missing-role and Redis-unavailable
+  cases are covered.
+- Malformed JSON, unsupported schema, key/payload identity mismatch, naive
+  and future timestamps are handled as degraded observations.
+- Multiple processes for one role aggregate without hiding an unhealthy
+  process record; process-level detail remains available.
+- Tests prove the observer issues no Redis writes/deletes.
+- CLI output is JSON, uses bounded Redis socket timeouts and closes its client.
+- Focused Windows QA plus full Ruff, mypy and pytest gates pass.
+
+### 5.5 RD-04 — recovery visibility
+
+RD-04 remains pending a separate focused inspection. Do not infer automated
+restart, heartbeat repair, failover, Redis persistence, distributed locks or
+decision-loop recovery from RD-03.
 
 ## 6. Medallion — MD-01 through MD-03
 
