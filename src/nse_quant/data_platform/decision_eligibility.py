@@ -61,6 +61,8 @@ def validate_decision_eligibility(
     valid for the immutable v1 contracts. Future versions require a trusted
     policy supplied by the consumer and exact evidence for every required gate.
     """
+    if not isinstance(contract_version, str) or not contract_version.strip():
+        raise EligibilityRejected("ELIGIBILITY_CONTRACT_VERSION_REQUIRED")
     if type(asserted) is not bool:
         raise EligibilityRejected("ELIGIBILITY_ASSERTION_MUST_BE_BOOLEAN")
     if not asserted:
@@ -80,6 +82,8 @@ def validate_decision_eligibility(
         raise EligibilityRejected("ELIGIBILITY_POLICY_IDENTITY_INVALID")
     if not policy.required_gate_ids:
         raise EligibilityRejected("ELIGIBILITY_POLICY_HAS_NO_GATES")
+    if any(not isinstance(gate, str) or not gate.strip() for gate in policy.required_gate_ids):
+        raise EligibilityRejected("ELIGIBILITY_POLICY_GATE_INVALID")
     if evidence_verifier is None:
         raise EligibilityRejected("ELIGIBILITY_EVIDENCE_VERIFIER_REQUIRED")
     if not isinstance(evidence, list):
