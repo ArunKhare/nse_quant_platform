@@ -22,6 +22,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from nse_quant.analytics.features import build_features
+from nse_quant.analytics.internal_cm_iv30_contract import resolve_replayed_internal_iv30
 from nse_quant.core.constants import IST
 from nse_quant.core.evidence import EvidenceMode
 from nse_quant.core.market_calendar import NSE_HOLIDAYS
@@ -121,6 +122,7 @@ class DecisionLoop:
         chain_snapshot_provider: Any | None = None,
         decisions_store: Any | None = None,
         paper_orders_store: Any | None = None,
+        surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None,
     ) -> None:
         self.settings = settings if settings is not None else get_settings()
         # Backward-compatible single-store mode remains for legacy runners.
@@ -132,6 +134,9 @@ class DecisionLoop:
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
+        # Optional provider must replay one exact native surface recording against
+        # its retained Bronze/Silver evidence. Absence is deliberately fail-closed.
+        self.surface_iv30_provider = surface_iv30_provider
         self._persist_feature_snapshots = not split_store_mode
 
         plugins: list[EvidencePlugin] = []
@@ -1821,13 +1826,27 @@ class DecisionLoop:
                 "expected_realized_volatility_calibration_samples": int(calibration["samples"]),
                 "expected_realized_volatility_calibration_margin": calibration_margin,
             }
+        surface_envelope: dict[str, Any] | None = None
+        surface_provider_error: str | None = None
+        if self.surface_iv30_provider is not None:
+            try:
+                surface_envelope = self.surface_iv30_provider(snapshot.underlying, snapshot_ts)
+            except Exception as exc:  # provider failures must close the gate, not abort the paper loop
+                surface_provider_error = f"native_surface_provider_error:{type(exc).__name__}"
+        implied_volatility, iv30_input = resolve_replayed_internal_iv30(
+            surface_envelope,
+            underlying=snapshot.underlying,
+            decision_as_of=snapshot_ts,
+        )
+        if surface_provider_error is not None:
+            iv30_input = {**iv30_input, "reason": surface_provider_error}
         result = evaluate_variance_risk_premium(
-            implied_volatility=features.atm_iv,
+            implied_volatility=implied_volatility,
             expected_realized_volatility=expected_rv,
             minimum_vrp=effective_minimum_vrp,
             configured_minimum_vrp=gate.minimum_vrp,
-            implied_volatility_source="features.atm_iv",
-            implied_volatility_is_30d_constant_maturity=False,
+            implied_volatility_source="internal_cm",
+            implied_volatility_is_30d_constant_maturity=implied_volatility is not None,
             **har_identity,
         )
         return {
@@ -1844,10 +1863,11 @@ class DecisionLoop:
             "configured_minimum_vrp": gate.minimum_vrp,
             "forecast_error_margin": calibration_margin,
             "implied_volatility": result.implied_volatility,
-            "implied_volatility_input": {
+            "implied_volatility_input": iv30_input,
+            "diagnostic_near_expiry_atm_iv": {
+                "value": features.atm_iv,
                 "source": "features.atm_iv",
-                "basis": "near_expiry_atm",
-                "constant_maturity_30d": False,
+                "used_for_gate": False,
                 "as_of": features.ts.isoformat(),
             },
             "expected_realized_volatility": expected_rv,
