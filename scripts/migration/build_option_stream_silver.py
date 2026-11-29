@@ -110,6 +110,7 @@ def bronze_snapshot_ids(
     start_date: date,
     end_date: date,
 ) -> list[tuple[str, str, str, str, str]]:
+    """Return historical-import snapshots for the explicit migration CLI."""
     rows = bronze_conn.execute(
         """
         SELECT
@@ -121,15 +122,9 @@ def bronze_snapshot_ids(
         FROM bronze.event_variants AS e
         INNER JOIN bronze.ingest_batches AS b
             ON b.batch_key = e.first_batch_key
-        WHERE (
-            (e.origin_kind = 'historical_import'
-             AND e.payload_format = ?
-             AND e.source = 'legacy_option_stream_historical_import')
-            OR
-            (e.origin_kind = 'live_provider'
-             AND e.payload_format = ?
-             AND e.source = ?)
-        )
+        WHERE e.origin_kind = 'historical_import'
+          AND e.payload_format = ?
+          AND e.source = 'legacy_option_stream_historical_import'
           AND json_extract_string(decode(e.payload), '$.snapshot.underlying') = ?
           AND e.received_at >= ?
           AND e.received_at < ?
@@ -137,8 +132,6 @@ def bronze_snapshot_ids(
         """,
         [
             BRONZE_PAYLOAD_FORMAT,
-            LIVE_BRONZE_PAYLOAD_FORMAT,
-            LIVE_BRONZE_SOURCE,
             underlying,
             datetime.combine(start_date, datetime.min.time()).isoformat(),
             (datetime.combine(end_date, datetime.min.time()) + timedelta(days=1)).isoformat(),
