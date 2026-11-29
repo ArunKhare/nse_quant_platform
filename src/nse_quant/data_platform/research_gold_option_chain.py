@@ -264,6 +264,7 @@ def _build_payload(
             **scope,
             "artifact_id": artifact_id,
             "available_at": _iso(available_at),
+            "decision_eligibility_asserted": False,
             "source_revisions": manifest,
             "quality": {
                 "valid_observation_count": len(observations),
@@ -394,7 +395,9 @@ def retrieve_research_gold_option_chain(
         or document.get("version") != VERSION
         or document.get("artifact_id") != artifact_id
         or _canonical(document) != payload
-        or document.get("decision_eligibility_asserted", False) is not False
+        or document.get("decision_eligibility_asserted") is not False
+        or not isinstance(document.get("observations"), list)
+        or not isinstance(document.get("source_revisions"), list)
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
     return {
