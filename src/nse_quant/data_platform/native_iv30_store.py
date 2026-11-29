@@ -8,11 +8,12 @@ DuckDB's file lock remains the cross-process single-writer guard.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
-from typing import Any, Iterator
+from typing import Any
 
 import duckdb
 
@@ -73,9 +74,7 @@ class NativeIV30StoreOwner:
             raise ValueError("NATIVE_IV30_DATABASE_PATH_IS_NOT_A_FILE")
 
     @contextmanager
-    def _connection(
-        self, path: Path, lock: Lock, *, read_only: bool
-    ) -> Iterator[duckdb.DuckDBPyConnection]:
+    def _connection(self, path: Path, lock: Lock, *, read_only: bool) -> Iterator[duckdb.DuckDBPyConnection]:
         self._assert_process()
         self._validate_database_path(path)
         lock.acquire()

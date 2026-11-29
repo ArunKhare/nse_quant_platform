@@ -89,6 +89,16 @@ def _proposal() -> TradeProposal:
     )
 
 
+def _replay_provider(proposal: TradeProposal) -> ReplayMarketDataProvider:
+    snapshot = ChainSnapshot(
+        underlying=proposal.underlying,
+        spot=24100.0,
+        expiry=proposal.expiry,
+        quotes=[_quote(leg.instrument, float(leg.entry_price)) for leg in proposal.legs],
+    )
+    return ReplayMarketDataProvider([snapshot])
+
+
 def test_paper_lifecycle_fill_mark_exit_close(
     test_store,
     decision_loop_environment,
@@ -167,8 +177,8 @@ def test_failed_leg_insert_rolls_back_parent_and_previous_legs(
     decision_loop_environment,
     monkeypatch,
 ) -> None:
-    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
     proposal = _proposal()
+    loop = decision_loop_environment.build_loop(_replay_provider(proposal))
     order = loop.broker.submit(proposal)
     original_create_leg = loop.positions.create_leg_position
     calls = 0
@@ -185,18 +195,27 @@ def test_failed_leg_insert_rolls_back_parent_and_previous_legs(
     with pytest.raises(RuntimeError, match="simulated_leg_write_failure"):
         loop._persist_filled_order_and_open_positions(proposal, order)
 
-    assert test_store.conn.execute(
-        "SELECT COUNT(*) FROM orders WHERE proposal_id = ?",
-        [proposal.proposal_id],
-    ).fetchone()[0] == 0
-    assert test_store.conn.execute(
-        "SELECT COUNT(*) FROM strategy_positions WHERE proposal_id = ?",
-        [proposal.proposal_id],
-    ).fetchone()[0] == 0
-    assert test_store.conn.execute(
-        "SELECT COUNT(*) FROM positions WHERE proposal_id = ?",
-        [proposal.proposal_id],
-    ).fetchone()[0] == 0
+    assert (
+        test_store.conn.execute(
+            "SELECT COUNT(*) FROM orders WHERE proposal_id = ?",
+            [proposal.proposal_id],
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        test_store.conn.execute(
+            "SELECT COUNT(*) FROM strategy_positions WHERE proposal_id = ?",
+            [proposal.proposal_id],
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        test_store.conn.execute(
+            "SELECT COUNT(*) FROM positions WHERE proposal_id = ?",
+            [proposal.proposal_id],
+        ).fetchone()[0]
+        == 0
+    )
 
 
 def test_paper_order_store_restores_open_positions_after_restart(tmp_path) -> None:
@@ -261,8 +280,8 @@ def test_failed_post_trade_review_rolls_back_position_closure(
     decision_loop_environment,
     monkeypatch,
 ) -> None:
-    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
     proposal = _proposal()
+    loop = decision_loop_environment.build_loop(_replay_provider(proposal))
     order = loop.broker.submit(proposal)
     strategy_position, leg_positions = loop._open_positions(proposal, order)
     original_save_review = loop.positions.save_post_trade_review
@@ -297,13 +316,12 @@ def test_nested_position_transaction_cannot_commit_after_inner_failure(tmp_path)
     store = open_paper_orders_store(base_path=tmp_path / "nested-transaction.duckdb")
     repository = PositionRepository(store.conn)
     try:
-        with pytest.raises(RuntimeError, match="position_transaction_marked_for_rollback"):
-            with repository.transaction():
-                try:
-                    with repository.transaction():
-                        raise ValueError("inner_failure")
-                except ValueError:
-                    pass
+        with pytest.raises(RuntimeError, match="position_transaction_marked_for_rollback"), repository.transaction():
+            try:
+                with repository.transaction():
+                    raise ValueError("inner_failure")
+            except ValueError:
+                pass
         assert repository.get_open_strategy_positions() == []
     finally:
         store.close()
@@ -314,8 +332,8 @@ def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
     decision_loop_environment,
     monkeypatch,
 ) -> None:
-    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
     proposal = _proposal()
+    loop = decision_loop_environment.build_loop(_replay_provider(proposal))
     order = loop.broker.submit(proposal)
     strategy_position, leg_positions = loop._open_positions(proposal, order)
     snapshot = ChainSnapshot(
@@ -323,8 +341,7 @@ def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
         spot=24100.0,
         expiry=proposal.expiry,
         quotes=[
-            _quote(leg.instrument, price)
-            for leg, price in zip(proposal.legs, [70.0, 90.0, 80.0, 60.0], strict=True)
+            _quote(leg.instrument, price) for leg, price in zip(proposal.legs, [70.0, 90.0, 80.0, 60.0], strict=True)
         ],
     )
     original_update_leg = loop.positions.update_leg_position
@@ -351,6 +368,4 @@ def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
         [strategy_position.strategy_position_id],
     ).fetchall()
     assert persisted_parent == (proposal.entry_limit_price, 0.0)
-    assert sorted(row[0] for row in persisted_legs) == sorted(
-        float(leg.entry_price) for leg in proposal.legs
-    )
+    assert sorted(row[0] for row in persisted_legs) == sorted(float(leg.entry_price) for leg in proposal.legs)

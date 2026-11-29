@@ -149,9 +149,10 @@ class DecisionLoop:
                 raise ValueError("split-store DecisionLoop requires decisions and paper_orders schema roles")
             decision_path = getattr(decisions_store, "path", None)
             paper_path = getattr(paper_orders_store, "path", None)
-            if decision_path is not None and paper_path is not None:
-                if Path(decision_path).resolve() == Path(paper_path).resolve():
-                    raise ValueError("split-store DecisionLoop requires distinct decisions and paper-orders databases")
+            if (decision_path is not None and paper_path is not None) and (
+                Path(decision_path).resolve() == Path(paper_path).resolve()
+            ):
+                raise ValueError("split-store DecisionLoop requires distinct decisions and paper-orders databases")
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store

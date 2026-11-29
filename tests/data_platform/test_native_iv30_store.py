@@ -32,12 +32,9 @@ def test_native_iv30_owner_initializes_distinct_restart_safe_stores(tmp_path: Pa
     assert paths.silver.is_file()
 
     with owner.bronze_reader() as bronze:
+        assert bronze.execute("SELECT version FROM bronze.schema_versions").fetchall() == [(1,)]
         assert bronze.execute(
-            "SELECT version FROM bronze.schema_versions"
-        ).fetchall() == [(1,)]
-        assert bronze.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema='silver'"
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='silver'"
         ).fetchone() == (0,)
 
     with owner.silver_reader() as silver:
@@ -46,8 +43,7 @@ def test_native_iv30_owner_initializes_distinct_restart_safe_stores(tmp_path: Pa
             "WHERE table_schema='silver' AND table_name='s2_surface_variants'"
         ).fetchone() == (1,)
         assert silver.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema='bronze'"
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze'"
         ).fetchone() == (0,)
 
     # A fresh owner models process restart: no in-memory connection is reused.
@@ -55,9 +51,7 @@ def test_native_iv30_owner_initializes_distinct_restart_safe_stores(tmp_path: Pa
     with restarted.bronze_reader() as bronze:
         assert bronze.execute("SELECT version FROM bronze.schema_versions").fetchall() == [(1,)]
     with restarted.silver_reader() as silver:
-        assert silver.execute(
-            "SELECT count(*) FROM silver.s2_surface_variants"
-        ).fetchone() == (0,)
+        assert silver.execute("SELECT count(*) FROM silver.s2_surface_variants").fetchone() == (0,)
 
 
 def test_native_iv30_owner_readers_are_read_only(tmp_path: Path) -> None:
@@ -66,22 +60,19 @@ def test_native_iv30_owner_readers_are_read_only(tmp_path: Path) -> None:
 
     with owner.bronze_reader() as bronze:
         assert bronze.execute(
-            "SELECT readonly FROM duckdb_databases() "
-            "WHERE database_name=current_database()"
+            "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
         ).fetchall() == [(True,)]
 
     with owner.silver_reader() as silver:
         assert silver.execute(
-            "SELECT readonly FROM duckdb_databases() "
-            "WHERE database_name=current_database()"
+            "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
         ).fetchall() == [(True,)]
 
 
 def test_native_iv30_owner_does_not_create_missing_store_for_reader(tmp_path: Path) -> None:
     owner = NativeIV30StoreOwner(_settings(tmp_path))
-    with pytest.raises(duckdb.IOException):
-        with owner.bronze_reader():
-            pass
+    with pytest.raises(duckdb.IOException), owner.bronze_reader():
+        pass
     assert not owner.paths.bronze.exists()
 
 
