@@ -355,6 +355,7 @@ def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
         float(leg.entry_price) for leg in proposal.legs
     )
 
+
 def test_paper_lifecycle_reconciliation_accepts_complete_fill(
     decision_loop_environment,
 ) -> None:
