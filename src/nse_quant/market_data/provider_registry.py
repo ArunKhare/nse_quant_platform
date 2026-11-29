@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -84,6 +85,29 @@ class MarketDataProviderAdapter(Protocol):
 
     @property
     def capabilities(self) -> tuple[ProviderCapability, ...]: ...
+
+
+class HistoricalCandleProvider(MarketDataProviderAdapter, Protocol):
+    """Historical OHLCV capability contract consumed by backfill workflows."""
+
+    def resolve_spot_instrument_token(self, symbol: str) -> int: ...
+
+    def get_historical_candles(
+        self,
+        symbol: str,
+        interval: str,
+        from_dt: datetime,
+        to_dt: datetime,
+    ) -> list[dict[str, Any]]: ...
+
+
+class LiveOptionChainProvider(HistoricalCandleProvider, Protocol):
+    """Live capture capability contract used by the Kite stream owner."""
+
+    @property
+    def underlying(self) -> str: ...
+
+    def get_chain_snapshots(self) -> list[Any]: ...
 
 
 class MarketDataProviderRegistry:
