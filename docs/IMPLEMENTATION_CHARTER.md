@@ -538,11 +538,11 @@ Bronze is for live/raw capture. Silver is for near-real-time normalization and f
 The live decision loop reads:
 
 ```text
-fresh operational DuckDB data
-+ latest published Gold artifact
+fresh operational market-state data
++ latest published, decision-ready Gold artifact when its consumer contract is approved
 ```
 
-It does not query Bronze/Silver on the hot path.
+It does not query Bronze/Silver or synchronously trigger Medallion work on the hot path.
 
 ### Artifact requirements
 
