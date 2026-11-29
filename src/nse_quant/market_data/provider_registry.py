@@ -140,3 +140,20 @@ def kite_market_data_capabilities(intervals: tuple[str, ...] = ()) -> tuple[Prov
         ProviderCapability(("index", "equity"), ("historical_ohlcv",), ("historical",), intervals),
         ProviderCapability(("index_options", "equity_options"), ("option_chain_snapshot",), ("snapshot",)),
     )
+
+
+
+def select_provider_for_requests(
+    registry: MarketDataProviderRegistry,
+    provider_id: str,
+    requests: tuple[ProviderRequest, ...],
+) -> MarketDataProviderAdapter:
+    """Select one named provider only when it satisfies every run requirement."""
+    if not requests:
+        raise ProviderRegistryError("provider_selection_requires_at_least_one_request")
+    selected = registry.select(provider_id, requests[0])
+    for request in requests[1:]:
+        candidate = registry.select(provider_id, request)
+        if candidate is not selected:
+            raise ProviderRegistryError("provider_selection_must_resolve_to_one_adapter")
+    return selected
