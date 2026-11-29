@@ -35,6 +35,17 @@ def _table(conn: duckdb.DuckDBPyConnection) -> str:
     return f'"{catalog}"."gold"."{TABLE_NAME}"'
 
 
+def _writable(conn: duckdb.DuckDBPyConnection) -> None:
+    rows = conn.execute(
+        "SELECT path, readonly FROM duckdb_databases() "
+        "WHERE database_name=current_database()"
+    ).fetchall()
+    if len(rows) != 1 or not rows[0][0]:
+        raise ResearchGoldBlack76StoreRejected("FILE_BACKED_GOLD_REQUIRED")
+    if rows[0][1] is not False:
+        raise ResearchGoldBlack76StoreRejected("GOLD_WRITER_CONNECTION_REQUIRED")
+
+
 def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
     rows = conn.execute(
         "SELECT path, readonly FROM duckdb_databases() "
@@ -119,10 +130,13 @@ def publish_research_gold_black76(
     gold: duckdb.DuckDBPyConnection,
     document: dict[str, Any],
     *,
+    source_artifact: dict[str, Any],
+    expected_source_sha256: str,
     actor_id: str,
     code_revision: str,
 ) -> dict[str, Any]:
-    """Publish a validated candidate once; exact retries are idempotent."""
+    """Publish a source-replayed candidate once; exact retries are idempotent."""
+    _writable(gold)
     if not isinstance(actor_id, str) or not actor_id.strip():
         raise ResearchGoldBlack76StoreRejected("BLACK76_ACTOR_REQUIRED")
     if (
@@ -134,6 +148,12 @@ def publish_research_gold_black76(
     try:
         black76.replay_research_gold_black76_bundle(
             document,
+            expected_sha256=black76._sha(black76._canonical(document)),
+        )
+        replay_research_gold_black76(
+            document,
+            source_artifact=source_artifact,
+            expected_source_sha256=expected_source_sha256,
             expected_sha256=black76._sha(black76._canonical(document)),
         )
     except (ValueError, TypeError, KeyError) as exc:
