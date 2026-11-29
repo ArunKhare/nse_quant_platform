@@ -1,6 +1,6 @@
 # Operational DuckDB Store Ownership
 
-**Status:** Stage D runtime cutover implemented; Stage E cross-process operational acceptance pending  
+**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; local QA and Stage E cross-process acceptance pending  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
 **Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
@@ -229,3 +229,43 @@ Do not enable Quack merely because the extension installs or the synthetic capab
 ## 6. Completion definition
 
 Role-scoped schema initialization, the `DecisionLoop` multi-store dependency seam, the `kite_stream` capture owner, bounded Parquet history publication, and the read-only snapshot facade are implemented. Full DecisionLoop replay equivalence has been confirmed passing by the user. The published-snapshot chain adapter, atomic snapshot-facade refresh seam, and live paper-loop launcher cutover are implemented. User confirmed the Stage D focused tests and full local test run passed on 2026-11-28; Stage D local validation is accepted. Operational-store separation is **not** complete until Stage E cross-process operational acceptance has passed.
+
+
+## 7. Live option-stream Medallion ownership
+
+The operational and analytical paths are now connected without merging their
+writer responsibilities.
+
+| Process | Store | Access | Responsibility |
+|---|---|---|---|
+| `kite_stream` | `market_data.duckdb` | Sole writer | Current option stream, chain summaries, option features, spot capture and market-state publication |
+| `kite_stream` | `option_stream_bronze.duckdb` | Short-lived append writer | Immutable `live_provider` option-stream snapshots; one append per 15-second capture sample |
+| `run_option_stream_medallion.py` | `option_stream_bronze.duckdb` | Bounded read-only access | Copies exact Bronze payloads and pins; closes Bronze before Silver writes |
+| `run_option_stream_medallion.py` | `option_stream_silver.duckdb` | Sole writer | Audited `option-stream-silver@2` revisions and attempt records |
+| `run_option_stream_medallion.py` | `option_stream_gold.duckdb` | Sole writer | Audited, versioned `option_chain_features@1` builds |
+| `paper_loop` | `decisions.duckdb`, `paper_orders.duckdb` | Sole writer | Decisions, evidence, paper orders and lifecycle |
+
+Configured roots resolve to:
+
+- `medallion.bronze.root_path/option_stream/option_stream_bronze.duckdb`
+- `medallion.silver.root_path/option_stream/option_stream_silver.duckdb`
+- `medallion.gold.root_path/option_stream/option_stream_gold.duckdb`
+
+The Bronze file is not held open by `kite_stream` for its process lifetime.
+Each capture opens, appends and closes it. The Silver/Gold worker reads at most
+100 unbuilt snapshots per poll into memory, closes Bronze, then writes Silver
+and Gold. It never opens `market_data.duckdb`, authenticates to Kite, or writes
+to the operational plane. A transient Bronze file-lock collision is retried.
+
+The market-state JSON records the latest option-stream Bronze receipt/status
+as observational lineage. It does not claim Silver/Gold completion or decision
+eligibility. Bronze failure is reported and the pending sample is retried
+without blocking operational snapshot publication. The paper loop does not
+wait for the Medallion worker.
+
+The Gold feature set remains analytical, with
+`decision_eligibility_asserted=false`. It is not yet a published,
+point-in-time decision-ready Gold bundle and is not consumed by the paper-loop
+hot path. That requires a separate Gold publication contract, freshness
+policy, and consumer/replay acceptance. Local focused and full QA for this
+tranche remain pending user execution.
