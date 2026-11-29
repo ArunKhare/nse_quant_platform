@@ -37,7 +37,9 @@ def test_real_redis_process_heartbeat_ttl_and_status() -> None:
         assert payload["run_id"] == run_id
         assert 0 < observer.ttl(heartbeat.key) <= 30
         heartbeat.publish("stopped")
-        assert json.loads(observer.get(heartbeat.key))["status"] == "stopped"
+        stopped_raw = observer.get(heartbeat.key)
+        assert stopped_raw is not None
+        assert json.loads(stopped_raw)["status"] == "stopped"
     finally:
         key = heartbeat.key
         heartbeat.close()
