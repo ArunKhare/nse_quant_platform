@@ -1,5 +1,19 @@
 # Operational DuckDB Store Ownership
 
+> **Architecture transition — charter v1.2.0 (2026-11-30):** This document
+> remains the authoritative inventory of the implemented OP-01–03
+> transitional operational-store ownership and its current readers/writers.
+> Its three-store mapping (`market_data.duckdb`, `decisions.duckdb`,
+> `paper_orders.duckdb`) is not the final database topology. The target is
+> `medallion.duckdb`, `decisions.duckdb` and `paper_orders.duckdb`.
+> `market_data.duckdb` is a migration source/compatibility store only and
+> must not receive new target responsibilities. Its source observations and
+> approved captured-RV evidence migrate under
+> `docs/MARKET_DATA_MIGRATION_PLAN.md`; consumers move to published Gold
+> context before retirement. OP-01–03 remain completed code-level baseline
+> requirements; migration and operational acceptance remain separate gates.
+
+
 **Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; Stage E production-entrypoint acceptance pending  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
