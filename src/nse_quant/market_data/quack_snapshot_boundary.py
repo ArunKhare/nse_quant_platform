@@ -1,4 +1,4 @@
-"""Opt-in dedicated Quack boundary. Never import from runner entry points yet."""
+"""Optional authenticated Quack boundaries for market-state and governed snapshots."""
 
 from __future__ import annotations
 
@@ -87,6 +87,7 @@ def serve(
         "gold_feature_snapshot",
         "research_gold_option_chain",
         "research_black76_surface",
+        "market_state_snapshot",
     }:
         raise ValueError("unsupported_quack_service")
     if type(port) is not int or not 1024 <= port <= 65535:
