@@ -184,8 +184,12 @@ def test_failed_leg_insert_rolls_back_parent_and_previous_legs(
     monkeypatch.setattr(loop.positions, "create_leg_position", fail_on_second_leg)
 
     with pytest.raises(RuntimeError, match="simulated_leg_write_failure"):
-        loop._open_positions(proposal, order)
+        loop._persist_filled_order_and_open_positions(proposal, order)
 
+    assert test_store.conn.execute(
+        "SELECT COUNT(*) FROM orders WHERE proposal_id = ?",
+        [proposal.proposal_id],
+    ).fetchone()[0] == 0
     assert test_store.conn.execute(
         "SELECT COUNT(*) FROM strategy_positions WHERE proposal_id = ?",
         [proposal.proposal_id],
