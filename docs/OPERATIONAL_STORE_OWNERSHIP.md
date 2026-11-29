@@ -334,3 +334,22 @@ The remaining mixed-store/reporting work is intentionally not covered by a blind
 - `scripts/loop_status.py` reads market features/regimes, decisions/risk decisions, and paper-order lifecycle tables; it needs three separately owned read-only connections.
 - `scripts/regime_coverage_report.py` combines decisions, market regimes, and post-trade reviews across three stores. Its joins must be redesigned explicitly rather than assuming cross-database SQL visibility.
 - `scripts/evaluate_regime_policy.py` currently opens a legacy DuckDB connection that is unused in the script, while `evaluate_regime_policy()` itself reads the legacy monolithic path and joins decision evidence to paper positions/reviews. Removing the unused handle alone would not migrate the underlying data dependency; a separate multi-store research-read design is required.
+
+## 8. P0 implementation closure and deferred acceptance
+
+The code-level P0 baseline for operational store ownership (OP-01–03), optional
+Quack transport and authorization (QK-01–03), and exact-pinned native IV30 VRP
+input (VR-01) is consolidated in
+[`docs/P0_IMPLEMENTATION_CLOSURE.md`](P0_IMPLEMENTATION_CLOSURE.md).
+
+This is an implementation-status statement, not operational acceptance.
+Existing database migration, historical/native evidence migration or backfill,
+live market-data capture, and simultaneous execution of the actual
+`kite_stream` and `run_paper_loop.py` entry points are deferred to a separate
+acceptance activity. Quack remains disabled by default. No production cutover
+or live-trading authorization is implied.
+
+The focused and full local quality gates for the combined P0 closure remain
+pending. Prior user-confirmed QA for constituent Quack, snapshot-consumer,
+process/restart, and reader migrations remains recorded above; it must not be
+interpreted as completion of the deferred live operational acceptance.
