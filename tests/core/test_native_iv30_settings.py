@@ -38,7 +38,7 @@ def test_native_iv30_pin_pair_loads_from_nested_environment(
     monkeypatch.setenv("NATIVE_IV30__OBSERVATION_ID", observation_id)
     monkeypatch.setenv("NATIVE_IV30__EXPECTED_SHA256", expected_sha256)
     config_path = tmp_path / "settings.yaml"
-    config_path.write_text("safety: {}\\n", encoding="utf-8")
+    config_path.write_text("safety: {}\n", encoding="utf-8")
 
     settings = load_settings(config_path)
 
