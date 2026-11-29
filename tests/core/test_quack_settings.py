@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from nse_quant.core.settings import QuackSettings
+from nse_quant.core.settings import QuackSettings, Settings
 
 
 def test_quack_is_disabled_by_default() -> None:
@@ -32,3 +32,13 @@ def test_enabled_quack_requires_a_shared_url_safe_token() -> None:
 def test_quack_settings_reject_unbounded_runtime_configuration(values: dict, message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         QuackSettings(**values)
+
+
+
+def test_settings_reads_quack_token_from_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    token = "B" * 43
+    monkeypatch.setenv("QUACK__TOKEN", token)
+
+    settings = Settings(_env_file=None, quack={"enabled": True})
+
+    assert settings.quack.token == token
