@@ -26,6 +26,7 @@ from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.native_iv30_store import configured_native_iv30_provider
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
+from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.market_state_history import MarketStateHistoryError
 from nse_quant.market_data.market_state_publication import MarketStateSnapshotError
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
@@ -33,7 +34,6 @@ from nse_quant.market_data.published_snapshot_provider import (
     PublishedMarketStateError,
     PublishedMarketStateProvider,
 )
-from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
     connect_reader,
