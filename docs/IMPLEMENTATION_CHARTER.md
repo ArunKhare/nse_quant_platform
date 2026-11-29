@@ -172,6 +172,30 @@ approved migration and rollback gates pass. OP/QK implementation completion
 must not be conflated with data migration, cross-process operational
 acceptance, Quack activation or production authorization.
 
+### 4.5 DuckDB concurrency and published-reader rules
+
+- Every mutable DuckDB file has exactly one designated writer process/service.
+- Connections are process-local. Never share, inherit or serialize a DuckDB
+  connection across process boundaries.
+- The Medallion store owner is the sole writer of `medallion.duckdb`.
+  `kite_stream` writes only to the durable capture-intake handoff; it must
+  not open the Medallion database as a competing writer.
+- No independent process may directly open a mutable DuckDB file while its
+  owner holds the writer connection. A `read_only=True` flag does not bypass
+  DuckDB's native file lock.
+- Paper-loop, dashboard and research consumers use immutable published
+  snapshots/Parquet or an explicitly validated storage-service boundary.
+  They do not query arbitrary live tables from the active Medallion writer.
+- Quack, when enabled, serves only its exact authorized snapshot contracts;
+  its service owns its own serving files/slots and does not become the
+  authoritative Medallion store.
+- `paper_loop` is the sole writer of `decisions.duckdb` and
+  `paper_orders.duckdb`. The dashboard does not write to either database.
+- Redis must not be used to coordinate DuckDB writer ownership or replace
+  operating-system/process locks.
+- Tests use isolated temporary stores and must not access live operational
+  or paper-trading databases.
+
 ### Market-data provider boundary
 
 Market-data providers are vendor adapters, not owners of canonical data or
