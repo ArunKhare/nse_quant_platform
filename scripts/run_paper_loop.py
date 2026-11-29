@@ -7,13 +7,13 @@ the persistent kill switch.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
 import json
 import shutil
 import tempfile
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
