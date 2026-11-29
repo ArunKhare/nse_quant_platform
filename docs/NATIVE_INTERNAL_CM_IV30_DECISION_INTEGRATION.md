@@ -1,7 +1,7 @@
 # Native internal constant-maturity IV30 — VRP decision integration
 
-Status: decision-loop contract integrated; operational provider wiring and operator
-acceptance remain pending. No promotion or trading authority is asserted.
+Status: replay provider and decision-loop contract implemented; production owner-service
+wiring and operator acceptance remain pending. No promotion or trading authority is asserted.
 
 ## Authoritative input
 
@@ -48,10 +48,19 @@ paper loop. The VRP hard gate remains closed when IV30 is unavailable.
 
 ## Operational boundary / remaining work
 
-The provider is dependency-injected; this change does not invent a surface
-database path, select a latest observation without a source pin, or open
-additional DuckDB handles in the paper-loop process. The current paper-loop
-runner does not yet construct and pass a production provider. Therefore, until
+`NativeSurfaceIV30Provider` now implements the exact replay adapter. It accepts
+Bronze and Silver reader factories plus an explicit observation ID and SHA-256
+pin. On each request it reads the audited recording metadata, replays the exact
+recording against Bronze and Silver, verifies that the replayed result matches
+the retained bundle, and checks the requested underlying. It never discovers a
+latest row or accepts a caller-supplied IV.
+
+The provider intentionally accepts owner-managed connection factories rather
+than opening paths itself. The paper-loop runner does not yet construct and pass
+a production provider: the native Bronze/Silver database ownership and
+cross-process reader transport must be wired through their owning services.
+Directly opening an active writer's DuckDB file from the paper-loop process is
+not an accepted substitute. Therefore, until
 an operator-approved provider is wired to the actual native Bronze/Silver
 stores and exact observation pins, the production paper loop remains
 fail-closed and cannot pass the IV30 component of the VRP gate.
@@ -68,7 +77,9 @@ Before enabling the provider in the runner:
    calendar/forward/rate provenance and decision-time freshness.
 5. Add cross-process and restart/recovery tests plus live capture integration
    tests. Do not claim atomic cross-store snapshot semantics.
-6. Run replay-equivalence and paper-loop acceptance before any Stage D
+6. Wire the provider through an approved owner-service/reader transport; do not
+   add a second writer or bypass the capture owner.
+7. Run replay-equivalence and paper-loop acceptance before any Stage D
    progression.
 
 No India VIX fallback, ATM-IV substitution, eligibility weakening, strategy
