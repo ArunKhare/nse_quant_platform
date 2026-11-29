@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
@@ -84,6 +84,8 @@ def ingest_reference_data(
         _aware(value, code)
     if from_dt > to_dt:
         raise ValueError("REFERENCE_RANGE_INVALID")
+    from_utc = from_dt.astimezone(UTC)
+    to_utc = to_dt.astimezone(UTC)
     if not isinstance(dataset, str) or not 1 <= len(dataset.encode()) <= 128 or dataset.strip() != dataset:
         raise ValueError("REFERENCE_DATASET_REQUIRED")
     if not isinstance(subject, str) or not 1 <= len(subject.encode()) <= 128 or subject.strip() != subject:
@@ -104,18 +106,16 @@ def ingest_reference_data(
 
     store = BronzeEventStore(bronze)
     store.verify_target()
-    payloads = provider.fetch_reference_data(dataset, subject, from_dt, to_dt)
+    payloads = provider.fetch_reference_data(dataset, subject, from_utc, to_utc)
     if not isinstance(payloads, tuple) or not payloads:
         raise ValueError("REFERENCE_DATA_PAYLOADS_REQUIRED")
     if len(payloads) > MAX_RECORDS:
         raise ValueError("REFERENCE_DATA_RECORD_BOUND")
 
-    prepared: list[tuple[ProviderPayload, BronzeEvent]] = []
+    prepared: list[ProviderPayload] = []
     seen_ids: set[str] = set()
     max_payload_bytes = configured_bronze_max_payload_bytes()
-    source = f"reference_data:{provider_id}:{dataset}"
-    if len(source.encode()) > 128:
-        raise ValueError("REFERENCE_SOURCE_ID_BOUND")
+    source = f"reference_data:{provider_id}"
 
     for item in payloads:
         if not isinstance(item, ProviderPayload):
@@ -133,46 +133,31 @@ def ingest_reference_data(
             if source_available_at > item.received_at:
                 raise ValueError("REFERENCE_SOURCE_CLOCK_AFTER_RECEIPT")
         _aware(item.received_at, "REFERENCE_RECEIPT_CLOCK_REQUIRED")
-        prepared.append(
-            (
-                item,
-                BronzeEvent(
-                    source=source,
-                    capture_session_id="pending",
-                    source_record_id=item.source_record_id,
-                    received_at=item.received_at,
-                    payload=item.payload,
-                    payload_format=PAYLOAD_FORMAT,
-                    origin_kind=ORIGIN_KIND,
-                    exchange_ts=source_available_at,
-                    provider_event_id=item.source_record_id,
-                ),
-            )
-        )
+        prepared.append(item)
 
     scope_document = [
         VERSION,
         provider_id,
         dataset,
         subject,
-        from_dt.isoformat(),
-        to_dt.isoformat(),
+        from_utc.isoformat(),
+        to_utc.isoformat(),
     ]
     scope = _sha(_canonical(scope_document))
-    source_label = f"reference_data:{provider_id}:{dataset}:{scope[:16]}"
+    source_label = f"reference_data:{provider_id}:{scope[:16]}"
     events = tuple(
         BronzeEvent(
-            source=event.source,
+            source=source,
             capture_session_id=scope,
-            source_record_id=event.source_record_id,
-            received_at=event.received_at,
-            payload=event.payload,
-            payload_format=event.payload_format,
-            origin_kind=event.origin_kind,
-            exchange_ts=event.exchange_ts,
-            provider_event_id=event.provider_event_id,
+            source_record_id=item.source_record_id,
+            received_at=item.received_at,
+            payload=item.payload,
+            payload_format=PAYLOAD_FORMAT,
+            origin_kind=ORIGIN_KIND,
+            exchange_ts=item.source_available_at,
+            provider_event_id=item.source_record_id,
         )
-        for _item, event in prepared
+        for item in prepared
     )
     manifest = _canonical(
         {
@@ -181,8 +166,8 @@ def ingest_reference_data(
             "provider_id": provider_id,
             "dataset": dataset,
             "subject": subject,
-            "from": from_dt.isoformat(),
-            "to": to_dt.isoformat(),
+            "from": from_utc.isoformat(),
+            "to": to_utc.isoformat(),
             "records": [
                 {
                     "source_record_id": item.source_record_id,
@@ -193,7 +178,7 @@ def ingest_reference_data(
                     ),
                     "received_at": item.received_at.isoformat(),
                 }
-                for item, _event in prepared
+                for item in prepared
             ],
         }
     )
