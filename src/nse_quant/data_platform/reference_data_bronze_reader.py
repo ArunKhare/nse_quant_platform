@@ -255,8 +255,18 @@ def read_reference_data_batch(
                 or _sha(payload) != payload_hash
             ):
                 raise ValueError("REFERENCE_EVENT_LINEAGE_MISMATCH")
-            if not isinstance(received_at, datetime) or received_at.tzinfo is None:
+            if (
+                not isinstance(received_at, datetime)
+                or received_at.tzinfo is None
+                or received_at.utcoffset() is None
+            ):
                 raise ValueError("REFERENCE_EVENT_RECEIPT_CLOCK_INVALID")
+            if (
+                not isinstance(recorded_at, datetime)
+                or recorded_at.tzinfo is None
+                or recorded_at.utcoffset() is None
+            ):
+                raise ValueError("REFERENCE_EVENT_RECORDING_CLOCK_INVALID")
             if source_available_at is not None and (
                 not isinstance(source_available_at, datetime)
                 or source_available_at.tzinfo is None
@@ -290,6 +300,8 @@ def read_reference_data_batch(
                 raise ValueError("REFERENCE_EVENT_CONFLICT_VARIANT")
             if type(sequence) is not int or sequence <= 0:
                 raise ValueError("REFERENCE_EVENT_SEQUENCE_INVALID")
+            if verified_records and sequence <= verified_records[-1]["ingest_sequence"]:
+                raise ValueError("REFERENCE_EVENT_SEQUENCE_ORDER_INVALID")
 
             manifest_record = records[index]
             if (
