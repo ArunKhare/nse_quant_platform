@@ -400,3 +400,47 @@ atomic slot replacement, process/thread ownership and reader revalidation.
 The real Quack integration suite now also exercises the Gold query allowlist
 and rejects table scans and mutations. Run both focused and real integration
 tests locally before treating this slice as accepted.
+
+
+## 15. Versioned decision-eligibility contract (P0 safety / forward compatibility)
+
+Decision eligibility is an immutable assertion attached to a versioned artifact,
+not a mutable property that a serving adapter, consumer, or operator can grant.
+The current `option_chain_features@1` and `gold_decision_bundle@1` contracts
+permanently require `decision_eligibility_asserted=false`. Historical v1
+artifacts and exact replays retain that value; they are never upgraded in place.
+
+The shared validator in `data_platform.decision_eligibility` separates the
+version-independent assertion/evidence rules from version-specific policy:
+
+- A false assertion is valid without an eligibility policy and remains the
+  default for new/unapproved contract versions.
+- A true assertion for either v1 contract is rejected unconditionally, even
+  when a future policy object is supplied.
+- A future contract version may assert true only when the consumer supplies a
+  trusted, independently configured `EligibilityPolicy` whose contract,
+  policy ID and policy version match the artifact.
+- The policy defines the exact required acceptance gate IDs. Each gate must
+  have one evidence record with a stable evidence ID, SHA-256 content pin,
+  timezone-aware verification timestamp no later than the assertion time,
+  and a verifier identity. Duplicate/missing gates, future-dated evidence,
+  malformed pins, policy mismatch and repeated verifier identities fail closed.
+- The artifact cannot self-register a policy or choose a different policy
+  definition. Policy registration/approval remains an explicit trusted-code
+  and governance action, not a payload-controlled capability.
+
+This is a forward-compatible validation primitive, not approval of a v2
+contract, not evidence that any gate has passed, and not a decision-eligibility
+promotion. No v2 policy is registered by this change. The current native IV30
+calibration requirement (423 complete sessions), pinned expiry/forward/rate
+inputs, replay, freshness, provenance and independent operational acceptance
+gates remain unchanged. The configured 7% rate remains a model parameter, not
+live market-rate evidence. Paper trading remains the only permitted execution
+mode; live order execution remains disabled.
+
+When a future eligible contract is introduced, it must define its own immutable
+schema/version, embed the policy identity and evidence manifest in the hashed
+artifact, register the trusted policy independently, and add consumer-specific
+eligibility enforcement. Quack validates and transports the assertion/evidence;
+it does not grant eligibility. Research consumers must explicitly distinguish
+exploratory use of non-eligible evidence from decision-authorized use.
