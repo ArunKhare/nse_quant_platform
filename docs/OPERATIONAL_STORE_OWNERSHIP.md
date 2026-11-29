@@ -1,6 +1,6 @@
 # Operational DuckDB Store Ownership
 
-**Status:** Implementation inventory — schema cutover not yet complete  
+**Status:** Stage D runtime cutover implemented; Stage E cross-process operational acceptance pending  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
 **Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
@@ -74,7 +74,7 @@ At the inspected HEAD:
 4. `DecisionRepository` writes `decisions`, `gate_results`, and `risk_decisions`.
 5. `PositionRepository` writes `strategy_positions`, `positions`, `exit_events`, and `post_trade_reviews`.
 6. `kite_stream.py` now opens `open_market_data_store()` and is the designated writer for the target market-data store.
-7. `scripts/run_paper_loop.py` currently constructs one `DuckDBStore()`, passes it to `DecisionLoop`, and performs market-data capture from that process.
+7. Live mode in `scripts/run_paper_loop.py` consumes the validated immutable market-state snapshot facade and owns only `decisions.duckdb` plus `paper_orders.duckdb`; it does not authenticate to Kite, capture chains, write spot candles, or open the live market-data database. Its isolated replay mode uses a temporary copy of a caller-supplied quiescent market-data database.
 8. `DecisionLoop` supports separately injected `decisions_store` and `paper_orders_store`; decision/gate/evidence records route to the decisions store, and order/position repositories route to the paper-orders store. Split-store mode now requires an explicit chain-snapshot provider and disables both fetched-option-stream and feature-snapshot writes from the paper-loop process. Legacy single-store mode retains its compatibility writes.
 9. `kite_stream.py` now aggregates completed WebSocket ticks into canonical 1m spot candles, refreshes `spot_features`, and supports explicit provider warm-up for configured canonical intervals (`1m` and `day`). The aggregator discards the first partial minute after startup, ignores out-of-order ticks, derives per-minute volume from Kite's cumulative `volume_traded` counter, and drops unconfirmed bars across gaps or session breaks.
 10. `kite_stream.py` publishes immutable `market_state_v1` JSON versions under the configured data root, with an atomically replaced `latest.json` pointer. The payload includes option-chain snapshots, option feature snapshots, latest spot tick/features, source provenance, capture completeness, and a reference to a separate `market_state_history_v1` manifest. Its `complete` flag means capture-observation completeness only; `decision_eligibility_asserted` remains false.
@@ -92,6 +92,7 @@ At the inspected HEAD:
 21. `market_state_history_v1` is an operational capture-history bundle, not a Gold decision artifact. The existing `legacy_market_gold_bundle.py` and `legacy_market_publication.py` paths are explicitly `RESEARCH_ONLY` and do not assert decision eligibility. They cannot be used as substitutes for a published, point-in-time Gold artifact in the live decision path.
 22. `PublishedMarketStateProvider` reconstructs the exact multi-expiry current chain from a validated capture-observation payload. It checks artifact scope, decision-eligibility flag, component completeness, source timestamp, underlying, expiry identity and duplicate instrument tokens; it has no provider/network or database fallback. Its focused tests have been added but require local execution.
 23. `SnapshotMarketDataStore.refresh_from_snapshot()` opens and validates a candidate immutable generation before swapping the in-memory DuckDB connection held by the long-lived DecisionLoop dependencies. It rejects symbol/token identity changes and leaves the previous generation intact if validation fails. Its atomic-refresh regression test has been added but requires local execution. The paper-loop launcher has not yet been cut over.
+25. The optional Quack market-state transport is now wired behind `quack.enabled`: `kite_stream` publishes the exact versioned `market_state_v1` payload to an allowlisted service slot, and `run_paper_loop.py` reads it through an authenticated, process/thread-owned client session. The reader also validates the local immutable snapshot pointer and requires the Quack `snapshot_id`/`published_at` to match it; Quack errors or identity mismatches fail closed without falling back to the local payload. Quack remains disabled by default, requires the optional `quack` extra and shared `QUACK__TOKEN`, and is not accepted for operational use until real integration tests pass on supported Windows and Linux environments.
 
 ## 3.1 Stage C point-in-time read-dependency inventory
 
@@ -175,6 +176,11 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 - [x] Run the published-snapshot adapter, facade-refresh, and launcher regression tests locally, then run all quality gates. User confirmed all tests passed on 2026-11-28; Stage D local validation is accepted.
 
 ### Stage E — Operational acceptance
+
+- [x] Add the optional market-state Quack publisher to the Kite capture entry point, preserving the immutable file/Parquet publication as the local lineage and history contract.
+- [x] Add the authenticated Quack market-state reader to the paper-loop entry point; compare the exact Quack snapshot identity with the validated local pointer and fail closed on service failure or mismatch.
+- [x] Keep Quack disabled by default and move its extension into the optional `quack` installation extra; require a shared URL-safe token when enabled.
+- [ ] Run the new market-state Quack integration tests with the optional extra on Windows and supported Linux before enabling the transport.
 
 - [x] Harden the optional Quack snapshot boundary with process/thread ownership,
       bounded service resources, exact server-side read authorization, and
