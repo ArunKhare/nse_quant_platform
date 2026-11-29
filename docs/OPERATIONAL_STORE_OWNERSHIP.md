@@ -176,6 +176,13 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
 
 ### Stage E — Operational acceptance
 
+- [x] Harden the optional Quack snapshot boundary with process/thread ownership,
+      bounded service resources, exact server-side read authorization, and
+      explicit reader-session lifecycle.
+- [x] Add opt-in real multi-process Quack integration coverage for concurrent
+      reader progress, unauthorized SQL/token rejection, and service cleanup.
+- [ ] Execute the real Quack integration suite on supported Windows and Linux
+      environments before any runner is migrated to the service.
 - Test simultaneous capture and paper-loop operation in separate processes.
 - Prove the capture writer progresses while the paper loop consumes published snapshots.
 - Prove dashboard/research access does not open a mutable writer-owned file.
