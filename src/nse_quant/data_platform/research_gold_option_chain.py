@@ -264,6 +264,31 @@ def _build_payload(
         )
 
     manifest_by_revision = {item["revision_id"]: item for item in manifest}
+    quality_rows = silver.execute(
+        f"""
+        SELECT revision_id, count(*),
+               sum(CASE WHEN quality_status = 'VALID' THEN 1 ELSE 0 END),
+               sum(CASE WHEN quality_status = 'QUARANTINED' THEN 1 ELSE 0 END)
+        FROM silver.option_stream_observations
+        WHERE revision_id IN ({placeholders})
+        GROUP BY revision_id
+        """,
+        revision_ids,
+    ).fetchall()
+    observed_quality = {
+        str(row[0]): (int(row[1]), int(row[2]), int(row[3]))
+        for row in quality_rows
+    }
+    if set(observed_quality) != set(revision_ids) or any(
+        observed_quality[item["revision_id"]]
+        != (
+            item["observation_count"],
+            item["observation_count"] - item["quarantined_count"],
+            item["quarantined_count"],
+        )
+        for item in manifest
+    ):
+        raise ResearchGoldRejected("SILVER_REVISION_QUALITY_COUNTS_MISMATCH")
     latest_source_row_time = silver.execute(
         f"""
         SELECT max(recorded_at)
