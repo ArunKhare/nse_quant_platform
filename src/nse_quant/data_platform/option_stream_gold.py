@@ -130,6 +130,69 @@ def _schema(conn: duckdb.DuckDBPyConnection) -> None:
         raise ValueError("SILVER_OPTION_STREAM_SCHEMA_MISMATCH")
 
 
+
+def _verify_silver_audit(
+    silver: duckdb.DuckDBPyConnection,
+    *,
+    job_id: str,
+    revision_id: str,
+    context_sha256: str,
+) -> bool:
+    """Verify the exact audited Silver build before deriving Gold."""
+    jobs = silver.execute(
+        "SELECT command_name,scope_ref,config_hash,code_revision,parent_job_id,created_at "
+        "FROM medallion_audit.jobs WHERE job_id=? LIMIT 2",
+        [job_id],
+    ).fetchall()
+    if len(jobs) != 1:
+        raise ValueError("SILVER_ORIGINAL_AUDIT_JOB_MISSING")
+    command, scope_ref, config_hash, code_revision, parent_job_id, created_at = jobs[0]
+    if (
+        command != "normalize.option_stream_silver@2"
+        or scope_ref != "sha256:" + revision_id
+        or config_hash != context_sha256
+        or not _pin(config_sha256)
+        or not isinstance(code_revision, str)
+        or len(code_revision) != 40
+        or parent_job_id is not None
+    ):
+        raise ValueError("SILVER_ORIGINAL_AUDIT_BINDING_MISMATCH")
+    history = silver.execute(
+        "SELECT event_index,state,recorded_at FROM medallion_audit.job_events "
+        "WHERE job_id=? ORDER BY event_index",
+        [job_id],
+    ).fetchall()
+    if [(row[0], row[1]) for row in history] != [
+        (1, "PLANNED"),
+        (2, "RUNNING"),
+        (3, "SUCCEEDED"),
+    ]:
+        raise ValueError("SILVER_ORIGINAL_AUDIT_NOT_SUCCEEDED")
+    planned, running, succeeded = (row[2] for row in history)
+    if not created_at <= planned <= running <= succeeded:
+        raise ValueError("SILVER_ORIGINAL_AUDIT_CLOCK_ORDER_INVALID")
+    attempts = silver.execute(
+        "SELECT job_id,recorded_at FROM silver.option_stream_attempts "
+        "WHERE revision_id=? LIMIT 2",
+        [revision_id],
+    ).fetchall()
+    revisions = silver.execute(
+        "SELECT job_id,recorded_at FROM silver.option_stream_revisions "
+        "WHERE revision_id=? LIMIT 2",
+        [revision_id],
+    ).fetchall()
+    if (
+        len(attempts) != 1
+        or len(revisions) != 1
+        or attempts[0][0] != job_id
+        or revisions[0][0] != job_id
+        or not running <= revisions[0][1] <= succeeded
+        or not running <= attempts[0][1] <= succeeded
+    ):
+        raise ValueError("SILVER_ORIGINAL_AUDIT_RECORDING_MISMATCH")
+    return True
+
+
 def _catalog(conn: duckdb.DuckDBPyConnection) -> str:
     row = conn.execute("SELECT current_catalog()").fetchone()
     if row is None:
@@ -247,11 +310,20 @@ def build_option_chain_features(
         filters.append("CAST(r.recorded_at AT TIME ZONE 'Asia/Kolkata' AS DATE) <= ?")
         params.append(end_date)
     where = ("WHERE " + " AND ".join(filters)) if filters else ""
+    revision_columns = {
+        row[0]
+        for row in silver.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='silver' AND table_name='option_stream_revisions'"
+        ).fetchall()
+    }
+    has_silver_job_id = "job_id" in revision_columns
+    job_column = ", job_id" if has_silver_job_id else ""
     revisions = silver.execute(
         f"""
         SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
                bronze_envelope_hash, bronze_recording_fingerprint, bronze_source_label,
-               context_sha256, observation_count, quarantined_count, recorded_at
+               context_sha256, observation_count, quarantined_count, recorded_at{job_column}
         FROM {rev_table} r
         {where}
         ORDER BY recorded_at, revision_id
@@ -273,7 +345,18 @@ def build_option_chain_features(
             observation_count,
             quarantined_count,
             recorded_at,
-        ) = revision
+        ) = revision[:10]
+        silver_job_id = revision[10] if has_silver_job_id else None
+        silver_audit_verified = (
+            _verify_silver_audit(
+                silver,
+                job_id=silver_job_id,
+                revision_id=revision_id,
+                context_sha256=context_sha256,
+            )
+            if silver_job_id is not None
+            else False
+        )
         feature_revision_id = _sha(
             _canonical(
                 [
@@ -334,6 +417,8 @@ def build_option_chain_features(
                 "version": VERSION,
                 "silver_revision_id": revision_id,
                 "silver_context_sha256": context_sha256,
+                "silver_audit_job_id": silver_job_id,
+                "silver_audit_verified": silver_audit_verified,
                 "bronze_pins": {
                     "snapshot_id": snapshot_id,
                     "capture_event_id": capture_event_id,
