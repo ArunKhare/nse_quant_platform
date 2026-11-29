@@ -17,16 +17,16 @@ import duckdb
 
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.live_option_stream_bronze import (
+    option_stream_bronze_path,
+    resolve_code_revision,
+)
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
     register_option_chain_gold_contract,
 )
 from nse_quant.ops.paper_loop_lock import OperationalProcessLock
-from nse_quant.data_platform.live_option_stream_bronze import (
-    option_stream_bronze_path,
-    resolve_code_revision,
-)
 from scripts.migration.build_option_stream_silver import (
     already_built,
     build_silver_snapshot,
