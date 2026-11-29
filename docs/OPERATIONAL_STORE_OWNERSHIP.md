@@ -332,7 +332,7 @@ Focused regression tests are in `tests/scripts/test_operational_report_store_own
 
 The remaining mixed-store/reporting work is intentionally not covered by a blind replacement:
 - `scripts/loop_status.py` reads market features/regimes, decisions/risk decisions, and paper-order lifecycle tables; it needs three separately owned read-only connections.
-- `scripts/regime_coverage_report.py` combines decisions, market regimes, and post-trade reviews across three stores. Its joins must be redesigned explicitly rather than assuming cross-database SQL visibility.
+- `scripts/regime_coverage_report.py` now opens the decisions, market-data, and paper-orders stores independently. It resolves point-in-time regime attribution in timestamp order and joins proposals to positions and reviews by exact identifiers in memory; it does not issue cross-store SQL. Focused regression coverage verifies store routing, exact joins, review selection, and cleanup.
 - `scripts/evaluate_regime_policy.py` currently opens a legacy DuckDB connection that is unused in the script, while `evaluate_regime_policy()` itself reads the legacy monolithic path and joins decision evidence to paper positions/reviews. Removing the unused handle alone would not migrate the underlying data dependency; a separate multi-store research-read design is required.
 
 ## 8. P0 implementation closure and deferred acceptance
@@ -373,3 +373,26 @@ verify read-only factory selection, SQL routing, and cleanup on query failure.
 **Status:** Implemented; local focused and full QA pending user execution.
 This migration does not validate migrated database contents or live operational
 concurrency; those remain deferred under the P0 acceptance boundary.
+
+
+## 3.5 Point-in-time regime coverage report
+
+`scripts/regime_coverage_report.py` now uses three independent read-only
+connections:
+
+- Decisions: decision timestamps, types, and payloads.
+- Market data: legacy daily regime observations for the requested symbol.
+- Paper orders: strategy positions and post-trade reviews.
+
+The report attributes each decision to the latest regime observation whose
+timestamp is less than or equal to the decision timestamp. It then resolves
+`proposal_id → strategy_position_id → post_trade_reviews` using exact keys;
+the previous prefix-LIKE review lookup and invalid review timestamp ordering
+are removed. The latest review is selected by its actual `ts` column. No
+cross-store SQL, legacy monolithic connection, or fallback is used. All opened
+stores are closed through nested cleanup.
+
+Focused regression coverage is in
+`tests/scripts/test_regime_coverage_report.py`.
+
+**Status:** Implemented; local focused and full QA pending user execution.
