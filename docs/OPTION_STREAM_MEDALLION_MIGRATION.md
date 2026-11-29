@@ -49,7 +49,13 @@ preserves the exact operational rows including those calculated fields. The
 two recordings serve different consumers and are not silently substituted for
 one another.
 
-Bronze is opened and closed for each append; `kite_stream` does not hold the Bronze file lock for its lifetime. The independent worker opens Bronze read-only only while copying a bounded batch into memory, closes it before Silver writes, and owns the Silver and Gold writers. A short cross-process Bronze lock collision is retried. A pending capture is retained in memory and retried; operational market-state publication and paper-loop evaluation do not wait for Silver or Gold.
+The native raw-chain Bronze append does not by itself create a native IV30
+surface observation or decision-time input. The existing reviewed expiry
+calendar, forward/rate evidence, native surface Silver recording, and exact
+observation/hash pin requirements remain in force. No latest-row discovery or
+automatic IV30 eligibility is introduced here.
+
+Bronze connections are short-lived and closed for each append; `kite_stream` does not hold the Bronze file lock for its lifetime. The independent worker opens Bronze read-only only while copying a bounded batch into memory, closes it before Silver writes, and owns the Silver and Gold writers. A short cross-process Bronze lock collision is retried. A pending capture is retained in memory and retried; operational market-state publication and paper-loop evaluation do not wait for Silver or Gold.
 
 Run the independent worker in a separate terminal:
 
