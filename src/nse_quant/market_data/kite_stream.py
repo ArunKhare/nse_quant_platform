@@ -28,6 +28,7 @@ from ..market_data.market_state_publication import (
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 from ..market_data.normalizer import normalize_tick
 from ..market_data.provider_registry import (
+    HistoricalCandleProvider,
     LiveOptionChainProvider,
     MarketDataProviderRegistry,
     ProviderRequest,
@@ -368,6 +369,9 @@ def main() -> int:
         provider = select_provider_for_requests(registry, "kite", tuple(required_capabilities))
         if not isinstance(provider, LiveOptionChainProvider):
             raise TypeError("selected_provider_does_not_implement_live_option_chain_contract")
+
+        if warmup_from is not None and not isinstance(provider, HistoricalCandleProvider):
+            raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
 
         store = open_market_data_store()
     except BaseException:

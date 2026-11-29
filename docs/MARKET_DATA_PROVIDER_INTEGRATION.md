@@ -26,7 +26,8 @@ ProviderCapability, ProviderRequest and MarketDataProviderRegistry.
 Capabilities are declared per asset class, dataset, acquisition mode and
 interval. The registry is process-local, not a credentials store or service
 discovery mechanism. Capability-specific protocols define the method
-contracts consumed by historical-candle backfill and live option-chain capture.
+contracts consumed by historical-candle backfill, live option-chain capture,
+and future historical option-chain adapters.
 The live Kite stream owner and historical candle backfill, gap-repair and
 multi-symbol import entry points register their adapter, select the named
 provider against every capability required by the run, and reject an adapter
@@ -49,8 +50,11 @@ kite. Current declarations:
 | Index options, equity options | option_chain_snapshot | snapshot | not applicable |
 
 Historical option-chain backfill is deliberately not declared because the
-current adapter does not implement it. This declaration does not expand Kite's
-API or imply that returned data is decision-eligible.
+current Kite adapter does not implement it. A typed HistoricalOptionChainProvider
+protocol defines the extension contract for a future adapter, but no current
+provider advertises or implements historical option-chain acquisition. This
+declaration does not expand Kite's API or imply that returned data is
+decision-eligible.
 
 ## Source authority and execution separation
 

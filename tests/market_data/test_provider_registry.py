@@ -11,6 +11,7 @@ from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     HistoricalCandleProvider,
+    HistoricalOptionChainProvider,
     LiveOptionChainProvider,
     MarketDataProviderRegistry,
     ProviderCapability,
@@ -124,6 +125,34 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
     assert registry.select("kite", ProviderRequest("index_options", "option_chain_snapshot", "snapshot")) is adapter
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("kite", ProviderRequest("equity_options", "option_chain_snapshot", "historical"))
+
+
+class FakeHistoricalOptionsProvider:
+    provider_id = "archive"
+    capabilities = (
+        ProviderCapability(
+            ("index_options", "equity_options"),
+            ("option_chain_snapshot",),
+            ("historical",),
+        ),
+    )
+
+    def get_historical_chain_snapshots(self, underlying, from_dt, to_dt):
+        return []
+
+
+def test_historical_option_chain_provider_contract_is_available_for_future_adapters() -> None:
+    provider = FakeHistoricalOptionsProvider()
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+
+    selected = registry.select(
+        "archive",
+        ProviderRequest("index_options", "option_chain_snapshot", "historical"),
+    )
+    assert isinstance(selected, HistoricalOptionChainProvider)
+    assert selected is provider
+
 
 
 def test_provider_selection_requires_all_run_capabilities() -> None:
