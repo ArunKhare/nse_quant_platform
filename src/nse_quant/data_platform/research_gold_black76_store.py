@@ -1,0 +1,365 @@
+"""Immutable, audited Gold publication for Research Black-76 analytics."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+import duckdb
+
+from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform import research_gold_black76 as black76
+
+VERSION = black76.VERSION
+BUILD_COMMAND = "publish.research_gold_black76@1"
+TABLE_NAME = "research_black76_surface_artifacts"
+
+
+class ResearchGoldBlack76StoreRejected(ValueError):
+    """Black-76 analytics artifact cannot be published or retrieved."""
+
+
+def _catalog_name(conn: duckdb.DuckDBPyConnection) -> str:
+    row = conn.execute("SELECT current_database()").fetchone()
+    if row is None or not row or not isinstance(row[0], str) or not row[0]:
+        raise ResearchGoldBlack76StoreRejected("GOLD_CATALOG_UNAVAILABLE")
+    catalog = row[0]
+    if not catalog.replace("_", "").isalnum():
+        raise ResearchGoldBlack76StoreRejected("INVALID_DATABASE_IDENTIFIER")
+    return catalog
+
+
+def _table(conn: duckdb.DuckDBPyConnection) -> str:
+    catalog = _catalog_name(conn)
+    return f'"{catalog}"."gold"."{TABLE_NAME}"'
+
+
+def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
+    rows = conn.execute(
+        "SELECT path, readonly FROM duckdb_databases() "
+        "WHERE database_name=current_database()"
+    ).fetchall()
+    if len(rows) != 1 or not rows[0][0] or rows[0][1] is not True:
+        raise ResearchGoldBlack76StoreRejected("FILE_BACKED_GOLD_READ_ONLY_REQUIRED")
+
+
+def initialize_research_gold_black76_store(
+    gold: duckdb.DuckDBPyConnection,
+) -> None:
+    """Initialize the dedicated immutable analytics artifact table."""
+    AuditLedger(gold).initialize()
+    catalog = _catalog_name(gold)
+    gold.execute(f'CREATE SCHEMA IF NOT EXISTS "{catalog}"."gold"')
+    gold.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {_table(gold)} (
+            artifact_id VARCHAR PRIMARY KEY,
+            artifact_sha256 VARCHAR NOT NULL,
+            payload BLOB NOT NULL,
+            available_at TIMESTAMPTZ NOT NULL,
+            recorded_at TIMESTAMPTZ NOT NULL,
+            job_id VARCHAR NOT NULL
+        )
+        """
+    )
+
+
+def _verify_audit(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    job_id: str,
+    artifact_id: str,
+    digest: str,
+    recorded_at: datetime,
+) -> None:
+    jobs = gold.execute(
+        """
+        SELECT command_name, scope_ref, config_hash, parent_job_id, created_at
+        FROM medallion_audit.jobs WHERE job_id = ? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    events = gold.execute(
+        """
+        SELECT event_index, state, recorded_at, reason_code
+        FROM medallion_audit.job_events
+        WHERE job_id = ? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    expected = [
+        (1, "PLANNED", None),
+        (2, "RUNNING", None),
+        (3, "STAGED", None),
+        (4, "VALIDATED", None),
+        (5, "PUBLISHED", None),
+        (6, "SUCCEEDED", None),
+    ]
+    if (
+        len(jobs) != 1
+        or jobs[0][:4] != (BUILD_COMMAND, artifact_id, digest, None)
+        or [(row[0], row[1], row[3]) for row in events] != expected
+    ):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_PUBLICATION_AUDIT_INVALID")
+    timestamps = [
+        jobs[0][4], *(row[2] for row in events), recorded_at
+    ]
+    if any(
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() is None
+        for value in timestamps
+    ) or timestamps != sorted(timestamps):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_PUBLICATION_AUDIT_TIME_INVALID")
+
+
+def publish_research_gold_black76(
+    gold: duckdb.DuckDBPyConnection,
+    document: dict[str, Any],
+    *,
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, Any]:
+    """Publish a validated candidate once; exact retries are idempotent."""
+    if not isinstance(actor_id, str) or not actor_id.strip():
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ACTOR_REQUIRED")
+    if (
+        not isinstance(code_revision, str)
+        or len(code_revision) != 40
+        or any(char not in "0123456789abcdef" for char in code_revision)
+    ):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_CODE_REVISION_REQUIRED")
+    try:
+        black76.replay_research_gold_black76_bundle(
+            document,
+            expected_sha256=black76._sha(black76._canonical(document)),
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_CANDIDATE_REPLAY_FAILED") from exc
+    payload = black76._canonical(document)
+    if len(payload) > black76.MAX_INPUT_BYTES:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_SIZE_LIMIT")
+    digest = black76._sha(payload)
+    artifact_id = document["artifact_id"]
+    available_at = black76._clock(document["evidence_pins"]["snapshot_ts"])
+    table = _table(gold)
+    existing = gold.execute(
+        f"""
+        SELECT artifact_sha256, payload, available_at, recorded_at, job_id
+        FROM {table} WHERE artifact_id = ?
+        """,
+        [artifact_id],
+    ).fetchall()
+    if existing:
+        if (
+            len(existing) != 1
+            or existing[0][0] != digest
+            or bytes(existing[0][1]) != payload
+            or existing[0][2] != available_at
+        ):
+            raise ResearchGoldBlack76StoreRejected("BLACK76_IMMUTABLE_CONFLICT")
+        _verify_audit(
+            gold,
+            job_id=str(existing[0][4]),
+            artifact_id=artifact_id,
+            digest=digest,
+            recorded_at=existing[0][3],
+        )
+        return {
+            "status": "EXACT_RETRY",
+            "artifact_id": artifact_id,
+            "artifact_sha256": digest,
+            "available_at": available_at.isoformat(),
+            "decision_eligibility_asserted": False,
+        }
+
+    ledger = AuditLedger(gold)
+    job_id = ledger.plan_job(
+        command_name=BUILD_COMMAND,
+        actor_id=actor_id,
+        scope_ref=artifact_id,
+        code_revision=code_revision,
+        config_hash=digest,
+    )
+    with ledger.execution(job_id):
+        recorded_at = datetime.now(UTC)
+        gold.execute("BEGIN TRANSACTION")
+        try:
+            gold.execute(
+                f"""
+                INSERT INTO {table}
+                    (artifact_id, artifact_sha256, payload, available_at, recorded_at, job_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [artifact_id, digest, payload, available_at, recorded_at, job_id],
+            )
+            rows = gold.execute(
+                f"""
+                SELECT artifact_sha256, payload, available_at, recorded_at, job_id
+                FROM {table} WHERE artifact_id = ?
+                """,
+                [artifact_id],
+            ).fetchall()
+            if (
+                len(rows) != 1
+                or rows[0][0] != digest
+                or bytes(rows[0][1]) != payload
+                or rows[0][2] != available_at
+                or rows[0][3] != recorded_at
+                or rows[0][4] != job_id
+            ):
+                raise ResearchGoldBlack76StoreRejected("BLACK76_READBACK_MISMATCH")
+            ledger.transition(job_id, JobState.STAGED)
+            ledger.transition(job_id, JobState.VALIDATED)
+            gold.execute("COMMIT")
+        except BaseException:
+            gold.execute("ROLLBACK")
+            raise
+        ledger.transition(job_id, JobState.PUBLISHED)
+    _verify_audit(
+        gold,
+        job_id=job_id,
+        artifact_id=artifact_id,
+        digest=digest,
+        recorded_at=recorded_at,
+    )
+    return {
+        "status": "PUBLISHED",
+        "artifact_id": artifact_id,
+        "artifact_sha256": digest,
+        "available_at": available_at.isoformat(),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def retrieve_research_gold_black76(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    artifact_id: str,
+    expected_sha256: str,
+    as_of: datetime,
+) -> dict[str, Any]:
+    """Retrieve one exact analytics artifact with audit and as-of validation."""
+    _readonly(gold)
+    if not black76._pin(artifact_id) or not black76._pin(expected_sha256):
+        raise ResearchGoldBlack76StoreRejected("EXACT_BLACK76_ARTIFACT_PINS_REQUIRED")
+    if (
+        not isinstance(as_of, datetime)
+        or as_of.tzinfo is None
+        or as_of.utcoffset() is None
+    ):
+        raise ResearchGoldBlack76StoreRejected("AWARE_BLACK76_AS_OF_REQUIRED")
+    rows = gold.execute(
+        f"""
+        SELECT artifact_sha256, payload, available_at, recorded_at, job_id
+        FROM {_table(gold)} WHERE artifact_id = ?
+        """,
+        [artifact_id],
+    ).fetchall()
+    if len(rows) != 1:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_NOT_FOUND_OR_CONFLICTED")
+    digest, raw, available_at, recorded_at, job_id = rows[0]
+    payload = bytes(raw)
+    if digest != expected_sha256 or black76._sha(payload) != digest:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_HASH_MISMATCH")
+    if available_at > as_of.astimezone(UTC):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_NOT_AVAILABLE_AS_OF")
+    _verify_audit(
+        gold,
+        job_id=str(job_id),
+        artifact_id=artifact_id,
+        digest=digest,
+        recorded_at=recorded_at,
+    )
+    try:
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_MALFORMED") from exc
+    if (
+        not isinstance(document, dict)
+        or black76._canonical(document) != payload
+        or document.get("artifact_id") != artifact_id
+        or document.get("decision_eligibility_asserted") is not False
+        or black76._clock(document.get("evidence_pins", {}).get("snapshot_ts"))
+        != available_at
+    ):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_SCHEMA_OR_AVAILABILITY_INVALID")
+    try:
+        black76.replay_research_gold_black76_bundle(
+            document, expected_sha256=digest
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_REPLAY_INVALID") from exc
+    return {
+        "status": "AVAILABLE",
+        "artifact": document,
+        "artifact_sha256": digest,
+        "available_at": available_at.isoformat(),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def replay_research_gold_black76(
+    document: dict[str, Any],
+    *,
+    source_artifact: dict[str, Any],
+    expected_source_sha256: str,
+    expected_sha256: str,
+) -> dict[str, Any]:
+    """Rebuild from the exact raw Research Gold artifact and retained evidence pins."""
+    if (
+        not isinstance(document, dict)
+        or not black76._pin(expected_sha256)
+        or black76._sha(black76._canonical(document)) != expected_sha256
+    ):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_REPLAY_ARTIFACT_PIN_INVALID")
+    try:
+        bundle = document["bundle"]
+        evidence = bundle["evidence"]
+        calendar_raw = black76.native_canonical(
+            {"kind": "calendar", "data": evidence["calendar"]}
+        )
+        forward_rows = [
+            {key: row[key] for key in ("expiry_close", "kind", "evidence")}
+            for row in evidence["forwards"]
+        ]
+        rate_rows = {
+            row["expiry_close"]: row["rate"] for row in evidence["forwards"]
+        }
+        forward_raw = black76.native_canonical(
+            {"kind": "forward", "data": forward_rows}
+        )
+        rate_raw = black76.native_canonical(
+            {"kind": "rate", "data": rate_rows}
+        )
+        pins = document["evidence_pins"]
+        if (
+            black76._sha(calendar_raw) != pins["calendar_sha256"]
+            or black76._sha(forward_raw) != pins["forward_sha256"]
+            or black76._sha(rate_raw) != pins["rate_sha256"]
+        ):
+            raise ResearchGoldBlack76StoreRejected("BLACK76_REPLAY_EVIDENCE_PIN_MISMATCH")
+        rebuilt = black76.build_research_gold_black76_bundle(
+            source_artifact,
+            expected_source_sha256=expected_source_sha256,
+            snapshot_ts=black76._clock(pins["snapshot_ts"]),
+            calendar_artifact=calendar_raw,
+            calendar_sha256=pins["calendar_sha256"],
+            forward_artifact=forward_raw,
+            forward_sha256=pins["forward_sha256"],
+            rate_artifact=rate_raw,
+            rate_sha256=pins["rate_sha256"],
+            policy=document["policy"],
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, ResearchGoldBlack76StoreRejected):
+            raise
+        raise ResearchGoldBlack76StoreRejected("BLACK76_EXACT_REPLAY_FAILED") from exc
+    if black76._canonical(rebuilt) != black76._canonical(document):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_EXACT_REPLAY_MISMATCH")
+    return {
+        "status": "REPLAYED",
+        "artifact_id": document["artifact_id"],
+        "artifact_sha256": expected_sha256,
+        "decision_eligibility_asserted": False,
+    }
