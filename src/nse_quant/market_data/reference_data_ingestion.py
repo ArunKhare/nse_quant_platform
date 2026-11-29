@@ -121,12 +121,12 @@ def ingest_reference_data(
     jobs = _qualified(bronze, "medallion_audit", "jobs")
     variants = store.object_name("event_variants")
     batches = store.object_name("ingest_batches")
-    for table, field, value in (
+    for table, field, scope_value in (
         (jobs, "scope_ref", "sha256:" + scope),
         (variants, "capture_session_id", scope),
         (batches, "batch_key", scope),
     ):
-        if bronze.execute(f'SELECT 1 FROM {table} WHERE "{field}"=? LIMIT 1', [value]).fetchone():
+        if bronze.execute(f'SELECT 1 FROM {table} WHERE "{field}"=? LIMIT 1', [scope_value]).fetchone():
             raise ValueError("REFERENCE_DATA_FIRST_WRITE_ORIGINAL_OBLIGATION")
 
     payloads = provider.fetch_reference_data(dataset, subject, from_utc, to_utc)
