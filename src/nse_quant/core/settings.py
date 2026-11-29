@@ -658,6 +658,7 @@ class Settings(BaseSettings):
     paper_execution: PaperExecutionSettings = Field(default_factory=PaperExecutionSettings)
     market_data: MarketDataSettings = Field(default_factory=MarketDataSettings)
     notifier: NotifierSettings = Field(default_factory=NotifierSettings)
+    redis_url: str | None = Field(default=None, repr=False)
     secrets: KiteSecrets = Field(default_factory=KiteSecrets)
     trading_calendar: TradingCalendarSettings = Field(default_factory=TradingCalendarSettings)
     research: ResearchSettings = Field(default_factory=ResearchSettings)
