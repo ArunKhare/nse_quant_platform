@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Protocol, runtime_checkable
+
+from nse_quant.core.models import ChainSnapshot
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -103,13 +105,27 @@ class HistoricalCandleProvider(MarketDataProviderAdapter, Protocol):
 
 
 @runtime_checkable
-class LiveOptionChainProvider(HistoricalCandleProvider, Protocol):
-    """Live capture capability contract used by the Kite stream owner."""
+class HistoricalOptionChainProvider(MarketDataProviderAdapter, Protocol):
+    """Historical options capability contract for future backfill adapters."""
+
+    def get_historical_chain_snapshots(
+        self,
+        underlying: str,
+        from_dt: datetime,
+        to_dt: datetime,
+    ) -> list[ChainSnapshot]: ...
+
+
+@runtime_checkable
+class LiveOptionChainProvider(MarketDataProviderAdapter, Protocol):
+    """Live option-chain capability contract used by the Kite stream owner."""
 
     @property
     def underlying(self) -> str: ...
 
-    def get_chain_snapshots(self) -> list[Any]: ...
+    def resolve_spot_instrument_token(self, symbol: str) -> int: ...
+
+    def get_chain_snapshots(self) -> list[ChainSnapshot]: ...
 
 
 class MarketDataProviderRegistry:
