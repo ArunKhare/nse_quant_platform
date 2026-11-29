@@ -1,4 +1,4 @@
-"""Cross-process single-owner lock for the operational paper loop."""
+"""Cross-process single-writer locks for operational process roles."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ class OperationalProcessLock:
                     _lock_posix(handle)
                     locked = True
                 except OSError as exc:
-                    raise RuntimeError("paper_loop_already_running") from exc
+                    raise RuntimeError(f"{self.role}_already_running") from exc
 
             metadata = {
                 "role": self.role,
