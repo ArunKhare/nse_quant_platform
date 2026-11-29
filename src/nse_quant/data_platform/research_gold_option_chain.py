@@ -16,6 +16,21 @@ import duckdb
 
 VERSION = "research_option_chain_observations@1"
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+_ARTIFACT_KEYS = frozenset(
+    {
+        "version",
+        "underlying",
+        "start_date",
+        "end_date",
+        "silver_revision_ids",
+        "artifact_id",
+        "available_at",
+        "decision_eligibility_asserted",
+        "source_revisions",
+        "quality",
+        "observations",
+    }
+)
 _REQUIRED_COLUMNS = (
     "revision_id",
     "source_ordinal",
@@ -163,7 +178,7 @@ def _build_payload(
         revision_filter = (
             "revision_id IN (SELECT DISTINCT revision_id "
             "FROM silver.option_stream_observations WHERE underlying = ? "
-            "AND CAST(ts AS DATE) BETWEEN ? AND ?)"
+            "AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?)"
         )
         revision_parameters = [underlying, start_date, end_date]
     revision_rows = silver.execute(
@@ -411,12 +426,28 @@ def retrieve_research_gold_option_chain(
     document = json.loads(payload)
     if (
         not isinstance(document, dict)
+        or set(document) != _ARTIFACT_KEYS
         or document.get("version") != VERSION
         or document.get("artifact_id") != artifact_id
         or _canonical(document) != payload
         or document.get("decision_eligibility_asserted") is not False
+        or document.get("available_at") != _iso(available_at)
+        or not isinstance(document.get("silver_revision_ids"), list)
         or not isinstance(document.get("observations"), list)
         or not isinstance(document.get("source_revisions"), list)
+        or [item.get("revision_id") for item in document["source_revisions"]]
+        != document["silver_revision_ids"]
+        or _sha(
+            _canonical(
+                {
+                    "version": document["version"],
+                    "underlying": document["underlying"],
+                    "start_date": document["start_date"],
+                    "end_date": document["end_date"],
+                    "silver_revision_ids": document["silver_revision_ids"],
+                }
+            )
+        ) != artifact_id
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
     return {
@@ -434,7 +465,12 @@ def replay_research_gold_option_chain(
     expected_sha256: str,
 ) -> dict[str, Any]:
     """Rebuild from exact Silver revision identities and compare canonical bytes."""
-    if not isinstance(artifact, dict) or artifact.get("version") != VERSION:
+    if (
+        not isinstance(artifact, dict)
+        or set(artifact) != _ARTIFACT_KEYS
+        or artifact.get("version") != VERSION
+        or artifact.get("decision_eligibility_asserted") is not False
+    ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
     if not _pin(expected_sha256) or _sha(_canonical(artifact)) != expected_sha256:
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
