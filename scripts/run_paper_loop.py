@@ -365,11 +365,12 @@ def main() -> int:
         )
         candidate_heartbeat: RedisProcessHeartbeat | None = None
         try:
-            candidate_heartbeat = RedisProcessHeartbeat.from_environment(
-                role="paper_loop",
-                run_id=run_id,
-                ttl_seconds=heartbeat_ttl,
-            )
+            if not replay_mode:
+                candidate_heartbeat = RedisProcessHeartbeat.from_environment(
+                    role="paper_loop",
+                    run_id=run_id,
+                    ttl_seconds=heartbeat_ttl,
+                )
             if candidate_heartbeat is not None:
                 candidate_heartbeat.publish("starting")
                 heartbeat = candidate_heartbeat
