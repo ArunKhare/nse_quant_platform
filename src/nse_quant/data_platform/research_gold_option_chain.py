@@ -21,6 +21,14 @@ from nse_quant.data_platform.audit import AuditLedger
 VERSION = "research_option_chain_observations@1"
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 BUILD_COMMAND = "publish.research_option_chain_gold@1"
+_SOURCE_REVISION_KEYS = frozenset(
+    {
+        "revision_id", "bronze_snapshot_id", "bronze_capture_event_id",
+        "bronze_envelope_hash", "bronze_recording_fingerprint",
+        "bronze_source_label", "silver_context_sha256", "observation_count",
+        "quarantined_count", "recorded_at",
+    }
+)
 _ARTIFACT_KEYS = frozenset(
     {
         "version",
@@ -553,6 +561,48 @@ def retrieve_research_gold_option_chain(
         ) != artifact_id
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
+    if (
+        not document["observations"]
+        or set(document["quality"]) != {
+            "valid_observation_count", "quarantined_observation_count",
+            "quarantined_rows_included", "imputation_performed",
+        }
+        or document["quality"]["valid_observation_count"] != len(document["observations"])
+        or document["quality"]["quarantined_rows_included"] is not False
+        or document["quality"]["imputation_performed"] is not False
+        or type(document["quality"]["quarantined_observation_count"]) is not int
+        or document["quality"]["quarantined_observation_count"] < 0
+        or any(set(item) != _SOURCE_REVISION_KEYS for item in document["source_revisions"])
+    ):
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_QUALITY_OR_MANIFEST_INVALID")
+    manifest = {item["revision_id"]: item for item in document["source_revisions"]}
+    if (
+        set(manifest) != set(document["silver_revision_ids"])
+        or sum(item["quarantined_count"] for item in manifest.values())
+        != document["quality"]["quarantined_observation_count"]
+    ):
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_MANIFEST_MISMATCH")
+    availability_times = [_aware(item["recorded_at"]) for item in manifest.values()]
+    for observation in document["observations"]:
+        if not isinstance(observation, dict) or set(observation) != set(_REQUIRED_COLUMNS):
+            raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_SCHEMA_INVALID")
+        source = manifest.get(observation["revision_id"])
+        if (
+            source is None
+            or observation["quality_status"] != "VALID"
+            or observation["underlying"] != document["underlying"]
+            or observation["bronze_snapshot_id"] != source["bronze_snapshot_id"]
+            or observation["bronze_capture_event_id"] != source["bronze_capture_event_id"]
+            or observation["bronze_envelope_hash"] != source["bronze_envelope_hash"]
+            or observation["bronze_recording_fingerprint"]
+            != source["bronze_recording_fingerprint"]
+            or observation["bronze_source_label"] != source["bronze_source_label"]
+        ):
+            raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
+        _aware(observation["ts"])
+        availability_times.append(_aware(observation["recorded_at"]))
+    if available_at != max(availability_times):
+        raise ResearchGoldRejected("RESEARCH_GOLD_AVAILABILITY_MISMATCH")
     return {
         "status": "AVAILABLE",
         "artifact": document,
