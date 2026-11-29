@@ -268,15 +268,20 @@ def _build_payload(
         f"""
         SELECT revision_id, count(*),
                sum(CASE WHEN quality_status = 'VALID' THEN 1 ELSE 0 END),
-               sum(CASE WHEN quality_status = 'QUARANTINED' THEN 1 ELSE 0 END)
+               sum(CASE WHEN quality_status = 'QUARANTINED' THEN 1 ELSE 0 END),
+               sum(CASE WHEN underlying = ?
+                   AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
+                   THEN 1 ELSE 0 END)
         FROM silver.option_stream_observations
         WHERE revision_id IN ({placeholders})
         GROUP BY revision_id
         """,
-        revision_ids,
+        [underlying, start_date, end_date, *revision_ids],
     ).fetchall()
     observed_quality = {
-        str(row[0]): (int(row[1]), int(row[2]), int(row[3]))
+        str(row[0]): (
+            int(row[1]), int(row[2]), int(row[3]), int(row[4])
+        )
         for row in quality_rows
     }
     if set(observed_quality) != set(revision_ids) or any(
@@ -285,6 +290,7 @@ def _build_payload(
             item["observation_count"],
             item["observation_count"] - item["quarantined_count"],
             item["quarantined_count"],
+            item["observation_count"],
         )
         for item in manifest
     ):
