@@ -106,3 +106,18 @@ def test_internal_cm_iv30_rejects_wrong_underlying_and_noncausal_clock() -> None
     )
     assert value is None
     assert metadata["reason"] == "native_surface_iv30_non_causal_timestamps"
+
+
+
+def test_internal_cm_iv30_rejects_timezone_without_offset() -> None:
+    class InvalidTimezone(datetime.tzinfo):
+        def utcoffset(self, _dt):
+            return None
+
+    value, metadata = resolve_replayed_internal_iv30(
+        _envelope(),
+        underlying="NIFTY",
+        decision_as_of=datetime(2026, 11, 29, 10, 0, tzinfo=InvalidTimezone()),
+    )
+    assert value is None
+    assert metadata["reason"] == "decision_as_of_timezone_required"
