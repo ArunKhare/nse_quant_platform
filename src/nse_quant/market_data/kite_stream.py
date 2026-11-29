@@ -16,6 +16,9 @@ from kiteconnect import KiteTicker
 
 from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
+from nse_quant.data_platform.live_native_option_chain_bronze import (
+    preserve_live_native_option_chain_snapshots,
+)
 from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshot,
     resolve_code_revision,
@@ -420,6 +423,10 @@ def main() -> int:
         "status": "PENDING" if medallion_capture_enabled else "DISABLED",
         "decision_eligibility_asserted": False,
     }
+    native_medallion_status: dict[str, Any] = {
+        "status": "PENDING" if medallion_capture_enabled else "DISABLED",
+        "decision_eligibility_asserted": False,
+    }
     if medallion_capture_enabled:
         try:
             medallion_code_revision = resolve_code_revision()
@@ -429,10 +436,14 @@ def main() -> int:
                 "reason": str(exc),
                 "decision_eligibility_asserted": False,
             }
+            native_medallion_status = dict(medallion_status)
             print(f"Live option-stream Bronze capture unavailable: {exc}")
     pending_bronze_capture: tuple[datetime, list[dict[str, Any]]] | None = None
+    pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
     next_bronze_capture = 0.0
     next_bronze_retry = 0.0
+    next_native_capture = 0.0
+    next_native_retry = 0.0
 
     try:
         quack_publisher: MarketStateSnapshotPublisher | None = None
@@ -576,6 +587,63 @@ def main() -> int:
                         "decision_eligibility_asserted": False,
                     }
                     next_bronze_capture = monotonic_now + 30
+            if (
+                medallion_capture_enabled
+                and medallion_code_revision is not None
+                and pending_native_capture is None
+                and monotonic_now >= next_native_capture
+            ):
+                pending_native_capture = (
+                    capture_ts,
+                    [snapshot.model_copy(deep=True) for snapshot in snapshots],
+                    {token: dict(tick) for token, tick in current.items()},
+                )
+            if pending_native_capture is not None and monotonic_now >= next_native_retry:
+                pending_ts, pending_snapshots, pending_ticks = pending_native_capture
+                try:
+                    native_receipts = preserve_live_native_option_chain_snapshots(
+                        settings,
+                        snapshots=pending_snapshots,
+                        run_id=run_id,
+                        ticks=pending_ticks,
+                        actor_id="kite_stream",
+                        code_revision=medallion_code_revision or "",
+                    )
+                    native_medallion_status = {
+                        "status": "RECORDED",
+                        "source_ts": pending_ts.isoformat(),
+                        "recordings": native_receipts,
+                        "decision_eligibility_asserted": False,
+                    }
+                    pending_native_capture = None
+                    next_native_capture = monotonic_now + 30
+                    next_native_retry = 0.0
+                except (duckdb.IOException, OSError) as exc:
+                    native_medallion_status = {
+                        "status": "RETRY_PENDING",
+                        "source_ts": pending_ts.isoformat(),
+                        "reason": f"{type(exc).__name__}: {exc}",
+                        "decision_eligibility_asserted": False,
+                    }
+                    next_native_retry = monotonic_now + 1.0
+                    print(
+                        "Native option-chain Bronze is temporarily unavailable; retaining this capture: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                except Exception as exc:
+                    pending_native_capture = None
+                    next_native_capture = monotonic_now + 30
+                    native_medallion_status = {
+                        "status": "REJECTED",
+                        "source_ts": pending_ts.isoformat(),
+                        "reason": f"{type(exc).__name__}: {exc}",
+                        "decision_eligibility_asserted": False,
+                    }
+                    print(
+                        "Native option-chain Bronze rejected this capture; operational capture continues: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+
             if pending_bronze_capture is not None and monotonic_now >= next_bronze_retry:
                 pending_ts, pending_rows = pending_bronze_capture
                 try:
@@ -627,6 +695,7 @@ def main() -> int:
                     "expiries": len(snapshots),
                     "completed_spot_candles": len(completed),
                     "medallion_option_stream": medallion_status,
+                    "medallion_native_option_chain": native_medallion_status,
                 },
             )
 
@@ -655,6 +724,7 @@ def main() -> int:
                     payload["history_manifest"] = history_manifest
                     payload["medallion"] = {
                         "option_stream": medallion_status,
+                        "native_option_chain": native_medallion_status,
                         "decision_eligibility_asserted": False,
                     }
                     published_path = publish_market_state_snapshot(
