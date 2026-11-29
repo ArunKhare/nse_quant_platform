@@ -85,7 +85,7 @@ def resolve_replayed_internal_iv30(
         or not 0.0 < float(value) < 5.0
     ):
         return None, {**unavailable, "reason": "native_surface_iv30_value_invalid"}
-    if not isinstance(decision_as_of, datetime) or decision_as_of.tzinfo is None:
+    if not isinstance(decision_as_of, datetime) or decision_as_of.tzinfo is None or decision_as_of.utcoffset() is None:
         return None, {**unavailable, "reason": "decision_as_of_timezone_required"}
     decision_clock = decision_as_of.astimezone(UTC)
     try:
