@@ -7,8 +7,8 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from nse_quant.research.iv_regimes import CLASSIFIER_VERSION, classify_iv_regimes
 import scripts.classify_iv_regimes as cli
+from nse_quant.research.iv_regimes import CLASSIFIER_VERSION, classify_iv_regimes
 
 
 def _daily() -> pd.DataFrame:
@@ -25,9 +25,7 @@ def _daily() -> pd.DataFrame:
 
 def test_classification_preserves_complete_observation_labels_and_records_methodology() -> None:
     result = classify_iv_regimes(_daily())
-    assert result["iv_level"].tolist() == [
-        "LOW_IV", "LOW_IV", "NORMAL_IV", "HIGH_IV", "HIGH_IV"
-    ]
+    assert result["iv_level"].tolist() == ["LOW_IV", "LOW_IV", "NORMAL_IV", "HIGH_IV", "HIGH_IV"]
     assert result.loc[0, "iv_term_regime"] == "CONTANGO"
     assert result.loc[2, "iv_term_regime"] == "BACKWARDATION"
     assert result.loc[0, "iv_skew_regime"] == "HIGH_PUT_SKEW"
@@ -63,12 +61,18 @@ def test_cli_requires_pinned_gold_inputs_and_has_no_legacy_persist_flag(monkeypa
         "sys.argv",
         [
             "classify_iv_regimes.py",
-            "--gold-db", "gold.duckdb",
-            "--artifact-id", "a" * 64,
-            "--artifact-sha256", "b" * 64,
-            "--as-of", "2026-01-03T12:00:00+00:00",
-            "--from", "2026-01-02",
-            "--to", "2026-01-03",
+            "--gold-db",
+            "gold.duckdb",
+            "--artifact-id",
+            "a" * 64,
+            "--artifact-sha256",
+            "b" * 64,
+            "--as-of",
+            "2026-01-03T12:00:00+00:00",
+            "--from",
+            "2026-01-02",
+            "--to",
+            "2026-01-03",
         ],
     )
     args = cli.parse_args()
