@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 import duckdb
 import pytest
 
+from nse_quant.data_platform.research_gold_iv_surface import build_research_gold_iv_surface_frame
 from nse_quant.data_platform.research_gold_option_chain import (
     ResearchGoldRejected,
     initialize_research_gold,
@@ -480,7 +481,6 @@ def test_builder_reconciles_silver_revision_quality_counts(tmp_path):
         )
     silver.close()
     gold.close()
-
 
 
 def test_exact_gold_retrieval_projects_into_iv_surface_frame(tmp_path):

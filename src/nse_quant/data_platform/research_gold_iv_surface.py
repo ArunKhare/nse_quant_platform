@@ -11,16 +11,25 @@ from typing import Any
 
 import pandas as pd
 
-from nse_quant.data_platform.research_gold_quack import validate_research_gold_receipt
 from nse_quant.data_platform.research_gold_option_chain import VERSION
+from nse_quant.data_platform.research_gold_quack import validate_research_gold_receipt
 
 IV_SURFACE_COLUMNS = (
-    "ts", "underlying", "expiry", "strike", "option_type",
-    "ltp", "spot", "iv", "delta",
+    "ts",
+    "underlying",
+    "expiry",
+    "strike",
+    "option_type",
+    "ltp",
+    "spot",
+    "iv",
+    "delta",
 )
 LINEAGE_COLUMNS = (
-    "source_artifact_id", "source_artifact_sha256",
-    "silver_revision_id", "source_ordinal",
+    "source_artifact_id",
+    "source_artifact_sha256",
+    "silver_revision_id",
+    "source_ordinal",
 )
 
 

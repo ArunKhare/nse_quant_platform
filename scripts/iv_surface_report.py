@@ -12,11 +12,11 @@ from pathlib import Path
 
 import duckdb
 
-from nse_quant.data_platform.research_gold_option_chain import (
-    retrieve_research_gold_option_chain,
-)
 from nse_quant.data_platform.research_gold_iv_surface import (
     build_research_gold_iv_surface_frame,
+)
+from nse_quant.data_platform.research_gold_option_chain import (
+    retrieve_research_gold_option_chain,
 )
 from nse_quant.research.iv_surface import (
     build_daily_iv_summary,

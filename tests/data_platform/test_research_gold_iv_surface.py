@@ -91,18 +91,20 @@ def test_projection_preserves_observations_and_lineage() -> None:
 
 
 def test_projection_rejects_unvalidated_receipt() -> None:
-    with patch.object(
-        adapter,
-        "validate_research_gold_receipt",
-        side_effect=ValueError("bad receipt"),
+    with (
+        patch.object(
+            adapter,
+            "validate_research_gold_receipt",
+            side_effect=ValueError("bad receipt"),
+        ),
+        pytest.raises(adapter.ResearchGoldIVSurfaceRejected, match="RESEARCH_GOLD_RECEIPT_INVALID"),
     ):
-        with pytest.raises(adapter.ResearchGoldIVSurfaceRejected, match="RESEARCH_GOLD_RECEIPT_INVALID"):
-            adapter.build_research_gold_iv_surface_frame(
-                _receipt(),
-                underlying="NIFTY",
-                start_date=date(2026, 1, 2),
-                end_date=date(2026, 1, 3),
-            )
+        adapter.build_research_gold_iv_surface_frame(
+            _receipt(),
+            underlying="NIFTY",
+            start_date=date(2026, 1, 2),
+            end_date=date(2026, 1, 3),
+        )
 
 
 def test_projection_rejects_underlying_and_range_mismatch() -> None:
