@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import threading
 import unittest
@@ -172,7 +173,7 @@ class MarketStateQuackTests(unittest.TestCase):
             publisher.publish(invalid, max_age_seconds=30)
 
         stored = db.execute("SELECT payload FROM market_state_snapshot_slot WHERE slot = 1").fetchone()
-        self.assertEqual(__import__("json").loads(stored[0]), valid)
+        self.assertEqual(json.loads(stored[0]), valid)
         db.close()
 
     def test_market_state_reader_rejects_stale_or_ineligible_payload(self):
@@ -185,7 +186,7 @@ class MarketStateQuackTests(unittest.TestCase):
         stale = self.payload(now - timedelta(seconds=10))
         db.execute(
             "INSERT INTO market_state_snapshot_slot VALUES (1, ?)",
-            (__import__("json").dumps(stale),),
+            (json.dumps(stale),),
         )
         with self.assertRaisesRegex(MarketStateSnapshotUnavailable, "stale"):
             read_market_state_snapshot(db, max_age_seconds=1, now=now)
