@@ -149,3 +149,31 @@ def test_reference_bronze_reader_rejects_incomplete_audit(tmp_path: Path) -> Non
                 batch_key=receipt["batch_key"],
                 expected_manifest_sha256=receipt["manifest_sha256"],
             )
+
+def test_older_reference_batch_remains_verifiable_after_later_append(tmp_path: Path) -> None:
+    path = tmp_path / "bronze.duckdb"
+    with _bronze(path) as writer:
+        first = _ingest(writer)
+        registry = MarketDataProviderRegistry()
+        registry.register(ReferenceProvider())
+        ingest_reference_data(
+            registry,
+            writer,
+            provider_id="reference_archive",
+            dataset="expiry_calendar",
+            subject="BANKNIFTY",
+            from_dt=datetime(2026, 1, 1, tzinfo=UTC),
+            to_dt=datetime(2026, 1, 31, 23, 59, tzinfo=UTC),
+            actor_id="test-operator",
+            code_revision="a" * 40,
+        )
+
+    with duckdb.connect(str(path), read_only=True) as reader:
+        result = read_reference_data_batch(
+            reader,
+            batch_key=first["batch_key"],
+            expected_manifest_sha256=first["manifest_sha256"],
+        )
+
+    assert len(result["records"]) == 2
+    assert result["batch_key"] == first["batch_key"]
