@@ -334,8 +334,12 @@ research entry points still require explicit migration and concurrency
 acceptance. If Quack is unavailable, callers must not silently open a
 writer-owned DuckDB file as a fallback.
 
-Redis remains optional and non-authoritative. It is not introduced into the
-market-data, decision, paper-order or replay persistence path in this slice;
-any future use must identify a measured cache/coordination workload, configure
-`REDIS_URL`, enforce TTL and failure semantics, and prove that loss or restart
-of Redis cannot alter canonical state or decision replay.
+Redis remains optional and non-authoritative. The paper-loop now publishes an
+expiring `process_heartbeat_v1` status only when `REDIS_URL` is configured
+(install with `uv sync --extra redis`). Heartbeats include process/run identity,
+status and UTC update time; they carry no market, decision, order or position
+state. TTL is derived from the loop and market-closed wait intervals. Redis
+connection or write failure disables telemetry for that process and does not
+change paper-loop decisions. A process restart naturally expires the prior
+heartbeat; Redis is not used for locks or replay. The optional extra is kept
+out of the core dependency set.
