@@ -295,6 +295,8 @@ class MarketStateSnapshotPublisher:
         from datetime import UTC
 
         self._owned()
+        if not isinstance(payload, dict):
+            raise ValueError("market_state_snapshot_must_be_an_object")
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
         if len(raw.encode("utf-8")) > MAX_BYTES:
             raise ValueError("market_state_snapshot_size")
