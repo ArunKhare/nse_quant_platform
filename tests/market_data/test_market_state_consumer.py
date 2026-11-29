@@ -21,7 +21,7 @@ def test_reader_returns_validated_file_snapshot_when_quack_is_disabled(
         calls.append((root, max_age_seconds))
         return payload
 
-    monkeypatch.setattr(market_state_publication, "read_latest_market_state_snapshot", read_file)
+    monkeypatch.setattr("nse_quant.market_data.market_state_consumer.read_latest_market_state_snapshot", read_file)
 
     result = read_published_market_state_payload(
         market_state_root=tmp_path,
@@ -42,8 +42,7 @@ def test_reader_requires_exact_quack_snapshot_without_file_fallback(
     calls: list[tuple[Any, float]] = []
 
     monkeypatch.setattr(
-        market_state_publication,
-        "read_latest_market_state_snapshot",
+        "nse_quant.market_data.market_state_consumer.read_latest_market_state_snapshot",
         lambda *_args, **_kwargs: file_payload,
     )
 
