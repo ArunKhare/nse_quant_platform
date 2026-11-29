@@ -363,8 +363,11 @@ expose arbitrary Gold SQL, all Gold tables, or arbitrary Parquet paths.
 
 The serving flow is explicit:
 
-1. A caller obtains a point-in-time Gold retrieval receipt from the existing
-   Gold retrieval API using an exact decision-time cutoff.
+1. The publisher can call `publish_from_gold()` with a separately opened Gold
+   reader connection, underlying and exact decision-time cutoff. This method
+   invokes the existing `retrieve_gold_feature()` API itself and fails closed
+   when no feature is available. The lower-level receipt method is retained
+   for controlled tests and exact receipt hand-off.
 2. `GoldFeatureSnapshotPublisher` validates the receipt schema, feature-set
    version, underlying, aware availability timestamps, Bronze/Silver/Gold
    SHA-256 lineage pins, canonical bundle hash and false decision-eligibility
