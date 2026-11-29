@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
+from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
@@ -21,7 +22,6 @@ from nse_quant.data_platform.reference_supersession import (
     AssessmentNode,
     resolve_supersession,
 )
-from nse_quant.data_platform import legacy_silver_common as base
 
 VERSION = "provider-reference-data-silver@1"
 COMMAND = "normalize.provider_reference_data@1"
