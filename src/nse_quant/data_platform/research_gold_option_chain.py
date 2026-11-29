@@ -132,6 +132,7 @@ def _build_payload(
     underlying: str,
     start_date: date,
     end_date: date,
+    source_revision_ids: list[str] | None = None,
 ) -> tuple[str, bytes, datetime]:
     _readonly(silver)
     if not isinstance(underlying, str) or not underlying.strip():
@@ -139,24 +140,38 @@ def _build_payload(
     if end_date < start_date:
         raise ResearchGoldRejected("DATE_RANGE_INVALID")
 
+    if source_revision_ids is not None:
+        if (
+            not source_revision_ids
+            or len(set(source_revision_ids)) != len(source_revision_ids)
+            or any(not _pin(value) for value in source_revision_ids)
+        ):
+            raise ResearchGoldRejected("EXACT_SILVER_REVISION_SET_REQUIRED")
+        revision_filter = "revision_id IN (" + ",".join("?" for _ in source_revision_ids) + ")"
+        revision_parameters: list[Any] = list(source_revision_ids)
+    else:
+        revision_filter = (
+            "revision_id IN (SELECT DISTINCT revision_id "
+            "FROM silver.option_stream_observations WHERE underlying = ? "
+            "AND CAST(ts AS DATE) BETWEEN ? AND ?)"
+        )
+        revision_parameters = [underlying, start_date, end_date]
     revision_rows = silver.execute(
-        """
+        f"""
         SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
                bronze_envelope_hash, bronze_recording_fingerprint,
                bronze_source_label, context_sha256, observation_count,
                quarantined_count, recorded_at
         FROM silver.option_stream_revisions
-        WHERE bronze_source_label IS NOT NULL
-          AND revision_id IN (
-              SELECT DISTINCT revision_id
-              FROM silver.option_stream_observations
-              WHERE underlying = ?
-                AND CAST(ts AS DATE) BETWEEN ? AND ?
-          )
+        WHERE bronze_source_label IS NOT NULL AND {revision_filter}
         ORDER BY revision_id
         """,
-        [underlying, start_date, end_date],
+        revision_parameters,
     ).fetchall()
+    if source_revision_ids is not None and {
+        str(row[0]) for row in revision_rows
+    } != set(source_revision_ids):
+        raise ResearchGoldRejected("PINNED_SILVER_REVISION_UNAVAILABLE")
     if not revision_rows:
         raise ResearchGoldRejected("SILVER_OBSERVATIONS_NOT_AVAILABLE")
 
@@ -406,6 +421,7 @@ def replay_research_gold_option_chain(
         underlying=artifact["underlying"],
         start_date=date.fromisoformat(artifact["start_date"]),
         end_date=date.fromisoformat(artifact["end_date"]),
+        source_revision_ids=list(artifact["silver_revision_ids"]),
     )
     if rebuilt_id != artifact.get("artifact_id") or rebuilt != _canonical(artifact):
         raise ResearchGoldRejected("RESEARCH_GOLD_REPLAY_MISMATCH")
