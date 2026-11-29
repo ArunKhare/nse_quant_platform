@@ -103,13 +103,15 @@ def test_reference_bronze_reader_rejects_wrong_manifest_pin(tmp_path: Path) -> N
     with _bronze(path) as writer:
         receipt = _ingest(writer)
 
-    with duckdb.connect(str(path), read_only=True) as reader:
-        with pytest.raises(ValueError, match="REFERENCE_MANIFEST_PIN_MISMATCH"):
-            read_reference_data_batch(
-                reader,
-                batch_key=receipt["batch_key"],
-                expected_manifest_sha256="f" * 64,
-            )
+    with (
+        duckdb.connect(str(path), read_only=True) as reader,
+        pytest.raises(ValueError, match="REFERENCE_MANIFEST_PIN_MISMATCH"),
+    ):
+        read_reference_data_batch(
+            reader,
+            batch_key=receipt["batch_key"],
+            expected_manifest_sha256="f" * 64,
+        )
 
 
 def test_reference_bronze_reader_rejects_payload_tampering_without_partial_result(
@@ -124,13 +126,15 @@ def test_reference_bronze_reader_rejects_payload_tampering_without_partial_resul
             [b"tampered", "calendar-001"],
         )
 
-    with duckdb.connect(str(path), read_only=True) as reader:
-        with pytest.raises(ValueError, match="REFERENCE_EVENT_LINEAGE_MISMATCH"):
-            read_reference_data_batch(
-                reader,
-                batch_key=receipt["batch_key"],
-                expected_manifest_sha256=receipt["manifest_sha256"],
-            )
+    with (
+        duckdb.connect(str(path), read_only=True) as reader,
+        pytest.raises(ValueError, match="REFERENCE_EVENT_LINEAGE_MISMATCH"),
+    ):
+        read_reference_data_batch(
+            reader,
+            batch_key=receipt["batch_key"],
+            expected_manifest_sha256=receipt["manifest_sha256"],
+        )
 
 
 def test_reference_bronze_reader_rejects_incomplete_audit(tmp_path: Path) -> None:
@@ -138,18 +142,19 @@ def test_reference_bronze_reader_rejects_incomplete_audit(tmp_path: Path) -> Non
     with _bronze(path) as writer:
         receipt = _ingest(writer)
         writer.execute(
-            "UPDATE medallion_audit.job_events SET state='FAILED' "
-            "WHERE job_id=? AND event_index=3",
+            "UPDATE medallion_audit.job_events SET state='FAILED' WHERE job_id=? AND event_index=3",
             [receipt["job_id"]],
         )
 
-    with duckdb.connect(str(path), read_only=True) as reader:
-        with pytest.raises(ValueError, match="REFERENCE_INGESTION_AUDIT_NOT_SUCCEEDED"):
-            read_reference_data_batch(
-                reader,
-                batch_key=receipt["batch_key"],
-                expected_manifest_sha256=receipt["manifest_sha256"],
-            )
+    with (
+        duckdb.connect(str(path), read_only=True) as reader,
+        pytest.raises(ValueError, match="REFERENCE_INGESTION_AUDIT_NOT_SUCCEEDED"),
+    ):
+        read_reference_data_batch(
+            reader,
+            batch_key=receipt["batch_key"],
+            expected_manifest_sha256=receipt["manifest_sha256"],
+        )
 
 
 def test_older_reference_batch_remains_verifiable_after_later_append(tmp_path: Path) -> None:
