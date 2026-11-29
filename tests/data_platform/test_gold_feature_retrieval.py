@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 
@@ -114,8 +115,6 @@ def test_rejects_naive_time(tmp_path):
 
 
 def test_replay_rejects_v1_eligibility_change_even_with_recomputed_hash(tmp_path):
-    import hashlib
-
     gold = _setup(tmp_path)
     _insert(gold, "a" * 64)
     receipt = retrieve_gold_feature(
