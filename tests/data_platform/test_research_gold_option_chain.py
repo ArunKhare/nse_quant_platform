@@ -117,11 +117,10 @@ def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
         None,
         recorded_at,
     ]
-    valid = [revision, 0, *common[1:]]
-    quarantined = [revision, 1, *common[1:]]
-    valid[28] = "VALID"
-    quarantined[28] = "QUARANTINED"
-    quarantined[29] = "INVALID_OPTION_TYPE"
+    valid = [revision, 0, *common[1:27], "VALID", None, recorded_at]
+    quarantined = [
+        revision, 1, *common[1:27], "QUARANTINED", "INVALID_OPTION_TYPE", recorded_at
+    ]
     silver.executemany(
         """
         INSERT INTO silver.option_stream_observations (
