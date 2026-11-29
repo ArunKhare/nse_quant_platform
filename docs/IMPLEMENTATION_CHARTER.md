@@ -194,10 +194,13 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
   The provider-neutral raw Bronze ingestion boundary is implemented in
   `market_data.reference_data_ingestion`; it validates the complete bounded
   response, writes immutable audited `reference_import` events, and grants no
-  normalization, source-authority, research, or decision eligibility. Expiry
-  calendars, rates, forward observations and corporate actions remain subject
-  to source-specific authority and quality review; Kite does not currently
-  provide this capability.
+  normalization, source-authority, research, or decision eligibility. The
+  exact-pinned `data_platform.reference_data_bronze_reader` now independently
+  verifies the retained manifest, full event batch, hashes, clocks, audit job,
+  and conflict state before returning original bytes; it is not a normalizer or
+  publication API. Expiry calendars, rates, forward observations and corporate
+  actions remain subject to source-specific authority and quality review; Kite
+  does not currently provide this capability.
 
 ### Multi-terminal validation boundary
 
