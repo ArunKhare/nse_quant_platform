@@ -8,8 +8,8 @@ from typing import Any
 
 import duckdb
 
-from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform import research_gold_black76 as black76
+from nse_quant.data_platform.audit import AuditLedger, JobState
 
 VERSION = black76.VERSION
 BUILD_COMMAND = "publish.research_gold_black76@1"
@@ -37,8 +37,7 @@ def _table(conn: duckdb.DuckDBPyConnection) -> str:
 
 def _writable(conn: duckdb.DuckDBPyConnection) -> None:
     rows = conn.execute(
-        "SELECT path, readonly FROM duckdb_databases() "
-        "WHERE database_name=current_database()"
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     if len(rows) != 1 or not rows[0][0]:
         raise ResearchGoldBlack76StoreRejected("FILE_BACKED_GOLD_REQUIRED")
@@ -48,8 +47,7 @@ def _writable(conn: duckdb.DuckDBPyConnection) -> None:
 
 def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
     rows = conn.execute(
-        "SELECT path, readonly FROM duckdb_databases() "
-        "WHERE database_name=current_database()"
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     if len(rows) != 1 or not rows[0][0] or rows[0][1] is not True:
         raise ResearchGoldBlack76StoreRejected("FILE_BACKED_GOLD_READ_ONLY_REQUIRED")
@@ -114,14 +112,17 @@ def _verify_audit(
     ):
         raise ResearchGoldBlack76StoreRejected("BLACK76_PUBLICATION_AUDIT_INVALID")
     timestamps = [
-        jobs[0][4], events[0][2], events[1][2], recorded_at,
-        events[2][2], events[3][2], events[4][2], events[5][2],
+        jobs[0][4],
+        events[0][2],
+        events[1][2],
+        recorded_at,
+        events[2][2],
+        events[3][2],
+        events[4][2],
+        events[5][2],
     ]
     if any(
-        not isinstance(value, datetime)
-        or value.tzinfo is None
-        or value.utcoffset() is None
-        for value in timestamps
+        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None for value in timestamps
     ) or timestamps != sorted(timestamps):
         raise ResearchGoldBlack76StoreRejected("BLACK76_PUBLICATION_AUDIT_TIME_INVALID")
 
@@ -265,11 +266,7 @@ def retrieve_research_gold_black76(
     _readonly(gold)
     if not black76._pin(artifact_id) or not black76._pin(expected_sha256):
         raise ResearchGoldBlack76StoreRejected("EXACT_BLACK76_ARTIFACT_PINS_REQUIRED")
-    if (
-        not isinstance(as_of, datetime)
-        or as_of.tzinfo is None
-        or as_of.utcoffset() is None
-    ):
+    if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ResearchGoldBlack76StoreRejected("AWARE_BLACK76_AS_OF_REQUIRED")
     rows = gold.execute(
         f"""
@@ -308,9 +305,7 @@ def retrieve_research_gold_black76(
     ):
         raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_SCHEMA_OR_AVAILABILITY_INVALID")
     try:
-        black76.replay_research_gold_black76_bundle(
-            document, expected_sha256=digest
-        )
+        black76.replay_research_gold_black76_bundle(document, expected_sha256=digest)
     except (ValueError, TypeError, KeyError) as exc:
         raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_REPLAY_INVALID") from exc
     return {
@@ -339,22 +334,11 @@ def replay_research_gold_black76(
     try:
         bundle = document["bundle"]
         evidence = bundle["evidence"]
-        calendar_raw = black76.native_canonical(
-            {"kind": "calendar", "data": evidence["calendar"]}
-        )
-        forward_rows = [
-            {key: row[key] for key in ("expiry_close", "kind", "evidence")}
-            for row in evidence["forwards"]
-        ]
-        rate_rows = {
-            row["expiry_close"]: row["rate"] for row in evidence["forwards"]
-        }
-        forward_raw = black76.native_canonical(
-            {"kind": "forward", "data": forward_rows}
-        )
-        rate_raw = black76.native_canonical(
-            {"kind": "rate", "data": rate_rows}
-        )
+        calendar_raw = black76.native_canonical({"kind": "calendar", "data": evidence["calendar"]})
+        forward_rows = [{key: row[key] for key in ("expiry_close", "kind", "evidence")} for row in evidence["forwards"]]
+        rate_rows = {row["expiry_close"]: row["rate"] for row in evidence["forwards"]}
+        forward_raw = black76.native_canonical({"kind": "forward", "data": forward_rows})
+        rate_raw = black76.native_canonical({"kind": "rate", "data": rate_rows})
         pins = document["evidence_pins"]
         if (
             black76._sha(calendar_raw) != pins["calendar_sha256"]
