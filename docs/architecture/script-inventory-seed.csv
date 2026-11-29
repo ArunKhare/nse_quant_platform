@@ -9,7 +9,7 @@ bootstrap_nse_eod_iv.py,ingest/build,bootstrap,underlying_iv_observations,replac
 build_daily_rv.py,features,build,daily_rv_observations,replace,scope; complete sessions; version methodology
 build_spot_features.py,features,build,spot_features,replace,warm-up; session policy; version builds
 build_market_regimes.py,features,build,market_regimes,replace,PIT; canonical IV; classifier identity
-classify_iv_regimes.py,research,build/optional persist,market_regimes/reports,optional replace,retrospective vs PIT; threshold units
+classify_iv_regimes.py,research,read Gold/build/export,CSV report only,read-only Gold artifact; exact ID/hash/as-of; lineage; retrospective labels; no governed persistence
 iv_surface_report.py,research,build/export,CSV reports,file write,pair identity; versioned artifacts
 build_research_panel.py,research,build/export,CSV panel,file write,lineage; shared primitives; missing RV handling
 build_single_expiry_iv.py,research,build/export,CSV summary,file write,enforce expiry; naming
