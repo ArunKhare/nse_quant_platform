@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import contextlib
 import json
 import threading
 import time
@@ -45,7 +46,7 @@ from ..market_data.provider_registry import (
 )
 from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..ops.paper_loop_lock import OperationalProcessLock
-from ..ops.redis_heartbeat import RedisProcessHeartbeat
+from ..ops.redis_heartbeat import RedisProcessHeartbeatWorker
 from ..persistence.store_factory import open_market_data_store
 from ..persistence.store_paths import market_data_store_path
 
@@ -55,35 +56,28 @@ def _start_optional_redis_heartbeat(
     *,
     run_id: str,
     ttl_seconds: int = 90,
-) -> RedisProcessHeartbeat | None:
-    """Start non-authoritative capture-process telemetry without gating market capture."""
-    candidate: RedisProcessHeartbeat | None = None
+) -> RedisProcessHeartbeatWorker | None:
+    """Start background telemetry without connecting to Redis on the capture thread."""
     try:
-        candidate = RedisProcessHeartbeat.from_url(
+        return RedisProcessHeartbeatWorker.from_url(
             redis_url,
             role="kite_stream",
             run_id=run_id,
             ttl_seconds=ttl_seconds,
         )
-        if candidate is not None:
-            candidate.publish("starting")
-        return candidate
     except Exception as exc:  # noqa: BLE001
         print(
-            "Optional Redis heartbeat unavailable; Kite capture continues without telemetry:",
+            "Optional Redis heartbeat worker unavailable; Kite capture continues without telemetry:",
             type(exc).__name__,
         )
-        if candidate is not None:
-            with contextlib.suppress(Exception):
-                candidate.close()
         return None
 
 
 def _publish_optional_redis_heartbeat(
-    heartbeat: RedisProcessHeartbeat | None,
+    heartbeat: RedisProcessHeartbeatWorker | None,
     status: str,
-) -> RedisProcessHeartbeat | None:
-    """Publish liveness; drop a failed telemetry connection without affecting capture."""
+) -> RedisProcessHeartbeatWorker | None:
+    """Queue liveness without waiting for Redis network I/O."""
     if heartbeat is None:
         return None
     try:
@@ -91,7 +85,7 @@ def _publish_optional_redis_heartbeat(
         return heartbeat
     except Exception as exc:  # noqa: BLE001
         print(
-            "Optional Redis heartbeat lost; Kite capture continues without telemetry:",
+            "Optional Redis heartbeat worker unavailable; Kite capture continues without telemetry:",
             type(exc).__name__,
         )
         with contextlib.suppress(Exception):
@@ -100,19 +94,15 @@ def _publish_optional_redis_heartbeat(
 
 
 def _close_optional_redis_heartbeat(
-    heartbeat: RedisProcessHeartbeat | None,
+    heartbeat: RedisProcessHeartbeatWorker | None,
     final_status: str,
 ) -> None:
     if heartbeat is None:
         return
     try:
-        heartbeat.publish(final_status)
+        heartbeat.close(final_status=final_status)
     except Exception as exc:  # noqa: BLE001
-        print("Optional Redis final heartbeat unavailable:", type(exc).__name__)
-    try:
-        heartbeat.close()
-    except Exception as exc:  # noqa: BLE001
-        print("Optional Redis heartbeat close failed:", type(exc).__name__)
+        print("Optional Redis heartbeat worker shutdown failed:", type(exc).__name__)
 
 
 def _stamp_snapshot_batch(snapshots: list[Any], captured_at: datetime) -> None:
@@ -488,7 +478,7 @@ def main() -> int:
     aggregator = SpotMinuteBarAggregator()
     completed_spot_candles: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
-    heartbeat: RedisProcessHeartbeat | None = None
+    heartbeat: RedisProcessHeartbeatWorker | None = None
     stream_final_status = "failed"
     data_root = store.path.parent.parent
     status_path = data_root / "market_data" / "latest_stream.json"
