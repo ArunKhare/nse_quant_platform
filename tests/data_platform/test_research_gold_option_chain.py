@@ -470,3 +470,27 @@ def test_retrieval_requires_successful_publication_audit(tmp_path):
         )
     silver.close()
     gold.close()
+
+
+
+def test_builder_reconciles_silver_revision_quality_counts(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    silver.execute(
+        "UPDATE silver.option_stream_revisions SET observation_count=3 "
+        "WHERE revision_id=?",
+        ["a" * 64],
+    )
+    silver = _readonly_silver(silver, tmp_path)
+    with pytest.raises(
+        ResearchGoldRejected, match="SILVER_REVISION_QUALITY_COUNTS_MISMATCH"
+    ):
+        build_research_gold_option_chain(
+            silver,
+            gold,
+            underlying="NIFTY",
+            start_date=date(2026, 1, 2),
+            end_date=date(2026, 1, 2),
+        )
+    silver.close()
+    gold.close()
