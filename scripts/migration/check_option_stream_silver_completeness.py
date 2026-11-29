@@ -25,8 +25,8 @@ from pathlib import Path
 
 import duckdb
 
-SILVER_VERSION = "legacy-option-stream-silver@1"
-SILVER_COMMAND = "normalize.legacy_option_stream_silver@1"
+SILVER_VERSION = "option-stream-silver@2"
+SILVER_COMMAND = "normalize.option_stream_silver@2"
 
 
 def count(conn: duckdb.DuckDBPyConnection, sql: str, params: list[object] | None = None) -> int:
