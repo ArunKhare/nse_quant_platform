@@ -354,3 +354,40 @@ def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
     assert sorted(row[0] for row in persisted_legs) == sorted(
         float(leg.entry_price) for leg in proposal.legs
     )
+
+def test_paper_lifecycle_reconciliation_accepts_complete_fill(
+    decision_loop_environment,
+) -> None:
+    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
+    proposal = _proposal()
+    order = loop.broker.submit(proposal)
+    loop._persist_filled_order_and_open_positions(proposal, order)
+
+    assert loop.positions.validate_lifecycle_consistency() == []
+
+
+def test_paper_lifecycle_reconciliation_rejects_leg_parent_status_mismatch(
+    decision_loop_environment,
+) -> None:
+    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
+    proposal = _proposal()
+    order = loop.broker.submit(proposal)
+    strategy_position, _ = loop._persist_filled_order_and_open_positions(proposal, order)
+    loop.positions.conn.execute(
+        """
+        UPDATE positions
+        SET status = 'CLOSED'
+        WHERE position_id = (
+            SELECT position_id
+            FROM positions
+            WHERE strategy_position_id = ?
+            ORDER BY position_id
+            LIMIT 1
+        )
+        """,
+        [strategy_position.strategy_position_id],
+    )
+
+    errors = loop.positions.validate_lifecycle_consistency()
+
+    assert any(error.startswith("leg_parent_status_mismatch:") for error in errors)
