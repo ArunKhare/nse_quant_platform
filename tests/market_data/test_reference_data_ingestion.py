@@ -7,6 +7,7 @@ from typing import Any
 import duckdb
 import pytest
 
+from nse_quant.market_data import reference_data_ingestion as reference_ingestion
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.market_data.provider_registry import (
@@ -220,7 +221,50 @@ def test_reference_ingestion_scope_is_first_write_only(tmp_path: Path) -> None:
         ingest_reference_data(registry, bronze, **kwargs)
         with pytest.raises(ValueError, match="FIRST_WRITE"):
             ingest_reference_data(registry, bronze, **kwargs)
+        assert len(provider.calls) == 1
         table = BronzeEventStore(bronze).object_name("event_variants")
         assert bronze.execute(f"SELECT count(*) FROM {table}").fetchone() == (2,)
+    finally:
+        bronze.close()
+
+
+def test_reference_ingestion_rejects_aggregate_payload_overflow_before_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payloads = (
+        ProviderPayload(
+            source_record_id="record-1",
+            payload=b"1234",
+            source_available_at=None,
+            received_at=datetime(2026, 1, 1, tzinfo=UTC),
+        ),
+        ProviderPayload(
+            source_record_id="record-2",
+            payload=b"5678",
+            source_available_at=None,
+            received_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+        ),
+    )
+    monkeypatch.setattr(reference_ingestion, "MAX_BATCH_PAYLOAD_BYTES", 7)
+    provider = ReferenceProvider(payloads)
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+    bronze = _bronze(tmp_path / "bronze.duckdb")
+    try:
+        with pytest.raises(ValueError, match="REFERENCE_BATCH_PAYLOAD_SIZE_BOUND"):
+            ingest_reference_data(
+                registry,
+                bronze,
+                provider_id="reference_archive",
+                dataset="expiry_calendar",
+                subject="NIFTY",
+                from_dt=FROM,
+                to_dt=TO,
+                actor_id="test-operator",
+                code_revision=REVISION,
+            )
+        table = BronzeEventStore(bronze).object_name("event_variants")
+        assert bronze.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+        assert bronze.execute("SELECT count(*) FROM medallion_audit.jobs").fetchone() == (0,)
     finally:
         bronze.close()
