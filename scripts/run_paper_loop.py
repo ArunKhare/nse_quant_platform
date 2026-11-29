@@ -387,13 +387,12 @@ def main() -> int:
 
     loop_failed = False
     failure_error: BaseException | None = None
+    stop_capture = threading.Event()
+    capture_thread: threading.Thread | None = None
 
     try:
         if replay_mode:
             print("Replay mode uses isolated temporary market-data storage.")
-
-        stop_capture = threading.Event()
-        capture_thread: threading.Thread | None = None
 
         def chain_capture_worker() -> None:
             next_capture = 0.0
