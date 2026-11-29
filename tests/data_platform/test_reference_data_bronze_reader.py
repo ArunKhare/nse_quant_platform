@@ -150,6 +150,7 @@ def test_reference_bronze_reader_rejects_incomplete_audit(tmp_path: Path) -> Non
                 expected_manifest_sha256=receipt["manifest_sha256"],
             )
 
+
 def test_older_reference_batch_remains_verifiable_after_later_append(tmp_path: Path) -> None:
     path = tmp_path / "bronze.duckdb"
     with _bronze(path) as writer:
