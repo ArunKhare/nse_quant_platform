@@ -7,6 +7,8 @@ import json
 import threading
 import time
 import uuid
+
+import duckdb
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,11 +17,11 @@ from kiteconnect import KiteTicker
 
 from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
-from nse_quant.integrations.kite_auth import get_authenticated_kite
 from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshot,
     resolve_code_revision,
 )
+from nse_quant.integrations.kite_auth import get_authenticated_kite
 
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
@@ -591,7 +593,7 @@ def main() -> int:
                     pending_bronze_capture = None
                     next_bronze_capture = monotonic_now + 15
                     next_bronze_retry = 0.0
-                except Exception as exc:
+                except (duckdb.IOException, OSError) as exc:
                     medallion_status = {
                         "status": "RETRY_PENDING",
                         "source_ts": pending_ts.isoformat(),
@@ -600,7 +602,20 @@ def main() -> int:
                     }
                     next_bronze_retry = monotonic_now + 1.0
                     print(
-                        "Live option-stream Bronze append failed; retaining this capture for retry: "
+                        "Live option-stream Bronze is temporarily unavailable; retaining this capture: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                except Exception as exc:
+                    pending_bronze_capture = None
+                    next_bronze_capture = monotonic_now + 15
+                    medallion_status = {
+                        "status": "REJECTED",
+                        "source_ts": pending_ts.isoformat(),
+                        "reason": f"{type(exc).__name__}: {exc}",
+                        "decision_eligibility_asserted": False,
+                    }
+                    print(
+                        "Live option-stream Bronze rejected this capture; the operational stream continues: "
                         f"{type(exc).__name__}: {exc}"
                     )
 
