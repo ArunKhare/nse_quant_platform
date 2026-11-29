@@ -7,13 +7,17 @@ from nse_quant.core.models import (
     ExitReason,
     Instrument,
     Leg,
+    LegPosition,
     OptionQuote,
     OptionType,
     OrderSide,
+    StrategyPosition,
     StrategyPositionStatus,
     TradeProposal,
 )
 from nse_quant.market_data.replay_provider import ReplayMarketDataProvider
+from nse_quant.persistence.repositories import PositionRepository
+from nse_quant.persistence.store_factory import open_paper_orders_store
 
 
 def _instrument(token: int, strike: float, option_type: OptionType) -> Instrument:
@@ -156,3 +160,131 @@ def test_paper_lifecycle_fill_mark_exit_close(
     assert row[2] == pytest.approx(6000.0)
     assert row[3] == pytest.approx(3000.0)
     assert row[4] == pytest.approx(3000.0)
+
+
+
+def test_failed_leg_insert_rolls_back_parent_and_previous_legs(
+    test_store,
+    decision_loop_environment,
+    monkeypatch,
+) -> None:
+    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
+    proposal = _proposal()
+    order = loop.broker.submit(proposal)
+    original_create_leg = loop.positions.create_leg_position
+    calls = 0
+
+    def fail_on_second_leg(position: LegPosition) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("simulated_leg_write_failure")
+        original_create_leg(position)
+
+    monkeypatch.setattr(loop.positions, "create_leg_position", fail_on_second_leg)
+
+    with pytest.raises(RuntimeError, match="simulated_leg_write_failure"):
+        loop._open_positions(proposal, order)
+
+    assert test_store.conn.execute(
+        "SELECT COUNT(*) FROM strategy_positions WHERE proposal_id = ?",
+        [proposal.proposal_id],
+    ).fetchone()[0] == 0
+    assert test_store.conn.execute(
+        "SELECT COUNT(*) FROM positions WHERE proposal_id = ?",
+        [proposal.proposal_id],
+    ).fetchone()[0] == 0
+
+
+def test_paper_order_store_restores_open_positions_after_restart(tmp_path) -> None:
+    base_path = tmp_path / "paper-runtime.duckdb"
+    store = open_paper_orders_store(base_path=base_path)
+    repository = PositionRepository(store.conn)
+    proposal = _proposal()
+    opened_at = datetime.now(UTC)
+    strategy_position = StrategyPosition(
+        proposal_id=proposal.proposal_id,
+        strategy=proposal.strategy,
+        underlying=proposal.underlying,
+        expiry=proposal.expiry,
+        opened_at=opened_at,
+        entry_price=proposal.entry_limit_price,
+        current_price=proposal.entry_limit_price,
+        thesis=proposal.thesis,
+        metadata={"original_proposal": proposal.model_dump(mode="json")},
+    )
+    leg_positions = [
+        LegPosition(
+            leg_position_id=f"{strategy_position.strategy_position_id}:{leg.instrument.tradingsymbol}",
+            strategy_position_id=strategy_position.strategy_position_id,
+            proposal_id=proposal.proposal_id,
+            strategy=proposal.strategy,
+            instrument=leg.instrument,
+            side=leg.side,
+            lots=leg.lots,
+            opened_at=opened_at,
+            entry_price=float(leg.entry_price),
+            current_price=float(leg.entry_price),
+        )
+        for leg in proposal.legs
+    ]
+
+    with repository.transaction():
+        repository.create_strategy_position(strategy_position)
+        for leg_position in leg_positions:
+            repository.create_leg_position(leg_position)
+    store.close()
+
+    restarted_store = open_paper_orders_store(base_path=base_path)
+    try:
+        restarted_repository = PositionRepository(restarted_store.conn)
+        restored = restarted_repository.get_open_strategy_positions()
+        assert len(restored) == 1
+        assert restored[0].strategy_position_id == strategy_position.strategy_position_id
+        assert restored[0].metadata["original_proposal"]["proposal_id"] == proposal.proposal_id
+
+        restored_legs = restarted_repository.get_leg_positions(strategy_position.strategy_position_id)
+        assert len(restored_legs) == len(proposal.legs)
+        assert {leg.instrument.instrument_token for leg in restored_legs} == {
+            leg.instrument.instrument_token for leg in proposal.legs
+        }
+        assert all(leg.status == StrategyPositionStatus.OPEN for leg in restored_legs)
+    finally:
+        restarted_store.close()
+
+
+def test_failed_post_trade_review_rolls_back_position_closure(
+    test_store,
+    decision_loop_environment,
+    monkeypatch,
+) -> None:
+    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
+    proposal = _proposal()
+    order = loop.broker.submit(proposal)
+    strategy_position, leg_positions = loop._open_positions(proposal, order)
+    original_save_review = loop.positions.save_post_trade_review
+
+    def fail_review(_review) -> None:
+        raise RuntimeError("simulated_review_write_failure")
+
+    monkeypatch.setattr(loop.positions, "save_post_trade_review", fail_review)
+
+    with pytest.raises(RuntimeError, match="simulated_review_write_failure"):
+        loop._close_positions(
+            proposal,
+            strategy_position,
+            leg_positions,
+            ExitReason.TARGET_PROFIT,
+        )
+
+    parent_status = test_store.conn.execute(
+        "SELECT status FROM strategy_positions WHERE strategy_position_id = ?",
+        [strategy_position.strategy_position_id],
+    ).fetchone()[0]
+    leg_statuses = test_store.conn.execute(
+        "SELECT DISTINCT status FROM positions WHERE strategy_position_id = ?",
+        [strategy_position.strategy_position_id],
+    ).fetchall()
+    assert parent_status == StrategyPositionStatus.OPEN
+    assert leg_statuses == [(StrategyPositionStatus.OPEN.value,)]
+    monkeypatch.setattr(loop.positions, "save_post_trade_review", original_save_review)
