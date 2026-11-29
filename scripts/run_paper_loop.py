@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.native_iv30_store import configured_native_iv30_provider
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
 from nse_quant.market_data.market_state_history import MarketStateHistoryError
@@ -232,6 +233,7 @@ def main() -> int:
     active_snapshot_id: str | None = None
     snapshot_payload: dict[str, Any] | None = None
     published_provider: PublishedMarketStateProvider | None = None
+    surface_iv30_provider = None
     provider: ReplayMarketDataProvider | PublishedMarketStateProvider
     market_store: Any | None = None
     decisions_store: Any | None = None
@@ -270,6 +272,11 @@ def main() -> int:
                 schema_role=StoreSchemaRole.MARKET_DATA,
             )
         else:
+            surface_iv30_provider = configured_native_iv30_provider(settings)
+            print(
+                "Native Black-76 IV30 provider:",
+                "exact-pinned" if surface_iv30_provider is not None else "unconfigured; VRP gate remains fail-closed",
+            )
             if settings.universe.underlying != settings.market_data.default_symbol:
                 raise ValueError("universe underlying and market-data capture symbol must match")
             published_provider = PublishedMarketStateProvider(
@@ -376,6 +383,7 @@ def main() -> int:
             chain_snapshot_provider=chain_snapshot_provider,
             decisions_store=decisions_store,
             paper_orders_store=paper_orders_store,
+            surface_iv30_provider=surface_iv30_provider,
         )
 
         primary_symbol = symbols[0]
