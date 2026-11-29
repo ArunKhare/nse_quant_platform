@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
 from nse_quant.data_platform.reference_supersession import (
     AssessmentNode,
@@ -131,7 +132,9 @@ def _row_document(row: NormalizedReferenceRecord) -> dict[str, Any]:
     effective_from = _clock(row.effective_from)
     effective_to = _clock(row.effective_to)
     if effective_from is not None and effective_to is not None:
-        if _parse_clock(effective_to) <= _parse_clock(effective_from):
+        parsed_from = _parse_clock(effective_from)
+        parsed_to = _parse_clock(effective_to)
+        if parsed_from is None or parsed_to is None or parsed_to <= parsed_from:
             raise ValueError("REFERENCE_SILVER_EFFECTIVE_WINDOW_INVALID")
     if row.status == "ACCEPTED":
         if row.reason_code is not None or not isinstance(row.normalized_payload, bytes):
@@ -358,11 +361,11 @@ def normalize_reference_data_batch(
     supersedes = [row[0] for row in previous]
     ledger = AuditLedger(target)
     ledger.register_contract(
-        __import__("nse_quant.data_platform.contracts", fromlist=["DatasetContract"]).DatasetContract(
+        DatasetContract(
             name="silver.provider_reference_data",
             version="1",
-            layer=__import__("nse_quant.data_platform.contracts", fromlist=["Layer"]).Layer.SILVER,
-            write_policy=__import__("nse_quant.data_platform.contracts", fromlist=["WritePolicy"]).WritePolicy.APPEND_REVISIONS,
+            layer=Layer.SILVER,
+            write_policy=WritePolicy.APPEND_REVISIONS,
             entity_keys=("revision_id", "ordinal"),
             required_columns=("revision_id", "ordinal", "record_bytes"),
             owner="provider_reference_data",
