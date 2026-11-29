@@ -143,6 +143,33 @@ DuckDB Quack server-based access is optional. It must be validated on Windows an
 
 Table-level target ownership, current implementation gaps, and the sequential migration contract are maintained in [`docs/OPERATIONAL_STORE_OWNERSHIP.md`](OPERATIONAL_STORE_OWNERSHIP.md). Operational factories initialize role-scoped market-data, decisions, and paper-orders schemas; split-store `DecisionLoop` mode requires an explicit chain-snapshot provider and suppresses market-data writes from the paper-loop process; and `kite_stream` owns option stream, chain, option-feature, 1m spot-candle, and spot-feature capture. It publishes `market_state_v1` capture observations with a reference to `market_state_history_v1`, which carries bounded immutable Parquet history, dataset watermarks, coverage/sufficiency metadata, and content hashes. `SnapshotMarketDataStore` validates the exact manifest/artifacts and exposes a read-only in-memory DuckDB facade without opening the live market-data database. The canonical 15m/60m resampling path is now `market_data.candle_resampler` version `utc_1m_bar_end_wall_clock_bucket_v2`; live and offline spot-feature builders, availability checks, and market-structure evidence use it, with only completed 1m bars admitted. The 1m feature formulas in the live refresh and offline builder are not yet fully reconciled. Daily RV rows have no as-of timestamp, so the published history excludes the current IST trade date from daily-RV data and IV/RV alignment counts. The daily-RV and daily-regime builders still write through the legacy `DuckDBStore()`, and the regime-policy publisher is not yet wired to the operational store or Gold; those datasets may therefore be empty in the snapshot, with no fallback to the legacy database. Full DecisionLoop.run_once() replay equivalence against the live market-data store and immutable snapshot facade has been confirmed passing by the user, including persisted gate/decision parity with a frozen as-of timestamp. The paper-loop launcher has now been migrated for live-paper mode to consume the validated published snapshot and bounded Parquet facade, and to own only the decisions and paper-orders stores. The capture writer remains separate. The previous chain-snapshot replay mode now uses isolated temporary stores. The user confirmed the new Stage D adapter/refresh/launcher tests and full local test run passed on 2026-11-28; Stage D local validation is accepted. Cross-process operational acceptance (Stage E) remains incomplete. The existing `legacy_market_gold_bundle.py` and `legacy_market_publication.py` paths are explicitly `RESEARCH_ONLY` and do not provide decision-eligible Gold publication. Daily India VIX remains a distinct external input and is not yet included because its operational capture/publication wiring is disabled; option-chain IV must not be used as a substitute.
 
+### Market-data provider boundary
+
+Market-data providers are vendor adapters, not owners of canonical data or
+decision policy. The provider capability contract is defined in
+src/nse_quant/market_data/provider_registry.py and documented in
+docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
+
+- Provider identity, asset-class coverage, dataset, acquisition mode and
+  interval support must be declared explicitly.
+- Provider selection is explicit per use case. Registration order must never
+  select a source; unsupported or unavailable providers must not trigger
+  silent cross-vendor fallback or source mixing.
+- Kite is the currently integrated market-data adapter. Its declared
+  capabilities are snapshot spot quotes, configured-interval historical index
+  and equity candles, and snapshot option chains. Historical option-chain
+  backfill is not advertised because it is not implemented by the current
+  adapter.
+- External adapters may later support historical backfill and research for
+  index/equity cash and options. Vendor selection, licensing, source authority,
+  precedence and reconciliation are separate governed decisions and are not
+  implied by adapter registration.
+- Market-data acquisition and broker order execution are separate interfaces.
+  A market-data provider must not become an execution dependency.
+- All adapters terminate at the ingestion boundary. Canonical instrument and
+  contract identity, timestamps, provenance, Bronze/Silver schemas, quality
+  gates and eligibility remain platform-owned.
+
 ### Multi-terminal validation boundary
 
 The target remains a single-user platform with independent capture, paper-loop, dashboard, Medallion, and research processes. Connection-count wording must not force these roles into one process or make research block live capture/decisions.
