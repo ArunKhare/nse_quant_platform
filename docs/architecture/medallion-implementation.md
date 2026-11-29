@@ -303,6 +303,7 @@ and orphaned filled orders and leg/parent status mismatches failing
 reconciliation. Run the target-environment quality gates
 before treating this work package as validated. This remains a paper-only
 process boundary; live execution is disabled.
+
 ## 13. Optional Quack snapshot-serving boundary (P1)
 
 The Quack adapter remains opt-in and is not a replacement for the operational
