@@ -382,7 +382,13 @@ def _verify_publication_audit(
         != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_INVALID")
-    timestamps = [jobs[0][4], *(row[2] for row in events), recorded_at]
+    timestamps = [
+        jobs[0][4],
+        events[0][2],
+        events[1][2],
+        recorded_at,
+        events[2][2],
+    ]
     if any(not isinstance(value, datetime) or value.tzinfo is None for value in timestamps):
         raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_TIME_INVALID")
     if timestamps != sorted(timestamps):
