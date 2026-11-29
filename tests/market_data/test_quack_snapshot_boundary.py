@@ -46,6 +46,10 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             serve(None, port=0)
 
+    def test_unknown_service_is_rejected_before_database_access(self):
+        with self.assertRaisesRegex(ValueError, "unsupported_quack_service"):
+            serve(None, port=12345, service="unknown")  # type: ignore[arg-type]
+
     def test_publisher_rejects_cross_thread_connection_use(self):
         db = sqlite3.connect(":memory:", isolation_level=None)
         publisher = SnapshotPublisher(db)
