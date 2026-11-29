@@ -15,6 +15,15 @@ from typing import Any
 
 import duckdb
 
+from migration.build_option_stream_silver import (
+    already_built,
+    build_silver_snapshot,
+    ensure_silver,
+    live_bronze_snapshot_ids,
+    read_bronze_payload,
+    revision_id_for,
+)
+
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.live_option_stream_bronze import (
@@ -27,14 +36,6 @@ from nse_quant.data_platform.option_stream_gold import (
     register_option_chain_gold_contract,
 )
 from nse_quant.ops.paper_loop_lock import OperationalProcessLock
-from migration.build_option_stream_silver import (
-    already_built,
-    build_silver_snapshot,
-    ensure_silver,
-    live_bronze_snapshot_ids,
-    read_bronze_payload,
-    revision_id_for,
-)
 
 MAX_SILVER_BATCH = 100
 
