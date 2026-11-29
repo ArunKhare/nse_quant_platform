@@ -237,8 +237,13 @@ def _build_payload(
     available_at: datetime | None = None
     for row in revision_rows:
         revision_id = str(row[0])
-        pins = [str(value) for value in row[1:6]]
-        if not all(_pin(value) for value in pins[:4]) or not pins[4].strip():
+        pins = [str(value) for value in row[1:5]]
+        source_label = row[5]
+        if (
+            not all(_pin(value) for value in pins)
+            or not isinstance(source_label, str)
+            or not source_label.strip()
+        ):
             raise ResearchGoldRejected("SILVER_BRONZE_LINEAGE_INVALID")
         if not _pin(row[6]):
             raise ResearchGoldRejected("SILVER_CONTEXT_HASH_INVALID")
@@ -255,7 +260,7 @@ def _build_payload(
                 "bronze_capture_event_id": pins[1],
                 "bronze_envelope_hash": pins[2],
                 "bronze_recording_fingerprint": pins[3],
-                "bronze_source_label": pins[4],
+                "bronze_source_label": source_label,
                 "silver_context_sha256": str(row[6]),
                 "observation_count": int(row[7]),
                 "quarantined_count": int(row[8]),
