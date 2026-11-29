@@ -326,7 +326,7 @@ def _build_payload(
         FROM silver.option_stream_observations
         WHERE revision_id IN ({placeholders})
           AND underlying = ?
-          AND CAST(ts AS DATE) BETWEEN ? AND ?
+          AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
           AND quality_status = 'VALID'
         ORDER BY ts, expiry, strike, option_type, instrument_token, revision_id, source_ordinal
         """,
