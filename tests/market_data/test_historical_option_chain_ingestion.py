@@ -6,6 +6,8 @@ import duckdb
 import pytest
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.data_platform import legacy_silver_common as silver_base
+from nse_quant.data_platform import native_option_chain_snapshot_silver as silver
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.market_data.historical_option_chain_ingestion import ingest_historical_option_chain
@@ -195,3 +197,59 @@ def test_historical_option_chain_rejects_duplicate_source_record_ids(tmp_path: P
             )
     finally:
         bronze.close()
+
+def test_historical_provider_artifact_flows_through_existing_native_silver(
+    tmp_path: Path,
+) -> None:
+    provider = HistoricalProvider([_snapshot()])
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+    bronze_path = tmp_path / "bronze.duckdb"
+    bronze = _bronze(bronze_path)
+    try:
+        result = ingest_historical_option_chain(
+            registry,
+            bronze,
+            provider_id="history_vendor",
+            asset_class="index_options",
+            underlying="NIFTY",
+            from_dt=AT,
+            to_dt=AT,
+            imported_at=datetime(2026, 1, 6, tzinfo=UTC),
+            actor_id="test-operator",
+            code_revision=REVISION,
+        )[0]
+    finally:
+        bronze.close()
+
+    pins = silver_base.SilverPins(
+        source_label=result["source_label"],
+        snapshot_id=result["snapshot_id"],
+        capture_event_id=result["capture_event_id"],
+        envelope_hash=result["envelope_hash"],
+        recording_fingerprint=result["recording_fingerprint"],
+    )
+    silver_path = tmp_path / "silver.duckdb"
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path)) as silver_writer,
+    ):
+        silver.initialize_option_chain_snapshot_silver(silver_writer)
+        context = silver.observe_option_chain_snapshot_bronze(bronze_reader, pins=pins)
+        silver_receipt = silver.persist_option_chain_snapshot_silver(
+            bronze_reader,
+            silver_writer,
+            pins=pins,
+            expected_context_sha256=silver_base.sha(context),
+            actor_id="test-operator",
+            code_revision=REVISION,
+        )
+
+    with duckdb.connect(str(silver_path), read_only=True) as silver_reader:
+        records = silver.read_option_chain_snapshot_silver(
+            silver_reader,
+            revision_id=silver_receipt["revision_id"],
+            expected_recording_fingerprint=silver_receipt["recording_fingerprint"],
+        )
+    assert len(records) == 1
+    assert silver_receipt["decision_eligibility_asserted"] is False
