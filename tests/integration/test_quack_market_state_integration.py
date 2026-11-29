@@ -26,7 +26,6 @@ def test_market_state_quack_authentication_allowlist_and_reader_lifecycle() -> N
 
     from nse_quant.market_data.quack_snapshot_boundary import (
         MarketStateSnapshotPublisher,
-        MarketStateSnapshotUnavailable,
         connect_reader,
         read_market_state_snapshot,
         serve,
