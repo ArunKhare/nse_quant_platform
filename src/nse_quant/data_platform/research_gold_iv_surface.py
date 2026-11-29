@@ -41,6 +41,8 @@ def build_research_gold_iv_surface_frame(
     using an exact artifact ID, digest, and point-in-time as_of before calling.
     Receipt validation is repeated here so an unverified mapping is rejected.
     """
+    if not isinstance(receipt, dict):
+        raise ResearchGoldIVSurfaceRejected("RESEARCH_GOLD_RECEIPT_INVALID")
     if not isinstance(underlying, str) or not underlying.strip():
         raise ResearchGoldIVSurfaceRejected("UNDERLYING_REQUIRED")
     if not isinstance(start_date, date) or not isinstance(end_date, date):
