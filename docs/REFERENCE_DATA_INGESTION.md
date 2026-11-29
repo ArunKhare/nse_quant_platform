@@ -58,3 +58,24 @@ revision behavior, timestamp semantics, native format and authority. A
 versioned dataset-specific Silver contract and approved source-selection policy
 are required before the records can be used as research evidence or decision
 inputs. Kite does not advertise this capability.
+
+## Exact-pinned Bronze verification
+
+`nse_quant.data_platform.reference_data_bronze_reader.read_reference_data_batch` verifies
+one previously ingested batch using its exact `batch_key` and
+`manifest_sha256` pins. It rechecks, in one Bronze read transaction:
+
+- Canonical manifest bytes, hash, schema, provider/dataset/subject and deterministic scope
+- Exact event count, source-record order, payload bytes and payload hashes
+- Event IDs, canonical envelopes, envelope hashes and source/receipt clocks
+- No conflicting variants for any event identity
+- Batch fingerprint, retained input artifact and commit sequence bounds
+- Original audit job command, scope/config fingerprint and complete successful state history
+
+The reader returns the original provider bytes only after the entire batch verifies;
+it never returns a partial batch. It does not decode payloads or infer source
+availability, effective dates, authority, validity or eligibility. Later Bronze
+appends do not invalidate an earlier batch merely because the global ingest
+sequence advanced; the recorded batch sequence is checked against the append
+history rather than incorrectly required to remain the latest sequence.
+
