@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -13,10 +14,10 @@ from nse_quant.data_platform.native_option_chain_snapshot import canonical
 
 
 def _evidence(at: datetime):
-    calendar = {"source": "fixture-calendar", "available_at": at, "closes": []}
+    calendar: dict[str, Any] = {"source": "fixture-calendar", "available_at": at, "closes": []}
     forwards = []
     rates = {}
-    observations = []
+    observations: list[dict[str, object]] = []
     for expiry_days in (25, 40, 80, 100):
         close = at + timedelta(days=expiry_days)
         calendar["closes"].append(close)
@@ -42,12 +43,17 @@ def _evidence(at: datetime):
         )
         for kind in ("CE", "PE"):
             for strike in (
-                20000.0, 20500.0, 21000.0, 21500.0, 22000.0,
-                22500.0, 23000.0, 23500.0, 24000.0,
+                20000.0,
+                20500.0,
+                21000.0,
+                21500.0,
+                22000.0,
+                22500.0,
+                23000.0,
+                23500.0,
+                24000.0,
             ):
-                premium = cm.black76_price(
-                    22000.0, strike, expiry_days / 365, 0.05, 0.25, kind
-                )
+                premium = cm.black76_price(22000.0, strike, expiry_days / 365, 0.05, 0.25, kind)
                 quote = {
                     "instrument": {
                         "tradingsymbol": f"NIFTY-{expiry_days}-{kind}-{strike}",
@@ -78,9 +84,7 @@ def _evidence(at: datetime):
                         "ask": premium,
                         "ts": at.isoformat(),
                         "quality_status": "VALID",
-                        "payload_json": json.dumps(
-                            quote, sort_keys=True, separators=(",", ":")
-                        ),
+                        "payload_json": json.dumps(quote, sort_keys=True, separators=(",", ":")),
                     }
                 )
     return calendar, forwards, rates, observations
@@ -140,9 +144,7 @@ def test_research_gold_black76_rejects_missing_original_quote_clock():
     quote = json.loads(observations[0]["payload_json"])
     quote["exchange_ts"] = None
     quote["trade_ts"] = None
-    observations[0]["payload_json"] = json.dumps(
-        quote, sort_keys=True, separators=(",", ":")
-    )
+    observations[0]["payload_json"] = json.dumps(quote, sort_keys=True, separators=(",", ":"))
     source = {
         "version": "research_option_chain_observations@1",
         "artifact_id": "a" * 64,

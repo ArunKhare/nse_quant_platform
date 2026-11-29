@@ -10,10 +10,12 @@ import pytest
 
 from nse_quant.data_platform.research_gold_option_chain import (
     ResearchGoldRejected,
-    build_research_gold_option_chain as _build_research_gold_option_chain,
     initialize_research_gold,
     replay_research_gold_option_chain,
     retrieve_research_gold_option_chain,
+)
+from nse_quant.data_platform.research_gold_option_chain import (
+    build_research_gold_option_chain as _build_research_gold_option_chain,
 )
 
 
@@ -138,9 +140,7 @@ def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
         recorded_at,
     ]
     valid = [revision, 0, *common[1:27], "VALID", None, recorded_at]
-    quarantined = [
-        revision, 1, *common[1:27], "QUARANTINED", "INVALID_OPTION_TYPE", recorded_at
-    ]
+    quarantined = [revision, 1, *common[1:27], "QUARANTINED", "INVALID_OPTION_TYPE", recorded_at]
     silver.executemany(
         """
         INSERT INTO silver.silver.option_stream_observations (
@@ -299,8 +299,7 @@ def test_changed_source_revision_cannot_overwrite_immutable_artifact(tmp_path):
     silver.close()
     silver = duckdb.connect(str(tmp_path / "silver.duckdb"))
     silver.execute(
-        "UPDATE silver.silver.option_stream_observations SET ltp=999.0 "
-        "WHERE revision_id=? AND quality_status='VALID'",
+        "UPDATE silver.silver.option_stream_observations SET ltp=999.0 WHERE revision_id=? AND quality_status='VALID'",
         ["a" * 64],
     )
     silver = _readonly_silver(silver, tmp_path)
@@ -351,7 +350,6 @@ def test_research_gold_requires_distinct_file_backed_stores(tmp_path):
     shared.close()
 
 
-
 def test_builder_rejects_writable_silver_connection(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
@@ -376,9 +374,7 @@ def test_builder_rejects_observation_lineage_mismatch(tmp_path):
         ["9" * 64, "a" * 64],
     )
     silver = _readonly_silver(silver, tmp_path)
-    with pytest.raises(
-        ResearchGoldRejected, match="OBSERVATION_LINEAGE_MANIFEST_MISMATCH"
-    ):
+    with pytest.raises(ResearchGoldRejected, match="OBSERVATION_LINEAGE_MANIFEST_MISMATCH"):
         build_research_gold_option_chain(
             silver,
             gold,
@@ -390,7 +386,6 @@ def test_builder_rejects_observation_lineage_mismatch(tmp_path):
     gold.close()
 
 
-
 def test_builder_rejects_observation_recorded_after_silver_revision(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
@@ -400,9 +395,7 @@ def test_builder_rejects_observation_recorded_after_silver_revision(tmp_path):
         [datetime(2026, 1, 2, 11, tzinfo=UTC), "a" * 64],
     )
     silver = _readonly_silver(silver, tmp_path)
-    with pytest.raises(
-        ResearchGoldRejected, match="SILVER_REVISION_TIME_PRECEDES_OBSERVATIONS"
-    ):
+    with pytest.raises(ResearchGoldRejected, match="SILVER_REVISION_TIME_PRECEDES_OBSERVATIONS"):
         build_research_gold_option_chain(
             silver,
             gold,
@@ -436,7 +429,6 @@ def test_retrieval_rejects_writable_gold_connection(tmp_path):
     gold.close()
 
 
-
 def test_retrieval_requires_successful_publication_audit(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
@@ -459,9 +451,7 @@ def test_retrieval_requires_successful_publication_audit(tmp_path):
         [job_id],
     )
     gold = _readonly_gold(gold, tmp_path)
-    with pytest.raises(
-        ResearchGoldRejected, match="RESEARCH_GOLD_PUBLICATION_AUDIT_INVALID"
-    ):
+    with pytest.raises(ResearchGoldRejected, match="RESEARCH_GOLD_PUBLICATION_AUDIT_INVALID"):
         retrieve_research_gold_option_chain(
             gold,
             artifact_id=receipt["artifact_id"],
@@ -472,19 +462,15 @@ def test_retrieval_requires_successful_publication_audit(tmp_path):
     gold.close()
 
 
-
 def test_builder_reconciles_silver_revision_quality_counts(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
     silver.execute(
-        "UPDATE silver.silver.option_stream_revisions SET observation_count=3 "
-        "WHERE revision_id=?",
+        "UPDATE silver.silver.option_stream_revisions SET observation_count=3 WHERE revision_id=?",
         ["a" * 64],
     )
     silver = _readonly_silver(silver, tmp_path)
-    with pytest.raises(
-        ResearchGoldRejected, match="SILVER_REVISION_QUALITY_COUNTS_MISMATCH"
-    ):
+    with pytest.raises(ResearchGoldRejected, match="SILVER_REVISION_QUALITY_COUNTS_MISMATCH"):
         build_research_gold_option_chain(
             silver,
             gold,
