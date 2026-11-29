@@ -102,7 +102,8 @@ def _verify_audit(
     ):
         raise ResearchGoldBlack76StoreRejected("BLACK76_PUBLICATION_AUDIT_INVALID")
     timestamps = [
-        jobs[0][4], *(row[2] for row in events), recorded_at
+        jobs[0][4], events[0][2], events[1][2], recorded_at,
+        events[2][2], events[3][2], events[4][2], events[5][2],
     ]
     if any(
         not isinstance(value, datetime)
@@ -275,13 +276,14 @@ def retrieve_research_gold_black76(
         document = json.loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_MALFORMED") from exc
+    pins = document.get("evidence_pins") if isinstance(document, dict) else None
     if (
         not isinstance(document, dict)
+        or not isinstance(pins, dict)
         or black76._canonical(document) != payload
         or document.get("artifact_id") != artifact_id
         or document.get("decision_eligibility_asserted") is not False
-        or black76._clock(document.get("evidence_pins", {}).get("snapshot_ts"))
-        != available_at
+        or black76._clock(pins.get("snapshot_ts")) != available_at
     ):
         raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_SCHEMA_OR_AVAILABILITY_INVALID")
     try:
