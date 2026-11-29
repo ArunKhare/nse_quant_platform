@@ -251,15 +251,16 @@ Position lifecycle writes now use repository-owned transactions:
   together. A failed review write leaves the persisted position open rather
   than partially closed.
 - Nested lifecycle operations share the outer DuckDB transaction; they do not
-  independently commit.
+  independently commit. An inner failure marks the outer transaction rollback-only,
+  even if application code catches the inner exception.
 
 The paper-loop entry point now closes already-opened stores and removes its
 isolated replay directory if initialization fails partway through. Normal
 shutdown attempts all store closes even if the final notification fails, and
 the process returns a non-zero exit code after a loop failure.
 
-Focused regression tests cover partial multi-leg fill rollback, closure
-rollback, and reopening the dedicated paper-orders database in a fresh store
+Focused regression tests cover partial multi-leg fill rollback, partial-mark
+rollback, closure rollback, nested rollback-only behavior, and reopening the dedicated paper-orders database in a fresh store
 owner with all open legs and original proposal metadata intact. These tests
 are implemented but remain unvalidated until executed in the target
 environment. This does not claim external-broker reconciliation, multi-process
