@@ -7,9 +7,9 @@ from typing import Any
 import duckdb
 import pytest
 
-from nse_quant.market_data import reference_data_ingestion as reference_ingestion
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.market_data import reference_data_ingestion as reference_ingestion
 from nse_quant.market_data.provider_registry import (
     MarketDataProviderRegistry,
     ProviderCapability,
