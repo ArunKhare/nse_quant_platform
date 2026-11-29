@@ -138,7 +138,7 @@ def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> No
             feature = gold.execute(
                 """
                 SELECT feature_context
-                FROM gold.gold.option_chain_feature_sets
+                FROM gold.option_chain_feature_sets
                 WHERE silver_revision_id=?
                 """,
                 [silver_receipt["revision_id"]],
