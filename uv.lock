@@ -1787,6 +1787,9 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+redis = [
+    { name = "redis" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1828,6 +1831,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "quantstats", specifier = ">=0.0.62" },
     { name = "requests", specifier = ">=2.32.0" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=5.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0" },
     { name = "scipy", specifier = ">=1.14.0" },
     { name = "structlog", specifier = ">=24.4.0" },
