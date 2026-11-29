@@ -392,3 +392,21 @@ def test_paper_lifecycle_reconciliation_rejects_leg_parent_status_mismatch(
     errors = loop.positions.validate_lifecycle_consistency()
 
     assert any(error.startswith("leg_parent_status_mismatch:") for error in errors)
+
+
+def test_paper_lifecycle_reconciliation_rejects_filled_order_without_parent(
+    decision_loop_environment,
+) -> None:
+    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
+    proposal = _proposal()
+    order = loop.broker.submit(proposal)
+    strategy_position, _ = loop._persist_filled_order_and_open_positions(proposal, order)
+    loop.positions.conn.execute(
+        "DELETE FROM strategy_positions WHERE strategy_position_id = ?",
+        [strategy_position.strategy_position_id],
+    )
+
+    errors = loop.positions.validate_lifecycle_consistency()
+
+    assert f"filled_order_without_exactly_one_strategy_position:{proposal.proposal_id}" in errors
+    assert any(error.startswith("orphan_leg_position:") for error in errors)
