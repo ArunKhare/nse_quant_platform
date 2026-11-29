@@ -450,7 +450,6 @@ def test_split_store_mode_rejects_misrouted_write_store_roles() -> None:
         )
 
 
-
 def test_split_store_mode_rejects_same_decisions_and_paper_orders_path() -> None:
     with pytest.raises(ValueError, match="distinct decisions and paper-orders databases"):
         DecisionLoop(
