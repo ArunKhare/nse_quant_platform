@@ -171,10 +171,15 @@ def test_build_retrieve_and_exact_replay(tmp_path):
     )
     artifact = retrieved["artifact"]
     assert artifact["version"] == "research_option_chain_observations@1"
+    assert artifact["decision_eligibility_asserted"] is False
     assert len(artifact["observations"]) == 1
     assert artifact["observations"][0]["ltp"] == 120.5
     assert artifact["observations"][0]["iv"] == 0.18
     assert artifact["observations"][0]["delta"] == 0.52
+    assert artifact["observations"][0]["expiry"] == "2026-01-08"
+    assert artifact["observations"][0]["strike"] == 22000.0
+    assert artifact["observations"][0]["option_type"] == "CE"
+    assert artifact["observations"][0]["spot"] == 22010.0
     assert artifact["quality"] == {
         "valid_observation_count": 1,
         "quarantined_observation_count": 1,
@@ -400,6 +405,29 @@ def test_availability_uses_latest_observation_record_time(tmp_path):
             artifact_id=receipt["artifact_id"],
             expected_sha256=receipt["artifact_sha256"],
             as_of=datetime(2026, 1, 2, 10, 30, tzinfo=UTC),
+        )
+    silver.close()
+    gold.close()
+
+
+
+def test_retrieval_rejects_writable_gold_connection(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
+    receipt = build_research_gold_option_chain(
+        silver,
+        gold,
+        underlying="NIFTY",
+        start_date=date(2026, 1, 2),
+        end_date=date(2026, 1, 2),
+    )
+    with pytest.raises(ResearchGoldRejected, match="GOLD_READ_ONLY_CONNECTION_REQUIRED"):
+        retrieve_research_gold_option_chain(
+            gold,
+            artifact_id=receipt["artifact_id"],
+            expected_sha256=receipt["artifact_sha256"],
+            as_of=datetime(2026, 1, 3, tzinfo=UTC),
         )
     silver.close()
     gold.close()
