@@ -132,3 +132,5 @@ def validate_decision_eligibility(
 
     if set(evidence_by_gate) != set(policy.required_gate_ids):
         raise EligibilityRejected("ELIGIBILITY_REQUIRED_GATES_NOT_SATISFIED")
+    if len({item["evidence_id"] for item in evidence_by_gate.values()}) != len(evidence_by_gate):
+        raise EligibilityRejected("ELIGIBILITY_EVIDENCE_REUSED_ACROSS_GATES")
