@@ -30,6 +30,11 @@ from nse_quant.market_data.market_state_publication import (
     read_latest_market_state_snapshot,
 )
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
+from nse_quant.market_data.quack_snapshot_boundary import (
+    MarketStateSnapshotUnavailable,
+    connect_reader,
+    read_market_state_snapshot,
+)
 from nse_quant.market_data.published_snapshot_provider import (
     PublishedMarketStateError,
     PublishedMarketStateProvider,
@@ -215,6 +220,7 @@ def main() -> int:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
 
     heartbeat: RedisProcessHeartbeat | None = None
+    quack_session: Any | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(
         paper_orders_store_path().with_suffix(".lock")
     )
@@ -271,10 +277,26 @@ def main() -> int:
             provider = published_provider
             market_data_root = market_data_store_path().parent.parent
             market_state_root = market_data_root / "market_state"
-            snapshot_payload = read_latest_market_state_snapshot(
+            file_snapshot_payload = read_latest_market_state_snapshot(
                 market_state_root,
                 max_age_seconds=float(settings.runtime.stale_seconds),
             )
+            snapshot_payload = file_snapshot_payload
+            if settings.quack.enabled:
+                quack_session = connect_reader(
+                    f"quack:127.0.0.1:{settings.quack.port}",
+                    str(settings.quack.token),
+                )
+                quack_payload = read_market_state_snapshot(
+                    quack_session,
+                    max_age_seconds=settings.quack.max_age_seconds,
+                )
+                if (
+                    quack_payload.get("snapshot_id") != file_snapshot_payload.get("snapshot_id")
+                    or quack_payload.get("published_at") != file_snapshot_payload.get("published_at")
+                ):
+                    raise MarketStateSnapshotUnavailable("quack_snapshot_pointer_identity_mismatch")
+                snapshot_payload = quack_payload
             market_store = open_market_state_snapshot_store(
                 market_state_root,
                 snapshot_payload,
@@ -413,6 +435,11 @@ def main() -> int:
 
 
     except BaseException:
+        if quack_session is not None:
+            try:
+                quack_session.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         if heartbeat is not None:
             try:
                 heartbeat.publish("failed")
@@ -535,10 +562,22 @@ def main() -> int:
 
             try:
                 if not replay_mode:
-                    snapshot_payload = read_latest_market_state_snapshot(
+                    file_snapshot_payload = read_latest_market_state_snapshot(
                         market_data_store_path().parent.parent / "market_state",
                         max_age_seconds=float(settings.runtime.stale_seconds),
                     )
+                    snapshot_payload = file_snapshot_payload
+                    if quack_session is not None:
+                        quack_payload = read_market_state_snapshot(
+                            quack_session,
+                            max_age_seconds=settings.quack.max_age_seconds,
+                        )
+                        if (
+                            quack_payload.get("snapshot_id") != file_snapshot_payload.get("snapshot_id")
+                            or quack_payload.get("published_at") != file_snapshot_payload.get("published_at")
+                        ):
+                            raise MarketStateSnapshotUnavailable("quack_snapshot_pointer_identity_mismatch")
+                        snapshot_payload = quack_payload
                     snapshot_id = str(snapshot_payload["snapshot_id"])
                     if snapshot_id != active_snapshot_id:
                         market_store.refresh_from_snapshot(
@@ -564,6 +603,7 @@ def main() -> int:
 
             except (
                 MarketStateSnapshotError,
+                MarketStateSnapshotUnavailable,
                 MarketStateHistoryError,
                 PublishedMarketStateError,
             ) as exc:
@@ -685,6 +725,11 @@ def main() -> int:
         )
 
     finally:
+        if quack_session is not None:
+            try:
+                quack_session.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         if heartbeat is not None:
             try:
                 heartbeat.publish("failed" if loop_failed else "stopped")
