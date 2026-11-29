@@ -148,11 +148,9 @@ def _persist(
 
 def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Path) -> None:
     bronze, bronze_path, silver_path = _connections(tmp_path)
-    try:
-        receipt = _ingest(bronze)
-        persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
-    finally:
-        bronze.close()
+    receipt = _ingest(bronze)
+    bronze.close()
+    persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
 
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
