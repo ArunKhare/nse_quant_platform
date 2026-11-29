@@ -65,6 +65,27 @@ Remaining implementation sequence:
 6. Reconcile daily market context and remove unneeded legacy feature/regime paths
    only after decision-consumer tests prove safe replacement.
 
+## Provider-neutral reference-data Medallion path — Foundation implemented
+
+The reference-data foundation now includes explicit provider capability
+selection, immutable raw Bronze ingestion, exact-pinned Bronze verification,
+and audited Silver assessments with dataset-specific normalizer plugins.
+Silver replay revalidates the original Bronze batch, recomputes the exact
+normalizer version, and resolves supersession before returning records.
+
+Remaining before any reference dataset can feed native analytics:
+
+- Implement and review dataset-specific normalizers for expiry calendars,
+  risk-free rates, forward observations and corporate actions.
+- Select and approve provider/source authority, licensing, precedence,
+  revision semantics and coverage for each use case.
+- Define dataset-specific quality, effective-time and point-in-time availability
+  policies.
+- Build Gold artifacts only from approved, exact-pinned Silver inputs.
+- Keep research/decision eligibility and operational consumption as separate
+  reviewed gates. No provider or source authority is selected by the current
+  foundation; all assessments remain non-eligible.
+
 ## FS5 — Multi-day paper-loop reliability evidence
 
 **Status: Active.**
