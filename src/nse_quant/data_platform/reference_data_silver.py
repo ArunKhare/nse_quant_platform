@@ -374,32 +374,34 @@ def normalize_reference_data_batch(
             owner="provider_reference_data",
         )
     )
-    job = ledger.plan_job(
-        command_name=COMMAND,
-        actor_id=actor_id,
-        scope_ref="sha256:" + input_revision,
-        code_revision=code_revision,
-        config_hash=context_sha,
-    )
-    with ledger.execution(job):
-        existing = target.execute(
-            f"SELECT context,context_sha256,first_job_id FROM {assessments} WHERE revision_id=?",
+    existing = target.execute(
+        f"SELECT context,context_sha256,first_job_id FROM {assessments} WHERE revision_id=?",
+        [revision_id],
+    ).fetchone()
+    if existing is not None:
+        if bytes(existing[0]) != context or existing[1] != context_sha:
+            raise ValueError("REFERENCE_SILVER_REVISION_CONTENT_MISMATCH")
+        stored = target.execute(
+            f"SELECT ordinal,record_bytes,record_sha256 FROM silver.{RECORDS} "
+            "WHERE revision_id=? ORDER BY ordinal",
             [revision_id],
-        ).fetchone()
-        if existing is not None:
-            if bytes(existing[0]) != context or existing[1] != context_sha:
-                raise ValueError("REFERENCE_SILVER_REVISION_CONTENT_MISMATCH")
-            stored = target.execute(
-                f"SELECT ordinal,record_bytes,record_sha256 FROM silver.{RECORDS} "
-                "WHERE revision_id=? ORDER BY ordinal",
-                [revision_id],
-            ).fetchall()
-            if [(r[0], bytes(r[1]), r[2]) for r in stored] != [
-                (i, row, _sha(row)) for i, row in enumerate(rows)
-            ]:
-                raise ValueError("REFERENCE_SILVER_RECORD_CONTENT_MISMATCH")
-            inserted = False
-        else:
+        ).fetchall()
+        if [(r[0], bytes(r[1]), r[2]) for r in stored] != [
+            (i, row, _sha(row)) for i, row in enumerate(rows)
+        ]:
+            raise ValueError("REFERENCE_SILVER_RECORD_CONTENT_MISMATCH")
+        job = str(existing[2])
+        _verify_audit(target, job, revision_id, context_sha)
+        inserted = False
+    else:
+        job = ledger.plan_job(
+            command_name=COMMAND,
+            actor_id=actor_id,
+            scope_ref="sha256:" + input_revision,
+            code_revision=code_revision,
+            config_hash=context_sha,
+        )
+        with ledger.execution(job):
             target.execute("BEGIN TRANSACTION")
             try:
                 target.execute(
@@ -427,7 +429,7 @@ def normalize_reference_data_batch(
             except BaseException:
                 target.execute("ROLLBACK")
                 raise
-            inserted = True
+        inserted = True
     fingerprint = _sha(_canonical([VERSION, revision_id, context_sha]))
     return {
         "revision_id": revision_id,
