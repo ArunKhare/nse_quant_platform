@@ -26,6 +26,23 @@ scripts/run_option_stream_medallion.py
 
 The live Bronze payload format is `live-option-stream-snapshot@1`. Each snapshot binds the underlying, capture run, exact capture timestamp, and all option-stream rows persisted for that cycle. Its receipt carries the snapshot hash, event ID, envelope hash, batch recording fingerprint, and audit job ID. The market-state publication includes the latest receipt/status as observational lineage metadata.
 
+The same capture cycle also preserves each expiry through the existing native
+option-chain snapshot codec in the dedicated native IV30 Bronze store:
+
+```text
+data/medallion/bronze/native_iv30/option_chain_bronze.duckdb
+```
+
+These `native-option-chain-snapshot@1` artifacts retain the raw option quote
+marks, contract identity, and quote source clocks required by the exact-pinned
+native surface/IV30 workflow. They are recorded as `live_provider` and use
+the existing `preserve_option_chain_snapshot` contract. This is a distinct
+evidence contract from the enriched option-stream snapshot: the native codec
+does not store calculated IV/Greeks, while the option-stream Bronze artifact
+preserves the exact operational rows including those calculated fields. The
+two recordings serve different consumers and are not silently substituted for
+one another.
+
 Bronze is opened and closed for each append; `kite_stream` does not hold the Bronze file lock for its lifetime. The independent worker opens Bronze read-only only while copying a bounded batch into memory, closes it before Silver writes, and owns the Silver and Gold writers. A short cross-process Bronze lock collision is retried. A pending capture is retained in memory and retried; operational market-state publication and paper-loop evaluation do not wait for Silver or Gold.
 
 Run the independent worker in a separate terminal:
