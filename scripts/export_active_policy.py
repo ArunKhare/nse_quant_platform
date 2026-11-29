@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.core.regime_registry import REGIME_REGISTRY_VERSION, is_canonical_regime_label
-from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import open_market_data_store
 
 DEFAULT_OUTPUT = Path("data/active_regime_policy.json")
 
@@ -163,7 +163,7 @@ def main() -> int:
     args = parse_args()
     as_of = parse_as_of(args.as_of)
 
-    store = DuckDBStore(read_only=True)
+    store = open_market_data_store(read_only=True)
 
     try:
         policy = store.latest_regime_policy(
