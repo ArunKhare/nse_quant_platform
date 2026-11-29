@@ -97,6 +97,7 @@ At the inspected HEAD:
 27. The iron-condor VRP gate now receives its native Black-76 IV30 provider from `run_paper_loop.py` when `native_iv30.observation_id` and `native_iv30.expected_sha256` are both configured. `NativeIV30StoreOwner` opens the dedicated Bronze and Silver databases read-only for each exact-pin replay; it does not initialize missing stores or discover a latest recording. With no pin pair the provider remains absent and the VRP gate stays fail-closed. Pin rotation requires updating both values together and restarting the paper loop; the 300-second source-freshness contract remains enforced by `resolve_replayed_internal_iv30`.
 28. `market_state_consumer.py` now owns the paper consumer's immutable-file read and optional exact-identity Quack validation. Both startup and each live paper-loop iteration call this boundary; the spawned cross-process publication test also calls it before validating the payload through `PublishedMarketStateProvider`. The boundary propagates Quack freshness, authorization, service, and identity errors without falling back to the local file payload. This is shared consumer-path coverage, not yet simultaneous execution of the `kite_stream` and `run_paper_loop.py` production entry points.
 
+29. The shared `market_state_consumer.py` boundary and cross-process test were locally QA-confirmed by the user on 2026-11-29. The test exercises the same file/optional-Quack consumer boundary called by the paper-loop startup and live iteration paths; it does not claim the full production entrypoints were launched together.
 ## 3.1 Stage C point-in-time read-dependency inventory
 
 Inspected against the current DecisionLoop, enabled evidence-plugin construction, store query methods, and active config/settings.yaml. This inventory is the source contract for bounded history publication; it does not authorize a paper-loop cutover.
@@ -205,6 +206,7 @@ Do not enable Quack merely because the extension installs or the synthetic capab
 - [x] Add a spawned-process acceptance test for immutable file publication: a separate reader validates advancing snapshots through `PublishedMarketStateProvider`, and a restarted writer advances the pointer after stale capture is rejected.
 - [x] User confirmed the immutable market-state publication cross-process/restart test and QA passed on 2026-11-29.
 - [x] User confirmed the market-state Quack integration test and QA passed on 2026-11-29.
+- [x] User confirmed shared paper snapshot consumer boundary and cross-process adapter QA passed on 2026-11-29.
 
 Focused command (PowerShell):
 
