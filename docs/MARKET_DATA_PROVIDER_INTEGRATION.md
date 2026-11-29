@@ -1,0 +1,77 @@
+# Market-data provider integration contract
+
+Status: provider registry and Kite capability declaration implemented.
+External provider adapters remain unselected pending vendor selection.
+
+## Purpose and boundary
+
+The provider integration is a vendor-neutral acquisition boundary. It supports
+broker-connected market data today and future independent sources for historical
+backfill and research across index/equity cash and index/equity options.
+
+A provider adapter owns vendor-specific authentication, transport, pagination,
+streaming, rate limits, retries and native-response decoding. It does not own
+canonical dataset definitions, Bronze/Silver validation, source precedence,
+research eligibility, decision eligibility or trading authority.
+
+The platform owns canonical schemas, instrument/contract identity, timestamps,
+availability semantics, provenance, quality gates and publication policy.
+Provider-native payloads retain source identity and pass governed ingestion
+before contributing to canonical datasets.
+
+## Provider contract
+
+The provider_registry module defines MarketDataProviderAdapter,
+ProviderCapability, ProviderRequest and MarketDataProviderRegistry.
+Capabilities are declared per asset class, dataset, acquisition mode and
+interval. The registry is process-local, not a credentials store or service
+discovery mechanism.
+
+Selection always names a provider explicitly. Unknown providers and
+unsupported capabilities raise errors. Registration order never selects a
+source; there is no silent cross-vendor fallback or source mixing.
+
+## Current Kite declaration
+
+KiteMarketDataProvider conforms to the metadata contract with provider ID
+kite. Current declarations:
+
+| Asset class | Dataset | Acquisition mode | Interval |
+|---|---|---|---|
+| Index, equity | spot_quote | snapshot | not applicable |
+| Index, equity | historical_ohlcv | historical | configured candle intervals |
+| Index options, equity options | option_chain_snapshot | snapshot | not applicable |
+
+Historical option-chain backfill is deliberately not declared because the
+current adapter does not implement it. This declaration does not expand Kite's
+API or imply that returned data is decision-eligible.
+
+## Source authority and execution separation
+
+A future source-selection policy is a separate, versioned platform-owned
+artifact. It must identify use case, asset class, dataset, interval, provider,
+effective period, precedence, fallback permission and reconciliation rules.
+No authority or precedence is inferred from registration.
+
+Provider availability does not establish source authority. Vendor identity,
+licensing, data rights, adjustment methodology, corporate-action treatment,
+timestamp semantics, historical coverage and revision behavior require review.
+
+Market-data acquisition and broker order execution are separate capabilities.
+This registry does not expose broker order placement. A historical-data vendor
+must not become an execution dependency, and adding an execution broker must
+not silently change the selected market-data source.
+
+## Extension workflow
+
+1. Implement an adapter with stable provider ID and precise capabilities.
+2. Add tests for supported and explicitly unsupported capabilities.
+3. Preserve original vendor payloads, source clocks, receipt clocks and IDs.
+4. Normalize through existing canonical Bronze/Silver contracts.
+5. Add source-specific quality, coverage, licensing and reconciliation tests.
+6. Register the adapter only in the process/use case that needs it.
+7. Add a separate approved source-selection policy before using it for
+   backfill, research evidence or decision inputs.
+
+No external provider is configured by this tranche. No credentials, vendor
+priority, source precedence or automatic failover is introduced.
