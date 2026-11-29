@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 import pytest
-from unittest.mock import patch
 
 from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat
 
