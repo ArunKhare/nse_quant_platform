@@ -86,9 +86,11 @@ class NativeIV30StoreOwner:
             connection = duckdb.connect(str(path), read_only=read_only)
             yield connection
         finally:
-            if connection is not None:
-                connection.close()
-            lock.release()
+            try:
+                if connection is not None:
+                    connection.close()
+            finally:
+                lock.release()
 
     @contextmanager
     def bronze_writer(self) -> Iterator[duckdb.DuckDBPyConnection]:
