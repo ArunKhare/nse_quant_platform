@@ -22,7 +22,9 @@ from nse_quant.market_data.quack_snapshot_boundary import (
 )
 
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
-RECEIPT_KEYS = frozenset({"status", "artifact", "artifact_sha256"})
+RECEIPT_KEYS = frozenset(
+    {"status", "artifact", "artifact_sha256", "decision_eligibility_asserted"}
+)
 ARTIFACT_KEYS = frozenset(
     {
         "version",
@@ -99,7 +101,11 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
     """Validate the exact historical observation artifact before serving."""
     if not isinstance(receipt, dict) or set(receipt) != RECEIPT_KEYS:
         raise ValueError("RESEARCH_GOLD_RECEIPT_SCHEMA_MISMATCH")
-    if receipt["status"] != "AVAILABLE" or not _pin(receipt["artifact_sha256"]):
+    if (
+        receipt["status"] != "AVAILABLE"
+        or receipt["decision_eligibility_asserted"] is not False
+        or not _pin(receipt["artifact_sha256"])
+    ):
         raise ValueError("RESEARCH_GOLD_RECEIPT_NOT_SERVABLE")
     artifact = receipt["artifact"]
     if not isinstance(artifact, dict) or set(artifact) != ARTIFACT_KEYS:
