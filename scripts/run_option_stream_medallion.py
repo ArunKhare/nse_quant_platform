@@ -97,6 +97,7 @@ def process_once(
 
     built = 0
     skipped = 0
+    built_revision_ids: list[str] = []
     for pins, payload in pending:
         source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
         result = build_silver_snapshot(
@@ -115,14 +116,16 @@ def process_once(
             skipped += 1
         else:
             built += 1
+            built_revision_ids.append(result["revision_id"])
 
     gold_built = 0
-    if built:
+    if built_revision_ids:
         receipt = build_option_chain_features(
             silver,
             gold,
             actor_id=actor_id,
             code_revision=code_revision,
+            revision_ids=built_revision_ids,
         )
         gold_built = int(receipt["built"])
     return {
