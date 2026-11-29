@@ -33,10 +33,14 @@ def test_decision_report_uses_named_read_only_decisions_store(
 ) -> None:
     store = _Store()
     calls: list[dict[str, object]] = []
+    def open_store(**kwargs):
+        calls.append(kwargs)
+        return store
+
     monkeypatch.setattr(
         decision_report,
         "open_decisions_store",
-        lambda **kwargs: calls.append(kwargs) or store,
+        open_store,
     )
     monkeypatch.setattr(
         decision_report,
@@ -77,10 +81,14 @@ def test_active_policy_export_uses_named_read_only_market_store(
 ) -> None:
     store = _Store(policy=None)
     calls: list[dict[str, object]] = []
+    def open_store(**kwargs):
+        calls.append(kwargs)
+        return store
+
     monkeypatch.setattr(
         export_active_policy,
         "open_market_data_store",
-        lambda **kwargs: calls.append(kwargs) or store,
+        open_store,
     )
     monkeypatch.setattr(
         export_active_policy,
