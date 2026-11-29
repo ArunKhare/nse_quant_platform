@@ -406,8 +406,9 @@ tests locally before treating this slice as accepted.
 
 Decision eligibility is an immutable assertion attached to a versioned artifact,
 not a mutable property that a serving adapter, consumer, or operator can grant.
-The current `option_chain_features@1` and `gold_decision_bundle@1` contracts
-permanently require `decision_eligibility_asserted=false`. Historical v1
+The current `option_chain_features@1`, `gold_decision_bundle@1` and
+`research_option_chain_observations@1` contracts permanently require
+`decision_eligibility_asserted=false`. Historical v1
 artifacts and exact replays retain that value; they are never upgraded in place.
 
 The shared validator in `data_platform.decision_eligibility` separates the
