@@ -80,6 +80,11 @@ def _stores(tmp_path):
     return silver, gold
 
 
+def _readonly_silver(silver, tmp_path):
+    silver.close()
+    return duckdb.connect(str(tmp_path / "silver.duckdb"), read_only=True)
+
+
 def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
     recorded_at = recorded_at or datetime(2026, 1, 2, 10, tzinfo=UTC)
     pins = ("b" * 64, "c" * 64, "d" * 64, "e" * 64, "historical_import")
@@ -140,6 +145,7 @@ def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
 def test_build_retrieve_and_exact_replay(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
     receipt = build_research_gold_option_chain(
         silver,
         gold,
@@ -183,6 +189,7 @@ def test_build_retrieve_and_exact_replay(tmp_path):
 def test_build_is_an_exact_idempotent_retry(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
     args = {
         "underlying": "NIFTY",
         "start_date": date(2026, 1, 2),
@@ -200,6 +207,7 @@ def test_build_is_an_exact_idempotent_retry(tmp_path):
 def test_retrieval_fails_before_point_in_time_availability(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
     receipt = build_research_gold_option_chain(
         silver,
         gold,
@@ -221,6 +229,7 @@ def test_retrieval_fails_before_point_in_time_availability(tmp_path):
 def test_replay_uses_original_revision_pins_after_new_revision_arrives(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver, revision="a" * 64)
+    silver = _readonly_silver(silver, tmp_path)
     receipt = build_research_gold_option_chain(
         silver,
         gold,
@@ -234,12 +243,15 @@ def test_replay_uses_original_revision_pins_after_new_revision_arrives(tmp_path)
         expected_sha256=receipt["artifact_sha256"],
         as_of=datetime(2026, 1, 3, tzinfo=UTC),
     )["artifact"]
+    silver.close()
+    silver = duckdb.connect(str(tmp_path / "silver.duckdb"))
     _insert_revision(
         silver,
         revision="9" * 64,
         recorded_at=datetime(2026, 1, 3, 10, tzinfo=UTC),
         ltp=125.0,
     )
+    silver = _readonly_silver(silver, tmp_path)
     replayed = replay_research_gold_option_chain(
         silver,
         artifact=artifact,
@@ -259,12 +271,16 @@ def test_changed_source_revision_cannot_overwrite_immutable_artifact(tmp_path):
         "start_date": date(2026, 1, 2),
         "end_date": date(2026, 1, 2),
     }
+    silver = _readonly_silver(silver, tmp_path)
     build_research_gold_option_chain(silver, gold, **args)
+    silver.close()
+    silver = duckdb.connect(str(tmp_path / "silver.duckdb"))
     silver.execute(
         "UPDATE silver.option_stream_observations SET ltp=999.0 "
         "WHERE revision_id=? AND quality_status='VALID'",
         ["a" * 64],
     )
+    silver = _readonly_silver(silver, tmp_path)
     with pytest.raises(ResearchGoldRejected, match="IMMUTABLE_CONFLICT"):
         build_research_gold_option_chain(silver, gold, **args)
     silver.close()
@@ -274,6 +290,7 @@ def test_changed_source_revision_cannot_overwrite_immutable_artifact(tmp_path):
 def test_artifact_hash_tampering_is_rejected(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
     receipt = build_research_gold_option_chain(
         silver,
         gold,
