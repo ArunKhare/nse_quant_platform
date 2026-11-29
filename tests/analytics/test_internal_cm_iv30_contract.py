@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 import pytest
 
@@ -110,7 +110,7 @@ def test_internal_cm_iv30_rejects_wrong_underlying_and_noncausal_clock() -> None
 
 
 def test_internal_cm_iv30_rejects_timezone_without_offset() -> None:
-    class InvalidTimezone(datetime.tzinfo):
+    class InvalidTimezone(tzinfo):
         def utcoffset(self, _dt):
             return None
 
