@@ -1828,9 +1828,10 @@ class DecisionLoop:
             }
         surface_envelope: dict[str, Any] | None = None
         surface_provider_error: str | None = None
-        if self.surface_iv30_provider is not None:
+        surface_provider = getattr(self, "surface_iv30_provider", None)
+        if surface_provider is not None:
             try:
-                surface_envelope = self.surface_iv30_provider(snapshot.underlying, snapshot_ts)
+                surface_envelope = surface_provider(snapshot.underlying, snapshot_ts)
             except Exception as exc:  # provider failures must close the gate, not abort the paper loop
                 surface_provider_error = f"native_surface_provider_error:{type(exc).__name__}"
         implied_volatility, iv30_input = resolve_replayed_internal_iv30(
