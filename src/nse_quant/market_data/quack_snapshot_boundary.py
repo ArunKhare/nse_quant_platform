@@ -74,7 +74,7 @@ def serve(
     """Serve one in-memory snapshot slot with bounded resources and loopback-only access."""
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("invalid_loopback_port")
-    if re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", memory_limit) is None:
+    if not isinstance(memory_limit, str) or re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", memory_limit) is None:
         raise ValueError("invalid_memory_limit")
     if type(threads) is not int or not 1 <= threads <= 32:
         raise ValueError("invalid_thread_limit")
@@ -97,8 +97,20 @@ class QuackSnapshotSession:
         self._connection = connection
         self._uri = uri
         self._token = token
+        self._pid = os.getpid()
+        self._thread_id = threading.get_ident()
+        self._closed = False
+
+    def _owned(self) -> None:
+        if os.getpid() != self._pid:
+            raise RuntimeError("quack_reader_process_mismatch")
+        if threading.get_ident() != self._thread_id:
+            raise RuntimeError("quack_reader_thread_mismatch")
+        if self._closed:
+            raise RuntimeError("quack_reader_closed")
 
     def execute(self, sql: str) -> SnapshotRows:
+        self._owned()
         rows = self._connection.execute(
             "SELECT * FROM quack_query(?, ?, token => ?)",
             [self._uri, sql, self._token],
@@ -106,6 +118,10 @@ class QuackSnapshotSession:
         return SnapshotRows(rows)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._owned()
+        self._closed = True
         self._connection.close()
 
 
