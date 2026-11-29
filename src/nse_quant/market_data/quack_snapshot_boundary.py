@@ -87,10 +87,7 @@ def serve(
     connection.execute(f"SET threads = {threads}")
     connection.execute("LOAD httpfs")
     connection.execute("LOAD quack")
-    if service == "market_snapshot":
-        authorized_sql = READ_SQL
-    elif service == "gold_feature_snapshot":
-        authorized_sql = GOLD_FEATURE_READ_SQL
+    authorized_sql = READ_SQL if service == "market_snapshot" else GOLD_FEATURE_READ_SQL
     query = authorized_sql.replace("'", "''")
     connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
