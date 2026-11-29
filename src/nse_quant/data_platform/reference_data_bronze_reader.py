@@ -328,7 +328,10 @@ def read_reference_data_batch(
                     "received_at",
                 }
                 or manifest_record["source_record_id"] != record_id
+                or not isinstance(manifest_record["payload_sha256"], str)
+                or len(manifest_record["payload_sha256"]) != 64
                 or manifest_record["payload_sha256"] != payload_hash
+                or type(manifest_record["payload_bytes"]) is not int
                 or manifest_record["payload_bytes"] != len(payload)
                 or (
                     _clock(manifest_record["source_available_at"]) != source_available_at.astimezone(UTC)
