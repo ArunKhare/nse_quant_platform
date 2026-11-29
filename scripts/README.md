@@ -76,7 +76,7 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | Script | Purpose | How to run |
 |---|---|---|
 | `iv_surface_report.py` | Builds IV-surface reports from an exact, hash-pinned Research Gold artifact. | `uv run python scripts/iv_surface_report.py --gold-db data/gold.duckdb --artifact-id <id> --artifact-sha256 <sha256> --as-of <aware-ISO-timestamp> --underlying NIFTY --from YYYY-MM-DD --to YYYY-MM-DD` |
-| `classify_iv_regimes.py` | Classifies historical IV-surface regimes. | `python scripts/classify_iv_regimes.py --symbol NIFTY` |
+| `classify_iv_regimes.py` | Classifies retrospective IV regimes from an exact, hash-pinned Research Gold option-chain artifact; writes a lineage-bearing CSV only. No legacy option-stream access or governed persistence. | `uv run python scripts/classify_iv_regimes.py --gold-db data/gold.duckdb --artifact-id <id> --artifact-sha256 <sha256> --as-of <aware-ISO-timestamp> --underlying NIFTY --from YYYY-MM-DD --to YYYY-MM-DD` |
 | `build_research_panel.py` | Builds the research panel used for regime and strategy analysis. | `python scripts/build_research_panel.py --symbol NIFTY` |
 | `export_daily_rv.py` | Exports daily realized volatility. | `python scripts/export_daily_rv.py --symbol NIFTY` |
 | `export_replay.py` | Exports a chain-snapshot replay file. | `python scripts/export_replay.py --help` |
