@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -152,7 +153,7 @@ class FakeReferenceDataProvider:
             ProviderPayload(
                 source_record_id=f"{dataset}:{subject}",
                 payload=b'{"source":"fixture"}',
-                source_available_at=from_dt,
+                source_available_at=datetime(2026, 1, 2, tzinfo=UTC),
                 received_at=datetime.now(UTC),
             ),
         )
@@ -176,7 +177,7 @@ def test_reference_data_provider_preserves_raw_payload_and_source_clocks() -> No
     )[0]
     assert payload.source_record_id == "expiry_calendar:NIFTY"
     assert payload.payload == b'{"source":"fixture"}'
-    assert payload.source_available_at == datetime(2026, 1, 1, tzinfo=UTC)
+    assert payload.source_available_at == datetime(2026, 1, 2, tzinfo=UTC)
     assert payload.received_at.tzinfo is not None
 
 
@@ -194,7 +195,9 @@ def test_reference_data_provider_preserves_raw_payload_and_source_clocks() -> No
           "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "source_clock"),
     ],
 )
-def test_reference_payload_requires_identity_bytes_and_aware_clocks(kwargs, message: str) -> None:
+def test_reference_payload_requires_identity_bytes_and_aware_clocks(
+    kwargs: dict[str, Any], message: str
+) -> None:
     with pytest.raises(ValueError, match=message):
         ProviderPayload(**kwargs)
 
