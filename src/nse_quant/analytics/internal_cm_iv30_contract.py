@@ -102,9 +102,17 @@ def resolve_replayed_internal_iv30(
         return None, {**unavailable, "reason": "native_surface_iv30_stale"}
     if (decision_clock - surface_as_of).total_seconds() > max_age_seconds:
         return None, {**unavailable, "reason": "native_surface_iv30_observation_stale"}
-    if not lower_expiry <= surface_as_of or not upper_expiry >= surface_as_of:
+    if not (surface_as_of < lower_expiry <= upper_expiry):
         return None, {**unavailable, "reason": "native_surface_iv30_expiry_bracket_invalid"}
-    if lower_expiry == upper_expiry and iv30.get("upper_weight") != 0.0:
+    weight = iv30.get("upper_weight")
+    if (
+        isinstance(weight, bool)
+        or not isinstance(weight, (int, float))
+        or not math.isfinite(float(weight))
+        or not 0.0 <= float(weight) <= 1.0
+    ):
+        return None, {**unavailable, "reason": "native_surface_iv30_interpolation_weight_invalid"}
+    if lower_expiry == upper_expiry and weight != 0.0:
         return None, {**unavailable, "reason": "native_surface_iv30_exact_expiry_weight_invalid"}
     metadata = {
         "source": "internal_cm",
@@ -119,7 +127,7 @@ def resolve_replayed_internal_iv30(
         "received_at": received_at.isoformat(),
         "lower_expiry": lower_expiry.isoformat(),
         "upper_expiry": upper_expiry.isoformat(),
-        "upper_weight": iv30.get("upper_weight"),
+        "upper_weight": float(weight),
         "observation_id": envelope["observation_id"],
         "surface_sha256": envelope["surface_sha256"],
         "recording_job_id": job_id,
