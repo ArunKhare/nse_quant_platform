@@ -90,6 +90,7 @@ def test_redis_heartbeat_rejects_use_after_process_fork() -> None:
         with pytest.raises(RuntimeError, match="heartbeat_process_mismatch"):
             heartbeat.publish("running")
 
+
 def test_settings_loads_redis_url_from_environment(monkeypatch) -> None:
     monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     settings = Settings(_env_file=None)
