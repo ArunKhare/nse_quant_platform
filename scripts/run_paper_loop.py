@@ -217,153 +217,171 @@ def main() -> int:
     snapshot_payload: dict[str, Any] | None = None
     published_provider: PublishedMarketStateProvider | None = None
     provider: ReplayMarketDataProvider | PublishedMarketStateProvider
-    market_store: Any
+    market_store: Any | None = None
+    decisions_store: Any | None = None
+    paper_orders_store: Any | None = None
 
-    if replay_mode:
-        if args.spot_token is None:
-            raise ValueError("--spot-token is required with --replay-file")
-        if args.replay_market_data_db is None:
-            raise ValueError(
-                "--replay-market-data-db is required so replay history is isolated from operational stores"
+    try:
+        if replay_mode:
+            if args.spot_token is None:
+                raise ValueError("--spot-token is required with --replay-file")
+            if args.replay_market_data_db is None:
+                raise ValueError(
+                    "--replay-market-data-db is required so replay history is isolated from operational stores"
+                )
+            replay_source_db = Path(args.replay_market_data_db).expanduser().resolve()
+            if not replay_source_db.is_file():
+                raise FileNotFoundError(f"replay market-data database not found: {replay_source_db}")
+            operational_store_paths = {
+                market_data_store_path().resolve(),
+                decisions_store_path().resolve(),
+                paper_orders_store_path().resolve(),
+            }
+            if replay_source_db in operational_store_paths:
+                raise ValueError(
+                    "replay source must be a separate quiescent copy, not an operational database"
+                )
+            provider = ReplayMarketDataProvider.from_json(
+                args.replay_file,
+                spot_instrument_tokens={settings.market_data.default_symbol: args.spot_token},
             )
-        replay_source_db = Path(args.replay_market_data_db).expanduser().resolve()
-        if not replay_source_db.is_file():
-            raise FileNotFoundError(f"replay market-data database not found: {replay_source_db}")
-        operational_store_paths = {
-            market_data_store_path().resolve(),
-            decisions_store_path().resolve(),
-            paper_orders_store_path().resolve(),
-        }
-        if replay_source_db in operational_store_paths:
-            raise ValueError(
-                "replay source must be a separate quiescent copy, not an operational database"
+            spot_token: int | None = args.spot_token
+            replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
+            replay_market_data_copy = Path(replay_directory.name) / "market_data.duckdb"
+            shutil.copy2(replay_source_db, replay_market_data_copy)
+            market_store = DuckDBStore(
+                path=replay_market_data_copy,
+                schema_role=StoreSchemaRole.MARKET_DATA,
             )
-        provider = ReplayMarketDataProvider.from_json(
-            args.replay_file,
-            spot_instrument_tokens={settings.market_data.default_symbol: args.spot_token},
+        else:
+            if settings.universe.underlying != settings.market_data.default_symbol:
+                raise ValueError("universe underlying and market-data capture symbol must match")
+            published_provider = PublishedMarketStateProvider(
+                required_expiries=settings.analytics.expiries_per_snapshot,
+            )
+            provider = published_provider
+            market_data_root = market_data_store_path().parent.parent
+            market_state_root = market_data_root / "market_state"
+            snapshot_payload = read_latest_market_state_snapshot(
+                market_state_root,
+                max_age_seconds=float(settings.runtime.stale_seconds),
+            )
+            market_store = open_market_state_snapshot_store(
+                market_state_root,
+                snapshot_payload,
+                max_age_seconds=float(settings.runtime.stale_seconds),
+                settings=settings,
+            )
+            published_provider.update(snapshot_payload)
+            active_snapshot_id = str(snapshot_payload["snapshot_id"])
+            spot_token = published_provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
+            if symbols[0] != settings.market_data.default_symbol:
+                raise ValueError("requested symbol does not match the configured market-state capture symbol")
+            print("Published market-state root:", market_state_root)
+            print("Published market-state snapshot:", active_snapshot_id)
+            print("Live spot token:", settings.market_data.default_symbol, spot_token)
+    
+        stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
+        stale_feature_max_age_seconds = 7 * 24 * 60 * 60
+    
+        def build_feature_gate(*, allow_stale: bool) -> SpotFeatureGate:
+            return SpotFeatureGate(
+                max_age_seconds=(stale_feature_max_age_seconds if allow_stale else stale_seconds),
+                index_symbols=tuple(settings.market_data.index_symbols),
+            )
+    
+        feature_gate = build_feature_gate(
+            allow_stale=args.allow_stale_features,
         )
-        spot_token: int | None = args.spot_token
-        replay_directory = tempfile.TemporaryDirectory(prefix="nse-quant-paper-replay-")
-        replay_market_data_copy = Path(replay_directory.name) / "market_data.duckdb"
-        shutil.copy2(replay_source_db, replay_market_data_copy)
-        market_store = DuckDBStore(
-            path=replay_market_data_copy,
-            schema_role=StoreSchemaRole.MARKET_DATA,
-        )
-    else:
-        if settings.universe.underlying != settings.market_data.default_symbol:
-            raise ValueError("universe underlying and market-data capture symbol must match")
-        published_provider = PublishedMarketStateProvider(
-            required_expiries=settings.analytics.expiries_per_snapshot,
-        )
-        provider = published_provider
-        market_data_root = market_data_store_path().parent.parent
-        market_state_root = market_data_root / "market_state"
-        snapshot_payload = read_latest_market_state_snapshot(
-            market_state_root,
-            max_age_seconds=float(settings.runtime.stale_seconds),
-        )
-        market_store = open_market_state_snapshot_store(
-            market_state_root,
-            snapshot_payload,
-            max_age_seconds=float(settings.runtime.stale_seconds),
-            settings=settings,
-        )
-        published_provider.update(snapshot_payload)
-        active_snapshot_id = str(snapshot_payload["snapshot_id"])
-        spot_token = published_provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
-        if symbols[0] != settings.market_data.default_symbol:
-            raise ValueError("requested symbol does not match the configured market-state capture symbol")
-        print("Published market-state root:", market_state_root)
-        print("Published market-state snapshot:", active_snapshot_id)
-        print("Live spot token:", settings.market_data.default_symbol, spot_token)
-
-    stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
-    stale_feature_max_age_seconds = 7 * 24 * 60 * 60
-
-    def build_feature_gate(*, allow_stale: bool) -> SpotFeatureGate:
-        return SpotFeatureGate(
-            max_age_seconds=(stale_feature_max_age_seconds if allow_stale else stale_seconds),
-            index_symbols=tuple(settings.market_data.index_symbols),
-        )
-
-    feature_gate = build_feature_gate(
-        allow_stale=args.allow_stale_features,
-    )
-    db_lock = threading.RLock()
-    decisions_store = open_decisions_store(
-        base_path=Path(replay_directory.name) / "decisions.duckdb"
-    ) if replay_directory is not None else open_decisions_store()
-    paper_orders_store = open_paper_orders_store(
-        base_path=Path(replay_directory.name) / "paper_orders.duckdb"
-    ) if replay_directory is not None else open_paper_orders_store()
-    broker = PaperBroker()
-    kill_switch = KillSwitch()
-    notifier = Notifier() if settings.notifier.enabled else NullNotifier()
-    run_id = uuid4().hex
-    decision = DecisionRepository(decisions_store.conn)
-
-    print(
-        "provider:",
-        type(provider).__module__,
-        type(provider).__name__,
-        "has_resolver:",
-        hasattr(provider, "resolve_spot_instrument_token"),
-    )
-
-    def resolve_spot_token(symbol: str) -> int:
-        if symbol != settings.market_data.default_symbol or spot_token is None:
-            raise ValueError("spot instrument token is unavailable for the requested symbol")
-        return int(spot_token)
-
-    chain_snapshot_provider = (
-        PersistedChainSnapshotProvider(
-            store=market_store,
-            underlying=settings.universe.underlying,
-            required_expiries=settings.analytics.expiries_per_snapshot,
-        )
-        if replay_mode
-        else provider
-    )
-    loop = DecisionLoop(
-        store=market_store,
-        provider=provider,
-        broker=broker,
-        run_id=run_id,
-        settings=settings,
-        spot_instrument_token_resolver=resolve_spot_token,
-        feature_gate=feature_gate,
-        chain_snapshot_provider=chain_snapshot_provider,
-        decisions_store=decisions_store,
-        paper_orders_store=paper_orders_store,
-    )
-
-    primary_symbol = symbols[0]
-
-    notifier.send(
-        "NSE Quant paper loop started\n"
-        f"Run ID: {run_id}\n"
-        f"Symbol: {primary_symbol}\n"
-        f"Duration: {args.seconds}s\n"
-        f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
-    )
-
-    feature_snapshot = loop.feature_service.latest(primary_symbol)
-
-    if feature_snapshot is not None:
-        feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
-
+        db_lock = threading.RLock()
+        decisions_store = open_decisions_store(
+            base_path=Path(replay_directory.name) / "decisions.duckdb"
+        ) if replay_directory is not None else open_decisions_store()
+        paper_orders_store = open_paper_orders_store(
+            base_path=Path(replay_directory.name) / "paper_orders.duckdb"
+        ) if replay_directory is not None else open_paper_orders_store()
+        broker = PaperBroker()
+        kill_switch = KillSwitch()
+        notifier = Notifier() if settings.notifier.enabled else NullNotifier()
+        run_id = uuid4().hex
+        decision = DecisionRepository(decisions_store.conn)
+    
         print(
-            "Latest feature:",
-            to_ist(feature_snapshot.ts).isoformat(),
-            "age_seconds:",
-            feature_age.total_seconds(),
+            "provider:",
+            type(provider).__module__,
+            type(provider).__name__,
+            "has_resolver:",
+            hasattr(provider, "resolve_spot_instrument_token"),
         )
+    
+        def resolve_spot_token(symbol: str) -> int:
+            if symbol != settings.market_data.default_symbol or spot_token is None:
+                raise ValueError("spot instrument token is unavailable for the requested symbol")
+            return int(spot_token)
+    
+        chain_snapshot_provider = (
+            PersistedChainSnapshotProvider(
+                store=market_store,
+                underlying=settings.universe.underlying,
+                required_expiries=settings.analytics.expiries_per_snapshot,
+            )
+            if replay_mode
+            else provider
+        )
+        loop = DecisionLoop(
+            store=market_store,
+            provider=provider,
+            broker=broker,
+            run_id=run_id,
+            settings=settings,
+            spot_instrument_token_resolver=resolve_spot_token,
+            feature_gate=feature_gate,
+            chain_snapshot_provider=chain_snapshot_provider,
+            decisions_store=decisions_store,
+            paper_orders_store=paper_orders_store,
+        )
+    
+        primary_symbol = symbols[0]
+    
+        notifier.send(
+            "NSE Quant paper loop started\n"
+            f"Run ID: {run_id}\n"
+            f"Symbol: {primary_symbol}\n"
+            f"Duration: {args.seconds}s\n"
+            f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
+        )
+    
+        feature_snapshot = loop.feature_service.latest(primary_symbol)
+    
+        if feature_snapshot is not None:
+            feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
+    
+            print(
+                "Latest feature:",
+                to_ist(feature_snapshot.ts).isoformat(),
+                "age_seconds:",
+                feature_age.total_seconds(),
+            )
+    
+        print(
+            "Gate max age seconds:",
+            (stale_feature_max_age_seconds if args.allow_stale_features else stale_seconds),
+        )
+    
+    
+    except BaseException:
+        for owned_store in (paper_orders_store, decisions_store, market_store):
+            if owned_store is not None:
+                try:
+                    owned_store.close()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+        if replay_directory is not None:
+            replay_directory.cleanup()
+        raise
 
-    print(
-        "Gate max age seconds:",
-        (stale_feature_max_age_seconds if args.allow_stale_features else stale_seconds),
-    )
+    if market_store is None or decisions_store is None or paper_orders_store is None:
+        raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
 
     loop_failed = False
     failure_error: BaseException | None = None
@@ -603,20 +621,27 @@ def main() -> int:
             capture_thread.join(timeout=5)
         end_status = "failed" if loop_failed and failure_error is not None else "completed"
 
-        notifier.send(
-            f"NSE Quant paper loop {end_status}\n"
-            f"Run ID: {run_id}\n"
-            f"Symbol: {primary_symbol}\n"
-            f"Ended at: {to_ist(datetime.now(UTC)).isoformat()}",
-        )
+        try:
+            notifier.send(
+                f"NSE Quant paper loop {end_status}\n"
+                f"Run ID: {run_id}\n"
+                f"Symbol: {primary_symbol}\n"
+                f"Ended at: {to_ist(datetime.now(UTC)).isoformat()}",
+            )
+        finally:
+            try:
+                market_store.close()
+            finally:
+                try:
+                    decisions_store.close()
+                finally:
+                    try:
+                        paper_orders_store.close()
+                    finally:
+                        if replay_directory is not None:
+                            replay_directory.cleanup()
 
-        market_store.close()
-        decisions_store.close()
-        paper_orders_store.close()
-        if replay_directory is not None:
-            replay_directory.cleanup()
-
-    return 0
+    return 1 if loop_failed else 0
 
 
 if __name__ == "__main__":
