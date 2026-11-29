@@ -175,3 +175,40 @@ def test_reader_rejects_duplicate_or_noncanonical_json(payload, reason):
 
     with pytest.raises(ValueError, match=reason):
         read_gold_feature_snapshot(Session())
+
+
+
+def test_failed_slot_readback_rolls_back_replacement():
+    connection = duckdb.connect(":memory:")
+
+    class FailingReadback:
+        def __init__(self):
+            self.fail_readback = False
+
+        def execute(self, sql, parameters=None):
+            if self.fail_readback and sql == GOLD_FEATURE_READ_SQL:
+                raise RuntimeError("injected_readback_failure")
+            if parameters is None:
+                return connection.execute(sql)
+            return connection.execute(sql, parameters)
+
+    adapter = FailingReadback()
+    publisher = GoldFeatureSnapshotPublisher(adapter)
+    publisher.initialize()
+    original = _receipt()
+    publisher.publish(original)
+    before = connection.execute(GOLD_FEATURE_READ_SQL).fetchall()
+
+    replacement = _receipt()
+    replacement["bundle"]["underlying"] = "BANKNIFTY"
+    replacement["bundle"]["feature"]["underlying"] = "BANKNIFTY"
+    replacement["bundle_sha256"] = hashlib.sha256(
+        _canonical(replacement["bundle"])
+    ).hexdigest()
+    adapter.fail_readback = True
+
+    with pytest.raises(RuntimeError, match="injected_readback_failure"):
+        publisher.publish(replacement)
+
+    assert connection.execute(GOLD_FEATURE_READ_SQL).fetchall() == before
+    connection.close()
