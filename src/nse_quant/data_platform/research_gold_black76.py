@@ -10,9 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from datetime import UTC, date, datetime
-from zoneinfo import ZoneInfo
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import surface_evidence_bundle as surface_bundle
@@ -213,12 +213,18 @@ def build_research_gold_black76_bundle(
         if local_date in calendar_dates:
             raise ResearchGoldBlack76Rejected("AMBIGUOUS_EXPIRY_CALENDAR_DATE")
         calendar_dates[local_date] = close
-    if not forward_data or set(rate_data) != {row.get("expiry_close") for row in forward_data}:
+    if (
+        not forward_data
+        or any(
+            not isinstance(row, dict)
+            or set(row) != {"expiry_close", "kind", "evidence"}
+            for row in forward_data
+        )
+        or set(rate_data) != {row["expiry_close"] for row in forward_data}
+    ):
         raise ResearchGoldBlack76Rejected("FORWARD_RATE_COVERAGE_MISMATCH")
     forwards = []
     for row in forward_data:
-        if not isinstance(row, dict) or set(row) != {"expiry_close", "kind", "evidence"}:
-            raise ResearchGoldBlack76Rejected("FORWARD_EVIDENCE_SCHEMA_INVALID")
         close = row["expiry_close"]
         if close not in calendar["closes"]:
             raise ResearchGoldBlack76Rejected("FORWARD_EXPIRY_NOT_IN_PINNED_CALENDAR")
@@ -313,18 +319,63 @@ def replay_research_gold_black76_bundle(
         or _sha(_canonical(document)) != expected_sha256
     ):
         raise ResearchGoldBlack76Rejected("BLACK76_ANALYTICS_ARTIFACT_PIN_INVALID")
+    pins = document["evidence_pins"]
+    if (
+        not isinstance(pins, dict)
+        or set(pins) != {
+            "source_artifact_id", "source_artifact_sha256", "calendar_sha256",
+            "forward_sha256", "rate_sha256", "snapshot_ts",
+        }
+        or not _pin(pins.get("source_artifact_id"))
+        or not all(
+            _pin(pins.get(key))
+            for key in (
+                "source_artifact_sha256", "calendar_sha256",
+                "forward_sha256", "rate_sha256",
+            )
+        )
+        or not _pin(document["bundle_sha256"])
+        or not isinstance(document["policy"], dict)
+        or document["policy"].get("kernel") != cm.VERSION
+        or document["policy"].get("delta") != cm.DELTA_CONVENTION
+        or _clock(document["policy"].get("as_of")) != _clock(pins["snapshot_ts"])
+    ):
+        raise ResearchGoldBlack76Rejected("BLACK76_ANALYTICS_EVIDENCE_PINS_INVALID")
     bundle_document = document["bundle"]
-    if not isinstance(bundle_document, dict):
+    if (
+        not isinstance(bundle_document, dict)
+        or bundle_document.get("version") != surface_bundle.VERSION
+        or not isinstance(bundle_document.get("evidence"), dict)
+        or bundle_document["evidence"].get("policy") != document["policy"]
+    ):
         raise ResearchGoldBlack76Rejected("BLACK76_BUNDLE_SCHEMA_INVALID")
-    raw = _canonical(bundle_document)
+    evidence = bundle_document["evidence"]
     try:
+        calendar_raw = native_canonical({"kind": "calendar", "data": evidence["calendar"]})
+        forward_rows = [
+            {key: row[key] for key in ("expiry_close", "kind", "evidence")}
+            for row in evidence["forwards"]
+        ]
+        rate_rows = {
+            row["expiry_close"]: row["rate"] for row in evidence["forwards"]
+        }
+        forward_raw = native_canonical({"kind": "forward", "data": forward_rows})
+        rate_raw = native_canonical({"kind": "rate", "data": rate_rows})
+        if (
+            _sha(calendar_raw) != pins["calendar_sha256"]
+            or _sha(forward_raw) != pins["forward_sha256"]
+            or _sha(rate_raw) != pins["rate_sha256"]
+        ):
+            raise ResearchGoldBlack76Rejected("BLACK76_SOURCE_EVIDENCE_HASH_MISMATCH")
+        raw = surface_bundle._encode(bundle_document)
         result = surface_bundle.replay_bundle(
             raw,
             expected_sha256=document["bundle_sha256"],
         )
     except (ValueError, TypeError, KeyError) as exc:
+        if isinstance(exc, ResearchGoldBlack76Rejected):
+            raise
         raise ResearchGoldBlack76Rejected("BLACK76_BUNDLE_REPLAY_FAILED") from exc
-    pins = document["evidence_pins"]
     identity = _canonical(
         [
             VERSION,
