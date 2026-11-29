@@ -169,10 +169,14 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
 - All adapters terminate at the ingestion boundary. Canonical instrument and
   contract identity, timestamps, provenance, Bronze/Silver schemas, quality
   gates and eligibility remain platform-owned.
-- The live Kite capture owner and historical candle backfill register their
-  adapter and validate every capability required by the run before opening the
-  mutable market-data store or beginning acquisition. Capability-specific
-  method protocols define the runtime contract for those workflows.
+- The live Kite capture owner and historical spot-candle backfill, gap
+  repair, and multi-symbol import entry points register their adapter and
+  validate every capability required by the run before opening the mutable
+  market-data store or beginning acquisition. Capability-specific method
+  protocols define the runtime contract for those workflows.
+- A historical option-chain adapter protocol is defined for future providers,
+  but no current provider implements or advertises historical option-chain
+  acquisition. Do not infer that Kite supports historical option-chain data.
 
 ### Multi-terminal validation boundary
 
