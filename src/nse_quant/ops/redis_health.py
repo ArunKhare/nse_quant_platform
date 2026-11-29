@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from itertools import islice
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from itertools import islice
 from typing import Any, Protocol
 
 
@@ -198,7 +198,7 @@ def inspect_redis_process_health(
         elif any(item.health == "MISSING" for item in role_reports):
             overall = "DEGRADED"
         else:
-            overall = "HEALTHY" if processes or not expected_roles else "DEGRADED"
+            overall = "HEALTHY" if processes else "NO_EXPECTATIONS"
         return RedisHealthReport(
             observed_at=observed_at.isoformat(),
             redis_available=True,
