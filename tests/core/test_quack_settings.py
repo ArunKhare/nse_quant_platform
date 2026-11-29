@@ -25,6 +25,7 @@ def test_enabled_quack_requires_a_shared_url_safe_token() -> None:
         ({"port": 80}, "port"),
         ({"threads": 0}, "threads"),
         ({"threads": 33}, "threads"),
+        ({"threads": True}, "threads"),
         ({"memory_limit": "unlimited"}, "quack_memory_limit"),
         ({"token": "short"}, "quack_token"),
     ],
