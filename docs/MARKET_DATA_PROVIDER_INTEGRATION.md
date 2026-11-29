@@ -150,3 +150,19 @@ priority, source precedence or automatic failover is introduced. The current
 entry points register Kite only; adding another adapter requires registering
 it in the relevant process and implementing the capability-specific method
 protocol before it can be selected.
+
+## Provider-neutral reference Silver assessment
+
+The new `nse_quant.data_platform.reference_data_silver` boundary consumes only
+an exact-verified reference Bronze batch and an explicitly supplied
+`ReferenceDataNormalizer`. The normalizer owns vendor decoding and dataset
+semantics; the platform boundary enforces one-to-one source-record coverage,
+canonical bounded normalized payloads, accepted/quarantined dispositions,
+effective-time integrity, immutable revision identity, audit and supersession.
+
+A changed normalizer version appends a revision and invalidates the previous
+assessment for that same batch/normalizer identity. Exact replay re-reads the
+pinned Bronze batch, reruns the exact normalizer version, and compares every
+normalized record byte. A changed result under an unchanged normalizer version
+is rejected. This does not nominate a provider, establish source authority,
+publish Gold, or grant research/decision eligibility.
