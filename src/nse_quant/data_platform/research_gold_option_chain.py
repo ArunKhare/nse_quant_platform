@@ -178,9 +178,10 @@ def _build_payload(
 
     if source_revision_ids is not None:
         if (
-            not source_revision_ids
-            or len(set(source_revision_ids)) != len(source_revision_ids)
+            not isinstance(source_revision_ids, list)
+            or not source_revision_ids
             or any(not _pin(value) for value in source_revision_ids)
+            or len(set(source_revision_ids)) != len(source_revision_ids)
         ):
             raise ResearchGoldRejected("EXACT_SILVER_REVISION_SET_REQUIRED")
         revision_filter = "revision_id IN (" + ",".join("?" for _ in source_revision_ids) + ")"
@@ -454,6 +455,9 @@ def retrieve_research_gold_option_chain(
         or document.get("decision_eligibility_asserted") is not False
         or document.get("available_at") != _iso(available_at)
         or not isinstance(document.get("silver_revision_ids"), list)
+        or not all(_pin(value) for value in document["silver_revision_ids"])
+        or document["silver_revision_ids"] != sorted(set(document["silver_revision_ids"]))
+        or not isinstance(document.get("quality"), dict)
         or not isinstance(document.get("observations"), list)
         or not isinstance(document.get("source_revisions"), list)
         or not all(isinstance(item, dict) for item in document["source_revisions"])
@@ -492,6 +496,9 @@ def replay_research_gold_option_chain(
         or set(artifact) != _ARTIFACT_KEYS
         or artifact.get("version") != VERSION
         or artifact.get("decision_eligibility_asserted") is not False
+        or not isinstance(artifact.get("silver_revision_ids"), list)
+        or not all(_pin(value) for value in artifact["silver_revision_ids"])
+        or artifact["silver_revision_ids"] != sorted(set(artifact["silver_revision_ids"]))
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
     if not _pin(expected_sha256) or _sha(_canonical(artifact)) != expected_sha256:
