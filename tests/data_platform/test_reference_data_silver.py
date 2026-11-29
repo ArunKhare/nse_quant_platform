@@ -127,9 +127,7 @@ def _ingest(bronze: Any) -> dict[str, Any]:
     )
 
 
-def _persist(
-    bronze_path: Path, silver_path: Path, receipt: dict[str, Any], normalizer: Any
-) -> dict[str, Any]:
+def _persist(bronze_path: Path, silver_path: Path, receipt: dict[str, Any], normalizer: Any) -> dict[str, Any]:
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze,
         duckdb.connect(str(silver_path)) as silver,
@@ -210,15 +208,15 @@ def test_new_normalizer_version_supersedes_old_assessment(tmp_path: Path) -> Non
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
         duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+        pytest.raises(ValueError, match="REFERENCE_SILVER_ASSESSMENT_SUPERSEDED"),
     ):
-        with pytest.raises(ValueError, match="REFERENCE_SILVER_ASSESSMENT_SUPERSEDED"):
-            read_reference_data_silver(
-                bronze_reader,
-                silver_reader,
-                revision_id=old["revision_id"],
-                expected_context_sha256=old["context_sha256"],
-                normalizer=RateNormalizer(),
-            )
+        read_reference_data_silver(
+            bronze_reader,
+            silver_reader,
+            revision_id=old["revision_id"],
+            expected_context_sha256=old["context_sha256"],
+            normalizer=RateNormalizer(),
+        )
 
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
@@ -242,19 +240,17 @@ def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
         duckdb.connect(str(silver_path)) as silver,
+        pytest.raises(ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"),
     ):
-        with pytest.raises(
-            ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"
-        ):
-            normalize_reference_data_batch(
-                bronze_reader,
-                silver,
-                batch_key=receipt["batch_key"],
-                manifest_sha256=receipt["manifest_sha256"],
-                normalizer=RateNormalizer(adjustment=0.001),
-                actor_id="test-operator",
-                code_revision="b" * 40,
-            )
+        normalize_reference_data_batch(
+            bronze_reader,
+            silver,
+            batch_key=receipt["batch_key"],
+            manifest_sha256=receipt["manifest_sha256"],
+            normalizer=RateNormalizer(adjustment=0.001),
+            actor_id="test-operator",
+            code_revision="b" * 40,
+        )
 
 
 def test_reference_silver_exact_retry_reuses_original_audit_job(tmp_path: Path) -> None:
@@ -275,8 +271,7 @@ def test_reference_silver_reader_rejects_tampered_normalized_record(tmp_path: Pa
     persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
     with duckdb.connect(str(silver_path)) as writer:
         writer.execute(
-            "UPDATE silver.reference_data_records SET record_bytes=? "
-            "WHERE revision_id=? AND ordinal=0",
+            "UPDATE silver.reference_data_records SET record_bytes=? WHERE revision_id=? AND ordinal=0",
             [b"tampered", persisted["revision_id"]],
         )
 
