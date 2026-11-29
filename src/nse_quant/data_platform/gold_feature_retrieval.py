@@ -217,6 +217,14 @@ def replay_gold_feature(
         raise Rejected("BUNDLE_CONTENT_CHANGED")
     if bundle.get("version") != "gold_decision_bundle@1":
         raise Rejected("UNSUPPORTED_BUNDLE_VERSION")
+    try:
+        validate_decision_eligibility(
+            contract_version="gold_decision_bundle@1",
+            asserted=bundle.get("decision_eligibility_asserted"),
+            evaluated_at=bundle.get("as_of", ""),
+        )
+    except EligibilityRejected as exc:
+        raise Rejected("DECISION_ELIGIBILITY_ASSERTED") from exc
     if bundle.get("feature_set") != FEATURE_SET:
         raise Rejected("UNSUPPORTED_FEATURE_SET")
 
