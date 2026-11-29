@@ -165,7 +165,8 @@ def test_vrp_rv_input_excludes_minute_realized_vol(decision_loop_environment, re
     # The VRP gate consumes only replay-validated native 30-day constant-
     # maturity IV. Near-expiry ATM IV remains a separate diagnostic.
     assert vrp["implied_volatility_input"]["source"] == "internal_cm"
-    assert vrp["implied_volatility_input"]["constant_maturity_30d"] is True
+    assert vrp["implied_volatility_input"]["constant_maturity_days"] == 30
+    assert vrp["implied_volatility_input"]["gate_eligible"] is False
     assert vrp["diagnostic_near_expiry_atm_iv"]["source"] == "features.atm_iv"
     assert vrp["diagnostic_near_expiry_atm_iv"]["used_for_gate"] is False
 
