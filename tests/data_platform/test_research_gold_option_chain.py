@@ -85,6 +85,11 @@ def _readonly_silver(silver, tmp_path):
     return duckdb.connect(str(tmp_path / "silver.duckdb"), read_only=True)
 
 
+def _readonly_gold(gold, tmp_path):
+    gold.close()
+    return duckdb.connect(str(tmp_path / "gold.duckdb"), read_only=True)
+
+
 def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
     recorded_at = recorded_at or datetime(2026, 1, 2, 10, tzinfo=UTC)
     pins = ("b" * 64, "c" * 64, "d" * 64, "e" * 64, "historical_import")
@@ -155,6 +160,7 @@ def test_build_retrieve_and_exact_replay(tmp_path):
     )
     assert receipt["status"] == "PUBLISHED"
     assert receipt["decision_eligibility_asserted"] is False
+    gold = _readonly_gold(gold, tmp_path)
 
     available_at = datetime.fromisoformat(receipt["available_at"])
     retrieved = retrieve_research_gold_option_chain(
@@ -215,6 +221,7 @@ def test_retrieval_fails_before_point_in_time_availability(tmp_path):
         start_date=date(2026, 1, 2),
         end_date=date(2026, 1, 2),
     )
+    gold = _readonly_gold(gold, tmp_path)
     with pytest.raises(ResearchGoldRejected, match="NOT_AVAILABLE_AS_OF"):
         retrieve_research_gold_option_chain(
             gold,
@@ -237,6 +244,7 @@ def test_replay_uses_original_revision_pins_after_new_revision_arrives(tmp_path)
         start_date=date(2026, 1, 2),
         end_date=date(2026, 1, 2),
     )
+    gold = _readonly_gold(gold, tmp_path)
     artifact = retrieve_research_gold_option_chain(
         gold,
         artifact_id=receipt["artifact_id"],
@@ -302,6 +310,7 @@ def test_artifact_hash_tampering_is_rejected(tmp_path):
         "UPDATE gold.research_option_chain_artifacts SET payload=? WHERE artifact_id=?",
         [json.dumps({"tampered": True}).encode(), receipt["artifact_id"]],
     )
+    gold = _readonly_gold(gold, tmp_path)
     with pytest.raises(ResearchGoldRejected, match="HASH_MISMATCH"):
         retrieve_research_gold_option_chain(
             gold,
@@ -384,6 +393,7 @@ def test_availability_uses_latest_observation_record_time(tmp_path):
         end_date=date(2026, 1, 2),
     )
     assert receipt["available_at"] == "2026-01-02T11:00:00+00:00"
+    gold = _readonly_gold(gold, tmp_path)
     with pytest.raises(ResearchGoldRejected, match="NOT_AVAILABLE_AS_OF"):
         retrieve_research_gold_option_chain(
             gold,
