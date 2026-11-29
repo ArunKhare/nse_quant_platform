@@ -177,11 +177,13 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
 - A historical option-chain adapter protocol is defined for future providers,
   but no current provider implements or advertises historical option-chain
   acquisition. Do not infer that Kite supports historical option-chain data.
-- External reference-data providers use a distinct reference capability
-  and preserve source record identity, raw payload bytes, source availability
-  time when supplied, and receipt time. Expiry calendars, rates, forward
-  observations and corporate actions remain subject to source-specific
-  authority and quality review; Kite does not currently provide this capability.
+- External reference-data integration is a required platform capability,
+  but provider and source-authority selection remains open. Reference providers
+  use a distinct reference capability and preserve source record identity, raw
+  payload bytes, source availability time when supplied, and receipt time.
+  Expiry calendars, rates, forward observations and corporate actions remain
+  subject to source-specific authority and quality review; Kite does not
+  currently provide this capability.
 
 ### Multi-terminal validation boundary
 
