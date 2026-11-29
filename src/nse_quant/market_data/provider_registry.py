@@ -87,6 +87,7 @@ class MarketDataProviderAdapter(Protocol):
     def capabilities(self) -> tuple[ProviderCapability, ...]: ...
 
 
+@runtime_checkable
 class HistoricalCandleProvider(MarketDataProviderAdapter, Protocol):
     """Historical OHLCV capability contract consumed by backfill workflows."""
 
@@ -101,6 +102,7 @@ class HistoricalCandleProvider(MarketDataProviderAdapter, Protocol):
     ) -> list[dict[str, Any]]: ...
 
 
+@runtime_checkable
 class LiveOptionChainProvider(HistoricalCandleProvider, Protocol):
     """Live capture capability contract used by the Kite stream owner."""
 
