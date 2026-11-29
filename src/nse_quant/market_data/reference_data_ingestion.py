@@ -33,6 +33,7 @@ PAYLOAD_FORMAT = "provider-reference-payload@1"
 ORIGIN_KIND = "reference_import"
 MAX_RECORDS = 10_000
 MAX_ARTIFACT_BYTES = 16_777_216
+MAX_BATCH_PAYLOAD_BYTES = 16_777_216
 _REVISION = re.compile(r"^[a-f0-9]{40}$")
 
 
@@ -99,6 +100,7 @@ def ingest_reference_data(
     if not isinstance(code_revision, str) or _REVISION.fullmatch(code_revision) is None:
         raise ValueError("REFERENCE_CODE_REVISION_REQUIRED")
 
+
     request = ProviderRequest("reference", dataset, "reference")
     provider = select_provider_for_requests(registry, provider_id, (request,))
     if not isinstance(provider, ReferenceDataProvider):
@@ -106,6 +108,17 @@ def ingest_reference_data(
 
     store = BronzeEventStore(bronze)
     store.verify_target()
+    jobs = _qualified(bronze, "medallion_audit", "jobs")
+    variants = store.object_name("event_variants")
+    batches = store.object_name("ingest_batches")
+    for table, field, value in (
+        (jobs, "scope_ref", "sha256:" + scope),
+        (variants, "capture_session_id", scope),
+        (batches, "batch_key", scope),
+    ):
+        if bronze.execute(f'SELECT 1 FROM {table} WHERE "{field}"=? LIMIT 1', [value]).fetchone():
+            raise ValueError("REFERENCE_DATA_FIRST_WRITE_ORIGINAL_OBLIGATION")
+
     payloads = provider.fetch_reference_data(dataset, subject, from_utc, to_utc)
     if not isinstance(payloads, tuple) or not payloads:
         raise ValueError("REFERENCE_DATA_PAYLOADS_REQUIRED")
@@ -115,6 +128,7 @@ def ingest_reference_data(
     prepared: list[ProviderPayload] = []
     seen_ids: set[str] = set()
     max_payload_bytes = configured_bronze_max_payload_bytes()
+    total_payload_bytes = 0
     source = f"reference_data:{provider_id}"
 
     for item in payloads:
@@ -127,6 +141,9 @@ def ingest_reference_data(
         seen_ids.add(item.source_record_id)
         if len(item.payload) > max_payload_bytes:
             raise ValueError("REFERENCE_PAYLOAD_SIZE_BOUND")
+        total_payload_bytes += len(item.payload)
+        if total_payload_bytes > MAX_BATCH_PAYLOAD_BYTES:
+            raise ValueError("REFERENCE_BATCH_PAYLOAD_SIZE_BOUND")
         source_available_at = item.source_available_at
         if source_available_at is not None:
             _aware(source_available_at, "REFERENCE_SOURCE_CLOCK_REQUIRED")
@@ -185,18 +202,11 @@ def ingest_reference_data(
     if len(manifest) > MAX_ARTIFACT_BYTES:
         raise ValueError("REFERENCE_MANIFEST_SIZE_BOUND")
     manifest_hash = _sha(manifest)
-    jobs = _qualified(bronze, "medallion_audit", "jobs")
-    variants = store.object_name("event_variants")
-    batches = store.object_name("ingest_batches")
     artifacts = store.object_name("input_artifacts")
-    for table, field, value in (
-        (jobs, "scope_ref", "sha256:" + scope),
-        (variants, "capture_session_id", scope),
-        (batches, "batch_key", scope),
-        (artifacts, "artifact_hash", manifest_hash),
-    ):
-        if bronze.execute(f'SELECT 1 FROM {table} WHERE "{field}"=? LIMIT 1', [value]).fetchone():
-            raise ValueError("REFERENCE_DATA_FIRST_WRITE_ORIGINAL_OBLIGATION")
+    if bronze.execute(
+        f'SELECT 1 FROM {artifacts} WHERE "artifact_hash"=? LIMIT 1', [manifest_hash]
+    ).fetchone():
+        raise ValueError("REFERENCE_DATA_FIRST_WRITE_ORIGINAL_OBLIGATION")
 
     ledger = AuditLedger(bronze)
     job = ledger.plan_job(
