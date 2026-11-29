@@ -303,3 +303,39 @@ and orphaned filled orders and leg/parent status mismatches failing
 reconciliation. Run the target-environment quality gates
 before treating this work package as validated. This remains a paper-only
 process boundary; live execution is disabled.
+## 13. Optional Quack snapshot-serving boundary (P1)
+
+The Quack adapter remains opt-in and is not a replacement for the operational
+DuckDB owners or the immutable market-state/Parquet publication contract. Its
+current scope is deliberately narrow: a dedicated in-memory DuckDB service
+publishes one validated market snapshot slot and exposes it to independent
+readers over loopback Quack transport.
+
+The boundary now enforces:
+- publisher connection use by the creating process and thread;
+- reader-session use by the creating process and thread, with explicit close;
+- loopback-only endpoint validation and high-entropy bearer-token shape;
+- exact server-side SQL authorization for the single snapshot-read query;
+- bounded DuckDB memory and thread settings before Quack service startup;
+- transactional snapshot replacement, strict capture-time advancement and
+  validation before commit.
+
+The real integration suite is opt-in via `NSE_RUN_QUACK_INTEGRATION=1`. It
+starts a temporary Quack server in a spawned process, verifies progress across
+multiple concurrent reader processes, rejects unauthorized SQL and wrong
+tokens, verifies authorized reads remain available after rejected requests,
+and checks orderly service shutdown. It never opens operational database files.
+
+This is adapter-boundary hardening, not operational service cutover. The
+integration test must be executed on both supported Windows and Linux
+environments with the real installed extension before enabling the service
+from any application runner. The actual capture, paper-loop, dashboard and
+research entry points still require explicit migration and concurrency
+acceptance. If Quack is unavailable, callers must not silently open a
+writer-owned DuckDB file as a fallback.
+
+Redis remains optional and non-authoritative. It is not introduced into the
+market-data, decision, paper-order or replay persistence path in this slice;
+any future use must identify a measured cache/coordination workload, configure
+`REDIS_URL`, enforce TTL and failure semantics, and prove that loss or restart
+of Redis cannot alter canonical state or decision replay.
