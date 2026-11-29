@@ -128,6 +128,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
             "valid_observation_count", "quarantined_observation_count",
             "quarantined_rows_included", "imputation_performed",
         }
+        or type(artifact["quality"]["valid_observation_count"]) is not int
         or artifact["quality"]["valid_observation_count"] != len(artifact["observations"])
         or artifact["quality"]["quarantined_rows_included"] is not False
         or artifact["quality"]["imputation_performed"] is not False
@@ -200,9 +201,13 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
 
     for observation in artifact["observations"]:
-        if not isinstance(observation, dict) or set(observation) != OBSERVATION_KEYS:
+        if (
+            not isinstance(observation, dict)
+            or set(observation) != OBSERVATION_KEYS
+            or not _pin(observation["revision_id"])
+        ):
             raise ValueError("RESEARCH_GOLD_OBSERVATION_SCHEMA_INVALID")
-        source = manifest.get(observation.get("revision_id"))
+        source = manifest.get(observation["revision_id"])
         if source is None:
             raise ValueError("RESEARCH_GOLD_OBSERVATION_REVISION_MISSING")
         if (
@@ -220,7 +225,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         _aware(observation["ts"])
         observation_recorded_at = _aware(observation["recorded_at"])
         availability_times.append(observation_recorded_at)
-        if observation["option_type"] not in {"CE", "PE"}:
+        if not isinstance(observation["option_type"], str) or observation["option_type"] not in {"CE", "PE"}:
             raise ValueError("RESEARCH_GOLD_OPTION_TYPE_INVALID")
         if observation["expiry"] is not None:
             date.fromisoformat(observation["expiry"])
