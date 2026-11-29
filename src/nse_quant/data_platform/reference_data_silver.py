@@ -295,24 +295,51 @@ def _verify_audit(reader: Any, job_id: str, revision_id: str, context_sha: str) 
     jobs = _qualified(reader, "medallion_audit", "jobs")
     events = _qualified(reader, "medallion_audit", "job_events")
     job = reader.execute(
-        f"SELECT command_name,scope_ref,config_hash FROM {jobs} WHERE job_id=? LIMIT 2",
+        f"SELECT command_name,scope_ref,config_hash,created_at FROM {jobs} WHERE job_id=? LIMIT 2",
         [job_id],
     ).fetchall()
     input_revision = reader.execute(
         f"SELECT input_revision_id FROM silver.{ASSESSMENTS} WHERE revision_id=?",
         [revision_id],
     ).fetchone()
-    if input_revision is None or job != [
-        (COMMAND, "sha256:" + input_revision[0], context_sha)
-    ]:
+    if input_revision is None or len(job) != 1 or job[0][:3] != (
+        COMMAND,
+        "sha256:" + input_revision[0],
+        context_sha,
+    ):
         raise ValueError("REFERENCE_SILVER_AUDIT_IDENTITY_MISMATCH")
     states = reader.execute(
-        f"SELECT event_index,state,reason_code FROM {events} WHERE job_id=? "
-        "ORDER BY event_index LIMIT 5",
+        f"SELECT event_index,state,reason_code,recorded_at FROM {events} "
+        "WHERE job_id=? ORDER BY event_index LIMIT 5",
         [job_id],
     ).fetchall()
-    if states != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]:
+    if [row[:3] for row in states] != [
+        (1, "PLANNED", None),
+        (2, "RUNNING", None),
+        (3, "SUCCEEDED", None),
+    ]:
         raise ValueError("REFERENCE_SILVER_AUDIT_NOT_SUCCEEDED")
+    timestamps = reader.execute(
+        f"SELECT recorded_at FROM silver.{ASSESSMENTS} WHERE revision_id=? "
+        f"UNION ALL SELECT recorded_at FROM silver.{RECORDS} WHERE revision_id=?",
+        [revision_id, revision_id],
+    ).fetchall()
+    clocks = [job[0][3], *(row[3] for row in states), *(row[0] for row in timestamps)]
+    if any(
+        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
+        for value in clocks
+    ):
+        raise ValueError("REFERENCE_SILVER_AUDIT_CLOCK_INVALID")
+    created_at, planned_at, running_at, succeeded_at = (
+        value.astimezone(UTC) for value in (clocks[0], clocks[1], clocks[2], clocks[3])
+    )
+    recorded = [value.astimezone(UTC) for value in clocks[4:]]
+    if (
+        not created_at <= planned_at <= running_at <= succeeded_at
+        or not recorded
+        or any(not running_at <= value <= succeeded_at for value in recorded)
+    ):
+        raise ValueError("REFERENCE_SILVER_AUDIT_CLOCK_ORDER_INVALID")
 
 
 def normalize_reference_data_batch(
