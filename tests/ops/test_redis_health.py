@@ -140,3 +140,48 @@ def test_health_observer_never_mutates_redis() -> None:
     inspect_redis_process_health(client, now=now)
     assert client.writes == 0
     assert client.deletes == 0
+
+
+def test_health_observer_classifies_starting_and_expired_ttl() -> None:
+    now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
+    starting_key, starting = heartbeat(status="starting")
+    stale_key, stale = heartbeat(role="kite_stream", run_id="run-2")
+    report = inspect_redis_process_health(
+        FakeRedis({starting_key: (starting, 70), stale_key: (stale, -2)}), now=now
+    )
+    by_role = {item.role: item.health for item in report.roles}
+    assert by_role == {"kite_stream": "STALE", "paper_loop": "STARTING"}
+
+
+def test_health_observer_counts_malformed_and_unsupported_records() -> None:
+    now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
+    key, payload = heartbeat()
+    unsupported = json.loads(payload)
+    unsupported["schema_version"] = "process_heartbeat_v2"
+    report = inspect_redis_process_health(
+        FakeRedis(
+            {
+                key: (payload[:-1] + "!", 70),
+                key + ":other": (json.dumps(unsupported), 70),
+            }
+        ),
+        now=now,
+    )
+    assert report.health == "DEGRADED"
+    assert report.processes == ()
+    assert report.error == "2_invalid_heartbeat_records"
+
+
+def test_health_observer_keeps_process_detail_when_role_has_multiple_instances() -> None:
+    now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
+    first_key, first = heartbeat(run_id="run-1")
+    second_key, second = heartbeat(run_id="run-2", updated_at=now - timedelta(minutes=2))
+    report = inspect_redis_process_health(
+        FakeRedis({first_key: (first, 70), second_key: (second, 10)}),
+        expected_roles=("paper_loop",),
+        now=now,
+    )
+    assert report.roles[0].health == "HEALTHY"
+    assert report.roles[0].process_count == 2
+    assert report.roles[0].healthy_process_count == 1
+    assert {item.health for item in report.processes} == {"HEALTHY", "STALE"}
