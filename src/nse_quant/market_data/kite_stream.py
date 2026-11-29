@@ -657,7 +657,7 @@ def main() -> int:
                         code_revision=medallion_code_revision or "",
                     )
                     pending_bronze_capture = None
-                    next_bronze_capture = monotonic_now + 15
+                    next_bronze_capture = monotonic_now + 30
                     next_bronze_retry = 0.0
                 except (duckdb.IOException, OSError) as exc:
                     medallion_status = {
@@ -673,7 +673,7 @@ def main() -> int:
                     )
                 except Exception as exc:
                     pending_bronze_capture = None
-                    next_bronze_capture = monotonic_now + 15
+                    next_bronze_capture = monotonic_now + 30
                     medallion_status = {
                         "status": "REJECTED",
                         "source_ts": pending_ts.isoformat(),
