@@ -346,6 +346,15 @@ This supersedes any interpretation of the earlier inventory rows as approval to 
 
 The current `regime_coverage_report.py` implementation reads legacy daily `market_regimes`. That source is contextual legacy data, not the canonical options-regime dataset. The report must not be treated as canonical regime coverage or decision evidence until its source is redesigned around the approved canonical regime artifact and its point-in-time lineage. No fallback to legacy labels is permitted.
 
+
+## 3.7 P1 Redis process telemetry
+
+`RedisProcessHeartbeat` is optional, role/run-scoped process-liveness telemetry. `paper_loop` already publishes lifecycle status when `REDIS_URL` is configured. The P1 RD-01 tranche now adds the same optional lifecycle to `kite_stream`: `starting`, periodic `running`, and terminal `stopped`/`failed` status with a 90-second TTL.
+
+Redis connection or publish failure is fail-open: the affected heartbeat is closed/dropped and market capture continues. Redis is not a writer lock, lease, leader-election mechanism, health proof, market-data source, decision store, order store, or eligibility authority. No trading or capture behavior may depend on Redis availability.
+
+Focused tests cover Kite heartbeat lifecycle and telemetry failure handling. Local QA is pending user execution. See [`docs/P1_IMPLEMENTATION_PLAN.md`](P1_IMPLEMENTATION_PLAN.md) for RD-01 acceptance and the remaining P1 sequence.
+
 ## 8. P0 implementation closure and deferred acceptance
 
 The code-level P0 baseline for operational store ownership (OP-01–03), optional
