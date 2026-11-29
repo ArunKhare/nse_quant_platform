@@ -167,7 +167,7 @@ def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
     gold.execute("CREATE SCHEMA IF NOT EXISTS gold")
     gold.execute(
         """
-        CREATE TABLE IF NOT EXISTS gold.research_option_chain_artifacts (
+        CREATE TABLE IF NOT EXISTS gold.gold.research_option_chain_artifacts (
             artifact_id VARCHAR PRIMARY KEY,
             artifact_sha256 VARCHAR NOT NULL,
             payload BLOB NOT NULL,
@@ -485,7 +485,7 @@ def build_research_gold_option_chain(
     existing = gold.execute(
         """
         SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-        FROM gold.research_option_chain_artifacts
+        FROM gold.gold.research_option_chain_artifacts
         WHERE artifact_id = ?
         """,
         [artifact_id],
@@ -524,7 +524,7 @@ def build_research_gold_option_chain(
         try:
             gold.execute(
                 """
-                INSERT INTO gold.research_option_chain_artifacts
+                INSERT INTO gold.gold.research_option_chain_artifacts
                     (artifact_id, artifact_sha256, payload, available_at, recorded_at, job_id)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
@@ -533,7 +533,7 @@ def build_research_gold_option_chain(
             readback = gold.execute(
                 """
                 SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-                FROM gold.research_option_chain_artifacts
+                FROM gold.gold.research_option_chain_artifacts
                 WHERE artifact_id = ?
                 """,
                 [artifact_id],
@@ -583,7 +583,7 @@ def retrieve_research_gold_option_chain(
     rows = gold.execute(
         """
         SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-        FROM gold.research_option_chain_artifacts
+        FROM gold.gold.research_option_chain_artifacts
         WHERE artifact_id = ?
         """,
         [artifact_id],
