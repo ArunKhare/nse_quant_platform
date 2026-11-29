@@ -153,7 +153,7 @@ class FakeReferenceDataProvider:
                 source_record_id=f"{dataset}:{subject}",
                 payload=b'{"source":"fixture"}',
                 source_available_at=datetime(2026, 1, 2, tzinfo=UTC),
-                received_at=datetime.now(UTC),
+                received_at=datetime(2026, 1, 2, 12, tzinfo=UTC),
             ),
         )
 
@@ -177,7 +177,7 @@ def test_reference_data_provider_preserves_raw_payload_and_source_clocks() -> No
     assert payload.source_record_id == "expiry_calendar:NIFTY"
     assert payload.payload == b'{"source":"fixture"}'
     assert payload.source_available_at == datetime(2026, 1, 2, tzinfo=UTC)
-    assert payload.received_at.tzinfo is not None
+    assert payload.received_at == datetime(2026, 1, 2, 12, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -199,7 +199,6 @@ def test_reference_payload_requires_identity_bytes_and_aware_clocks(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         ProviderPayload(**kwargs)
-
 
 
 class FakeHistoricalOptionsProvider:
@@ -229,7 +228,6 @@ def test_historical_option_chain_provider_contract_is_available_for_future_adapt
     )
     assert isinstance(selected, HistoricalOptionChainProvider)
     assert selected is provider
-
 
 
 def test_provider_selection_requires_all_run_capabilities() -> None:
