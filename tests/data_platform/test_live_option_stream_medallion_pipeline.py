@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import duckdb
 
 from nse_quant.data_platform.live_option_stream_bronze import (
-    preserve_live_option_stream_snapshot,
+    preserve_live_option_stream_snapshots,
 )
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
@@ -21,6 +21,7 @@ from scripts.migration.build_option_stream_silver import (
 
 AT = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
 REVISION = "b" * 40
+EXPIRIES = (date(2026, 12, 3), date(2026, 12, 10))
 
 
 def _settings(root: Path):
@@ -36,13 +37,13 @@ def _settings(root: Path):
     )
 
 
-def _rows():
+def _rows(expiry: date, token_offset: int = 0):
     base = {
         "ts": AT,
         "underlying": "NIFTY",
-        "expiry": date(2026, 12, 3),
+        "expiry": expiry,
         "strike": 25_000.0,
-        "tradingsymbol": "NIFTY26DEC25000",
+        "tradingsymbol": f"NIFTY{expiry:%y%b}{expiry.day:02d}25000",
         "lot_size": 75,
         "spot": 25_000.0,
         "bid": 99.0,
@@ -55,7 +56,8 @@ def _rows():
         {
             **base,
             "option_type": "CE",
-            "instrument_token": 101,
+            "instrument_token": 101 + token_offset,
+            "tradingsymbol": base["tradingsymbol"] + "CE",
             "ltp": 100.0,
             "oi": 1_000,
             "iv": 0.20,
@@ -67,7 +69,8 @@ def _rows():
         {
             **base,
             "option_type": "PE",
-            "instrument_token": 102,
+            "instrument_token": 102 + token_offset,
+            "tradingsymbol": base["tradingsymbol"] + "PE",
             "ltp": 110.0,
             "oi": 2_000,
             "iv": 0.22,
@@ -79,18 +82,24 @@ def _rows():
     ]
 
 
-def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> None:
+def test_live_option_stream_flows_bronze_to_expiry_scoped_silver_and_gold(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    receipt = preserve_live_option_stream_snapshot(
+    groups = [
+        (EXPIRIES[0], _rows(EXPIRIES[0])),
+        (EXPIRIES[1], _rows(EXPIRIES[1], token_offset=100)),
+    ]
+    receipts = preserve_live_option_stream_snapshots(
         settings,
         underlying="NIFTY",
         snapshot_ts=AT,
-        expiry=date(2026, 12, 3),
         run_id="capture-live-001",
-        rows=_rows(),
+        snapshots=groups,
         actor_id="kite_stream",
         code_revision=REVISION,
     )
+    assert len(receipts) == 2
+    assert {receipt["expiry"] for receipt in receipts} == {expiry.isoformat() for expiry in EXPIRIES}
+
     bronze_path = tmp_path / "bronze" / "option_stream" / "option_stream_bronze.duckdb"
     silver_path = tmp_path / "silver" / "option_stream_silver.duckdb"
     gold_path = tmp_path / "gold" / "option_stream_gold.duckdb"
@@ -98,38 +107,43 @@ def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> No
     gold_path.parent.mkdir(parents=True)
 
     with duckdb.connect(str(bronze_path), read_only=True) as bronze:
-        payload = read_bronze_payload(
-            bronze,
-            source_label=receipt["source_label"],
-            snapshot_id=receipt["snapshot_id"],
-            capture_event_id=receipt["capture_event_id"],
-            envelope_hash=receipt["envelope_hash"],
-            expected_recording_fingerprint=receipt["recording_fingerprint"],
-        )
+        payloads = [
+            read_bronze_payload(
+                bronze,
+                source_label=receipt["source_label"],
+                snapshot_id=receipt["snapshot_id"],
+                capture_event_id=receipt["capture_event_id"],
+                envelope_hash=receipt["envelope_hash"],
+                expected_recording_fingerprint=receipt["recording_fingerprint"],
+            )
+            for receipt in receipts
+        ]
+
     with duckdb.connect(str(silver_path)) as silver:
         ensure_silver(silver)
-        silver_receipt = build_silver_snapshot(
-            None,
-            silver,
-            source_label=receipt["source_label"],
-            snapshot_id=receipt["snapshot_id"],
-            capture_event_id=receipt["capture_event_id"],
-            envelope_hash=receipt["envelope_hash"],
-            recording_fingerprint=receipt["recording_fingerprint"],
-            actor_id="option_stream_medallion",
-            code_revision=REVISION,
-            payload=payload,
-        )
-        assert silver_receipt["status"] == "BUILT"
-        assert silver_receipt["observation_count"] == 2
-        assert silver.execute(
-            "SELECT count(*) FROM silver.option_stream_observations WHERE revision_id=?",
-            [silver_receipt["revision_id"]],
-        ).fetchone()[0] == 2
-        assert silver.execute(
-            "SELECT DISTINCT expiry FROM silver.option_stream_observations WHERE revision_id=?",
-            [silver_receipt["revision_id"]],
-        ).fetchall() == [(date(2026, 12, 3),)]
+        silver_receipts = []
+        for receipt, payload in zip(receipts, payloads, strict=True):
+            silver_receipts.append(
+                build_silver_snapshot(
+                    None,
+                    silver,
+                    source_label=receipt["source_label"],
+                    snapshot_id=receipt["snapshot_id"],
+                    capture_event_id=receipt["capture_event_id"],
+                    envelope_hash=receipt["envelope_hash"],
+                    recording_fingerprint=receipt["recording_fingerprint"],
+                    actor_id="option_stream_medallion",
+                    code_revision=REVISION,
+                    payload=payload,
+                )
+            )
+        assert all(receipt["status"] == "BUILT" for receipt in silver_receipts)
+        assert all(receipt["observation_count"] == 2 for receipt in silver_receipts)
+        for receipt, expiry in zip(silver_receipts, EXPIRIES, strict=True):
+            assert silver.execute(
+                "SELECT DISTINCT expiry FROM silver.option_stream_observations WHERE revision_id=?",
+                [receipt["revision_id"]],
+            ).fetchall() == [(expiry,)]
 
         with duckdb.connect(str(gold_path)) as gold:
             initialize_option_chain_gold(gold)
@@ -139,16 +153,12 @@ def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> No
                 actor_id="option_stream_medallion",
                 code_revision=REVISION,
             )
-            assert gold_receipt["built"] == 1
-            feature = gold.execute(
-                """
-                SELECT feature_context
-                FROM gold.option_chain_feature_sets
-                WHERE silver_revision_id=?
-                """,
-                [silver_receipt["revision_id"]],
-            ).fetchone()
-            assert feature is not None
-            assert b'"pcr":2.0' in feature[0]
-            assert b'"silver_audit_verified":true' in feature[0]
-            assert b'"decision_eligibility_asserted":false' in feature[0]
+            assert gold_receipt["built"] == 2
+            features = gold.execute(
+                "SELECT feature_context FROM gold.option_chain_feature_sets ORDER BY silver_revision_id"
+            ).fetchall()
+            assert len(features) == 2
+            for (feature_context,) in features:
+                assert b'"pcr":2.0' in feature_context
+                assert b'"silver_audit_verified":true' in feature_context
+                assert b'"decision_eligibility_asserted":false' in feature_context
