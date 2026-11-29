@@ -363,6 +363,7 @@ def main() -> int:
             settings.runtime.loop_interval_seconds * 3,
             settings.runtime.market_closed_wait_seconds * 2,
         )
+        candidate_heartbeat: RedisProcessHeartbeat | None = None
         try:
             candidate_heartbeat = RedisProcessHeartbeat.from_environment(
                 role="paper_loop",
@@ -377,7 +378,7 @@ def main() -> int:
                 "Optional Redis heartbeat unavailable; paper loop continues without telemetry:",
                 type(exc).__name__,
             )
-            if "candidate_heartbeat" in locals() and candidate_heartbeat is not None:
+            if candidate_heartbeat is not None:
                 try:
                     candidate_heartbeat.close()
                 except Exception:  # noqa: BLE001
