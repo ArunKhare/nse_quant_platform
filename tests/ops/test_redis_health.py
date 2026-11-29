@@ -196,3 +196,17 @@ def test_health_observer_bounds_scan_results() -> None:
         max_records=1,
     )
     assert report.health == "HEALTHY"
+
+
+def test_health_observer_reports_when_record_scan_limit_is_exceeded() -> None:
+    now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
+    first_key, first = heartbeat(run_id="run-1")
+    second_key, second = heartbeat(run_id="run-2")
+    report = inspect_redis_process_health(
+        FakeRedis({first_key: (first, 70), second_key: (second, 70)}),
+        now=now,
+        max_records=1,
+    )
+    assert report.health == "DEGRADED"
+    assert len(report.processes) == 1
+    assert report.error == "heartbeat_record_limit_exceeded"
