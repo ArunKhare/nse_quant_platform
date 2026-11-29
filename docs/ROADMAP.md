@@ -1,5 +1,90 @@
 # Roadmap
 
+## Current architecture programme — status and sequence (2026-11-30)
+
+### Target persistence topology
+
+The target has three primary DuckDB databases:
+
+| Database | Owner | Responsibility |
+|---|---|---|
+| `medallion.duckdb` | Single Medallion store owner | Bronze, Silver, Gold, evidence evaluations and published decision-context bundles |
+| `decisions.duckdb` | `paper_loop` | Decisions, consumed evidence, policy snapshots and decision audit |
+| `paper_orders.duckdb` | `paper_loop` | Paper orders and lifecycle |
+
+`market_data.duckdb` is transitional and is not part of the target. Existing
+standalone Bronze/Silver/Gold and native-IV30 files must be consolidated
+without losing their original contracts, pins, audit records or replay
+semantics. Quack remains optional snapshot transport. Redis remains optional,
+non-authoritative operational telemetry/cache infrastructure.
+
+### Completed P0 code baseline
+
+| ID | Requirement | Status |
+|---|---|---|
+| OP-01–OP-03 | Operational store ownership, single-writer process boundaries and immutable market-state handoff | Implemented; user-confirmed code QA |
+| QK-01–QK-03 | Optional Quack publication, authenticated consumption and authorization/lifecycle | Implemented; user-confirmed code QA |
+
+P0 implementation is not operational migration or acceptance. Cross-process
+acceptance, source/native evidence migration, sustained live capture,
+consumer migration and Quack activation remain separate gates. See
+`docs/P0_IMPLEMENTATION_CLOSURE.md`.
+
+### Next approved P1 sequence
+
+| Order | ID | Workstream | Current state |
+|---:|---|---|---|
+| 1 | RD-01 | Redis process heartbeat | Code exists; target-environment/full-suite/real-Redis acceptance remains |
+| 2 | RD-02–RD-04 | Redis operational capabilities | Inspect configuration, namespaces/TTL, failure/reconnect semantics and cache use; map to approved requirement wording before implementation |
+| 3 | MD-01–MD-03 | Medallion capture, processing and publication | Target architecture and migration contract defined; implementation/consolidation remains |
+| 4 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
+| 5 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
+| 6 | EV-01 | Evidence-path safety | Audit writers and enforce isolated destinations |
+
+Work is sequential, one bounded tranche at a time. No parallel
+implementation. The P1 scope and acceptance rules are maintained in
+`docs/P1_IMPLEMENTATION_PLAN.md`.
+
+### Separate P0 migration and operational acceptance
+
+The completed OP/QK code baseline does not authorize cutover. The separate
+migration/acceptance track must:
+
+1. Inventory and back up the current operational and analytical stores.
+2. Preserve provider observations and approved captured RV evidence.
+3. Consolidate existing layer/native-IV30 stores into the Medallion target.
+4. Build Silver and continuous Gold outputs from exact eligible inputs.
+5. Publish point-in-time feature/regime/evidence bundles.
+6. Migrate `paper_loop` and dashboard to the same published context.
+7. Validate real multi-process operation, freshness, recovery, rollback and
+   exact replay.
+8. Retire `market_data.duckdb` only after all consumers migrate and acceptance
+   is signed off.
+
+See `docs/MARKET_DATA_MIGRATION_PLAN.md` and
+`docs/OPTION_STREAM_MEDALLION_MIGRATION.md`. This work does not authorize
+live trading or production cutover.
+
+### Evidence-aware decision and dashboard target
+
+Evidence is evaluated independently of strategy policy. Strategy-versioned
+policy resolution determines whether each item is a hard gate, soft score,
+confirmation, contradiction, observation, veto or risk-sizing input.
+Observational evidence cannot influence eligibility, scoring, sizing or veto.
+
+A published decision context pins Gold features, regimes, evidence evaluation
+IDs, strategy/policy versions, quality, freshness, market-as-of and knowledge
+cutoff. The paper loop and dashboard consume the same context. The dashboard
+is read-only and displays the actual evaluation and policy impact; it does not
+recalculate evidence.
+
+After the Medallion and decision contracts are accepted, the remaining
+product work is the Evidence Registry/Policy Framework, Decision Evidence
+Bundle integration, Decision Intelligence Dashboard and evidence calibration
+research. Correlated evidence and incremental predictive value must be
+evaluated before observational items are promoted to active decision roles.
+
+
 ## Milestone 1 — Paper decision loop
 
 **Status: Core live decision loop complete; FS4 complete; FS5 reliability evidence active.**
@@ -37,33 +122,54 @@
 
 ## Medallion input-contract alignment — Active
 
-The provider-acquired spot-candle contract is restricted to canonical inputs:
+The provider-acquired source contract remains:
 
 - 1-minute candles for intraday source data.
 - Daily candles as the separate canonical EOD series.
 - Daily India VIX as a separate external volatility observation.
-- Higher intraday candle intervals are derived from 1-minute data through the
-  charter's shared, versioned resampling contract; they are not provider inputs.
+- Higher intraday intervals derived from 1-minute data through the shared,
+  versioned completed-bar resampler.
 
-The settings and historical-import defaults have been aligned to 1m and day.
-This does not yet mean the operational capture, Bronze/Silver publication,
-derived-feature lineage, or paper-loop consumer migration is complete.
-Existing legacy feature and daily-regime artifacts remain under consumer
-reconciliation; no legacy artifact is promoted to canonical status by this
-configuration change.
+This input contract does not imply that direct capture, Bronze durability,
+Silver normalization, continuous Gold publication or paper-loop consumer
+migration is complete.
 
-Remaining implementation sequence:
+The target live data path is:
 
-1. Complete named-store schema/table ownership and writer/reader migration.
-2. Wire live 1m spot capture and option-stream capture to the charter-owned
-   market-data process boundary.
-3. Replace the legacy EOD workflow's 1m-to-daily aggregation with provider-fetched
-   canonical daily candles; do not let the legacy aggregator overwrite that series.
-4. Complete daily VIX capture retention and Silver normalization wiring.
-5. Consolidate higher-interval derivation behind one shared, versioned resampler;
-   materialize only consumer-approved intervals and Gold features.
-6. Reconcile daily market context and remove unneeded legacy feature/regime paths
-   only after decision-consumer tests prove safe replacement.
+```text
+kite_stream
+  -> durable capture intake journal
+  -> Medallion store owner
+  -> Bronze -> Silver -> Gold
+  -> published point-in-time decision context
+  -> paper_loop and dashboard
+```
+
+The target contains `medallion.duckdb`, `decisions.duckdb` and
+`paper_orders.duckdb`. `market_data.duckdb` and the current standalone
+layer/native-IV30 files are transitional. One Medallion store owner serializes
+all writes to the Medallion database; `kite_stream` does not open it as a
+competing writer.
+
+### Remaining Medallion work
+
+1. Establish durable direct live capture for spot and raw option observations.
+2. Preserve original option quote marks through the native option-chain Bronze
+   contract; do not treat enriched legacy option-stream rows as raw provider
+   observations.
+3. Consolidate existing option-stream and native-IV30 Bronze/Silver/Gold
+   artifacts while retaining exact pins and audit provenance.
+4. Complete Silver normalization, source revision, quality and quarantine
+   contracts.
+5. Continuously calculate spot features, option analytics, native Black-76
+   IV30, RV/HAR-RV, VRP and canonical regimes in Gold.
+6. Publish atomic, versioned, point-in-time feature/evidence bundles.
+7. Migrate decision-loop and dashboard consumers to the same published bundle.
+8. Retire the legacy market-data database only after consumer migration,
+   reconciliation, replay, recovery and operational acceptance.
+
+The current legacy live feature and daily-regime artifacts are not promoted
+to canonical Gold status by configuration alignment alone.
 
 ## Provider-neutral reference-data Medallion path — Foundation implemented
 
