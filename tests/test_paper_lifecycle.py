@@ -309,3 +309,51 @@ def test_nested_position_transaction_cannot_commit_after_inner_failure(tmp_path)
         assert repository.get_open_strategy_positions() == []
     finally:
         store.close()
+
+
+
+def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
+    test_store,
+    decision_loop_environment,
+    monkeypatch,
+) -> None:
+    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
+    proposal = _proposal()
+    order = loop.broker.submit(proposal)
+    strategy_position, leg_positions = loop._open_positions(proposal, order)
+    snapshot = ChainSnapshot(
+        underlying=proposal.underlying,
+        spot=24100.0,
+        expiry=proposal.expiry,
+        quotes=[
+            _quote(leg.instrument, price)
+            for leg, price in zip(proposal.legs, [70.0, 90.0, 80.0, 60.0], strict=True)
+        ],
+    )
+    original_update_leg = loop.positions.update_leg_position
+    calls = 0
+
+    def fail_on_second_mark(position: LegPosition) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("simulated_mark_write_failure")
+        original_update_leg(position)
+
+    monkeypatch.setattr(loop.positions, "update_leg_position", fail_on_second_mark)
+
+    with pytest.raises(RuntimeError, match="simulated_mark_write_failure"):
+        loop._mark_positions(strategy_position, leg_positions, snapshot)
+
+    persisted_parent = test_store.conn.execute(
+        "SELECT current_price, unrealized_pnl FROM strategy_positions WHERE strategy_position_id = ?",
+        [strategy_position.strategy_position_id],
+    ).fetchone()
+    persisted_legs = test_store.conn.execute(
+        "SELECT current_price FROM positions WHERE strategy_position_id = ? ORDER BY position_id",
+        [strategy_position.strategy_position_id],
+    ).fetchall()
+    assert persisted_parent == (proposal.entry_limit_price, 0.0)
+    assert sorted(row[0] for row in persisted_legs) == sorted(
+        float(leg.entry_price) for leg in proposal.legs
+    )
