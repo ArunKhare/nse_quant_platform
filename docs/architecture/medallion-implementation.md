@@ -426,8 +426,9 @@ version-independent assertion/evidence rules from version-specific policy:
   timezone-aware verification timestamp no later than the assertion time,
   and a verifier identity. A trusted consumer-supplied evidence-verifier callback
   must independently resolve/verify every evidence ID against its SHA-256 pin;
-  a missing verifier, false result or verifier exception fails closed. Duplicate/
-  missing gates, future-dated evidence, malformed pins and policy mismatch
+  a missing verifier, false result or verifier exception fails closed. Evidence
+  IDs cannot be reused across gates. Duplicate/missing gates, future-dated
+  evidence, malformed pins and policy mismatch
   also fail closed.
 - The artifact cannot self-register a policy or choose a different policy
   definition. Policy registration/approval remains an explicit trusted-code
