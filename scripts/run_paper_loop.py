@@ -385,7 +385,6 @@ def main() -> int:
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
 
-
         notifier.send(
             "NSE Quant paper loop started\n"
             f"Run ID: {run_id}\n"
