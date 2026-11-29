@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from ..market_data.market_state_publication import (
     publish_market_state_snapshot,
 )
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
+from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..market_data.normalizer import normalize_tick
 from ..persistence.store_factory import open_market_data_store
 
@@ -345,6 +347,20 @@ def main() -> int:
     market_state_root = data_root / "market_state"
 
     try:
+        quack_publisher: MarketStateSnapshotPublisher | None = None
+        if settings.quack.enabled:
+            quack_publisher = MarketStateSnapshotPublisher(store.conn)
+            quack_publisher.initialize()
+            quack_uri, _ = serve(
+                store.conn,
+                port=settings.quack.port,
+                memory_limit=settings.quack.memory_limit,
+                threads=settings.quack.threads,
+                token=settings.quack.token,
+                service="market_state_snapshot",
+            )
+            print("Authorized Quack market-state service enabled:", quack_uri)
+
         snapshots = provider.get_chain_snapshots()
         if not snapshots:
             raise RuntimeError("Kite provider returned no option-chain snapshots")
@@ -484,11 +500,17 @@ def main() -> int:
                         max_age_seconds=int(settings.runtime.stale_seconds),
                     )
                     payload["history_manifest"] = history_manifest
-                    publish_market_state_snapshot(
+                    published_path = publish_market_state_snapshot(
                         market_state_root,
                         payload,
                         published_at=datetime.now(UTC),
                     )
+                    if quack_publisher is not None:
+                        published_payload = json.loads(published_path.read_text(encoding="utf-8"))
+                        quack_publisher.publish(
+                            published_payload,
+                            max_age_seconds=settings.quack.max_age_seconds,
+                        )
                     next_publication = time.monotonic() + 15
                 except Exception as exc:
                     next_publication = time.monotonic() + 15
