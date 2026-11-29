@@ -1,0 +1,418 @@
+"""Immutable Research Gold option-chain observation artifacts.
+
+This contract materializes historical option-chain observations from governed
+Silver revisions. It is separate from the point-in-time decision feature bundle:
+it preserves observation rows and source lineage for analytical consumers.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, datetime
+from typing import Any
+
+import duckdb
+
+VERSION = "research_option_chain_observations@1"
+MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+_REQUIRED_COLUMNS = (
+    "revision_id",
+    "source_ordinal",
+    "bronze_snapshot_id",
+    "bronze_capture_event_id",
+    "bronze_envelope_hash",
+    "bronze_recording_fingerprint",
+    "bronze_source_label",
+    "ts",
+    "underlying",
+    "expiry",
+    "strike",
+    "option_type",
+    "tradingsymbol",
+    "instrument_token",
+    "spot",
+    "ltp",
+    "bid",
+    "ask",
+    "volume",
+    "oi",
+    "iv",
+    "delta",
+    "gamma",
+    "vega",
+    "theta",
+    "quality_status",
+    "quality_reason",
+    "recorded_at",
+)
+
+
+class ResearchGoldRejected(ValueError):
+    """Research artifact is unavailable, conflicted, or fails lineage checks."""
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+        ensure_ascii=False,
+    ).encode("utf-8")
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _pin(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _iso(value: object) -> str:
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ResearchGoldRejected("NAIVE_SOURCE_TIMESTAMP")
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    raise ResearchGoldRejected("SOURCE_TIMESTAMP_INVALID")
+
+
+def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
+    rows = conn.execute(
+        "SELECT path FROM duckdb_databases() "
+        "WHERE database_name=current_database()"
+    ).fetchall()
+    if len(rows) != 1 or not rows[0][0]:
+        raise ResearchGoldRejected("FILE_BACKED_SILVER_REQUIRED")
+
+
+def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnection) -> None:
+    left_rows = left.execute(
+        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+    ).fetchall()
+    right_rows = right.execute(
+        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+    ).fetchall()
+    if (
+        len(left_rows) != 1
+        or len(right_rows) != 1
+        or not left_rows[0][0]
+        or not right_rows[0][0]
+        or str(left_rows[0][0]).casefold() == str(right_rows[0][0]).casefold()
+    ):
+        raise ResearchGoldRejected("SILVER_GOLD_STORE_SEPARATION_REQUIRED")
+
+
+def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
+    """Explicitly initialize the Research Gold artifact namespace."""
+    gold.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    gold.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gold.research_option_chain_artifacts (
+            artifact_id VARCHAR PRIMARY KEY,
+            artifact_sha256 VARCHAR NOT NULL,
+            payload BLOB NOT NULL,
+            available_at TIMESTAMPTZ NOT NULL,
+            recorded_at TIMESTAMPTZ NOT NULL
+        )
+        """
+    )
+
+
+def _build_payload(
+    silver: duckdb.DuckDBPyConnection,
+    *,
+    underlying: str,
+    start_date: date,
+    end_date: date,
+) -> tuple[str, bytes, datetime]:
+    _readonly(silver)
+    if not isinstance(underlying, str) or not underlying.strip():
+        raise ResearchGoldRejected("UNDERLYING_REQUIRED")
+    if end_date < start_date:
+        raise ResearchGoldRejected("DATE_RANGE_INVALID")
+
+    revision_rows = silver.execute(
+        """
+        SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
+               bronze_envelope_hash, bronze_recording_fingerprint,
+               bronze_source_label, context_sha256, observation_count,
+               quarantined_count, recorded_at
+        FROM silver.option_stream_revisions
+        WHERE bronze_source_label IS NOT NULL
+          AND revision_id IN (
+              SELECT DISTINCT revision_id
+              FROM silver.option_stream_observations
+              WHERE underlying = ?
+                AND CAST(ts AS DATE) BETWEEN ? AND ?
+          )
+        ORDER BY revision_id
+        """,
+        [underlying, start_date, end_date],
+    ).fetchall()
+    if not revision_rows:
+        raise ResearchGoldRejected("SILVER_OBSERVATIONS_NOT_AVAILABLE")
+
+    revision_ids = [str(row[0]) for row in revision_rows]
+    if any(not _pin(value) for value in revision_ids):
+        raise ResearchGoldRejected("SILVER_REVISION_ID_INVALID")
+
+    manifest: list[dict[str, Any]] = []
+    available_at: datetime | None = None
+    for row in revision_rows:
+        revision_id = str(row[0])
+        pins = [str(value) for value in row[1:6]]
+        if not all(_pin(value) for value in pins[:4]) or not pins[4].strip():
+            raise ResearchGoldRejected("SILVER_BRONZE_LINEAGE_INVALID")
+        if not _pin(row[6]):
+            raise ResearchGoldRejected("SILVER_CONTEXT_HASH_INVALID")
+        if int(row[7]) < 0 or int(row[8]) < 0 or int(row[8]) > int(row[7]):
+            raise ResearchGoldRejected("SILVER_QUALITY_COUNTS_INVALID")
+        recorded_at = row[9]
+        if not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None:
+            raise ResearchGoldRejected("SILVER_REVISION_TIME_INVALID")
+        available_at = recorded_at if available_at is None else max(available_at, recorded_at)
+        manifest.append(
+            {
+                "revision_id": revision_id,
+                "bronze_snapshot_id": pins[0],
+                "bronze_capture_event_id": pins[1],
+                "bronze_envelope_hash": pins[2],
+                "bronze_recording_fingerprint": pins[3],
+                "bronze_source_label": pins[4],
+                "silver_context_sha256": str(row[6]),
+                "observation_count": int(row[7]),
+                "quarantined_count": int(row[8]),
+                "recorded_at": _iso(recorded_at),
+            }
+        )
+
+    placeholders = ",".join("?" for _ in revision_ids)
+    columns = ", ".join(_REQUIRED_COLUMNS)
+    rows = silver.execute(
+        f"""
+        SELECT {columns}
+        FROM silver.option_stream_observations
+        WHERE revision_id IN ({placeholders})
+          AND underlying = ?
+          AND CAST(ts AS DATE) BETWEEN ? AND ?
+          AND quality_status = 'VALID'
+        ORDER BY ts, expiry, strike, option_type, instrument_token, revision_id, source_ordinal
+        """,
+        [*revision_ids, underlying, start_date, end_date],
+    ).fetchall()
+    if not rows:
+        raise ResearchGoldRejected("NO_VALID_RESEARCH_OBSERVATIONS")
+
+    observations: list[dict[str, Any]] = []
+    for row in rows:
+        record = dict(zip(_REQUIRED_COLUMNS, row, strict=True))
+        if record["revision_id"] not in revision_ids:
+            raise ResearchGoldRejected("OBSERVATION_REVISION_NOT_MANIFESTED")
+        if not all(
+            _pin(record[key])
+            for key in (
+                "bronze_snapshot_id",
+                "bronze_capture_event_id",
+                "bronze_envelope_hash",
+                "bronze_recording_fingerprint",
+            )
+        ):
+            raise ResearchGoldRejected("OBSERVATION_BRONZE_LINEAGE_INVALID")
+        if not isinstance(record["bronze_source_label"], str) or not record["bronze_source_label"]:
+            raise ResearchGoldRejected("OBSERVATION_SOURCE_LABEL_REQUIRED")
+        if record["underlying"] != underlying:
+            raise ResearchGoldRejected("OBSERVATION_UNDERLYING_MISMATCH")
+        record["ts"] = _iso(record["ts"])
+        record["expiry"] = _iso(record["expiry"]) if record["expiry"] is not None else None
+        record["recorded_at"] = _iso(record["recorded_at"])
+        observations.append(record)
+
+    assert available_at is not None
+    scope = {
+        "version": VERSION,
+        "underlying": underlying,
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "silver_revision_ids": revision_ids,
+    }
+    artifact_id = _sha(_canonical(scope))
+    payload = _canonical(
+        {
+            **scope,
+            "artifact_id": artifact_id,
+            "available_at": _iso(available_at),
+            "source_revisions": manifest,
+            "quality": {
+                "valid_observation_count": len(observations),
+                "quarantined_observation_count": sum(
+                    int(item["quarantined_count"]) for item in manifest
+                ),
+                "quarantined_rows_included": False,
+                "imputation_performed": False,
+            },
+            "observations": observations,
+        }
+    )
+    if len(payload) > MAX_ARTIFACT_BYTES:
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SIZE_LIMIT")
+    return artifact_id, payload, available_at
+
+
+def build_research_gold_option_chain(
+    silver: duckdb.DuckDBPyConnection,
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    underlying: str,
+    start_date: date,
+    end_date: date,
+) -> dict[str, Any]:
+    """Build or exactly retry an immutable Research Gold observation artifact."""
+    _same_store(silver, gold)
+    artifact_id, payload, available_at = _build_payload(
+        silver,
+        underlying=underlying,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    digest = _sha(payload)
+    existing = gold.execute(
+        """
+        SELECT artifact_sha256, payload, available_at
+        FROM gold.research_option_chain_artifacts
+        WHERE artifact_id = ?
+        """,
+        [artifact_id],
+    ).fetchall()
+    if existing:
+        if (
+            len(existing) != 1
+            or existing[0][0] != digest
+            or bytes(existing[0][1]) != payload
+            or existing[0][2] != available_at
+        ):
+            raise ResearchGoldRejected("RESEARCH_GOLD_IMMUTABLE_CONFLICT")
+        return {
+            "status": "EXACT_RETRY",
+            "artifact_id": artifact_id,
+            "artifact_sha256": digest,
+            "available_at": _iso(available_at),
+            "decision_eligibility_asserted": False,
+        }
+
+    gold.execute("BEGIN TRANSACTION")
+    try:
+        gold.execute(
+            """
+            INSERT INTO gold.research_option_chain_artifacts
+                (artifact_id, artifact_sha256, payload, available_at, recorded_at)
+            VALUES (?, ?, ?, ?, current_timestamp)
+            """,
+            [artifact_id, digest, payload, available_at],
+        )
+        readback = gold.execute(
+            """
+            SELECT artifact_sha256, payload, available_at
+            FROM gold.research_option_chain_artifacts
+            WHERE artifact_id = ?
+            """,
+            [artifact_id],
+        ).fetchall()
+        if (
+            len(readback) != 1
+            or readback[0][0] != digest
+            or bytes(readback[0][1]) != payload
+            or readback[0][2] != available_at
+        ):
+            raise ResearchGoldRejected("RESEARCH_GOLD_READBACK_MISMATCH")
+        gold.execute("COMMIT")
+    except BaseException:
+        gold.execute("ROLLBACK")
+        raise
+    return {
+        "status": "PUBLISHED",
+        "artifact_id": artifact_id,
+        "artifact_sha256": digest,
+        "available_at": _iso(available_at),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def retrieve_research_gold_option_chain(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    artifact_id: str,
+    expected_sha256: str,
+    as_of: datetime,
+) -> dict[str, Any]:
+    """Retrieve one exact artifact only when it was available at the requested time."""
+    if not _pin(artifact_id) or not _pin(expected_sha256):
+        raise ResearchGoldRejected("EXACT_RESEARCH_ARTIFACT_PINS_REQUIRED")
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ResearchGoldRejected("AWARE_DECISION_TIME_REQUIRED")
+    rows = gold.execute(
+        """
+        SELECT artifact_sha256, payload, available_at
+        FROM gold.research_option_chain_artifacts
+        WHERE artifact_id = ?
+        """,
+        [artifact_id],
+    ).fetchall()
+    if len(rows) != 1:
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_NOT_FOUND_OR_CONFLICTED")
+    digest, raw, available_at = rows[0]
+    payload = bytes(raw)
+    if digest != expected_sha256 or _sha(payload) != digest:
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
+    if available_at > as_of:
+        raise ResearchGoldRejected("RESEARCH_GOLD_NOT_AVAILABLE_AS_OF")
+    document = json.loads(payload)
+    if (
+        not isinstance(document, dict)
+        or document.get("version") != VERSION
+        or document.get("artifact_id") != artifact_id
+        or _canonical(document) != payload
+        or document.get("decision_eligibility_asserted", False) is not False
+    ):
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
+    return {
+        "status": "AVAILABLE",
+        "artifact": document,
+        "artifact_sha256": digest,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def replay_research_gold_option_chain(
+    silver: duckdb.DuckDBPyConnection,
+    *,
+    artifact: dict[str, Any],
+    expected_sha256: str,
+) -> dict[str, Any]:
+    """Rebuild from exact Silver revision identities and compare canonical bytes."""
+    if not isinstance(artifact, dict) or artifact.get("version") != VERSION:
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
+    if not _pin(expected_sha256) or _sha(_canonical(artifact)) != expected_sha256:
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
+    rebuilt_id, rebuilt, _available = _build_payload(
+        silver,
+        underlying=artifact["underlying"],
+        start_date=date.fromisoformat(artifact["start_date"]),
+        end_date=date.fromisoformat(artifact["end_date"]),
+    )
+    if rebuilt_id != artifact.get("artifact_id") or rebuilt != _canonical(artifact):
+        raise ResearchGoldRejected("RESEARCH_GOLD_REPLAY_MISMATCH")
+    return {
+        "status": "REPLAYED",
+        "artifact_id": rebuilt_id,
+        "artifact_sha256": expected_sha256,
+        "observation_count": len(artifact["observations"]),
+        "decision_eligibility_asserted": False,
+    }
