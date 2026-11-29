@@ -53,6 +53,21 @@ def _canonical(value: object) -> bytes:
     ).encode("utf-8")
 
 
+def _strict_json(raw: str) -> Any:
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("GOLD_FEATURE_DUPLICATE_JSON_KEY")
+            result[key] = value
+        return result
+
+    def invalid(_value: str) -> Any:
+        raise ValueError("GOLD_FEATURE_NONFINITE_JSON")
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid)
+
+
 def _pin(value: object) -> bool:
     return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
@@ -188,8 +203,10 @@ def read_gold_feature_snapshot(session: QuackSnapshotSession) -> dict[str, Any]:
     if len(rows) != 1 or not isinstance(rows[0][0], str):
         raise ValueError("GOLD_FEATURE_SNAPSHOT_UNAVAILABLE")
     try:
-        receipt = json.loads(rows[0][0])
-    except (json.JSONDecodeError, TypeError, RecursionError) as exc:
+        receipt = _strict_json(rows[0][0])
+    except (ValueError, TypeError, RecursionError) as exc:
         raise ValueError("GOLD_FEATURE_SNAPSHOT_MALFORMED") from exc
     validate_gold_feature_receipt(receipt)
+    if _canonical(receipt).decode("utf-8") != rows[0][0]:
+        raise ValueError("GOLD_FEATURE_SNAPSHOT_NOT_CANONICAL")
     return receipt
