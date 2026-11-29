@@ -112,6 +112,8 @@ def test_configured_provider_requires_an_exact_pin_pair(tmp_path: Path) -> None:
     )
     provider = configured_native_iv30_provider(settings)
     assert isinstance(provider, NativeSurfaceIV30Provider)
+    assert not (tmp_path / "bronze" / "native_iv30" / "option_chain_bronze.duckdb").exists()
+    assert not (tmp_path / "silver" / "native_iv30" / "surface_silver.duckdb").exists()
 
     settings.native_iv30 = SimpleNamespace(
         observation_id="a" * 64,
