@@ -584,3 +584,9 @@ The durable v1 artifact remains research-only with
 `decision_eligibility_asserted=false`. This is not native IV30 calibration
 evidence and does not authorize strategy decisions. A dedicated Quack serving
 slot and consumer migration remain separate implementation slices.
+
+The durable-store regression covers publication, exact retry, read-only retrieval,
+point-in-time rejection and exact replay against the pinned raw Research Gold
+source. Run the focused suite before proceeding to Quack serving:
+
+    uv run pytest -q tests/data_platform/test_research_gold_black76.py tests/data_platform/test_surface_evidence_bundle.py
