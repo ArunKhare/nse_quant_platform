@@ -52,6 +52,7 @@ def _snapshot(*, underlying: str = "NIFTY", at: datetime = AT) -> ChainSnapshot:
         lot_size=65,
     )
     quote = OptionQuote(
+        instrument_token=instrument.instrument_token,
         instrument=instrument,
         ltp=100.0,
         bid=99.5,
