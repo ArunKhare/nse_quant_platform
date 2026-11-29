@@ -144,6 +144,9 @@ def preserve_live_option_stream_snapshots(
         raise ValueError("OPTION_STREAM_BRONZE_CODE_REVISION_REQUIRED")
     if not isinstance(snapshots, list) or not snapshots:
         raise ValueError("OPTION_STREAM_EXPIRY_SNAPSHOTS_REQUIRED")
+    expiries = [item[0] for item in snapshots]
+    if len(set(expiries)) != len(expiries):
+        raise ValueError("OPTION_STREAM_DUPLICATE_EXPIRY_SNAPSHOT")
 
     prepared: list[tuple[str, bytes, str, str, BronzeEvent, int]] = []
     for expiry, rows in snapshots:
