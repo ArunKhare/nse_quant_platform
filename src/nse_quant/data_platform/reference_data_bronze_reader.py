@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,6 +21,7 @@ PAYLOAD_FORMAT = "provider-reference-payload@1"
 ORIGIN_KIND = "reference_import"
 MAX_RECORDS = 10_000
 MAX_MANIFEST_BYTES = 16_777_216
+_PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
 def _canonical(value: object) -> bytes:
@@ -158,9 +160,15 @@ def read_reference_data_batch(
         provider_id = manifest["provider_id"]
         dataset = manifest["dataset"]
         subject = manifest["subject"]
-        if any(
-            not isinstance(value, str) or not value or value.strip() != value
-            for value in (provider_id, dataset, subject)
+        if (
+            not isinstance(provider_id, str)
+            or _PROVIDER_ID.fullmatch(provider_id) is None
+            or any(
+                not isinstance(value, str)
+                or not 1 <= len(value.encode()) <= 128
+                or value.strip() != value
+                for value in (dataset, subject)
+            )
         ):
             raise ValueError("REFERENCE_MANIFEST_IDENTITY_INVALID")
         from_dt = _clock(manifest["from"])
@@ -221,6 +229,7 @@ def read_reference_data_batch(
 
         verified_records: list[dict[str, Any]] = []
         fingerprint_events: list[list[str]] = []
+        total_payload_bytes = 0
         for index, row in enumerate(event_rows):
             (
                 event_id,
@@ -243,11 +252,15 @@ def read_reference_data_batch(
             if payload_value is None:
                 raise ValueError("REFERENCE_EVENT_PAYLOAD_RESOURCE_LIMIT")
             payload = bytes(payload_value)
+            total_payload_bytes += len(payload)
+            if total_payload_bytes > MAX_MANIFEST_BYTES:
+                raise ValueError("REFERENCE_BATCH_PAYLOAD_SIZE_BOUND")
             if (
                 source != f"reference_data:{provider_id}"
                 or session != batch_key
                 or not isinstance(record_id, str)
-                or not record_id
+                or not 1 <= len(record_id.encode()) <= 128
+                or record_id.strip() != record_id
                 or payload_format != PAYLOAD_FORMAT
                 or origin_kind != ORIGIN_KIND
                 or first_batch != batch_key
