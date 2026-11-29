@@ -303,6 +303,7 @@ def read_bronze_payload(
             not created_at <= planned_at <= running_at <= succeeded_at
             or not running_at <= batch_committed_at <= succeeded_at
             or received_at.astimezone(UTC) != snapshot_ts.astimezone(UTC)
+            or received_at.astimezone(UTC) > batch_committed_at.astimezone(UTC)
         ):
             raise ValueError("LIVE_OPTION_STREAM_BRONZE_AUDIT_CLOCK_MISMATCH")
     return payload
