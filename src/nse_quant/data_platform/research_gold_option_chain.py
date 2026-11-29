@@ -629,6 +629,13 @@ def retrieve_research_gold_option_chain(
         ) != artifact_id
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
+    try:
+        start_date = date.fromisoformat(document["start_date"])
+        end_date = date.fromisoformat(document["end_date"])
+    except (TypeError, ValueError) as exc:
+        raise ResearchGoldRejected("RESEARCH_GOLD_DATE_RANGE_INVALID") from exc
+    if end_date < start_date:
+        raise ResearchGoldRejected("RESEARCH_GOLD_DATE_RANGE_INVALID")
     if (
         not document["observations"]
         or set(document["quality"]) != {
@@ -649,6 +656,18 @@ def retrieve_research_gold_option_chain(
             or item["observation_count"] < 0
             or item["quarantined_count"] < 0
             or item["quarantined_count"] > item["observation_count"]
+            or not all(
+                _pin(item[key])
+                for key in (
+                    "bronze_snapshot_id",
+                    "bronze_capture_event_id",
+                    "bronze_envelope_hash",
+                    "bronze_recording_fingerprint",
+                    "silver_context_sha256",
+                )
+            )
+            or not isinstance(item["bronze_source_label"], str)
+            or not item["bronze_source_label"].strip()
             for item in document["source_revisions"]
         )
     ):
@@ -681,6 +700,13 @@ def retrieve_research_gold_option_chain(
             raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
         _aware(observation["ts"])
         availability_times.append(_aware(observation["recorded_at"]))
+        if observation["option_type"] not in {"CE", "PE"}:
+            raise ResearchGoldRejected("RESEARCH_GOLD_OPTION_TYPE_INVALID")
+        if observation["expiry"] is not None:
+            try:
+                date.fromisoformat(observation["expiry"])
+            except (TypeError, ValueError) as exc:
+                raise ResearchGoldRejected("RESEARCH_GOLD_EXPIRY_INVALID") from exc
     if available_at != max(availability_times):
         raise ResearchGoldRejected("RESEARCH_GOLD_AVAILABILITY_MISMATCH")
     return {
