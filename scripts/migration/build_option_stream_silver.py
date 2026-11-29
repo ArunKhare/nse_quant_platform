@@ -438,7 +438,7 @@ def build_silver_snapshot(
                 observation["payload_json"],
                 quality_status,
                 reason,
-                datetime.now(UTC),
+                None,
             )
         )
 
@@ -473,6 +473,7 @@ def build_silver_snapshot(
         silver_conn.execute("BEGIN TRANSACTION")
         try:
             recorded_at = datetime.now(UTC)
+            observations = [(*observation[:-1], recorded_at) for observation in observations]
             silver_conn.execute(
                 """
                 INSERT INTO silver.option_stream_revisions (
