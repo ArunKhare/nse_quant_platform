@@ -43,15 +43,16 @@ class RedisProcessHeartbeat:
         self._closed = False
 
     @classmethod
-    def from_environment(
+    def from_url(
         cls,
+        url: str | None,
         *,
         role: str,
         run_id: str,
         ttl_seconds: int = 90,
     ) -> RedisProcessHeartbeat | None:
-        """Connect only when REDIS_URL is configured; otherwise remain disabled."""
-        url = os.environ.get("REDIS_URL", "").strip()
+        """Connect only when a Redis URL is configured; otherwise remain disabled."""
+        url = url.strip() if isinstance(url, str) else ""
         if not url:
             return None
         try:
