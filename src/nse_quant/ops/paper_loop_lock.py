@@ -30,6 +30,7 @@ class PaperLoopProcessLock:
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
         handle = self.path.open("a+b")
+        locked = False
         try:
             handle.seek(0, os.SEEK_END)
             if handle.tell() == 0:
@@ -42,6 +43,7 @@ class PaperLoopProcessLock:
 
                 try:
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    locked = True
                 except OSError as exc:
                     raise RuntimeError("paper_loop_already_running") from exc
             else:
@@ -49,10 +51,10 @@ class PaperLoopProcessLock:
 
                 try:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
                 except OSError as exc:
                     raise RuntimeError("paper_loop_already_running") from exc
 
-            self._handle = handle
             metadata = {
                 "owner_id": self.owner_id,
                 "pid": os.getpid(),
@@ -63,8 +65,22 @@ class PaperLoopProcessLock:
             handle.truncate()
             handle.write(json.dumps(metadata, sort_keys=True).encode("utf-8"))
             handle.flush()
+            self._handle = handle
         except BaseException:
-            if self._handle is not handle:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                finally:
+                    handle.close()
+            else:
                 handle.close()
             raise
 
