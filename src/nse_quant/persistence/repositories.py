@@ -173,6 +173,7 @@ class PositionRepository:
     def __init__(self, conn: Any) -> None:
         self.conn = conn
         self._transaction_depth = 0
+        self._transaction_rollback_only = False
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
@@ -181,20 +182,27 @@ class PositionRepository:
             self._transaction_depth += 1
             try:
                 yield
+            except BaseException:
+                self._transaction_rollback_only = True
+                raise
             finally:
                 self._transaction_depth -= 1
             return
 
         self.conn.execute("BEGIN TRANSACTION")
         self._transaction_depth = 1
+        self._transaction_rollback_only = False
         try:
             yield
+            if self._transaction_rollback_only:
+                raise RuntimeError("position_transaction_marked_for_rollback")
             self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
             raise
         finally:
             self._transaction_depth = 0
+            self._transaction_rollback_only = False
 
     def create_strategy_position(self, position: StrategyPosition) -> None:
         self.conn.execute(
