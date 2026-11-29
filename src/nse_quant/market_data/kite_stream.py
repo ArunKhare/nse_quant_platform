@@ -370,8 +370,11 @@ def main() -> int:
         if not isinstance(provider, LiveOptionChainProvider):
             raise TypeError("selected_provider_does_not_implement_live_option_chain_contract")
 
-        if warmup_from is not None and not isinstance(provider, HistoricalCandleProvider):
-            raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
+        historical_provider: HistoricalCandleProvider | None = None
+        if warmup_from is not None:
+            if not isinstance(provider, HistoricalCandleProvider):
+                raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
+            historical_provider = provider
 
         store = open_market_data_store()
     except BaseException:
@@ -409,9 +412,9 @@ def main() -> int:
         lock = threading.Lock()
         connected = threading.Event()
 
-        if warmup_from is not None and warmup_to is not None:
+        if historical_provider is not None and warmup_from is not None and warmup_to is not None:
             for interval in settings.market_data.candle_intervals:
-                candles = provider.get_historical_candles(
+                candles = historical_provider.get_historical_candles(
                     symbol=provider.underlying,
                     interval=interval,
                     from_dt=warmup_from,
