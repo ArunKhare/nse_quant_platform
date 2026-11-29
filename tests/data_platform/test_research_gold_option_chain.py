@@ -480,3 +480,40 @@ def test_builder_reconciles_silver_revision_quality_counts(tmp_path):
         )
     silver.close()
     gold.close()
+
+
+
+def test_exact_gold_retrieval_projects_into_iv_surface_frame(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
+    receipt = build_research_gold_option_chain(
+        silver,
+        gold,
+        underlying="NIFTY",
+        start_date=date(2026, 1, 2),
+        end_date=date(2026, 1, 2),
+    )
+    gold = _readonly_gold(gold, tmp_path)
+    retrieved = retrieve_research_gold_option_chain(
+        gold,
+        artifact_id=receipt["artifact_id"],
+        expected_sha256=receipt["artifact_sha256"],
+        as_of=datetime(2026, 1, 3, tzinfo=UTC),
+    )
+
+    frame = build_research_gold_iv_surface_frame(
+        retrieved,
+        underlying="NIFTY",
+        start_date=date(2026, 1, 2),
+        end_date=date(2026, 1, 2),
+    )
+
+    assert len(frame) == 1
+    assert frame.iloc[0]["iv"] == 0.18
+    assert frame.iloc[0]["delta"] == 0.52
+    assert frame.iloc[0]["source_artifact_id"] == receipt["artifact_id"]
+    assert frame.iloc[0]["source_artifact_sha256"] == receipt["artifact_sha256"]
+    assert frame.iloc[0]["silver_revision_id"] == "a" * 64
+    silver.close()
+    gold.close()
