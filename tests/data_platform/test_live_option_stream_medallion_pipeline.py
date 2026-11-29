@@ -145,4 +145,5 @@ def test_live_option_stream_flows_bronze_to_silver_to_gold(tmp_path: Path) -> No
             ).fetchone()
             assert feature is not None
             assert b'"pcr":2.0' in feature[0]
+            assert b'"silver_audit_verified":true' in feature[0]
             assert b'"decision_eligibility_asserted":false' in feature[0]
