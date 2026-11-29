@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-
 pytestmark = pytest.mark.skipif(
     os.environ.get("NSE_QUANT_RUN_QUACK_INTEGRATION") != "1",
     reason="set NSE_QUANT_RUN_QUACK_INTEGRATION=1 with the optional quack extra",
@@ -93,9 +92,7 @@ def test_market_state_quack_wrong_token_is_rejected_by_server() -> None:
         reader = connect_reader(uri, wrong_token)
         try:
             with pytest.raises(duckdb.Error):
-                reader.execute(
-                    "SELECT payload FROM market_state_snapshot_slot WHERE slot = 1"
-                ).fetchall()
+                reader.execute("SELECT payload FROM market_state_snapshot_slot WHERE slot = 1").fetchall()
         finally:
             reader.close()
     finally:

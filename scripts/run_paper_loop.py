@@ -30,15 +30,15 @@ from nse_quant.market_data.market_state_publication import (
     read_latest_market_state_snapshot,
 )
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
+from nse_quant.market_data.published_snapshot_provider import (
+    PublishedMarketStateError,
+    PublishedMarketStateProvider,
+)
 from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
     connect_reader,
     read_market_state_snapshot,
     require_exact_market_state_snapshot,
-)
-from nse_quant.market_data.published_snapshot_provider import (
-    PublishedMarketStateError,
-    PublishedMarketStateProvider,
 )
 from nse_quant.market_data.replay_provider import (
     ReplayExhaustedError,
@@ -222,9 +222,7 @@ def main() -> int:
 
     heartbeat: RedisProcessHeartbeat | None = None
     quack_session: Any | None = None
-    process_lock = None if replay_mode else PaperLoopProcessLock(
-        paper_orders_store_path().with_suffix(".lock")
-    )
+    process_lock = None if replay_mode else PaperLoopProcessLock(paper_orders_store_path().with_suffix(".lock"))
     if process_lock is not None:
         process_lock.acquire()
 
@@ -254,9 +252,7 @@ def main() -> int:
                 paper_orders_store_path().resolve(),
             }
             if replay_source_db in operational_store_paths:
-                raise ValueError(
-                    "replay source must be a separate quiescent copy, not an operational database"
-                )
+                raise ValueError("replay source must be a separate quiescent copy, not an operational database")
             provider = ReplayMarketDataProvider.from_json(
                 args.replay_file,
                 spot_instrument_tokens={settings.market_data.default_symbol: args.spot_token},
@@ -324,19 +320,21 @@ def main() -> int:
             allow_stale=args.allow_stale_features,
         )
         db_lock = threading.RLock()
-        decisions_store = open_decisions_store(
-            base_path=Path(replay_directory.name) / "decisions.duckdb"
-        ) if replay_directory is not None else open_decisions_store()
-        paper_orders_store = open_paper_orders_store(
-            base_path=Path(replay_directory.name) / "paper_orders.duckdb"
-        ) if replay_directory is not None else open_paper_orders_store()
+        decisions_store = (
+            open_decisions_store(base_path=Path(replay_directory.name) / "decisions.duckdb")
+            if replay_directory is not None
+            else open_decisions_store()
+        )
+        paper_orders_store = (
+            open_paper_orders_store(base_path=Path(replay_directory.name) / "paper_orders.duckdb")
+            if replay_directory is not None
+            else open_paper_orders_store()
+        )
         if market_store is None or decisions_store is None or paper_orders_store is None:
             raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
         lifecycle_errors = PositionRepository(paper_orders_store.conn).validate_lifecycle_consistency()
         if lifecycle_errors:
-            raise RuntimeError(
-                "paper_orders_startup_reconciliation_failed: " + ";".join(lifecycle_errors)
-            )
+            raise RuntimeError("paper_orders_startup_reconciliation_failed: " + ";".join(lifecycle_errors))
         broker = PaperBroker()
         kill_switch = KillSwitch()
         notifier = Notifier() if settings.notifier.enabled else NullNotifier()
@@ -431,7 +429,6 @@ def main() -> int:
             "Gate max age seconds:",
             (stale_feature_max_age_seconds if args.allow_stale_features else stale_seconds),
         )
-
 
     except BaseException:
         if quack_session is not None:
@@ -544,9 +541,7 @@ def main() -> int:
                 print("NSE Market is closed. Out-of-hours strategy testing enabled.")
 
             market_open = is_market_open_now()
-            allow_stale_features = replay_mode and (
-                args.allow_stale_features or not market_open
-            )
+            allow_stale_features = replay_mode and (args.allow_stale_features or not market_open)
 
             loop.feature_gate = build_feature_gate(
                 allow_stale=allow_stale_features,
