@@ -582,7 +582,31 @@ clock is later than the requested surface snapshot.
 
 The durable v1 artifact remains research-only with
 `decision_eligibility_asserted=false`. This is not native IV30 calibration
-evidence and does not authorize strategy decisions. A dedicated Quack serving
+evidence and does not authorize strategy decisions. The Quack serving boundary is implemented in
+`data_platform.research_gold_black76_quack`. The publisher retrieves the exact
+audited artifact from a separately opened read-only Gold connection using
+artifact ID, SHA-256 and `as_of`; it does not accept an arbitrary Gold table
+scan or open the Gold writer database. The receipt is revalidated for canonical
+serialization, immutable identity, evidence pins, bundle hash and canonical
+Black-76 replay before it enters the dedicated in-memory
+`research_black76_surface_slot`. Replacement is transactional and readback
+verified. The Quack authorization allowlist exposes only
+`SELECT payload FROM research_black76_surface_slot WHERE slot = 1`.
+Independent readers revalidate the complete receipt and replay the embedded
+surface bundle after transport. The slot is a replaceable serving pointer, not
+durable authority; the audited Gold artifact remains authoritative.
+
+Focused tests cover receipt validation, tampering rejection, readback rollback,
+and publication from the exact Gold retrieval API. The real Quack integration
+suite includes a spawned server/reader test for the new allowlist, unauthorized
+table scans and mutations, and clean shutdown. It remains opt-in and must be
+run on supported Windows and Linux environments before operational use:
+
+    uv run pytest -q tests/data_platform/test_research_gold_black76.py
+    $env:NSE_RUN_QUACK_INTEGRATION="1"
+    uv run pytest -q tests/market_data/test_quack_snapshot_integration.py
+
+A dedicated Quack serving
 slot and consumer migration remain separate implementation slices.
 
 The durable-store regression covers publication, exact retry, read-only retrieval,
