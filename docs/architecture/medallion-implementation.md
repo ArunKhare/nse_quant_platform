@@ -392,9 +392,11 @@ RD-03 adds an operator-invoked, read-only process-health observer at
 heartbeat namespace using SCAN, GET and TTL. It classifies process heartbeats
 as HEALTHY, STARTING, STALE, STOPPED or FAILED and aggregates discovered
 processes by role. Missing-role reporting requires explicit repeated
-`--expected-role` arguments; it never assumes a process inventory. Redis
-connection failure is reported as REDIS_UNAVAILABLE, distinct from missing
-processes. With no `REDIS_URL`, the CLI reports DISABLED.
+`--expected-role` arguments; it never assumes a process inventory. An empty
+namespace without expected roles is reported as NO_EXPECTATIONS, not HEALTHY;
+scans are capped at 1,000 keys. Redis connection failure is reported as
+REDIS_UNAVAILABLE, distinct from missing processes. With no `REDIS_URL`, the
+CLI reports DISABLED.
 
 This is operational observability only. It does not mutate Redis, restart
 processes, alter heartbeat cadence, or affect strategy/evidence/order
