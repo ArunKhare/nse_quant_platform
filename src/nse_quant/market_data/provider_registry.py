@@ -168,7 +168,6 @@ def kite_market_data_capabilities(intervals: tuple[str, ...] = ()) -> tuple[Prov
     )
 
 
-
 def select_provider_for_requests(
     registry: MarketDataProviderRegistry,
     provider_id: str,
