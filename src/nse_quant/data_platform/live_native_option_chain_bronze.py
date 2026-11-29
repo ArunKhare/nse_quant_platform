@@ -41,10 +41,17 @@ def _snapshot_document(snapshot: Any, ticks: dict[int, dict[str, Any]]) -> dict[
     if snapshot.ts.tzinfo is None or snapshot.ts.utcoffset() is None:
         raise ValueError("NATIVE_OPTION_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
     quotes: list[dict[str, Any]] = []
+    seen_tokens: set[int] = set()
     for quote in snapshot.quotes:
         instrument = quote.instrument
-        if quote.instrument_token != instrument.instrument_token:
-            raise ValueError("NATIVE_OPTION_QUOTE_INSTRUMENT_TOKEN_MISMATCH")
+        if (
+            quote.instrument_token != instrument.instrument_token
+            or instrument.underlying != snapshot.underlying
+            or instrument.expiry != snapshot.expiry
+            or instrument.instrument_token in seen_tokens
+        ):
+            raise ValueError("NATIVE_OPTION_QUOTE_INSTRUMENT_IDENTITY_MISMATCH")
+        seen_tokens.add(instrument.instrument_token)
         tick = ticks.get(instrument.instrument_token, {})
         quotes.append(
             {
