@@ -318,4 +318,4 @@ The research-panel reader migration is user-QA-confirmed (see item 30 above). A 
 - `scripts/export_daily_rv.py` — reads `daily_rv_observations`.
 - `scripts/check_iv_capture.py` — checks `option_stream` IV observations.
 
-Focused store-ownership regression coverage is in `tests/scripts/test_market_data_reader_store_ownership.py`. This tranche is implemented but local QA is pending. It does not resolve the remaining reader audit: decision and paper-order reporting must open their respective named stores, and all other legacy read-only callers must be classified by the tables they consume before migration.
+Focused store-ownership regression coverage is in `tests/scripts/test_market_data_reader_store_ownership.py`. The user confirmed focused and full QA/test passed on 2026-11-29; this tranche is accepted. It does not resolve the remaining reader audit: decision and paper-order reporting must open their respective named stores, and all other legacy read-only callers must be classified by the tables they consume before migration.
