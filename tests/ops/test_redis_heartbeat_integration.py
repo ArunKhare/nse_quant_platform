@@ -1,0 +1,45 @@
+"""Opt-in integration test against an explicitly configured Redis instance."""
+
+from __future__ import annotations
+
+import json
+import os
+from uuid import uuid4
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("NSE_RUN_REDIS_INTEGRATION") != "1" or not os.environ.get("REDIS_URL"),
+    reason="explicit Redis integration opt-in and REDIS_URL required",
+)
+
+
+def test_real_redis_process_heartbeat_ttl_and_status() -> None:
+    import redis
+
+    from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat
+
+    run_id = uuid4().hex
+    heartbeat = RedisProcessHeartbeat.from_url(
+        os.environ["REDIS_URL"],
+        role="integration_test",
+        run_id=run_id,
+        ttl_seconds=30,
+    )
+    assert heartbeat is not None
+    observer = redis.Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    try:
+        heartbeat.publish("running")
+        raw = observer.get(heartbeat.key)
+        assert raw is not None
+        payload = json.loads(raw)
+        assert payload["status"] == "running"
+        assert payload["run_id"] == run_id
+        assert 0 < observer.ttl(heartbeat.key) <= 30
+        heartbeat.publish("stopped")
+        assert json.loads(observer.get(heartbeat.key))["status"] == "stopped"
+    finally:
+        key = heartbeat.key
+        heartbeat.close()
+        observer.delete(key)
+        observer.close()
