@@ -47,7 +47,8 @@ class ReferenceProvider:
     def fetch_reference_data(
         self, dataset: str, subject: str, from_dt: datetime, to_dt: datetime
     ) -> tuple[ProviderPayload, ...]:
-        assert (dataset, subject) == ("expiry_calendar", "NIFTY")
+        assert dataset == "expiry_calendar"
+        assert subject in {"NIFTY", "BANKNIFTY"}
         return self.payloads
 
 
