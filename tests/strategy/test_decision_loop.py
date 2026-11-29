@@ -396,7 +396,6 @@ def test_decision_loop_uses_calibrated_har_forecast_and_keeps_atm_iv_fail_closed
     assert accepted["diagnostic_near_expiry_atm_iv"]["used_for_gate"] is False
 
 
-
 def test_split_store_mode_rejects_partial_operational_store_configuration() -> None:
     with pytest.raises(ValueError, match="requires both decisions_store and paper_orders_store"):
         DecisionLoop(
