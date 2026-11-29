@@ -390,10 +390,12 @@ def main() -> int:
                     owned_store.close()
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
-        if replay_directory is not None:
-            replay_directory.cleanup()
-        if process_lock is not None:
-            process_lock.release()
+        try:
+            if replay_directory is not None:
+                replay_directory.cleanup()
+        finally:
+            if process_lock is not None:
+                process_lock.release()
         raise
 
     if market_store is None or decisions_store is None or paper_orders_store is None:
@@ -655,10 +657,12 @@ def main() -> int:
                     try:
                         paper_orders_store.close()
                     finally:
-                        if replay_directory is not None:
-                            replay_directory.cleanup()
-                        if process_lock is not None:
-                            process_lock.release()
+                        try:
+                            if replay_directory is not None:
+                                replay_directory.cleanup()
+                        finally:
+                            if process_lock is not None:
+                                process_lock.release()
 
     return 1 if loop_failed else 0
 
