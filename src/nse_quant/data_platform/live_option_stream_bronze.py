@@ -12,7 +12,7 @@ import json
 import os
 import re
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +22,10 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.native_option_chain_snapshot import canonical, json_safe
 
-VERSION = "live-option-stream-bronze@1"
+VERSION = "live-option-stream-bronze@2"
 COMMAND = "ingest.live_option_stream_snapshot@1"
 SOURCE = "kite_live_option_stream"
-PAYLOAD_FORMAT = "live-option-stream-snapshot@1"
+PAYLOAD_FORMAT = "live-option-stream-snapshot@2"
 MAX_ROWS = 10_000
 
 
@@ -75,6 +75,7 @@ def _snapshot_payload(
     *,
     underlying: str,
     snapshot_ts: datetime,
+    expiry: date,
     run_id: str,
     rows: list[dict[str, Any]],
 ) -> tuple[str, bytes]:
@@ -99,8 +100,16 @@ def _snapshot_payload(
             raise ValueError("OPTION_STREAM_ROW_TIMESTAMP_INVALID")
         if row_ts.astimezone(UTC) != snapshot_ts.astimezone(UTC):
             raise ValueError("OPTION_STREAM_ROW_TIMESTAMP_MISMATCH")
+        row_expiry = row.get("expiry")
+        if isinstance(row_expiry, datetime):
+            row_expiry = row_expiry.date()
+        if row_expiry != expiry:
+            raise ValueError("OPTION_STREAM_ROW_EXPIRY_MISMATCH")
         normalized_rows.append(dict(row))
-    source_label = f"kite_live_option_stream:{run_id}:{snapshot_ts.astimezone(UTC).isoformat()}"
+    source_label = (
+        f"kite_live_option_stream:{run_id}:"
+        f"{snapshot_ts.astimezone(UTC).isoformat()}:{expiry.isoformat()}"
+    )
     document = {
         "artifact_format": PAYLOAD_FORMAT,
         "source_label": source_label,
@@ -108,6 +117,7 @@ def _snapshot_payload(
             "underlying": underlying,
             "trading_date": snapshot_ts.astimezone(UTC).date().isoformat(),
             "snapshot_ts": snapshot_ts.astimezone(UTC).isoformat(),
+            "expiry": expiry.isoformat(),
             "rows": normalized_rows,
         },
     }
@@ -117,120 +127,159 @@ def _snapshot_payload(
     return source_label, payload
 
 
-def preserve_live_option_stream_snapshot(
+def preserve_live_option_stream_snapshots(
     settings: Any,
     *,
     underlying: str,
     snapshot_ts: datetime,
     run_id: str,
-    rows: list[dict[str, Any]],
+    snapshots: list[tuple[date, list[dict[str, Any]]]],
     actor_id: str,
     code_revision: str,
-) -> dict[str, Any]:
-    """Append one complete operational option-stream batch as live Bronze evidence.
-
-    The Bronze connection is opened and closed for this call only. This avoids
-    holding the Bronze file lock for the lifetime of kite_stream and allows the
-    independent Silver/Gold worker to read between capture writes.
-    """
+) -> list[dict[str, Any]]:
+    """Append one immutable live Bronze event per expiry after full prevalidation."""
     if not isinstance(actor_id, str) or not 1 <= len(actor_id.encode()) <= 128:
         raise ValueError("OPTION_STREAM_BRONZE_ACTOR_REQUIRED")
     if not isinstance(code_revision, str) or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None:
         raise ValueError("OPTION_STREAM_BRONZE_CODE_REVISION_REQUIRED")
-    source_label, payload = _snapshot_payload(
-        underlying=underlying,
-        snapshot_ts=snapshot_ts,
-        run_id=run_id,
-        rows=rows,
-    )
-    snapshot_id = _sha(payload)
-    batch_key = _sha(canonical([COMMAND, source_label, snapshot_id]))
-    event = BronzeEvent(
-        source=SOURCE,
-        capture_session_id=run_id,
-        source_record_id=snapshot_id,
-        received_at=snapshot_ts.astimezone(UTC),
-        payload=payload,
-        payload_format=PAYLOAD_FORMAT,
-        origin_kind="live_provider",
-    )
-    expected_fingerprint = _sha(
-        json.dumps(
-            {
-                "input_file_hash": snapshot_id,
-                "events": [(event.capture_event_id, event.envelope_hash)],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode()
-    )
+    if not isinstance(snapshots, list) or not snapshots:
+        raise ValueError("OPTION_STREAM_EXPIRY_SNAPSHOTS_REQUIRED")
+
+    prepared: list[tuple[str, bytes, str, str, BronzeEvent, int]] = []
+    for expiry, rows in snapshots:
+        source_label, payload = _snapshot_payload(
+            underlying=underlying,
+            snapshot_ts=snapshot_ts,
+            expiry=expiry,
+            run_id=run_id,
+            rows=rows,
+        )
+        snapshot_id = _sha(payload)
+        batch_key = _sha(canonical([COMMAND, source_label, snapshot_id]))
+        event = BronzeEvent(
+            source=SOURCE,
+            capture_session_id=run_id,
+            source_record_id=snapshot_id,
+            received_at=snapshot_ts.astimezone(UTC),
+            payload=payload,
+            payload_format=PAYLOAD_FORMAT,
+            origin_kind="live_provider",
+        )
+        prepared.append((source_label, payload, snapshot_id, batch_key, event, len(rows)))
+
     path = option_stream_bronze_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
+    receipts: list[dict[str, Any]] = []
     with duckdb.connect(str(path)) as bronze:
         ledger = AuditLedger(bronze)
         ledger.initialize()
         store = BronzeEventStore(bronze)
         store.initialize()
-        existing = bronze.execute(
-            "SELECT batch_fingerprint,job_id FROM bronze.ingest_batches WHERE batch_key=?",
-            [batch_key],
-        ).fetchone()
-        if existing is not None:
-            if existing[0] != expected_fingerprint:
-                raise ValueError("OPTION_STREAM_BRONZE_BATCH_IDENTITY_CONFLICT")
-            variants = bronze.execute(
-                "SELECT capture_event_id,envelope_hash FROM bronze.event_variants "
-                "WHERE capture_event_id=? AND envelope_hash=?",
-                [event.capture_event_id, event.envelope_hash],
-            ).fetchall()
-            if variants != [(event.capture_event_id, event.envelope_hash)]:
-                raise ValueError("OPTION_STREAM_BRONZE_EXISTING_VARIANT_MISSING")
-            return {
-                "source_label": source_label,
-                "snapshot_id": snapshot_id,
-                "capture_event_id": event.capture_event_id,
-                "envelope_hash": event.envelope_hash,
-                "recording_fingerprint": existing[0],
-                "job_id": existing[1],
-                "row_count": len(rows),
-                "origin_kind": "live_provider",
-                "decision_eligibility_asserted": False,
-                "status": "ALREADY_RECORDED",
-            }
-        scope = _sha(canonical([VERSION, source_label]))
-        job_id = ledger.plan_job(
-            command_name=COMMAND,
-            actor_id=actor_id,
-            code_revision=code_revision,
-            scope_ref="sha256:" + scope,
-            config_hash=_sha(canonical([VERSION, PAYLOAD_FORMAT, snapshot_id])),
-        )
-        with ledger.execution(job_id):
-            receipt = store.append_batch(
-                (event,),
-                batch_key=batch_key,
-                input_artifact=payload,
-                job_id=job_id,
-                max_events=1,
-                max_payload_bytes=settings.medallion.bronze.max_payload_bytes,
+        for source_label, payload, snapshot_id, batch_key, event, row_count in prepared:
+            expected_fingerprint = _sha(
+                json.dumps(
+                    {
+                        "input_file_hash": snapshot_id,
+                        "events": [(event.capture_event_id, event.envelope_hash)],
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode()
             )
-            if (
-                receipt.inserted_variants != 1
-                or receipt.exact_retries
-                or receipt.conflict_variants
-                or receipt.already_committed
-            ):
-                raise ValueError("OPTION_STREAM_BRONZE_FIRST_WRITE_NOT_UNIQUE")
-    return {
-        "source_label": source_label,
-        "snapshot_id": snapshot_id,
-        "capture_event_id": event.capture_event_id,
-        "envelope_hash": event.envelope_hash,
-        "recording_fingerprint": expected_fingerprint,
-        "job_id": job_id,
-        "row_count": len(rows),
-        "origin_kind": "live_provider",
-        "decision_eligibility_asserted": False,
-        "status": "RECORDED",
-    }
+            existing = bronze.execute(
+                "SELECT batch_fingerprint,job_id FROM bronze.ingest_batches WHERE batch_key=?",
+                [batch_key],
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != expected_fingerprint:
+                    raise ValueError("OPTION_STREAM_BRONZE_BATCH_IDENTITY_CONFLICT")
+                variants = bronze.execute(
+                    "SELECT capture_event_id,envelope_hash FROM bronze.event_variants "
+                    "WHERE capture_event_id=? AND envelope_hash=?",
+                    [event.capture_event_id, event.envelope_hash],
+                ).fetchall()
+                if variants != [(event.capture_event_id, event.envelope_hash)]:
+                    raise ValueError("OPTION_STREAM_BRONZE_EXISTING_VARIANT_MISSING")
+                receipts.append(
+                    {
+                        "source_label": source_label,
+                        "snapshot_id": snapshot_id,
+                        "capture_event_id": event.capture_event_id,
+                        "envelope_hash": event.envelope_hash,
+                        "recording_fingerprint": existing[0],
+                        "job_id": existing[1],
+                        "row_count": row_count,
+                        "expiry": source_label.rsplit(":", 1)[-1],
+                        "origin_kind": "live_provider",
+                        "decision_eligibility_asserted": False,
+                        "status": "ALREADY_RECORDED",
+                    }
+                )
+                continue
+            scope = _sha(canonical([VERSION, source_label]))
+            job_id = ledger.plan_job(
+                command_name=COMMAND,
+                actor_id=actor_id,
+                code_revision=code_revision,
+                scope_ref="sha256:" + scope,
+                config_hash=_sha(canonical([VERSION, PAYLOAD_FORMAT, snapshot_id])),
+            )
+            with ledger.execution(job_id):
+                receipt = store.append_batch(
+                    (event,),
+                    batch_key=batch_key,
+                    input_artifact=payload,
+                    job_id=job_id,
+                    max_events=1,
+                    max_payload_bytes=settings.medallion.bronze.max_payload_bytes,
+                )
+                if (
+                    receipt.inserted_variants != 1
+                    or receipt.exact_retries
+                    or receipt.conflict_variants
+                    or receipt.already_committed
+                ):
+                    raise ValueError("OPTION_STREAM_BRONZE_FIRST_WRITE_NOT_UNIQUE")
+            receipts.append(
+                {
+                    "source_label": source_label,
+                    "snapshot_id": snapshot_id,
+                    "capture_event_id": event.capture_event_id,
+                    "envelope_hash": event.envelope_hash,
+                    "recording_fingerprint": expected_fingerprint,
+                    "job_id": job_id,
+                    "row_count": row_count,
+                    "expiry": source_label.rsplit(":", 1)[-1],
+                    "origin_kind": "live_provider",
+                    "decision_eligibility_asserted": False,
+                    "status": "RECORDED",
+                }
+            )
+    return receipts
+
+
+def preserve_live_option_stream_snapshot(
+    settings: Any,
+    *,
+    underlying: str,
+    snapshot_ts: datetime,
+    expiry: date,
+    run_id: str,
+    rows: list[dict[str, Any]],
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, Any]:
+    """Compatibility wrapper for a single-expiry live option-stream snapshot."""
+    receipts = preserve_live_option_stream_snapshots(
+        settings,
+        underlying=underlying,
+        snapshot_ts=snapshot_ts,
+        run_id=run_id,
+        snapshots=[(expiry, rows)],
+        actor_id=actor_id,
+        code_revision=code_revision,
+    )
+    return receipts[0]
+
+
