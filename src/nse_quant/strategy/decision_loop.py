@@ -733,9 +733,9 @@ class DecisionLoop:
             )
 
         order = self.broker.submit(proposal)
-        self._persist_order(order)
 
         if order.status.value != "FILLED":
+            self._persist_order(order)
             return self._finish_cycle(
                 status=order.status.value,
                 features=features,
@@ -752,10 +752,14 @@ class DecisionLoop:
                 },
             )
 
-        strategy_position, leg_positions = self._open_positions(
-            proposal,
-            order,
-        )
+        # The paper fill, strategy parent and every leg are one durable state
+        # transition. A crash cannot leave a filled order without its position.
+        with self.positions.transaction():
+            self._persist_order(order)
+            strategy_position, leg_positions = self._open_positions(
+                proposal,
+                order,
+            )
 
         new_position_stale_marks = self._mark_positions(
             strategy_position=strategy_position,
