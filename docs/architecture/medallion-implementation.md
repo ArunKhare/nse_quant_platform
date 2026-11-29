@@ -386,7 +386,7 @@ hash-pinned Gold bundle remains the immutable evidence object; the Gold owner
 database remains authoritative. The adapter never opens or attaches a Gold
 writer database, never writes back to Gold, never falls back to a local writer
 file, and does not make a candidate into a published or decision-eligible
-artifact. `decision_eligibility_asserted` must remain false.
+artifact. The v1 `decision_eligibility_asserted` value remains false.
 
 The adapter is not wired into the paper decision loop, dashboard or research
 runners. It is an opt-in serving primitive for independent analytical
