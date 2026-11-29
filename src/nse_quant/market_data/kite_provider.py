@@ -13,6 +13,7 @@ from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
+from nse_quant.market_data.provider_registry import kite_market_data_capabilities
 
 
 class InstrumentResolutionError(ValueError):
@@ -22,11 +23,24 @@ class InstrumentResolutionError(ValueError):
 class KiteMarketDataProvider:
     def __init__(self, kite: Any, underlying: str | None = None):
         self.settings = get_settings()
+        self._provider_id = "kite"
+        configured_intervals = getattr(self.settings.market_data, "candle_intervals", {})
+        self._capabilities = kite_market_data_capabilities(tuple(sorted(configured_intervals)))
         self.kite = kite
         self.underlying = underlying or self.settings.universe.underlying
         self._instruments: list[dict[str, Any]] | None = None
         # self._index_instruments: list[dict[str, Any]] | None = None
         self._instrument_cache: dict[str, list[dict[str, Any]]] = {}
+
+    @property
+    def provider_id(self) -> str:
+        """Stable source identifier used by the market-data provider registry."""
+        return self._provider_id
+
+    @property
+    def capabilities(self):
+        """Capabilities implemented by this adapter under current settings."""
+        return self._capabilities
 
     def _is_index(self, symbol: str) -> bool:
         if self.settings is None:
