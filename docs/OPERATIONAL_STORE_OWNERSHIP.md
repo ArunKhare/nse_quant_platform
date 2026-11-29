@@ -308,3 +308,14 @@ point-in-time decision-ready Gold bundle and is not consumed by the paper-loop
 hot path. That requires a separate Gold publication contract, freshness
 policy, and consumer/replay acceptance. Local focused and full QA for this
 tranche remain pending user execution.
+
+
+## 3.2 Reporting and research reader migration
+
+The research-panel reader migration is user-QA-confirmed (see item 30 above). A follow-on market-data reader tranche now routes the following scripts through `open_market_data_store(read_only=True)` rather than the legacy default `DuckDBStore(read_only=True)`:
+
+- `scripts/export_replay.py` — reads `option_stream` through `ReplayExporter`.
+- `scripts/export_daily_rv.py` — reads `daily_rv_observations`.
+- `scripts/check_iv_capture.py` — checks `option_stream` IV observations.
+
+Focused store-ownership regression coverage is in `tests/scripts/test_market_data_reader_store_ownership.py`. This tranche is implemented but local QA is pending. It does not resolve the remaining reader audit: decision and paper-order reporting must open their respective named stores, and all other legacy read-only callers must be classified by the tables they consume before migration.
