@@ -453,6 +453,7 @@ def main() -> int:
     next_bronze_retry = 0.0
     next_native_capture = 0.0
     next_native_retry = 0.0
+    quack_uri: str | None = None
 
     try:
         quack_publisher: MarketStateSnapshotPublisher | None = None
@@ -775,9 +776,19 @@ def main() -> int:
                 ws.close()
         finally:
             try:
-                store.close()
+                if quack_uri is not None:
+                    try:
+                        store.conn.execute("CALL quack_stop(?)", [quack_uri])
+                    except Exception as exc:  # noqa: BLE001
+                        print(
+                            "Quack market-state service shutdown failed; closing the owner connection:",
+                            f"{type(exc).__name__}: {exc}",
+                        )
             finally:
-                process_lock.release()
+                try:
+                    store.close()
+                finally:
+                    process_lock.release()
     return 0
 
 
