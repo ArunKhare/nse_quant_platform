@@ -8,6 +8,7 @@ import os
 import socket
 import time
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -596,10 +597,12 @@ def _black76_quack_receipt():
     from nse_quant.data_platform.native_option_chain_snapshot import canonical
 
     at = datetime(2026, 11, 24, tzinfo=UTC)
-    calendar = {"source": "integration-calendar", "available_at": at, "closes": []}
-    forwards = []
-    rates = {}
-    observations = []
+    calendar: dict[str, Any] = {
+        "source": "integration-calendar", "available_at": at, "closes": []
+    }
+    forwards: list[dict[str, Any]] = []
+    rates: dict[str, Any] = {}
+    observations: list[dict[str, Any]] = []
     for expiry_days in (25, 40, 80, 100):
         close = at + timedelta(days=expiry_days)
         close_text = close.isoformat()
@@ -629,7 +632,7 @@ def _black76_quack_receipt():
                 premium = cm.black76_price(
                     22000.0, strike, expiry_days / 365, 0.05, 0.25, option_type
                 )
-                quote = {
+                quote: dict[str, Any] = {
                     "instrument": {
                         "tradingsymbol": f"NIFTY-{expiry_days}-{option_type}-{strike}",
                         "instrument_token": len(observations) + 1,
@@ -667,7 +670,7 @@ def _black76_quack_receipt():
         raw = canonical({"kind": kind, "data": data})
         return raw, hashlib.sha256(raw).hexdigest()
 
-    source = {
+    source: dict[str, Any] = {
         "version": "research_option_chain_observations@1",
         "artifact_id": "a" * 64,
         "underlying": "NIFTY",
