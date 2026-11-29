@@ -78,7 +78,11 @@ def validate_decision_eligibility(
     if not asserted:
         return
     evaluation_time = _aware_timestamp(evaluated_at)
-    if contract_version in {"option_chain_features@1", "gold_decision_bundle@1"}:
+    if contract_version in {
+        "option_chain_features@1",
+        "gold_decision_bundle@1",
+        "research_option_chain_observations@1",
+    }:
         raise EligibilityRejected("V1_DECISION_ELIGIBILITY_IMMUTABLY_FALSE")
     if policy is None:
         raise EligibilityRejected("ELIGIBILITY_POLICY_NOT_REGISTERED")
