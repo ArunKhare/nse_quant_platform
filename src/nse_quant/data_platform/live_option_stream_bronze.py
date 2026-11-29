@@ -284,5 +284,3 @@ def preserve_live_option_stream_snapshot(
         code_revision=code_revision,
     )
     return receipts[0]
-
-
