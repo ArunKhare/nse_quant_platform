@@ -466,12 +466,28 @@ def read_reference_data_silver(
         if (normalizer.normalizer_id, normalizer.version) != (normalizer_id, normalizer_version):
             raise ValueError("REFERENCE_SILVER_NORMALIZER_VERSION_UNAVAILABLE")
         context = bytes(header[5])
+        coverage = reader.execute(
+            f"SELECT count(*),coalesce(sum(octet_length(record_bytes)),0),"
+            f"coalesce(max(octet_length(record_bytes)),0) FROM silver.{RECORDS} "
+            "WHERE revision_id=?",
+            [revision_id],
+        ).fetchone()
+        if (
+            coverage is None
+            or type(coverage[0]) is not int
+            or not 1 <= coverage[0] <= MAX_RECORDS
+            or type(coverage[1]) is not int
+            or coverage[1] > MAX_TOTAL_BYTES
+            or type(coverage[2]) is not int
+            or coverage[2] > MAX_RECORD_BYTES
+        ):
+            raise ValueError("REFERENCE_SILVER_RECORD_RESOURCE_BOUND")
         rows = reader.execute(
-            f"SELECT ordinal,CASE WHEN octet_length(record_bytes)<=? THEN record_bytes END,"
-            f"record_sha256 FROM silver.{RECORDS} WHERE revision_id=? ORDER BY ordinal LIMIT ?",
-            [MAX_RECORD_BYTES, revision_id, MAX_RECORDS + 1],
+            f"SELECT ordinal,record_bytes,record_sha256 FROM silver.{RECORDS} "
+            "WHERE revision_id=? ORDER BY ordinal LIMIT ?",
+            [revision_id, MAX_RECORDS + 1],
         ).fetchall()
-        if not 1 <= len(rows) <= MAX_RECORDS:
+        if len(rows) != coverage[0]:
             raise ValueError("REFERENCE_SILVER_RECORD_COVERAGE_MISMATCH")
         record_bytes = tuple(bytes(row[1]) for row in rows if row[1] is not None)
         if len(record_bytes) != len(rows) or any(
