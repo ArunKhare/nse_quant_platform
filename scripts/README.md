@@ -36,6 +36,21 @@ Once a fresh, complete `market_state_v1` snapshot is available, start the paper 
 python scripts/run_paper_loop.py --seconds 3600
 ```
 
+Start the independent option-stream Medallion worker in its own terminal as well:
+
+```powershell
+uv run python scripts/run_option_stream_medallion.py
+```
+
+The worker reads the dedicated option-stream Bronze database and writes only
+the dedicated Silver and Gold databases. It does not connect to Kite or open
+`market_data.duckdb`. It polls every five seconds and processes up to 100
+unbuilt Bronze snapshots per poll. Use `--once` for a one-batch run or
+`--poll-seconds 10` to change the polling cadence. The worker may be started
+before the first Bronze file exists; it waits for the capture owner to create
+it. The current Gold feature set is analytical only and is not a
+decision-eligible paper-loop input.
+
 The paper loop reads only the published snapshot/history contract. It owns `decisions.duckdb` and `paper_orders.duckdb`; it must not be used as a capture or historical warm-up process. Supply `--warmup-from` / `--warmup-to` to the capture owner, not the paper loop.
 
 ### Isolated replay testing
