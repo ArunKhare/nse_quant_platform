@@ -268,6 +268,16 @@ def read_market_state_snapshot(
     return payload
 
 
+def require_exact_market_state_snapshot(
+    quack_payload: dict[str, Any],
+    file_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Require Quack to return the exact payload pinned by the local latest pointer."""
+    if quack_payload != file_payload:
+        raise MarketStateSnapshotUnavailable("quack_snapshot_payload_mismatch")
+    return quack_payload
+
+
 class MarketStateSnapshotPublisher:
     """Publish the exact immutable market_state_v1 payload to an authorized Quack slot."""
 
