@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -142,7 +143,9 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
         or not right_rows[0][0]
     ):
         raise ResearchGoldRejected("FILE_BACKED_SILVER_AND_GOLD_REQUIRED")
-    if str(left_rows[0][0]).casefold() == str(right_rows[0][0]).casefold():
+    left_path = Path(str(left_rows[0][0])).resolve()
+    right_path = Path(str(right_rows[0][0])).resolve()
+    if left_path == right_path or left_path.samefile(right_path):
         raise ResearchGoldRejected("SILVER_GOLD_STORE_SEPARATION_REQUIRED")
     if left_rows[0][1] is not True:
         raise ResearchGoldRejected("SILVER_READ_ONLY_CONNECTION_REQUIRED")
