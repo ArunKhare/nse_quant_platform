@@ -20,12 +20,6 @@ from nse_quant.integrations.kite_auth import get_authenticated_kite
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
 from ..market_data.kite_provider import KiteMarketDataProvider
-from ..market_data.provider_registry import (
-    LiveOptionChainProvider,
-    MarketDataProviderRegistry,
-    ProviderRequest,
-    select_provider_for_requests,
-)
 from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,
@@ -33,6 +27,12 @@ from ..market_data.market_state_publication import (
 )
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 from ..market_data.normalizer import normalize_tick
+from ..market_data.provider_registry import (
+    LiveOptionChainProvider,
+    MarketDataProviderRegistry,
+    ProviderRequest,
+    select_provider_for_requests,
+)
 from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..ops.paper_loop_lock import OperationalProcessLock
 from ..persistence.store_factory import open_market_data_store
