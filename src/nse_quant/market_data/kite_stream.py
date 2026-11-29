@@ -26,8 +26,8 @@ from ..market_data.market_state_publication import (
     publish_market_state_snapshot,
 )
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
-from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..market_data.normalizer import normalize_tick
+from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..persistence.store_factory import open_market_data_store
 
 
