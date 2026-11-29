@@ -10,7 +10,7 @@ import pytest
 
 from nse_quant.data_platform.research_gold_option_chain import (
     ResearchGoldRejected,
-    build_research_gold_option_chain,
+    build_research_gold_option_chain as _build_research_gold_option_chain,
     initialize_research_gold,
     replay_research_gold_option_chain,
     retrieve_research_gold_option_chain,
@@ -88,6 +88,16 @@ def _readonly_silver(silver, tmp_path):
 def _readonly_gold(gold, tmp_path):
     gold.close()
     return duckdb.connect(str(tmp_path / "gold.duckdb"), read_only=True)
+
+
+def build_research_gold_option_chain(silver, gold, **kwargs):
+    return _build_research_gold_option_chain(
+        silver,
+        gold,
+        actor_id="research-gold-tests",
+        code_revision="a" * 40,
+        **kwargs,
+    )
 
 
 def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
