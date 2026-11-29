@@ -15,6 +15,7 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
 from nse_quant.data_platform import native_surface_recording as surface
+from nse_quant.data_platform.native_surface_iv30_provider import NativeSurfaceIV30Provider
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
 
@@ -274,3 +275,40 @@ def test_native_surface_replay_requires_successful_original_audit(surface_case):
             observation_id="b" * 64,
             expected_sha256=surface.bundle.sha256(expected),
         )
+
+
+
+def test_native_surface_iv30_provider_returns_only_exact_replayed_recording(surface_case):
+    bronze_path, target_path, pins, artifacts, policy = surface_case
+    _, expected = _record(bronze_path, target_path, pins, artifacts, policy)
+    expected_sha256 = surface.bundle.sha256(expected)
+    provider = NativeSurfaceIV30Provider(
+        bronze_reader=lambda: duckdb.connect(str(bronze_path), read_only=True),
+        silver_reader=lambda: duckdb.connect(str(target_path), read_only=True),
+        observation_id="b" * 64,
+        expected_sha256=expected_sha256,
+    )
+
+    envelope = provider("NIFTY", AS_OF + timedelta(seconds=10))
+
+    assert envelope["replayed"] is True
+    assert envelope["observation_id"] == "b" * 64
+    assert envelope["surface_sha256"] == expected_sha256
+    assert envelope["recording_job_id"]
+    assert envelope["result"]["iv30"]["days"] == 30
+    assert envelope["result"]["iv30"]["iv"] == pytest.approx(0.25)
+    assert envelope["result"]["decision_eligibility_asserted"] is False
+
+
+def test_native_surface_iv30_provider_rejects_underlying_mismatch(surface_case):
+    bronze_path, target_path, pins, artifacts, policy = surface_case
+    _, expected = _record(bronze_path, target_path, pins, artifacts, policy)
+    provider = NativeSurfaceIV30Provider(
+        bronze_reader=lambda: duckdb.connect(str(bronze_path), read_only=True),
+        silver_reader=lambda: duckdb.connect(str(target_path), read_only=True),
+        observation_id="b" * 64,
+        expected_sha256=surface.bundle.sha256(expected),
+    )
+
+    with pytest.raises(ValueError, match="SURFACE_REPLAY_UNDERLYING_MISMATCH"):
+        provider("BANKNIFTY", AS_OF + timedelta(seconds=10))
