@@ -174,9 +174,19 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
   validate every capability required by the run before opening the mutable
   market-data store or beginning acquisition. Capability-specific method
   protocols define the runtime contract for those workflows.
-- A historical option-chain adapter protocol is defined for future providers,
-  but no current provider implements or advertises historical option-chain
+- The HistoricalOptionChainProvider protocol and governed
+  historical_option_chain_ingestion boundary are implemented. An explicitly
+  registered provider must advertise the historical option-chain capability;
+  the boundary validates the provider contract and preserves normalized
+  ChainSnapshot records as native Bronze artifacts with historical_import
+  origin. The existing exact-pin native Silver builder remains the downstream
+  route. No current provider implements or advertises historical option-chain
   acquisition. Do not infer that Kite supports historical option-chain data.
+- The current ChainSnapshot protocol does not carry arbitrary vendor response
+  bytes. Native Bronze therefore retains the canonical normalized snapshot,
+  not a byte-for-byte vendor payload. Raw-payload retention and source-clock
+  handling remain mandatory adapter-approval requirements and require a
+  versioned artifact extension if the source contract demands original bytes.
 - External reference-data integration is a required platform capability,
   but provider and source-authority selection remains open. Reference providers
   use a distinct reference capability and preserve source record identity, raw
