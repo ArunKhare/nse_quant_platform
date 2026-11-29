@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import threading
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -18,11 +19,14 @@ class SnapshotPublisher:
     def __init__(self, connection: Any) -> None:
         self.connection = connection
         self.pid = os.getpid()
+        self.thread_id = threading.get_ident()
         self.last_capture: datetime | None = None
 
     def _owned(self) -> None:
         if os.getpid() != self.pid:
             raise RuntimeError("publisher_process_mismatch")
+        if threading.get_ident() != self.thread_id:
+            raise RuntimeError("publisher_thread_mismatch")
 
     def initialize(self) -> None:
         self._owned()
@@ -60,10 +64,22 @@ class SnapshotPublisher:
         self.last_capture = captured
 
 
-def serve(connection: Any, *, port: int) -> tuple[str, str]:
-    """Dedicated fresh in-memory DuckDB instance only; return secret to supervisor."""
+def serve(
+    connection: Any,
+    *,
+    port: int,
+    memory_limit: str = "512MB",
+    threads: int = 2,
+) -> tuple[str, str]:
+    """Serve one in-memory snapshot slot with bounded resources and loopback-only access."""
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("invalid_loopback_port")
+    if re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", memory_limit) is None:
+        raise ValueError("invalid_memory_limit")
+    if type(threads) is not int or not 1 <= threads <= 32:
+        raise ValueError("invalid_thread_limit")
+    connection.execute(f"SET memory_limit = '{memory_limit}'")
+    connection.execute(f"SET threads = {threads}")
     connection.execute("LOAD httpfs")
     connection.execute("LOAD quack")
     query = READ_SQL.replace("'", "''")
