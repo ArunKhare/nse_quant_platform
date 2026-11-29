@@ -584,3 +584,234 @@ def test_real_quack_research_gold_snapshot_authorizes_one_query():
         status_recv.close()
         output.close()
         output.join_thread()
+
+
+def _black76_quack_receipt():
+    import hashlib
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from nse_quant.analytics import constant_maturity_inputs as cm
+    from nse_quant.data_platform import research_gold_black76 as adapter
+    from nse_quant.data_platform.native_option_chain_snapshot import canonical
+
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar = {"source": "integration-calendar", "available_at": at, "closes": []}
+    forwards = []
+    rates = {}
+    observations = []
+    for expiry_days in (25, 40, 80, 100):
+        close = at + timedelta(days=expiry_days)
+        close_text = close.isoformat()
+        calendar["closes"].append(close)
+        rates[close_text] = {
+            "annual_rate": 0.05,
+            "convention": "annual_continuously_compounded",
+            "source": "integration-rate",
+            "available_at": at,
+        }
+        forwards.append({
+            "expiry_close": close_text,
+            "kind": "matched_forward_observation",
+            "evidence": {
+                "underlying": "NIFTY",
+                "forward": 22000.0,
+                "source": "integration-forward",
+                "source_time": at,
+                "received_at": at,
+            },
+        })
+        for option_type in ("CE", "PE"):
+            for strike in (
+                20000.0, 20500.0, 21000.0, 21500.0, 22000.0,
+                22500.0, 23000.0, 23500.0, 24000.0,
+            ):
+                premium = cm.black76_price(
+                    22000.0, strike, expiry_days / 365, 0.05, 0.25, option_type
+                )
+                quote = {
+                    "instrument": {
+                        "tradingsymbol": f"NIFTY-{expiry_days}-{option_type}-{strike}",
+                        "instrument_token": len(observations) + 1,
+                        "underlying": "NIFTY",
+                        "expiry": close.date().isoformat(),
+                        "strike": strike,
+                        "option_type": option_type,
+                        "lot_size": 25,
+                    },
+                    "ltp": premium,
+                    "bid": premium,
+                    "ask": premium,
+                    "volume": 100,
+                    "oi": 1000,
+                    "exchange_ts": at.isoformat(),
+                    "trade_ts": None,
+                    "received_at": at.isoformat(),
+                }
+                observations.append({
+                    "instrument_token": quote["instrument"]["instrument_token"],
+                    "underlying": "NIFTY",
+                    "expiry": close.date().isoformat(),
+                    "strike": strike,
+                    "option_type": option_type,
+                    "bid": premium,
+                    "ask": premium,
+                    "ts": at.isoformat(),
+                    "quality_status": "VALID",
+                    "payload_json": json.dumps(
+                        quote, sort_keys=True, separators=(",", ":")
+                    ),
+                })
+
+    def wrapped(kind, data):
+        raw = canonical({"kind": kind, "data": data})
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    source_sha = adapter._sha(adapter._canonical(source))
+    calendar_raw, calendar_sha = wrapped("calendar", calendar)
+    forward_raw, forward_sha = wrapped("forward", forwards)
+    rate_raw, rate_sha = wrapped("rate", rates)
+    artifact = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=at,
+        calendar_artifact=calendar_raw,
+        calendar_sha256=calendar_sha,
+        forward_artifact=forward_raw,
+        forward_sha256=forward_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    raw_artifact = adapter._canonical(artifact)
+    return {
+        "status": "AVAILABLE",
+        "artifact": artifact,
+        "artifact_sha256": hashlib.sha256(raw_artifact).hexdigest(),
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def _research_black76_server(port, status, stop):
+    import duckdb
+
+    from nse_quant.data_platform.research_gold_black76_quack import (
+        ResearchBlack76SnapshotPublisher,
+        serve_research_black76_snapshot,
+    )
+
+    conn = duckdb.connect(":memory:")
+    uri = None
+    try:
+        publisher = ResearchBlack76SnapshotPublisher(conn)
+        publisher.initialize()
+        publisher.publish(_black76_quack_receipt())
+        uri, token = serve_research_black76_snapshot(conn, port=port)
+        status.send(("ready", uri, token))
+        stop.wait(20)
+        status.send(("stopped",))
+    except BaseException as exc:
+        with contextlib.suppress(BrokenPipeError, EOFError, OSError):
+            status.send(("failed", type(exc).__name__))
+        raise
+    finally:
+        try:
+            if uri is not None:
+                conn.execute("CALL quack_stop(?)", [uri])
+        finally:
+            conn.close()
+            status.close()
+
+
+def _research_black76_reader(uri, token, output):
+    from nse_quant.data_platform.research_gold_black76_quack import (
+        connect_research_black76_reader,
+        read_research_black76_snapshot,
+    )
+
+    session = None
+    try:
+        session = connect_research_black76_reader(uri, token)
+        receipt = read_research_black76_snapshot(session)
+        assert receipt["status"] == "AVAILABLE"
+        assert receipt["artifact"]["version"] == "research-gold-black76-surface@1"
+        assert receipt["decision_eligibility_asserted"] is False
+        for sql in (
+            "SELECT * FROM research_black76_surface_slot",
+            "DELETE FROM research_black76_surface_slot",
+        ):
+            try:
+                session.execute(sql).fetchall()
+            except Exception:
+                pass
+            else:
+                raise AssertionError("unauthorized Research Black-76 SQL succeeded")
+        read_research_black76_snapshot(session)
+        output.put("passed")
+    except BaseException as exc:
+        detail = str(exc) if isinstance(exc, AssertionError) else "Research Black-76 reader failed"
+        output.put(("failed", type(exc).__name__, detail))
+        raise
+    finally:
+        if session is not None:
+            session.close()
+
+
+def test_real_quack_research_black76_snapshot_authorizes_one_query():
+    ctx = mp.get_context("spawn")
+    status_recv, status_send = ctx.Pipe(duplex=False)
+    output = ctx.Queue()
+    stop = ctx.Event()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    server = ctx.Process(
+        target=_research_black76_server, args=(port, status_send, stop)
+    )
+    reader = None
+    server.start()
+    status_send.close()
+    try:
+        assert status_recv.poll(30), "Research Black-76 Quack readiness timed out"
+        message = status_recv.recv()
+        assert message[0] == "ready", f"Research Black-76 Quack failed: {message[0]!r}"
+        _, uri, token = message
+        reader = ctx.Process(
+            target=_research_black76_reader, args=(uri, token, output)
+        )
+        reader.start()
+        assert output.get(timeout=30) == "passed"
+        reader.join(timeout=10)
+        assert reader.exitcode == 0
+        stop.set()
+        assert status_recv.poll(20), "Research Black-76 Quack shutdown timed out"
+        assert status_recv.recv()[0] == "stopped"
+        server.join(timeout=10)
+        assert server.exitcode == 0
+    finally:
+        stop.set()
+        for child in (reader, server):
+            if child is not None:
+                child.join(timeout=5)
+                if child.is_alive():
+                    child.terminate()
+                    child.join(timeout=5)
+        status_recv.close()
+        output.close()
+        output.join_thread()
