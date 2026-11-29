@@ -100,6 +100,16 @@ def ingest_reference_data(
     if not isinstance(code_revision, str) or _REVISION.fullmatch(code_revision) is None:
         raise ValueError("REFERENCE_CODE_REVISION_REQUIRED")
 
+    scope_document = [
+        VERSION,
+        provider_id,
+        dataset,
+        subject,
+        from_utc.isoformat(),
+        to_utc.isoformat(),
+    ]
+    scope = _sha(_canonical(scope_document))
+    source_label = f"reference_data:{provider_id}:{scope[:16]}"
 
     request = ProviderRequest("reference", dataset, "reference")
     provider = select_provider_for_requests(registry, provider_id, (request,))
@@ -152,16 +162,6 @@ def ingest_reference_data(
         _aware(item.received_at, "REFERENCE_RECEIPT_CLOCK_REQUIRED")
         prepared.append(item)
 
-    scope_document = [
-        VERSION,
-        provider_id,
-        dataset,
-        subject,
-        from_utc.isoformat(),
-        to_utc.isoformat(),
-    ]
-    scope = _sha(_canonical(scope_document))
-    source_label = f"reference_data:{provider_id}:{scope[:16]}"
     events = tuple(
         BronzeEvent(
             source=source,
