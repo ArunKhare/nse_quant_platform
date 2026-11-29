@@ -15,7 +15,7 @@ from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshot,
 )
 
-AT = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "a" * 40
 
 
