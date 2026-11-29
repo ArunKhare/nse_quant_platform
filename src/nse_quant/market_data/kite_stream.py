@@ -7,7 +7,7 @@ import json
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     preserve_live_native_option_chain_snapshots,
 )
 from nse_quant.data_platform.live_option_stream_bronze import (
-    preserve_live_option_stream_snapshot,
+    preserve_live_option_stream_snapshots,
     resolve_code_revision,
 )
 from nse_quant.integrations.kite_auth import get_authenticated_kite
@@ -337,8 +337,8 @@ def _market_state_payload(
 
 def _option_stream_capture_rows(
     *, store: Any, run_id: str, underlying: str, source_ts: datetime
-) -> list[dict[str, Any]]:
-    """Read the exact option_stream rows persisted for one capture cycle."""
+) -> list[tuple[date, list[dict[str, Any]]]]:
+    """Read exact persisted option_stream rows grouped by expiry."""
     cursor = store.conn.execute(
         """
         SELECT ts, underlying, expiry, strike, option_type, tradingsymbol,
@@ -352,7 +352,16 @@ def _option_stream_capture_rows(
         [run_id, underlying, source_ts],
     )
     names = [item[0] for item in cursor.description]
-    return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+    groups: dict[date, list[dict[str, Any]]] = {}
+    for raw in cursor.fetchall():
+        row = dict(zip(names, raw, strict=True))
+        expiry = row.get("expiry")
+        if isinstance(expiry, datetime):
+            expiry = expiry.date()
+        if not isinstance(expiry, date):
+            raise ValueError("LIVE_OPTION_STREAM_EXPIRY_REQUIRED")
+        groups.setdefault(expiry, []).append(row)
+    return sorted(groups.items(), key=lambda item: item[0])
 
 
 def main() -> int:
@@ -438,7 +447,7 @@ def main() -> int:
             }
             native_medallion_status = dict(medallion_status)
             print(f"Live option-stream Bronze capture unavailable: {exc}")
-    pending_bronze_capture: tuple[datetime, list[dict[str, Any]]] | None = None
+    pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
     next_bronze_capture = 0.0
     next_bronze_retry = 0.0
@@ -572,14 +581,14 @@ def main() -> int:
                 and pending_bronze_capture is None
                 and monotonic_now >= next_bronze_capture
             ):
-                bronze_rows = _option_stream_capture_rows(
+                bronze_groups = _option_stream_capture_rows(
                     store=store,
                     run_id=run_id,
                     underlying=provider.underlying,
                     source_ts=capture_ts,
                 )
-                if bronze_rows:
-                    pending_bronze_capture = (capture_ts, bronze_rows)
+                if bronze_groups:
+                    pending_bronze_capture = (capture_ts, bronze_groups)
                 else:
                     medallion_status = {
                         "status": "NO_OPTION_STREAM_ROWS",
@@ -645,17 +654,23 @@ def main() -> int:
                     )
 
             if pending_bronze_capture is not None and monotonic_now >= next_bronze_retry:
-                pending_ts, pending_rows = pending_bronze_capture
+                pending_ts, pending_groups = pending_bronze_capture
                 try:
-                    medallion_status = preserve_live_option_stream_snapshot(
+                    bronze_receipts = preserve_live_option_stream_snapshots(
                         settings,
                         underlying=provider.underlying,
                         snapshot_ts=pending_ts,
                         run_id=run_id,
-                        rows=pending_rows,
+                        snapshots=pending_groups,
                         actor_id="kite_stream",
                         code_revision=medallion_code_revision or "",
                     )
+                    medallion_status = {
+                        "status": "RECORDED",
+                        "source_ts": pending_ts.isoformat(),
+                        "recordings": bronze_receipts,
+                        "decision_eligibility_asserted": False,
+                    }
                     pending_bronze_capture = None
                     next_bronze_capture = monotonic_now + 30
                     next_bronze_retry = 0.0
