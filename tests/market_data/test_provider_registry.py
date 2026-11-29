@@ -1,9 +1,13 @@
 """Contract and explicit-selection tests for market-data providers."""
 
 from dataclasses import dataclass
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from nse_quant.market_data import kite_provider as kite_provider_module
+from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     MarketDataProviderRegistry,
@@ -94,3 +98,30 @@ def test_interval_must_be_declared() -> None:
 
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("archive", ProviderRequest("equity", "historical_ohlcv", "historical", "5m"))
+
+
+
+def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = SimpleNamespace(
+        market_data=SimpleNamespace(candle_intervals={"1m": object(), "5m": object()}),
+        universe=SimpleNamespace(underlying="NIFTY"),
+    )
+    monkeypatch.setattr(kite_provider_module, "get_settings", lambda: settings)
+    adapter = KiteMarketDataProvider(Mock())
+    registry = MarketDataProviderRegistry()
+    registry.register(adapter)
+
+    assert adapter.provider_id == "kite"
+    assert registry.select(
+        "kite", ProviderRequest("index", "spot_quote", "snapshot")
+    ) is adapter
+    assert registry.select(
+        "kite", ProviderRequest("equity", "historical_ohlcv", "historical", "5m")
+    ) is adapter
+    assert registry.select(
+        "kite", ProviderRequest("index_options", "option_chain_snapshot", "snapshot")
+    ) is adapter
+    with pytest.raises(UnsupportedProviderCapability):
+        registry.select(
+            "kite", ProviderRequest("equity_options", "option_chain_snapshot", "historical")
+        )
