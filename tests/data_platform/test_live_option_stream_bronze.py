@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,7 +96,7 @@ def test_live_option_stream_is_preserved_as_exact_bronze_payload(tmp_path: Path)
             "live_provider",
         )
         assert bytes(row[5])
-        assert __import__("hashlib").sha256(bytes(row[5])).hexdigest() == row[6]
+        assert hashlib.sha256(bytes(row[5])).hexdigest() == row[6]
         assert row[7] == receipt["envelope_hash"]
         assert conn.execute("SELECT count(*) FROM bronze.ingest_batches").fetchone()[0] == 1
 
