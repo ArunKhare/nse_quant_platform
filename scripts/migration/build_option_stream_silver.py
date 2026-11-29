@@ -351,6 +351,11 @@ def normalize_row(
         expiry_date = expiry.date()
     elif isinstance(expiry, date):
         expiry_date = expiry
+    elif isinstance(expiry, str):
+        try:
+            expiry_date = date.fromisoformat(expiry)
+        except ValueError:
+            expiry_date = None
     else:
         expiry_date = None
 
@@ -379,6 +384,8 @@ def normalize_row(
         "payload_json": optional_text("payload_json"),
     }
 
+    if expiry_date is None:
+        return observation, "MISSING_OR_INVALID_EXPIRY"
     option_type = observation["option_type"]
     if option_type is not None and option_type not in {"CE", "PE"}:
         return observation, "INVALID_OPTION_TYPE"
@@ -467,10 +474,46 @@ def build_silver_snapshot(
     elif sha(payload) != snapshot_id:
         raise ValueError("Preloaded Bronze payload does not match exact snapshot pin")
     document = json.loads(payload)
-    snapshot = document["snapshot"]
+    if (
+        not isinstance(document, dict)
+        or document.get("source_label") != source_label
+        or document.get("artifact_format")
+        not in {BRONZE_PAYLOAD_FORMAT, LIVE_BRONZE_PAYLOAD_FORMAT}
+    ):
+        raise ValueError("OPTION_STREAM_BRONZE_PAYLOAD_CONTRACT_MISMATCH")
+    snapshot = document.get("snapshot")
+    if (
+        not isinstance(snapshot, dict)
+        or set(snapshot) != {"underlying", "trading_date", "snapshot_ts", "rows"}
+    ):
+        raise ValueError("OPTION_STREAM_BRONZE_SNAPSHOT_SCHEMA_MISMATCH")
     snapshot_ts = datetime.fromisoformat(snapshot["snapshot_ts"])
+    if snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
+        raise ValueError("OPTION_STREAM_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
     underlying = snapshot["underlying"]
     rows = snapshot["rows"]
+    if (
+        not isinstance(underlying, str)
+        or not underlying.strip()
+        or not isinstance(rows, list)
+        or not 1 <= len(rows) <= 10_000
+        or date.fromisoformat(snapshot["trading_date"])
+        != snapshot_ts.astimezone(UTC).date()
+    ):
+        raise ValueError("OPTION_STREAM_BRONZE_SNAPSHOT_CONTENT_INVALID")
+    for row in rows:
+        if not isinstance(row, dict) or row.get("underlying") != underlying:
+            raise ValueError("OPTION_STREAM_BRONZE_ROW_UNDERLYING_MISMATCH")
+        row_ts = row.get("ts")
+        if not isinstance(row_ts, str):
+            raise ValueError("OPTION_STREAM_BRONZE_ROW_TIMESTAMP_MISSING")
+        parsed_row_ts = datetime.fromisoformat(row_ts)
+        if (
+            parsed_row_ts.tzinfo is None
+            or parsed_row_ts.utcoffset() is None
+            or parsed_row_ts.astimezone(UTC) != snapshot_ts.astimezone(UTC)
+        ):
+            raise ValueError("OPTION_STREAM_BRONZE_ROW_TIMESTAMP_MISMATCH")
 
     observations: list[tuple[Any, ...]] = []
     quarantined = 0
