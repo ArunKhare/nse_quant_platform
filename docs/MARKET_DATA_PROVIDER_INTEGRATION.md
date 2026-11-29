@@ -55,8 +55,9 @@ kite. Current declarations:
 | Index options, equity options | option_chain_snapshot | snapshot | not applicable |
 
 Historical option-chain backfill and reference-data capabilities are not
-declared for Kite because the current adapter does not implement them. A typed HistoricalOptionChainProvider protocol defines the extension contract
-for a future options adapter, and ReferenceDataProvider defines the external
+declared for Kite because the current adapter does not implement them. A typed
+HistoricalOptionChainProvider protocol defines the extension contract for a
+future options adapter, and ReferenceDataProvider defines the external
 reference-data contract. No current provider advertises or implements either
 historical option-chain acquisition or reference-data acquisition. This
 declaration does not expand Kite's API or imply that returned data is
