@@ -164,3 +164,38 @@ operating-environment and responsible-owner decisions. These are currently unres
     feat(data-platform): add medallion contracts and audit foundation
 
 Do not describe this commit as a completed feature store or production migration.
+
+## 9. Native IV30 dedicated store owner (P0.1)
+
+The native option-surface IV30 path now has an explicit connection-lifecycle
+boundary in `nse_quant.data_platform.native_iv30_store`.
+
+- Bronze database: `medallion.bronze.root_path/native_iv30/option_chain_bronze.duckdb`.
+- Silver database: `medallion.silver.root_path/native_iv30/surface_silver.duckdb`.
+- Both Medallion layers must be enabled. The paths are resolved independently;
+  the stores are not attached to the legacy monolithic database.
+- `NativeIV30StoreOwner.initialize(actor_id, code_revision)` is an explicit,
+  idempotent startup operation. It initializes the existing Bronze event/audit
+  foundation and the audited Silver surface recording schema. It does not run
+  on import or when a reader is opened.
+- Writer and reader context managers own connection lifetime. Each store is
+  serialized by a process-local lock; the owner rejects use after process fork.
+  DuckDB's file locking remains the cross-process writer exclusion mechanism.
+- Readers are opened read-only and never create missing database files. A new
+  owner instance can reopen both databases after process restart.
+- `provider(observation_id, expected_sha256)` exposes only the existing
+  exact-pin replay provider. It does not discover a latest observation, select
+  a fallback, or assert decision eligibility.
+
+This slice deliberately does not wire provider capture into `kite_stream`, does
+not select or promote a surface observation automatically, and does not change
+the paper-loop's existing explicit provider injection. Those steps require the
+capture/provenance and operational acceptance gates described in the IV30
+implementation charter. India VIX, near-expiry ATM IV and the configured
+risk-free model parameter are not substitutes for pinned native surface inputs.
+Live order execution remains disabled.
+
+Focused tests cover dedicated database separation, schema initialization,
+read-only reader roles, missing-store behavior and reopening through a fresh
+owner instance. These tests must be run in the target local environment before
+this slice is considered validated.
