@@ -298,3 +298,41 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
             as_of=at - timedelta(seconds=1),
         )
     reader.close()
+
+
+def test_research_gold_black76_rejects_source_not_available_at_snapshot():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": (at + timedelta(seconds=1)).isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    with pytest.raises(
+        adapter.ResearchGoldBlack76Rejected,
+        match="RESEARCH_GOLD_SOURCE_NOT_AVAILABLE_AT_SNAPSHOT",
+    ):
+        adapter.build_research_gold_black76_bundle(
+            source,
+            expected_source_sha256=adapter._sha(adapter._canonical(source)),
+            snapshot_ts=at,
+            calendar_artifact=cal_raw,
+            calendar_sha256=cal_sha,
+            forward_artifact=fwd_raw,
+            forward_sha256=fwd_sha,
+            rate_artifact=rate_raw,
+            rate_sha256=rate_sha,
+            policy={
+                "as_of": at.isoformat(),
+                "max_age_seconds": 300,
+                "max_source_gap_seconds": 30,
+                "kernel": cm.VERSION,
+                "delta": cm.DELTA_CONVENTION,
+            },
+        )
