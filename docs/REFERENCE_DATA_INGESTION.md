@@ -21,7 +21,10 @@ Every record must have a unique stable source-record ID, non-empty exact bytes,
 an aware receipt clock, and an optional aware source-availability clock. If the
 source-availability clock is supplied, it must not be later than the receipt
 clock. The service validates the entire provider response before the first
-Bronze write.
+Bronze write. The response is bounded to 10,000 records and 16 MiB aggregate
+payload bytes; each individual payload must also respect the configured Bronze
+payload limit. The immutable request scope is checked before calling the
+provider, avoiding a redundant external fetch for a previously used scope.
 
 ## Retention and lineage
 
