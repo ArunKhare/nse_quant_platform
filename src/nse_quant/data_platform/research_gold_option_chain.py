@@ -252,6 +252,7 @@ def _build_payload(
     if not rows:
         raise ResearchGoldRejected("NO_VALID_RESEARCH_OBSERVATIONS")
 
+    assert available_at is not None
     observations: list[dict[str, Any]] = []
     for row in rows:
         record = dict(zip(_REQUIRED_COLUMNS, row, strict=True))
@@ -290,7 +291,6 @@ def _build_payload(
         record["recorded_at"] = _iso(observation_recorded_at)
         observations.append(record)
 
-    assert available_at is not None
     scope = {
         "version": VERSION,
         "underlying": underlying,
