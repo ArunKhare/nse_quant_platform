@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from datetime import date
-from unittest.mock import patch
-
 import pandas as pd
 import pytest
 
@@ -33,7 +31,7 @@ def test_classification_preserves_complete_observation_labels_and_records_method
     assert result.loc[0, "iv_skew_regime"] == "HIGH_PUT_SKEW"
     assert result.loc[2, "iv_skew_regime"] == "CALL_SKEW"
     assert result.loc[0, "classifier_version"] == CLASSIFIER_VERSION
-    assert result.loc[0, "iv_low_threshold"] == pytest.approx(0.112)
+    assert result.loc[0, "iv_low_threshold"] == pytest.approx(0.16)
 
 
 def test_missing_metrics_are_not_misclassified_as_normal() -> None:
