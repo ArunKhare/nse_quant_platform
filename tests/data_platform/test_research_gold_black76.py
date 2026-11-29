@@ -257,6 +257,8 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
     receipt = store.publish_research_gold_black76(
         gold,
         candidate,
+        source_artifact=source,
+        expected_source_sha256=source_sha,
         actor_id="research-black76-tests",
         code_revision="b" * 40,
     )
@@ -264,6 +266,8 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
     retry = store.publish_research_gold_black76(
         gold,
         candidate,
+        source_artifact=source,
+        expected_source_sha256=source_sha,
         actor_id="research-black76-tests",
         code_revision="b" * 40,
     )
