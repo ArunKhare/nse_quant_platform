@@ -1,6 +1,7 @@
 """Contract and explicit-selection tests for market-data providers."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -137,7 +138,9 @@ class FakeHistoricalOptionsProvider:
         ),
     )
 
-    def get_historical_chain_snapshots(self, underlying, from_dt, to_dt):
+    def get_historical_chain_snapshots(
+        self, underlying: str, from_dt: datetime, to_dt: datetime
+    ) -> list[object]:
         return []
 
 
