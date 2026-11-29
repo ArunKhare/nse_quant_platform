@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -40,3 +41,35 @@ class PublisherTests(unittest.TestCase):
     def test_bad_port_does_not_start(self):
         with self.assertRaises(ValueError):
             serve(None, port=0)
+
+    def test_publisher_rejects_cross_thread_connection_use(self):
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        publisher = SnapshotPublisher(db)
+        failures = []
+
+        def initialize_from_other_thread():
+            try:
+                publisher.initialize()
+            except BaseException as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=initialize_from_other_thread)
+        worker.start()
+        worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertRegex(str(failures[0]), "publisher_thread_mismatch")
+        db.close()
+
+    def test_server_rejects_unbounded_or_invalid_resource_settings(self):
+        for kwargs, error in (
+            ({"memory_limit": "unlimited"}, "invalid_memory_limit"),
+            ({"memory_limit": "512MB; LOAD httpfs"}, "invalid_memory_limit"),
+            ({"threads": 0}, "invalid_thread_limit"),
+            ({"threads": True}, "invalid_thread_limit"),
+            ({"threads": 33}, "invalid_thread_limit"),
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(ValueError, error):
+                    serve(None, port=12345, **kwargs)
