@@ -230,3 +230,37 @@ integration, crash recovery, cross-process concurrency, backup/restore, or
 end-to-end operational acceptance. Legacy single-store mode remains available
 for research, replay and compatibility paths; it is not an approved Stage D
 paper-loop cutover path. Those remaining criteria must pass before cutover.
+
+## 11. Paper-order lifecycle atomicity and restart recovery (P0)
+
+The paper-orders database is the authoritative lifecycle store. The in-memory
+`PaperBroker` is a paper-fill simulator; its in-memory order/position lists are
+not used to reconstruct the strategy book. Open strategy positions and their
+legs are reloaded from `PositionRepository` on each decision-loop cycle, so a
+new process uses persisted state rather than assuming the previous broker
+instance survived.
+
+Position lifecycle writes now use repository-owned transactions:
+
+- A simulated fill, its order row, the strategy-position parent and every leg
+  are committed as one transaction. A partial leg-write failure rolls back
+  the order and the entire position.
+- Parent and leg marks are written together. A failed mark update cannot leave
+  a subset of legs at a newer valuation than its parent record.
+- Parent closure, all leg closures and the post-trade review are committed
+  together. A failed review write leaves the persisted position open rather
+  than partially closed.
+- Nested lifecycle operations share the outer DuckDB transaction; they do not
+  independently commit.
+
+The paper-loop entry point now closes already-opened stores and removes its
+isolated replay directory if initialization fails partway through. Normal
+shutdown attempts all store closes even if the final notification fails, and
+the process returns a non-zero exit code after a loop failure.
+
+Focused regression tests cover partial multi-leg fill rollback, closure
+rollback, and reopening the dedicated paper-orders database in a fresh store
+owner with all open legs and original proposal metadata intact. These tests
+are implemented but remain unvalidated until executed in the target
+environment. This does not claim external-broker reconciliation, multi-process
+paper-loop leader election, or live execution support.
