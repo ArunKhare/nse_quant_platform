@@ -567,12 +567,22 @@ def retrieve_research_gold_option_chain(
             "valid_observation_count", "quarantined_observation_count",
             "quarantined_rows_included", "imputation_performed",
         }
+        or type(document["quality"]["valid_observation_count"]) is not int
         or document["quality"]["valid_observation_count"] != len(document["observations"])
         or document["quality"]["quarantined_rows_included"] is not False
         or document["quality"]["imputation_performed"] is not False
         or type(document["quality"]["quarantined_observation_count"]) is not int
         or document["quality"]["quarantined_observation_count"] < 0
-        or any(set(item) != _SOURCE_REVISION_KEYS for item in document["source_revisions"])
+        or any(
+            set(item) != _SOURCE_REVISION_KEYS
+            or not _pin(item["revision_id"])
+            or type(item["observation_count"]) is not int
+            or type(item["quarantined_count"]) is not int
+            or item["observation_count"] < 0
+            or item["quarantined_count"] < 0
+            or item["quarantined_count"] > item["observation_count"]
+            for item in document["source_revisions"]
+        )
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_QUALITY_OR_MANIFEST_INVALID")
     manifest = {item["revision_id"]: item for item in document["source_revisions"]}
@@ -586,6 +596,8 @@ def retrieve_research_gold_option_chain(
     for observation in document["observations"]:
         if not isinstance(observation, dict) or set(observation) != set(_REQUIRED_COLUMNS):
             raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_SCHEMA_INVALID")
+        if not _pin(observation["revision_id"]):
+            raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_REVISION_INVALID")
         source = manifest.get(observation["revision_id"])
         if (
             source is None
