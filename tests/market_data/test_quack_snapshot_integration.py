@@ -239,3 +239,150 @@ def test_real_quack_publication_and_authorization():
         status_recv.close()
         output.close()
         output.join_thread()
+
+
+
+def _gold_receipt():
+    import hashlib
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    as_of = datetime.now(UTC)
+    bundle = {
+        "version": "gold_decision_bundle@1",
+        "feature_set": "option_chain_features@1",
+        "underlying": "NIFTY",
+        "as_of": as_of.isoformat(),
+        "available_at": (as_of - timedelta(seconds=1)).isoformat(),
+        "feature_revision_id": "a" * 64,
+        "feature_context_sha256": "b" * 64,
+        "silver_revision_id": "c" * 64,
+        "silver_context_sha256": "d" * 64,
+        "bronze_pins": {
+            "snapshot_id": "e" * 64,
+            "capture_event_id": "f" * 64,
+            "envelope_hash": "1" * 64,
+            "recording_fingerprint": "2" * 64,
+            "source_label": "native_capture",
+        },
+        "feature": {
+            "version": "option_chain_features@1",
+            "underlying": "NIFTY",
+            "decision_eligibility_asserted": False,
+        },
+        "decision_eligibility_asserted": False,
+    }
+    raw = json.dumps(
+        bundle, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
+    ).encode("utf-8")
+    return {
+        "status": "FEATURE_AVAILABLE",
+        "bundle": bundle,
+        "bundle_sha256": hashlib.sha256(raw).hexdigest(),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def _gold_server(port, status, stop):
+    import duckdb
+
+    from nse_quant.data_platform.gold_feature_quack import (
+        GoldFeatureSnapshotPublisher,
+        serve_gold_feature_snapshot,
+    )
+
+    conn = duckdb.connect(":memory:")
+    uri = None
+    try:
+        publisher = GoldFeatureSnapshotPublisher(conn)
+        publisher.initialize()
+        publisher.publish(_gold_receipt())
+        uri, token = serve_gold_feature_snapshot(conn, port=port)
+        status.send(("ready", uri, token))
+        stop.wait(20)
+        status.send(("stopped",))
+    except BaseException as exc:
+        with contextlib.suppress(BrokenPipeError, EOFError, OSError):
+            status.send(("failed", type(exc).__name__))
+        raise
+    finally:
+        try:
+            if uri is not None:
+                conn.execute("CALL quack_stop(?)", [uri])
+        finally:
+            conn.close()
+            status.close()
+
+
+def _gold_reader(uri, token, output):
+    from nse_quant.data_platform.gold_feature_quack import (
+        connect_gold_feature_reader,
+        read_gold_feature_snapshot,
+    )
+
+    session = None
+    try:
+        session = connect_gold_feature_reader(uri, token)
+        receipt = read_gold_feature_snapshot(session)
+        assert receipt["status"] == "FEATURE_AVAILABLE"
+        assert receipt["bundle"]["feature_revision_id"] == "a" * 64
+        for sql in (
+            "SELECT * FROM gold_feature_snapshot_slot",
+            "DELETE FROM gold_feature_snapshot_slot",
+        ):
+            try:
+                session.execute(sql).fetchall()
+            except Exception:
+                pass
+            else:
+                raise AssertionError("unauthorized Gold snapshot SQL succeeded")
+        read_gold_feature_snapshot(session)
+        output.put("passed")
+    except BaseException as exc:
+        detail = str(exc) if isinstance(exc, AssertionError) else "Gold reader operation failed"
+        output.put(("failed", type(exc).__name__, detail))
+        raise
+    finally:
+        if session is not None:
+            session.close()
+
+
+def test_real_quack_gold_feature_snapshot_authorizes_one_query():
+    ctx = mp.get_context("spawn")
+    status_recv, status_send = ctx.Pipe(duplex=False)
+    output = ctx.Queue()
+    stop = ctx.Event()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    server = ctx.Process(target=_gold_server, args=(port, status_send, stop))
+    reader = None
+    server.start()
+    status_send.close()
+    try:
+        assert status_recv.poll(30), "Gold Quack server readiness timed out"
+        message = status_recv.recv()
+        assert message[0] == "ready", f"Gold Quack server failed: {message[0]!r}"
+        _, uri, token = message
+        reader = ctx.Process(target=_gold_reader, args=(uri, token, output))
+        reader.start()
+        assert output.get(timeout=30) == "passed"
+        reader.join(timeout=10)
+        assert reader.exitcode == 0
+        stop.set()
+        assert status_recv.poll(20), "Gold Quack server shutdown timed out"
+        assert status_recv.recv()[0] == "stopped"
+        server.join(timeout=10)
+        assert server.exitcode == 0
+    finally:
+        stop.set()
+        for child in (reader, server):
+            if child is not None:
+                child.join(timeout=5)
+                if child.is_alive():
+                    child.terminate()
+                    child.join(timeout=5)
+        status_recv.close()
+        output.close()
+        output.join_thread()
