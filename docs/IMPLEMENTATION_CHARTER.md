@@ -782,3 +782,13 @@ No implementation may silently deviate from this charter.
 
 - Initial charter.
 - Locked paper-only safety, NIFTY-only scope, regime contract, evidence governance, store ownership, Medallion architecture, candle policy, dashboard choice, and implementation stages.
+
+- Provider-neutral reference Silver assessments are implemented in
+  `data_platform.reference_data_silver`. The caller must supply a
+  dataset-specific, versioned `ReferenceDataNormalizer`; the platform validates
+  one-to-one source lineage, canonical bounded accepted payloads, explicit
+  quarantine dispositions, effective-time bounds, immutable audit and
+  invalidation-first supersession. Exact replay revalidates the pinned Bronze
+  batch and recomputes the exact normalizer version. This is not a universal
+  reference schema, source-authority decision, Gold publication, or research/
+  decision eligibility assertion. Vendor and source authority remain open.
