@@ -9,11 +9,16 @@ have this worker as their sole writer.
 from __future__ import annotations
 
 import argparse
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import duckdb
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.bronze import BronzeEventStore
