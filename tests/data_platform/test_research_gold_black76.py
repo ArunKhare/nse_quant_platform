@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+import threading
 from typing import Any
 
 import duckdb
@@ -447,4 +448,26 @@ def test_research_black76_quack_failed_readback_rolls_back():
     with pytest.raises(RuntimeError, match="injected_black76_readback_failure"):
         publisher.publish(_black76_receipt_for_quack())
     assert connection.execute(RESEARCH_BLACK76_READ_SQL).fetchall() == before
+    connection.close()
+
+
+def test_research_black76_quack_publisher_rejects_cross_thread_use():
+    import duckdb
+
+    connection = duckdb.connect(":memory:")
+    publisher = quack.ResearchBlack76SnapshotPublisher(connection)
+    failures = []
+
+    def initialize():
+        try:
+            publisher.initialize()
+        except BaseException as exc:
+            failures.append(exc)
+
+    worker = threading.Thread(target=initialize)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert len(failures) == 1
+    assert "publisher_thread_mismatch" in str(failures[0])
     connection.close()
