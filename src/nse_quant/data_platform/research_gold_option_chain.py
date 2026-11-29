@@ -118,14 +118,22 @@ def _aware(value: object) -> datetime:
     return parsed.astimezone(UTC)
 
 
+def _catalog_name(conn: duckdb.DuckDBPyConnection) -> str:
+    """Resolve and validate the active DuckDB catalog name."""
+    catalog = conn.execute("SELECT current_database()").fetchone()[0]
+    if not isinstance(catalog, str) or not catalog:
+        raise ResearchGoldRejected("GOLD_CATALOG_UNAVAILABLE")
+    if not catalog.replace("_", "").isalnum():
+        raise ResearchGoldRejected("INVALID_DATABASE_IDENTIFIER")
+    return catalog
+
+
 def _qualified_table(
     conn: duckdb.DuckDBPyConnection, schema: str, table: str
 ) -> str:
     """Return an unambiguous catalog.schema.table identifier."""
-    catalog = conn.execute("SELECT current_database()").fetchone()[0]
-    if not isinstance(catalog, str) or not catalog:
-        raise ResearchGoldRejected("GOLD_CATALOG_UNAVAILABLE")
-    for identifier in (catalog, schema, table):
+    catalog = _catalog_name(conn)
+    for identifier in (schema, table):
         if not identifier.replace("_", "").isalnum():
             raise ResearchGoldRejected("INVALID_DATABASE_IDENTIFIER")
     return f'"{catalog}"."{schema}"."{table}"'
@@ -190,7 +198,8 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
 def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
     """Explicitly initialize the Research Gold artifact namespace."""
     AuditLedger(gold).initialize()
-    gold.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    catalog = _catalog_name(gold)
+    gold.execute(f'CREATE SCHEMA IF NOT EXISTS "{catalog}"."gold"')
     artifact_table = _qualified_table(
         gold, "gold", "research_option_chain_artifacts"
     )
