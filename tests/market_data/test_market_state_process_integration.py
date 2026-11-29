@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import multiprocessing as mp
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateProvider
 from nse_quant.market_data.market_state_publication import (
     publish_market_state_snapshot,
     read_latest_market_state_snapshot,
@@ -24,13 +26,79 @@ def _publish_market_state_until_stopped(
     try:
         while not stop.is_set():
             now = datetime.now(UTC)
+            snapshots = []
+            for expiry, token in ((date(2026, 12, 3), 101), (date(2026, 12, 10), 102)):
+                instrument = Instrument(
+                    tradingsymbol=f"NIFTY{expiry:%y%m%d}25000CE",
+                    instrument_token=token,
+                    underlying="NIFTY",
+                    expiry=expiry,
+                    strike=25_000.0,
+                    option_type=OptionType.CE,
+                    lot_size=75,
+                )
+                quote = OptionQuote(
+                    instrument=instrument,
+                    instrument_token=token,
+                    ltp=100.0,
+                    bid=99.0,
+                    ask=101.0,
+                    volume=100,
+                    oi=1_000,
+                    iv=0.20,
+                    delta=0.50,
+                    gamma=0.01,
+                    vega=2.0,
+                    theta=-1.0,
+                    received_at=now,
+                )
+                snapshots.append(
+                    ChainSnapshot(
+                        run_id=f"capture-{generation}",
+                        ts=now,
+                        underlying="NIFTY",
+                        spot=25_000.0 + generation,
+                        expiry=expiry,
+                        quotes=[quote],
+                    )
+                )
             payload = {
                 "run_id": f"capture-{generation}",
                 "source_ts": now.isoformat(),
                 "complete": True,
+                "artifact_scope": "live_capture_observation",
                 "decision_eligibility_asserted": False,
-                "completeness": {"capture_generation": generation},
+                "capture": {
+                    "symbol": "NIFTY",
+                    "spot_instrument_token": 256265,
+                    "max_age_seconds": 5,
+                },
+                "option_features": {
+                    "underlying": "NIFTY",
+                    "ts": now.isoformat(),
+                },
+                "spot": {
+                    "latest_tick": {
+                        "instrument_token": 256265,
+                        "ltp": 25_000.0 + generation,
+                        "received_at": now.isoformat(),
+                    },
+                    "latest_feature": {
+                        "symbol": "NIFTY",
+                        "ts": (now - timedelta(seconds=1)).isoformat(),
+                        "refreshed_at": now.isoformat(),
+                        "close": 25_000.0 + generation,
+                    },
+                },
+                "completeness": {
+                    "complete": True,
+                    "chain": {"complete": True, "expiry_count": 2, "quote_count": 2},
+                    "option_features": {"complete": True},
+                    "spot": {"complete": True},
+                    "capture_generation": generation,
+                },
                 "provenance": {"writer": "kite_stream_acceptance"},
+                "option_chain": [snapshot.model_dump(mode="json") for snapshot in snapshots],
             }
             publish_market_state_snapshot(path, payload, published_at=now)
             generation += 1
@@ -54,6 +122,7 @@ def _consume_market_state_until_advancing(
     minimum_generations: int,
 ) -> None:
     seen: set[str] = set()
+    provider = PublishedMarketStateProvider(required_expiries=2)
     deadline = time.monotonic() + 15
     try:
         while time.monotonic() < deadline and len(seen) < minimum_generations:
@@ -64,6 +133,9 @@ def _consume_market_state_until_advancing(
             assert snapshot["schema_version"] == "market_state_v1"
             assert snapshot["complete"] is True
             assert snapshot["decision_eligibility_asserted"] is False
+            provider.update(snapshot)
+            assert provider.resolve_spot_instrument_token("NIFTY") == 256265
+            assert len(provider.get_chain_snapshots()[0].quotes) == 2
             seen.add(str(snapshot["snapshot_id"]))
             time.sleep(0.05)
         assert len(seen) >= minimum_generations, (
