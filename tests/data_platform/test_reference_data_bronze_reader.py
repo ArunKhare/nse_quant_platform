@@ -88,7 +88,7 @@ def test_reference_bronze_reader_verifies_and_returns_exact_provider_bytes(tmp_p
 
     assert result["source_verified"] is True
     assert result["decision_eligibility_asserted"] is False
-    assert result["record_count"] if "record_count" in result else len(result["records"]) == 2
+    assert len(result["records"]) == 2
     assert [row["payload"] for row in result["records"]] == [
         b'{"expiry":"2026-01-29","close":"2026-01-29T10:00:00+05:30"}',
         b"opaque-provider-bytes\x00\xff",
