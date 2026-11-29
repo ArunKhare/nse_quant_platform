@@ -447,3 +447,53 @@ artifact, register the trusted policy independently, and add consumer-specific
 eligibility enforcement. Quack validates and transports the assertion/evidence;
 it does not grant eligibility. Research consumers must explicitly distinguish
 exploratory use of non-eligible evidence from decision-authorized use.
+
+
+## 16. Research Gold historical option-chain observations (P1 foundation)
+
+The historical option-chain research contract is distinct from
+`gold_decision_bundle@1` / `option_chain_features@1`. The decision bundle
+contains one point-in-time feature record; it is not a historical chain dataset
+and must not be passed to the IV-surface/term-structure research functions as
+though it contained strike/expiry observations.
+
+`data_platform.research_gold_option_chain` materializes
+`research_option_chain_observations@1` from the governed
+`silver.option_stream_revisions` and `silver.option_stream_observations`
+tables. The artifact preserves the historical observation fields used by
+Research (timestamp, underlying, expiry, strike, CE/PE, spot, LTP, bid/ask,
+volume/OI, IV and Greeks), plus source ordinal, Silver revision and Bronze
+snapshot/capture/envelope/recording/source-label lineage.
+
+Contract and safety properties:
+
+- The Silver input must be an independently opened, file-backed read-only
+  connection. The Gold writer must be a distinct file-backed DuckDB database.
+  The builder does not attach or write to Silver.
+- Artifact identity is deterministic over contract version, underlying,
+  requested date range and the exact sorted Silver revision IDs. The payload
+  pins every source revision, its context hash, Bronze lineage and recorded
+  availability time.
+- Only `quality_status='VALID'` observations are included. Quarantined counts
+  are retained in the manifest; quarantined rows are not silently repaired,
+  imputed or promoted. Missing IV/Greeks remain missing.
+- The artifact is canonical JSON, SHA-256 pinned, size bounded, inserted
+  transactionally, read-back verified and immutable. An exact retry is
+  idempotent; a changed payload for the same artifact identity is a conflict.
+- Retrieval requires the exact artifact ID and SHA-256 and enforces
+  `available_at <= as_of`. It does not select an implicit latest artifact.
+- Exact replay rebuilds from the artifact's original Silver revision IDs, not
+  from whichever revisions happen to be latest at replay time. A missing or
+  changed source revision fails replay.
+- `research_option_chain_observations@1` carries
+  `decision_eligibility_asserted=false`. It is an analytical evidence artifact,
+  not a decision authorization or publication promotion. A future eligible
+  Research contract requires a new immutable version and the trusted,
+  version-aware eligibility policy/evidence-verifier mechanism in section 15.
+
+This first slice establishes the Research Gold contract, immutable materialized
+artifact, point-in-time retrieval and exact replay. It does not yet replace
+`ParquetWarehouse`, wire the Dash dashboard or daily research runner, or add
+a Quack serving endpoint. Consumer migration and the dedicated Research Gold
+Quack query allowlist remain separate acceptance work; no consumer may infer
+historical observations from the existing decision feature snapshot.
