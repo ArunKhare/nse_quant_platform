@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import threading
 import time
@@ -73,10 +74,8 @@ def _start_optional_redis_heartbeat(
             type(exc).__name__,
         )
         if candidate is not None:
-            try:
+            with contextlib.suppress(Exception):
                 candidate.close()
-            except Exception:  # noqa: BLE001
-                pass
         return None
 
 
@@ -95,10 +94,8 @@ def _publish_optional_redis_heartbeat(
             "Optional Redis heartbeat lost; Kite capture continues without telemetry:",
             type(exc).__name__,
         )
-        try:
+        with contextlib.suppress(Exception):
             heartbeat.close()
-        except Exception:  # noqa: BLE001
-            pass
         return None
 
 
