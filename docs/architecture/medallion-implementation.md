@@ -199,3 +199,34 @@ Focused tests cover dedicated database separation, schema initialization,
 read-only reader roles, missing-store behavior and reopening through a fresh
 owner instance. These tests must be run in the target local environment before
 this slice is considered validated.
+
+## 10. Three-store runtime ownership boundary (P0)
+
+The operational runtime uses three independent DuckDB write domains:
+
+- `market_data.duckdb`: the Kite capture process owns writes. The paper loop
+  consumes a validated immutable market-state snapshot/read model; it does not
+  become a second market-data writer.
+- `decisions.duckdb`: the paper decision loop owns decisions, gate outcomes,
+  risk decisions and decision evidence.
+- `paper_orders.duckdb`: the paper decision loop owns order, strategy-position,
+  leg-position, exit and post-trade records.
+
+The paper-loop entry point opens the decisions and paper-orders stores through
+their role-specific factories. The Kite stream opens the market-data store
+through its role-specific factory. In normal published-market-state mode, the
+paper loop reads the captured market-state snapshot and its pinned Parquet
+history through a read-only facade rather than opening the market-data writer
+database.
+
+`DecisionLoop` now rejects a partially configured split-store mode, aliased
+database connections, and decisions/paper-orders adapters with the wrong
+schema roles. This prevents silent fallback of a missing operational write
+store to the market-data/read-model adapter.
+
+This is an ownership-boundary guard, not completion of the full three-store
+migration. It does not prove process-level authorization, Quack production
+integration, crash recovery, cross-process concurrency, backup/restore, or
+end-to-end operational acceptance. Legacy single-store mode remains available
+for research, replay and compatibility paths; it is not an approved Stage D
+paper-loop cutover path. Those remaining criteria must pass before cutover.
