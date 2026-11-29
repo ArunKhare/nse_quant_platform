@@ -105,6 +105,32 @@ def _pin(value: object) -> bool:
     )
 
 
+def _aware(value: object) -> datetime:
+    """Parse a serialized timestamp and reject naive or malformed values."""
+    if not isinstance(value, str):
+        raise ResearchGoldRejected("SOURCE_TIMESTAMP_INVALID")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ResearchGoldRejected("SOURCE_TIMESTAMP_INVALID") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ResearchGoldRejected("NAIVE_SOURCE_TIMESTAMP")
+    return parsed.astimezone(UTC)
+
+
+def _qualified_table(
+    conn: duckdb.DuckDBPyConnection, schema: str, table: str
+) -> str:
+    """Return an unambiguous catalog.schema.table identifier."""
+    catalog = conn.execute("SELECT current_database()").fetchone()[0]
+    if not isinstance(catalog, str) or not catalog:
+        raise ResearchGoldRejected("GOLD_CATALOG_UNAVAILABLE")
+    for identifier in (catalog, schema, table):
+        if not identifier.replace("_", "").isalnum():
+            raise ResearchGoldRejected("INVALID_DATABASE_IDENTIFIER")
+    return f'"{catalog}"."{schema}"."{table}"'
+
+
 def _iso(value: object) -> str:
     if isinstance(value, datetime):
         if value.tzinfo is None or value.utcoffset() is None:
@@ -165,9 +191,12 @@ def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
     """Explicitly initialize the Research Gold artifact namespace."""
     AuditLedger(gold).initialize()
     gold.execute("CREATE SCHEMA IF NOT EXISTS gold")
+    artifact_table = _qualified_table(
+        gold, "gold", "research_option_chain_artifacts"
+    )
     gold.execute(
-        """
-        CREATE TABLE IF NOT EXISTS gold.gold.research_option_chain_artifacts (
+        f"""
+        CREATE TABLE IF NOT EXISTS {artifact_table} (
             artifact_id VARCHAR PRIMARY KEY,
             artifact_sha256 VARCHAR NOT NULL,
             payload BLOB NOT NULL,
@@ -482,10 +511,13 @@ def build_research_gold_option_chain(
         raise ResearchGoldRejected("RESEARCH_GOLD_ACTOR_REQUIRED")
     if not isinstance(code_revision, str) or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None:
         raise ResearchGoldRejected("RESEARCH_GOLD_CODE_REVISION_REQUIRED")
+    artifact_table = _qualified_table(
+        gold, "gold", "research_option_chain_artifacts"
+    )
     existing = gold.execute(
-        """
+        f"""
         SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-        FROM gold.gold.research_option_chain_artifacts
+        FROM {artifact_table}
         WHERE artifact_id = ?
         """,
         [artifact_id],
@@ -523,17 +555,17 @@ def build_research_gold_option_chain(
         gold.execute("BEGIN TRANSACTION")
         try:
             gold.execute(
-                """
-                INSERT INTO gold.gold.research_option_chain_artifacts
+                f"""
+                INSERT INTO {artifact_table}
                     (artifact_id, artifact_sha256, payload, available_at, recorded_at, job_id)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 [artifact_id, digest, payload, available_at, recorded_at, job_id],
             )
             readback = gold.execute(
-                """
+                f"""
                 SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-                FROM gold.gold.research_option_chain_artifacts
+                FROM {artifact_table}
                 WHERE artifact_id = ?
                 """,
                 [artifact_id],
@@ -580,10 +612,13 @@ def retrieve_research_gold_option_chain(
         raise ResearchGoldRejected("EXACT_RESEARCH_ARTIFACT_PINS_REQUIRED")
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ResearchGoldRejected("AWARE_DECISION_TIME_REQUIRED")
+    artifact_table = _qualified_table(
+        gold, "gold", "research_option_chain_artifacts"
+    )
     rows = gold.execute(
-        """
+        f"""
         SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-        FROM gold.gold.research_option_chain_artifacts
+        FROM {artifact_table}
         WHERE artifact_id = ?
         """,
         [artifact_id],
