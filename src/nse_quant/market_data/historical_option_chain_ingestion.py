@@ -86,7 +86,11 @@ def ingest_historical_option_chain(
     """
     if asset_class not in {"index_options", "equity_options"}:
         raise ValueError("HISTORICAL_OPTION_ASSET_CLASS_REQUIRED")
-    for value, code in ((from_dt, "FROM_CLOCK_REQUIRED"), (to_dt, "TO_CLOCK_REQUIRED"), (imported_at, "IMPORT_CLOCK_REQUIRED")):
+    for value, code in (
+        (from_dt, "FROM_CLOCK_REQUIRED"),
+        (to_dt, "TO_CLOCK_REQUIRED"),
+        (imported_at, "IMPORT_CLOCK_REQUIRED"),
+    ):
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             raise ValueError(code)
     if from_dt > to_dt:
@@ -102,12 +106,14 @@ def ingest_historical_option_chain(
     snapshots = provider.get_historical_chain_snapshots(underlying, from_dt, to_dt)
     if not isinstance(snapshots, list) or not snapshots:
         raise ValueError("HISTORICAL_OPTION_CHAIN_SNAPSHOTS_REQUIRED")
-    results: list[dict[str, Any]] = []
+    prepared: list[tuple[str, bytes]] = []
     seen_run_ids: set[str] = set()
     previous_ts: datetime | None = None
     for snapshot in snapshots:
         if not isinstance(snapshot, ChainSnapshot):
             raise TypeError("HISTORICAL_OPTION_CHAIN_SNAPSHOT_MODEL_REQUIRED")
+        if snapshot.ts.tzinfo is None or snapshot.ts.utcoffset() is None:
+            raise ValueError("HISTORICAL_OPTION_SNAPSHOT_CLOCK_REQUIRED")
         if snapshot.underlying != underlying:
             raise ValueError("HISTORICAL_OPTION_CHAIN_UNDERLYING_MISMATCH")
         if snapshot.ts < from_dt or snapshot.ts > to_dt:
@@ -118,11 +124,21 @@ def ingest_historical_option_chain(
         if not snapshot.quotes:
             raise ValueError("HISTORICAL_OPTION_CHAIN_QUOTES_REQUIRED")
         run_id = snapshot.run_id
-        if not isinstance(run_id, str) or not run_id or run_id.strip() != run_id or run_id in seen_run_ids:
+        if (
+            not isinstance(run_id, str)
+            or not run_id
+            or run_id.strip() != run_id
+            or run_id in seen_run_ids
+        ):
             raise ValueError("HISTORICAL_OPTION_CHAIN_STABLE_RUN_ID_REQUIRED")
         seen_run_ids.add(run_id)
         source_label = f"historical_option_chain:{provider_id}:{run_id}"
         payload = make_snapshot(source_label, _snapshot_document(snapshot))
+        prepared.append((source_label, payload))
+
+    # Validate the complete provider response before the first irreversible Bronze write.
+    results = []
+    for source_label, payload in prepared:
         results.append(
             preserve_option_chain_snapshot(
                 bronze,
