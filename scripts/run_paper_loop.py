@@ -280,16 +280,16 @@ def main() -> int:
             print("Published market-state root:", market_state_root)
             print("Published market-state snapshot:", active_snapshot_id)
             print("Live spot token:", settings.market_data.default_symbol, spot_token)
-    
+
         stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
         stale_feature_max_age_seconds = 7 * 24 * 60 * 60
-    
+
         def build_feature_gate(*, allow_stale: bool) -> SpotFeatureGate:
             return SpotFeatureGate(
                 max_age_seconds=(stale_feature_max_age_seconds if allow_stale else stale_seconds),
                 index_symbols=tuple(settings.market_data.index_symbols),
             )
-    
+
         feature_gate = build_feature_gate(
             allow_stale=args.allow_stale_features,
         )
@@ -300,12 +300,14 @@ def main() -> int:
         paper_orders_store = open_paper_orders_store(
             base_path=Path(replay_directory.name) / "paper_orders.duckdb"
         ) if replay_directory is not None else open_paper_orders_store()
+        if market_store is None or decisions_store is None or paper_orders_store is None:
+            raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
         broker = PaperBroker()
         kill_switch = KillSwitch()
         notifier = Notifier() if settings.notifier.enabled else NullNotifier()
         run_id = uuid4().hex
         decision = DecisionRepository(decisions_store.conn)
-    
+
         print(
             "provider:",
             type(provider).__module__,
@@ -313,12 +315,12 @@ def main() -> int:
             "has_resolver:",
             hasattr(provider, "resolve_spot_instrument_token"),
         )
-    
+
         def resolve_spot_token(symbol: str) -> int:
             if symbol != settings.market_data.default_symbol or spot_token is None:
                 raise ValueError("spot instrument token is unavailable for the requested symbol")
             return int(spot_token)
-    
+
         chain_snapshot_provider = (
             PersistedChainSnapshotProvider(
                 store=market_store,
@@ -340,9 +342,9 @@ def main() -> int:
             decisions_store=decisions_store,
             paper_orders_store=paper_orders_store,
         )
-    
+
         primary_symbol = symbols[0]
-    
+
         notifier.send(
             "NSE Quant paper loop started\n"
             f"Run ID: {run_id}\n"
@@ -350,25 +352,25 @@ def main() -> int:
             f"Duration: {args.seconds}s\n"
             f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
         )
-    
+
         feature_snapshot = loop.feature_service.latest(primary_symbol)
-    
+
         if feature_snapshot is not None:
             feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
-    
+
             print(
                 "Latest feature:",
                 to_ist(feature_snapshot.ts).isoformat(),
                 "age_seconds:",
                 feature_age.total_seconds(),
             )
-    
+
         print(
             "Gate max age seconds:",
             (stale_feature_max_age_seconds if args.allow_stale_features else stale_seconds),
         )
-    
-    
+
+
     except BaseException:
         for owned_store in (paper_orders_store, decisions_store, market_store):
             if owned_store is not None:
