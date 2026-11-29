@@ -322,7 +322,7 @@ def test_artifact_hash_tampering_is_rejected(tmp_path):
         end_date=date(2026, 1, 2),
     )
     gold.execute(
-        "UPDATE gold.research_option_chain_artifacts SET payload=? WHERE artifact_id=?",
+        "UPDATE gold.gold.research_option_chain_artifacts SET payload=? WHERE artifact_id=?",
         [json.dumps({"tampered": True}).encode(), receipt["artifact_id"]],
     )
     gold = _readonly_gold(gold, tmp_path)
@@ -449,7 +449,7 @@ def test_retrieval_requires_successful_publication_audit(tmp_path):
         end_date=date(2026, 1, 2),
     )
     job_id = gold.execute(
-        "SELECT job_id FROM gold.research_option_chain_artifacts WHERE artifact_id=?",
+        "SELECT job_id FROM gold.gold.research_option_chain_artifacts WHERE artifact_id=?",
         [receipt["artifact_id"]],
     ).fetchone()[0]
     gold.close()
