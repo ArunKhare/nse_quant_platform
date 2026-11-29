@@ -374,8 +374,8 @@ def test_failed_leg_mark_rolls_back_all_leg_and_parent_marks(
 def test_paper_lifecycle_reconciliation_accepts_complete_fill(
     decision_loop_environment,
 ) -> None:
-    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
     proposal = _proposal()
+    loop = decision_loop_environment.build_loop(_replay_provider(proposal))
     order = loop.broker.submit(proposal)
     loop._persist_filled_order_and_open_positions(proposal, order)
 
@@ -385,8 +385,8 @@ def test_paper_lifecycle_reconciliation_accepts_complete_fill(
 def test_paper_lifecycle_reconciliation_rejects_leg_parent_status_mismatch(
     decision_loop_environment,
 ) -> None:
-    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
     proposal = _proposal()
+    loop = decision_loop_environment.build_loop(_replay_provider(proposal))
     order = loop.broker.submit(proposal)
     strategy_position, _ = loop._persist_filled_order_and_open_positions(proposal, order)
     loop.positions.conn.execute(
@@ -412,8 +412,8 @@ def test_paper_lifecycle_reconciliation_rejects_leg_parent_status_mismatch(
 def test_paper_lifecycle_reconciliation_rejects_filled_order_without_parent(
     decision_loop_environment,
 ) -> None:
-    loop = decision_loop_environment.build_loop(ReplayMarketDataProvider([]))
     proposal = _proposal()
+    loop = decision_loop_environment.build_loop(_replay_provider(proposal))
     order = loop.broker.submit(proposal)
     strategy_position, _ = loop._persist_filled_order_and_open_positions(proposal, order)
     loop.positions.conn.execute(
