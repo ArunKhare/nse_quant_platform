@@ -206,7 +206,7 @@ def _build_payload(
     else:
         revision_filter = (
             "revision_id IN (SELECT DISTINCT revision_id "
-            "FROM silver.option_stream_observations WHERE underlying = ? "
+            "FROM silver.silver.option_stream_observations WHERE underlying = ? "
             "AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?)"
         )
         revision_parameters = [underlying, start_date, end_date]
@@ -216,7 +216,7 @@ def _build_payload(
                bronze_envelope_hash, bronze_recording_fingerprint,
                bronze_source_label, context_sha256, observation_count,
                quarantined_count, recorded_at
-        FROM silver.option_stream_revisions
+        FROM silver.silver.option_stream_revisions
         WHERE bronze_source_label IS NOT NULL AND {revision_filter}
         ORDER BY revision_id
         """,
@@ -279,7 +279,7 @@ def _build_payload(
                sum(CASE WHEN underlying = ?
                    AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
                    THEN 1 ELSE 0 END)
-        FROM silver.option_stream_observations
+        FROM silver.silver.option_stream_observations
         WHERE revision_id IN ({placeholders})
         GROUP BY revision_id
         """,
@@ -305,7 +305,7 @@ def _build_payload(
     latest_source_row_time = silver.execute(
         f"""
         SELECT max(recorded_at)
-        FROM silver.option_stream_observations
+        FROM silver.silver.option_stream_observations
         WHERE revision_id IN ({placeholders})
           AND underlying = ?
           AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
@@ -323,7 +323,7 @@ def _build_payload(
     rows = silver.execute(
         f"""
         SELECT {columns}
-        FROM silver.option_stream_observations
+        FROM silver.silver.option_stream_observations
         WHERE revision_id IN ({placeholders})
           AND underlying = ?
           AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
