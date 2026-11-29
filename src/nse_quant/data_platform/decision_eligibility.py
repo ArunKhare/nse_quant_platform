@@ -8,14 +8,13 @@ Historical contract versions retain their original semantics permanently.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable, Mapping
+from typing import Any
 
 _SHA256 = re.compile(r"[a-f0-9]{64}")
-_EVIDENCE_KEYS = frozenset(
-    {"gate_id", "evidence_id", "sha256", "verified_at", "verifier_id"}
-)
+_EVIDENCE_KEYS = frozenset({"gate_id", "evidence_id", "sha256", "verified_at", "verifier_id"})
 
 
 class EligibilityRejected(ValueError):
