@@ -441,3 +441,39 @@ def test_retrieval_rejects_writable_gold_connection(tmp_path):
         )
     silver.close()
     gold.close()
+
+
+
+def test_retrieval_requires_successful_publication_audit(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    silver = _readonly_silver(silver, tmp_path)
+    receipt = build_research_gold_option_chain(
+        silver,
+        gold,
+        underlying="NIFTY",
+        start_date=date(2026, 1, 2),
+        end_date=date(2026, 1, 2),
+    )
+    job_id = gold.execute(
+        "SELECT job_id FROM gold.research_option_chain_artifacts WHERE artifact_id=?",
+        [receipt["artifact_id"]],
+    ).fetchone()[0]
+    gold.close()
+    gold = duckdb.connect(str(tmp_path / "gold.duckdb"))
+    gold.execute(
+        "DELETE FROM medallion_audit.job_events WHERE job_id=?",
+        [job_id],
+    )
+    gold = _readonly_gold(gold, tmp_path)
+    with pytest.raises(
+        ResearchGoldRejected, match="RESEARCH_GOLD_PUBLICATION_AUDIT_INVALID"
+    ):
+        retrieve_research_gold_option_chain(
+            gold,
+            artifact_id=receipt["artifact_id"],
+            expected_sha256=receipt["artifact_sha256"],
+            as_of=datetime(2026, 1, 3, tzinfo=UTC),
+        )
+    silver.close()
+    gold.close()
