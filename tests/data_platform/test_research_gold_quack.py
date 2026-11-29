@@ -98,7 +98,6 @@ def _receipt():
         "artifact": artifact,
         "artifact_sha256": hashlib.sha256(_canonical(artifact)).hexdigest(),
         "decision_eligibility_asserted": False,
-        "decision_eligibility_asserted": False,
     }
 
 
