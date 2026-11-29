@@ -257,6 +257,13 @@ llm_enrichment:
     max_headline_length: 512
     min_confidence: 0
     allowed_symbols: []
+
+native_iv30:
+  # Both values must pin one exact audited Silver surface recording.
+  # Leave null until a reviewed native surface recording is available.
+  observation_id: null
+  expected_sha256: null
+
 medallion:
   enabled: true
   root_path: data/medallion
