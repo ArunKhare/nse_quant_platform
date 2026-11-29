@@ -154,3 +154,24 @@ def test_reader_revalidates_receipt_and_uses_only_authorized_query():
     session = Session()
     assert read_gold_feature_snapshot(session) == receipt
     assert session.sql == GOLD_FEATURE_READ_SQL
+
+
+
+@pytest.mark.parametrize(
+    "payload,reason",
+    [
+        ('{"status":"FEATURE_AVAILABLE","status":"FEATURE_NOT_AVAILABLE"}', "DUPLICATE_JSON_KEY"),
+        (" " + _canonical(_receipt()).decode("utf-8"), "NOT_CANONICAL"),
+    ],
+)
+def test_reader_rejects_duplicate_or_noncanonical_json(payload, reason):
+    class Result:
+        def fetchmany(self, size):
+            return [(payload,)]
+
+    class Session:
+        def execute(self, _sql):
+            return Result()
+
+    with pytest.raises(ValueError, match=reason):
+        read_gold_feature_snapshot(Session())
