@@ -25,7 +25,7 @@ def _stores(tmp_path):
     silver.execute("CREATE SCHEMA silver")
     silver.execute(
         """
-        CREATE TABLE silver.option_stream_revisions (
+        CREATE TABLE silver.silver.option_stream_revisions (
             revision_id VARCHAR PRIMARY KEY,
             bronze_snapshot_id VARCHAR NOT NULL,
             bronze_capture_event_id VARCHAR NOT NULL,
@@ -41,7 +41,7 @@ def _stores(tmp_path):
     )
     silver.execute(
         """
-        CREATE TABLE silver.option_stream_observations (
+        CREATE TABLE silver.silver.option_stream_observations (
             revision_id VARCHAR NOT NULL,
             source_ordinal BIGINT NOT NULL,
             bronze_snapshot_id VARCHAR NOT NULL,
@@ -104,7 +104,7 @@ def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
     recorded_at = recorded_at or datetime(2026, 1, 2, 10, tzinfo=UTC)
     pins = ("b" * 64, "c" * 64, "d" * 64, "e" * 64, "historical_import")
     silver.execute(
-        "INSERT INTO silver.option_stream_revisions VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO silver.silver.option_stream_revisions VALUES (?,?,?,?,?,?,?,?,?,?)",
         [revision, *pins, "f" * 64, 2, 1, recorded_at],
     )
     common = [
@@ -143,7 +143,7 @@ def _insert_revision(silver, revision="a" * 64, *, recorded_at=None, ltp=120.5):
     ]
     silver.executemany(
         """
-        INSERT INTO silver.option_stream_observations (
+        INSERT INTO silver.silver.option_stream_observations (
             revision_id, source_ordinal, bronze_snapshot_id,
             bronze_capture_event_id, bronze_envelope_hash,
             bronze_recording_fingerprint, bronze_source_label, ts,
@@ -299,7 +299,7 @@ def test_changed_source_revision_cannot_overwrite_immutable_artifact(tmp_path):
     silver.close()
     silver = duckdb.connect(str(tmp_path / "silver.duckdb"))
     silver.execute(
-        "UPDATE silver.option_stream_observations SET ltp=999.0 "
+        "UPDATE silver.silver.option_stream_observations SET ltp=999.0 "
         "WHERE revision_id=? AND quality_status='VALID'",
         ["a" * 64],
     )
@@ -371,7 +371,7 @@ def test_builder_rejects_observation_lineage_mismatch(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
     silver.execute(
-        "UPDATE silver.option_stream_observations SET bronze_capture_event_id=? "
+        "UPDATE silver.silver.option_stream_observations SET bronze_capture_event_id=? "
         "WHERE revision_id=? AND quality_status='VALID'",
         ["9" * 64, "a" * 64],
     )
@@ -395,7 +395,7 @@ def test_builder_rejects_observation_recorded_after_silver_revision(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
     silver.execute(
-        "UPDATE silver.option_stream_observations SET recorded_at=? "
+        "UPDATE silver.silver.option_stream_observations SET recorded_at=? "
         "WHERE revision_id=? AND quality_status='VALID'",
         [datetime(2026, 1, 2, 11, tzinfo=UTC), "a" * 64],
     )
@@ -477,7 +477,7 @@ def test_builder_reconciles_silver_revision_quality_counts(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
     silver.execute(
-        "UPDATE silver.option_stream_revisions SET observation_count=3 "
+        "UPDATE silver.silver.option_stream_revisions SET observation_count=3 "
         "WHERE revision_id=?",
         ["a" * 64],
     )
