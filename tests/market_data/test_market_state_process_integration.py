@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.market_state_publication import (
     MarketStateSnapshotError,
     publish_market_state_snapshot,
     read_latest_market_state_snapshot,
 )
-from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateProvider
 
 
