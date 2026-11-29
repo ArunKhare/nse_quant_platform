@@ -12,6 +12,8 @@ import pytest
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import research_gold_black76 as adapter
 from nse_quant.data_platform import research_gold_black76_store as store
+from nse_quant.data_platform import research_gold_black76_quack as quack
+from nse_quant.market_data.quack_snapshot_boundary import RESEARCH_BLACK76_READ_SQL
 from nse_quant.data_platform.native_option_chain_snapshot import canonical
 
 
@@ -338,3 +340,100 @@ def test_research_gold_black76_rejects_source_not_available_at_snapshot():
                 "delta": cm.DELTA_CONVENTION,
             },
         )
+
+
+def _black76_receipt_for_quack():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    artifact = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=adapter._sha(adapter._canonical(source)),
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    return {
+        "status": "AVAILABLE",
+        "artifact": artifact,
+        "artifact_sha256": adapter._sha(adapter._canonical(artifact)),
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+    }
+
+
+def test_research_black76_quack_publish_and_reader_revalidation():
+    import duckdb
+
+    receipt = _black76_receipt_for_quack()
+    artifact, raw = quack.validate_research_black76_receipt(receipt)
+    assert artifact["decision_eligibility_asserted"] is False
+    assert raw == adapter._canonical(receipt)
+    connection = duckdb.connect(":memory:")
+    publisher = quack.ResearchBlack76SnapshotPublisher(connection)
+    publisher.initialize()
+    published_hash = publisher.publish(receipt)
+    assert published_hash == receipt["artifact_sha256"]
+    rows = connection.execute(RESEARCH_BLACK76_READ_SQL).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] == raw.decode("utf-8")
+    connection.close()
+
+
+def test_research_black76_quack_rejects_mutated_artifact():
+    receipt = _black76_receipt_for_quack()
+    mutated = dict(receipt)
+    mutated["artifact"] = dict(receipt["artifact"])
+    mutated["artifact"]["bundle_sha256"] = "f" * 64
+    with pytest.raises(ValueError):
+        quack.validate_research_black76_receipt(mutated)
+
+
+def test_research_black76_quack_failed_readback_rolls_back():
+    import duckdb
+
+    connection = duckdb.connect(":memory:")
+
+    class FailingReadback:
+        def __init__(self):
+            self.fail = False
+
+        def execute(self, sql, parameters=None):
+            if self.fail and sql == RESEARCH_BLACK76_READ_SQL:
+                raise RuntimeError("injected_black76_readback_failure")
+            if parameters is None:
+                return connection.execute(sql)
+            return connection.execute(sql, parameters)
+
+    proxy = FailingReadback()
+    publisher = quack.ResearchBlack76SnapshotPublisher(proxy)
+    publisher.initialize()
+    original = _black76_receipt_for_quack()
+    publisher.publish(original)
+    before = connection.execute(RESEARCH_BLACK76_READ_SQL).fetchall()
+    proxy.fail = True
+    with pytest.raises(RuntimeError, match="injected_black76_readback_failure"):
+        publisher.publish(_black76_receipt_for_quack())
+    assert connection.execute(RESEARCH_BLACK76_READ_SQL).fetchall() == before
+    connection.close()
