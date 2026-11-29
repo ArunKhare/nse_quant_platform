@@ -12,10 +12,10 @@ import pytest
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import research_gold_black76 as adapter
-from nse_quant.data_platform import research_gold_black76_store as store
 from nse_quant.data_platform import research_gold_black76_quack as quack
-from nse_quant.market_data.quack_snapshot_boundary import RESEARCH_BLACK76_READ_SQL
+from nse_quant.data_platform import research_gold_black76_store as store
 from nse_quant.data_platform.native_option_chain_snapshot import canonical
+from nse_quant.market_data.quack_snapshot_boundary import RESEARCH_BLACK76_READ_SQL
 
 
 def _evidence(at: datetime):
