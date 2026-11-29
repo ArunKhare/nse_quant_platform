@@ -260,7 +260,8 @@ shutdown attempts all store closes even if the final notification fails, and
 the process returns a non-zero exit code after a loop failure.
 
 Focused regression tests cover partial multi-leg fill rollback, partial-mark
-rollback, closure rollback, nested rollback-only behavior, and reopening the dedicated paper-orders database in a fresh store
+rollback, closure rollback, nested rollback-only behavior, and reopening the
+dedicated paper-orders database in a fresh store
 owner with all open legs and original proposal metadata intact. These tests
 are implemented but remain unvalidated until executed in the target
 environment. This does not claim external-broker reconciliation, multi-process
