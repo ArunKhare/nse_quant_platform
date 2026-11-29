@@ -92,7 +92,7 @@ At the inspected HEAD:
 21. `market_state_history_v1` is an operational capture-history bundle, not a Gold decision artifact. The existing `legacy_market_gold_bundle.py` and `legacy_market_publication.py` paths are explicitly `RESEARCH_ONLY` and do not assert decision eligibility. They cannot be used as substitutes for a published, point-in-time Gold artifact in the live decision path.
 22. `PublishedMarketStateProvider` reconstructs the exact multi-expiry current chain from a validated capture-observation payload. It checks artifact scope, decision-eligibility flag, component completeness, source timestamp, underlying, expiry identity and duplicate instrument tokens; it has no provider/network or database fallback. Its focused tests have been added but require local execution.
 23. `SnapshotMarketDataStore.refresh_from_snapshot()` opens and validates a candidate immutable generation before swapping the in-memory DuckDB connection held by the long-lived DecisionLoop dependencies. It rejects symbol/token identity changes and leaves the previous generation intact if validation fails. Its atomic-refresh regression test was added with the Stage D launcher cutover; local Stage D validation was confirmed by the user on 2026-11-28.
-25. The optional Quack market-state transport is now wired behind `quack.enabled`: `kite_stream` publishes the exact versioned `market_state_v1` payload to an allowlisted service slot, and `run_paper_loop.py` reads it through an authenticated, process/thread-owned client session. The reader also validates the local immutable snapshot pointer and requires the Quack `snapshot_id`/`published_at` to match it; Quack errors or identity mismatches fail closed without falling back to the local payload. Quack remains disabled by default, requires the optional `quack` extra and shared `QUACK__TOKEN`, and is not accepted for operational use until real integration tests pass on supported Windows and Linux environments.
+25. The optional Quack market-state transport is now wired behind `quack.enabled`: `kite_stream` publishes the exact versioned `market_state_v1` payload to an allowlisted service slot, explicitly stops the service before closing its owner connection, and `run_paper_loop.py` reads it through an authenticated, process/thread-owned client session. The reader also validates the local immutable snapshot pointer and requires the Quack `snapshot_id`/`published_at` to match it; Quack errors or identity mismatches fail closed without falling back to the local payload. Quack remains disabled by default, requires the optional `quack` extra and shared `QUACK__TOKEN`, and is not accepted for operational use until real integration tests pass on supported Windows and Linux environments.
 26. `kite_stream` now acquires an OS-released `kite_stream` process lock before Kite authentication or opening `market_data.duckdb`; the existing paper-loop lock continues to serialize the decisions/paper-orders writer process. A subprocess regression test proves a second market-data writer is rejected and that the lock can be reacquired after release. Cross-process capture/paper-loop progress and crash/recovery acceptance remain separate Stage E requirements.
 27. The iron-condor VRP gate now receives its native Black-76 IV30 provider from `run_paper_loop.py` when `native_iv30.observation_id` and `native_iv30.expected_sha256` are both configured. `NativeIV30StoreOwner` opens the dedicated Bronze and Silver databases read-only for each exact-pin replay; it does not initialize missing stores or discover a latest recording. With no pin pair the provider remains absent and the VRP gate stays fail-closed. Pin rotation requires updating both values together and restarting the paper loop; the 300-second source-freshness contract remains enforced by `resolve_replayed_internal_iv30`.
 
@@ -194,7 +194,23 @@ Do not enable Quack merely because the extension installs or the synthetic capab
 - [x] Add the optional market-state Quack publisher to the Kite capture entry point, preserving the immutable file/Parquet publication as the local lineage and history contract.
 - [x] Add the authenticated Quack market-state reader to the paper-loop entry point; compare the exact Quack snapshot identity with the validated local pointer and fail closed on service failure or mismatch.
 - [x] Keep Quack disabled by default and move its extension into the optional `quack` installation extra; require a shared URL-safe token when enabled.
-- [ ] Run the new market-state Quack integration tests with the optional extra on Windows and supported Linux before enabling the transport.
+- [x] Add an opt-in real multi-process integration test for the exact `market_state_snapshot` service used by `kite_stream` and `run_paper_loop.py`. It verifies advancing writer publications, three concurrent spawned readers, rejection of unauthorized slot reads/writes, wrong-token rejection, continued authorized reads, and explicit service shutdown.
+- [ ] Run the market-state Quack integration test with the optional extra on Windows and supported Linux before enabling the transport.
+
+Focused command (PowerShell):
+
+```powershell
+$env:NSE_RUN_QUACK_INTEGRATION = "1"
+uv run --extra quack pytest tests/market_data/test_quack_snapshot_integration.py -q -k market_state_service
+```
+
+Focused command (Linux):
+
+```bash
+NSE_RUN_QUACK_INTEGRATION=1 uv run --extra quack pytest tests/market_data/test_quack_snapshot_integration.py -q -k market_state_service
+```
+
+The test uses spawned processes and temporary in-memory DuckDB instances only; it never opens operational databases or enables trading. Passing on one OS does not satisfy the other OS acceptance requirement.
 
 - [x] Harden the optional Quack snapshot boundary with process/thread ownership,
       bounded service resources, exact server-side read authorization, and
