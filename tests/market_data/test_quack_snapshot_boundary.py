@@ -168,7 +168,8 @@ class MarketStateQuackTests(unittest.TestCase):
         valid = self.payload(published_at)
         publisher.publish(valid, max_age_seconds=30)
 
-        invalid = self.payload(published_at + timedelta(seconds=1), "snapshot-two")
+        next_published_at = datetime.now(UTC) - timedelta(milliseconds=5)
+        invalid = self.payload(next_published_at, "snapshot-two")
         invalid["decision_eligibility_asserted"] = True
         with self.assertRaises(MarketStateSnapshotUnavailable):
             publisher.publish(invalid, max_age_seconds=30)
@@ -203,7 +204,7 @@ class MarketStateQuackTests(unittest.TestCase):
         stale["published_at"] = now.isoformat()
         stale["source_ts"] = (now - timedelta(seconds=1)).isoformat()
         stale["decision_eligibility_asserted"] = True
-        db.execute("UPDATE market_state_snapshot_slot SET payload = ?", (__import__("json").dumps(stale),))
+        db.execute("UPDATE market_state_snapshot_slot SET payload = ?", (json.dumps(stale),))
         with self.assertRaisesRegex(MarketStateSnapshotUnavailable, "identity_or_contract"):
             read_market_state_snapshot(db, max_age_seconds=30, now=now)
         db.close()
