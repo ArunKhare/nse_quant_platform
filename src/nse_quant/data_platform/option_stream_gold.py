@@ -314,8 +314,8 @@ def build_option_chain_features(
         if (
             not revision_ids
             or len(revision_ids) > 500
-            or len(set(revision_ids)) != len(revision_ids)
             or any(not isinstance(value, str) or not value for value in revision_ids)
+            or len(set(revision_ids)) != len(revision_ids)
         ):
             raise ValueError("INVALID_GOLD_SOURCE_REVISION_SELECTION")
         placeholders = ", ".join("?" for _ in revision_ids)
