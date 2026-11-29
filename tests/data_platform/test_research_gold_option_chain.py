@@ -325,3 +325,42 @@ def test_research_gold_requires_distinct_file_backed_stores(tmp_path):
             end_date=date(2026, 1, 2),
         )
     shared.close()
+
+
+
+def test_builder_rejects_writable_silver_connection(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    with pytest.raises(ResearchGoldRejected, match="SILVER_READ_ONLY_CONNECTION_REQUIRED"):
+        build_research_gold_option_chain(
+            silver,
+            gold,
+            underlying="NIFTY",
+            start_date=date(2026, 1, 2),
+            end_date=date(2026, 1, 2),
+        )
+    silver.close()
+    gold.close()
+
+
+def test_builder_rejects_observation_lineage_mismatch(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    silver.execute(
+        "UPDATE silver.option_stream_observations SET bronze_capture_event_id=? "
+        "WHERE revision_id=? AND quality_status='VALID'",
+        ["9" * 64, "a" * 64],
+    )
+    silver = _readonly_silver(silver, tmp_path)
+    with pytest.raises(
+        ResearchGoldRejected, match="OBSERVATION_LINEAGE_MANIFEST_MISMATCH"
+    ):
+        build_research_gold_option_chain(
+            silver,
+            gold,
+            underlying="NIFTY",
+            start_date=date(2026, 1, 2),
+            end_date=date(2026, 1, 2),
+        )
+    silver.close()
+    gold.close()
