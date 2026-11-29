@@ -148,6 +148,14 @@ scripts/export: pinned dataset -> artifact; no repair side effects.
 scripts/inspect: read-only domain operations.
 scripts/workflows: parent audit + registered children; no duplicate domain SQL.
 
+The IV regime research command consumes an exact, hash-pinned Research Gold
+option-chain artifact through the read-only Gold retrieval contract. It emits a
+lineage-bearing CSV report only. Its percentile thresholds are calculated over
+the requested historical report window, so the output is retrospective research,
+not point-in-time operational regime evidence. Governed persistence/publication
+must be a separate versioned Medallion operation; the report command has no
+operational-store write path or legacy option_stream fallback.
+
 Thin CLIs delegate to package services. Move names only after callers, tests and
 external launchers migrate. Retirement is a separate audited change.
 
