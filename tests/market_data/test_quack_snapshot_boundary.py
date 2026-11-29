@@ -11,6 +11,7 @@ from nse_quant.market_data.quack_snapshot_boundary import (
     QuackSnapshotSession,
     SnapshotPublisher,
     read_market_state_snapshot,
+    require_exact_market_state_snapshot,
     serve,
 )
 
@@ -175,6 +176,14 @@ class MarketStateQuackTests(unittest.TestCase):
         stored = db.execute("SELECT payload FROM market_state_snapshot_slot WHERE slot = 1").fetchone()
         self.assertEqual(json.loads(stored[0]), valid)
         db.close()
+
+    def test_quack_payload_must_match_the_pinned_file_payload(self):
+        payload = self.payload(datetime.now(UTC))
+        self.assertEqual(require_exact_market_state_snapshot(payload, dict(payload)), payload)
+
+        altered = dict(payload, complete=False)
+        with self.assertRaisesRegex(MarketStateSnapshotUnavailable, "payload_mismatch"):
+            require_exact_market_state_snapshot(altered, payload)
 
     def test_market_state_reader_rejects_stale_or_ineligible_payload(self):
         db = sqlite3.connect(":memory:")
