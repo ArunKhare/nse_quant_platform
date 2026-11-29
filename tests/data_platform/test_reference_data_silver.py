@@ -127,8 +127,13 @@ def _ingest(bronze: Any) -> dict[str, Any]:
     )
 
 
-def _persist(bronze: Any, silver_path: Path, receipt: dict[str, Any], normalizer: Any) -> dict[str, Any]:
-    with duckdb.connect(str(silver_path)) as silver:
+def _persist(
+    bronze_path: Path, silver_path: Path, receipt: dict[str, Any], normalizer: Any
+) -> dict[str, Any]:
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze,
+        duckdb.connect(str(silver_path)) as silver,
+    ):
         return normalize_reference_data_batch(
             bronze,
             silver,
@@ -145,7 +150,7 @@ def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Pa
     bronze, bronze_path, silver_path = _connections(tmp_path)
     try:
         receipt = _ingest(bronze)
-        persisted = _persist(bronze, silver_path, receipt, RateNormalizer())
+        persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
     finally:
         bronze.close()
 
@@ -171,7 +176,6 @@ def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Pa
 
 
 def test_reference_silver_retains_quarantine_without_promoting_it(tmp_path: Path) -> None:
-    global _receipt
     bronze, bronze_path, silver_path = _connections(tmp_path)
     try:
         receipt = _ingest(bronze)
@@ -243,12 +247,15 @@ def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -
     try:
         receipt = _ingest(bronze)
         _persist(bronze, silver_path, receipt, RateNormalizer())
-        with duckdb.connect(str(silver_path)) as silver:
+        with (
+            duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+            duckdb.connect(str(silver_path)) as silver,
+        ):
             with pytest.raises(
                 ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"
             ):
                 normalize_reference_data_batch(
-                    bronze,
+                    bronze_reader,
                     silver,
                     batch_key=receipt["batch_key"],
                     manifest_sha256=receipt["manifest_sha256"],
