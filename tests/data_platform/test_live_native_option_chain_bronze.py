@@ -12,7 +12,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_recording_bytes
 
-AT = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "c" * 40
 
 
