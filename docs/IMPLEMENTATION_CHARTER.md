@@ -196,6 +196,8 @@ acceptance, Quack activation or production authorization.
 - Tests use isolated temporary stores and must not access live operational
   or paper-trading databases.
 
+## 5. Operational interfaces and multi-process boundary
+
 ### Market-data provider boundary
 
 Market-data providers are vendor adapters, not owners of canonical data or
@@ -224,8 +226,8 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
   gates and eligibility remain platform-owned.
 - The live Kite capture owner and historical spot-candle backfill, gap
   repair, and multi-symbol import entry points register their adapter and
-  validate every capability required by the run before opening the mutable
-  market-data store or beginning acquisition. Capability-specific method
+  validate every capability required by the run before opening any mutable
+  persistence target or beginning acquisition. Capability-specific method
   protocols define the runtime contract for those workflows.
 - The HistoricalOptionChainProvider protocol and governed
   historical_option_chain_ingestion boundary are implemented. An explicitly
