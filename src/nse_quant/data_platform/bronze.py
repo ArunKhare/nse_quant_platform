@@ -66,7 +66,7 @@ class BronzeEvent:
             )
         ):
             raise ValueError("Source/session/record/format identities are required")
-        if self.origin_kind not in {"live_provider", "historical_import", "legacy_snapshot"}:
+        if self.origin_kind not in {"live_provider", "historical_import", "reference_import", "legacy_snapshot"}:
             raise ValueError("Explicit origin kind is required")
         if not isinstance(self.payload, bytes):
             raise TypeError("Payload must be exact bytes, not a mutable decoded object")
