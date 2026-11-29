@@ -99,15 +99,25 @@ class ProviderPayload:
     received_at: datetime
 
     def __post_init__(self) -> None:
-        if not self.source_record_id or self.source_record_id.strip() != self.source_record_id:
+        if (
+            not isinstance(self.source_record_id, str)
+            or not self.source_record_id
+            or self.source_record_id.strip() != self.source_record_id
+        ):
             raise ValueError("provider_payload_source_record_id_required")
         if not isinstance(self.payload, bytes) or not self.payload:
             raise ValueError("provider_payload_non_empty_bytes_required")
         if self.source_available_at is not None and (
-            self.source_available_at.tzinfo is None or self.source_available_at.utcoffset() is None
+            not isinstance(self.source_available_at, datetime)
+            or self.source_available_at.tzinfo is None
+            or self.source_available_at.utcoffset() is None
         ):
             raise ValueError("provider_payload_source_clock_must_be_timezone_aware")
-        if self.received_at.tzinfo is None or self.received_at.utcoffset() is None:
+        if (
+            not isinstance(self.received_at, datetime)
+            or self.received_at.tzinfo is None
+            or self.received_at.utcoffset() is None
+        ):
             raise ValueError("provider_payload_receipt_clock_must_be_timezone_aware")
 
 
