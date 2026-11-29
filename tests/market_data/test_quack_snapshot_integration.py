@@ -818,3 +818,222 @@ def test_real_quack_research_black76_snapshot_authorizes_one_query():
         status_recv.close()
         output.close()
         output.join_thread()
+
+
+def _market_state_payload(generation: int) -> dict[str, Any]:
+    from datetime import UTC, datetime, timedelta
+
+    published_at = datetime.now(UTC)
+    return {
+        "schema_version": "market_state_v1",
+        "snapshot_id": f"market-state-{generation}",
+        "run_id": "quack-market-state-integration",
+        "source_ts": (published_at - timedelta(milliseconds=10)).isoformat(),
+        "published_at": published_at.isoformat(),
+        "complete": True,
+        "decision_eligibility_asserted": False,
+        "history_manifest": {
+            "manifest_id": f"history-{generation}",
+            "content_sha256": f"{generation:064x}",
+        },
+    }
+
+
+def _market_state_server(port, status, stop):
+    import duckdb
+
+    from nse_quant.market_data.quack_snapshot_boundary import (
+        MarketStateSnapshotPublisher,
+        serve,
+    )
+
+    connection = duckdb.connect(":memory:")
+    uri = None
+    generation = 0
+    try:
+        publisher = MarketStateSnapshotPublisher(connection)
+        publisher.initialize()
+        publisher.publish(_market_state_payload(generation), max_age_seconds=30)
+        uri, token = serve(
+            connection,
+            port=port,
+            memory_limit="256MB",
+            threads=2,
+            service="market_state_snapshot",
+        )
+        status.send(("ready", uri, token))
+
+        while not stop.wait(0.05):
+            generation += 1
+            publisher.publish(_market_state_payload(generation), max_age_seconds=30)
+
+        status.send(("stopped", generation))
+    except BaseException as exc:
+        with contextlib.suppress(BrokenPipeError, EOFError, OSError):
+            status.send(("failed", type(exc).__name__))
+        raise
+    finally:
+        try:
+            if uri is not None:
+                connection.execute("CALL quack_stop(?)", [uri])
+        finally:
+            connection.close()
+            status.close()
+
+
+def _market_state_reader(uri, token, output):
+    from nse_quant.market_data.quack_snapshot_boundary import (
+        MarketStateSnapshotUnavailable,
+        connect_reader,
+        read_market_state_snapshot,
+    )
+
+    session = None
+    try:
+        session = connect_reader(uri, token)
+        seen: set[str] = set()
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and len(seen) < 3:
+            payload = read_market_state_snapshot(
+                session,
+                max_age_seconds=5,
+                now=datetime.now(UTC),
+            )
+            assert payload["schema_version"] == "market_state_v1"
+            assert payload["complete"] is True
+            assert payload["decision_eligibility_asserted"] is False
+            assert isinstance(payload["history_manifest"], dict)
+            seen.add(payload["snapshot_id"])
+            time.sleep(0.1)
+
+        assert len(seen) >= 3, "reader did not observe advancing market-state publications"
+
+        for sql in (
+            "SELECT * FROM market_state_snapshot_slot",
+            "DELETE FROM market_state_snapshot_slot",
+        ):
+            try:
+                session.execute(sql).fetchall()
+            except Exception:
+                continue
+            raise AssertionError("unauthorized market-state SQL succeeded")
+
+        # A denied query must not poison the authorized read session.
+        payload = read_market_state_snapshot(
+            session,
+            max_age_seconds=5,
+            now=datetime.now(UTC),
+        )
+        assert payload["decision_eligibility_asserted"] is False
+        output.put(("passed", len(seen)))
+    except BaseException as exc:
+        detail = str(exc) if isinstance(exc, AssertionError) else "market-state reader operation failed"
+        output.put(("failed", type(exc).__name__, detail))
+        raise
+    finally:
+        if session is not None:
+            session.close()
+
+
+def _market_state_wrong_token(uri, token, output):
+    from nse_quant.market_data.quack_snapshot_boundary import (
+        connect_reader,
+        read_market_state_snapshot,
+    )
+
+    wrong = ("A" if token[0] != "A" else "B") + token[1:]
+    session = None
+    try:
+        session = connect_reader(uri, wrong)
+        read_market_state_snapshot(
+            session,
+            max_age_seconds=5,
+            now=datetime.now(UTC),
+        )
+    except Exception:
+        output.put("rejected")
+    else:
+        output.put("accepted")
+    finally:
+        if session is not None:
+            session.close()
+
+
+def test_real_quack_market_state_service_supports_concurrent_readers_and_rejects_writes():
+    """Exercise the exact market_state_v1 service used by kite_stream/paper_loop."""
+    ctx = mp.get_context("spawn")
+    status_recv, status_send = ctx.Pipe(duplex=False)
+    output = ctx.Queue()
+    stop = ctx.Event()
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    server = ctx.Process(target=_market_state_server, args=(port, status_send, stop))
+    children = []
+    server.start()
+    status_send.close()
+
+    try:
+        assert status_recv.poll(30), (
+            f"market-state Quack readiness timed out; alive={server.is_alive()}, "
+            f"exitcode={server.exitcode}"
+        )
+        message = status_recv.recv()
+        assert message[0] == "ready", f"market-state Quack startup failed: {message[0]!r}"
+        _, uri, token = message
+
+        readers = [
+            ctx.Process(target=_market_state_reader, args=(uri, token, output))
+            for _ in range(3)
+        ]
+        for reader in readers:
+            reader.start()
+            children.append(reader)
+
+        results = [output.get(timeout=30) for _ in readers]
+        assert all(result[0] == "passed" for result in results), results
+        for reader in readers:
+            reader.join(timeout=10)
+            assert reader.exitcode == 0
+
+        wrong_token = ctx.Process(
+            target=_market_state_wrong_token,
+            args=(uri, token, output),
+        )
+        wrong_token.start()
+        children.append(wrong_token)
+        assert output.get(timeout=20) == "rejected"
+        wrong_token.join(timeout=10)
+        assert wrong_token.exitcode == 0
+
+        # The authorized service must continue serving after rejected credentials.
+        final_reader = ctx.Process(
+            target=_market_state_reader,
+            args=(uri, token, output),
+        )
+        final_reader.start()
+        children.append(final_reader)
+        final_result = output.get(timeout=30)
+        assert final_result[0] == "passed", final_result
+        final_reader.join(timeout=10)
+        assert final_reader.exitcode == 0
+
+        stop.set()
+        assert status_recv.poll(20), "market-state Quack shutdown status timed out"
+        final_status = status_recv.recv()
+        assert final_status[0] == "stopped", final_status
+        assert final_status[1] >= 3, final_status
+        server.join(timeout=10)
+        assert server.exitcode == 0
+    finally:
+        stop.set()
+        for child in [*children, server]:
+            child.join(timeout=5)
+            if child.is_alive():
+                child.terminate()
+                child.join(timeout=5)
+        status_recv.close()
+        output.close()
+        output.join_thread()
