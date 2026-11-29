@@ -492,9 +492,12 @@ Contract and safety properties:
   Research contract requires a new immutable version and the trusted,
   version-aware eligibility policy/evidence-verifier mechanism in section 15.
 
-This first slice establishes the Research Gold contract, immutable materialized
-artifact, point-in-time retrieval and exact replay. It does not yet replace
-`ParquetWarehouse`, wire the Dash dashboard or daily research runner, or add
-a Quack serving endpoint. Consumer migration and the dedicated Research Gold
-Quack query allowlist remain separate acceptance work; no consumer may infer
-historical observations from the existing decision feature snapshot.
+This slice establishes the Research Gold contract, immutable materialized
+artifact, point-in-time retrieval, exact replay and a dedicated Quack serving
+boundary. The Quack service exposes only the fixed
+`SELECT payload FROM research_gold_option_chain_slot WHERE slot = 1` query;
+its reader revalidates the artifact, lineage manifest, availability timestamp
+and hash after transport. The service is opt-in and is not wired into
+`ParquetWarehouse`, the Dash dashboard or the daily research runner. Consumer
+migration remains separate acceptance work; no consumer may infer historical
+observations from the existing decision feature snapshot.
