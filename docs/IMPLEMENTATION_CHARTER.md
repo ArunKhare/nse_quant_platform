@@ -169,6 +169,10 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
 - All adapters terminate at the ingestion boundary. Canonical instrument and
   contract identity, timestamps, provenance, Bronze/Silver schemas, quality
   gates and eligibility remain platform-owned.
+- The live Kite capture owner and historical candle backfill register their
+  adapter and validate every capability required by the run before opening the
+  mutable market-data store or beginning acquisition. Capability-specific
+  method protocols define the runtime contract for those workflows.
 
 ### Multi-terminal validation boundary
 

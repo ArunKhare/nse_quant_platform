@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry and Kite capability declaration implemented.
+Status: provider registry, Kite capability declaration and acquisition-entry-point selection implemented.
 External provider adapters remain unselected pending vendor selection.
 
 ## Purpose and boundary
@@ -25,7 +25,12 @@ The provider_registry module defines MarketDataProviderAdapter,
 ProviderCapability, ProviderRequest and MarketDataProviderRegistry.
 Capabilities are declared per asset class, dataset, acquisition mode and
 interval. The registry is process-local, not a credentials store or service
-discovery mechanism.
+discovery mechanism. Capability-specific protocols define the method
+contracts consumed by historical-candle backfill and live option-chain capture.
+The live Kite stream owner and historical candle backfill both register their
+adapter, select the named provider against every capability required by the
+run, and reject an adapter that does not implement the corresponding method
+contract before opening the market-data store or beginning acquisition.
 
 Selection always names a provider explicitly. Unknown providers and
 unsupported capabilities raise errors. Registration order never selects a
@@ -74,4 +79,7 @@ not silently change the selected market-data source.
    backfill, research evidence or decision inputs.
 
 No external provider is configured by this tranche. No credentials, vendor
-priority, source precedence or automatic failover is introduced.
+priority, source precedence or automatic failover is introduced. The current
+entry points register Kite only; adding another adapter requires registering
+it in the relevant process and implementing the capability-specific method
+protocol before it can be selected.

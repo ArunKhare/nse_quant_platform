@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
@@ -86,6 +87,31 @@ class MarketDataProviderAdapter(Protocol):
     def capabilities(self) -> tuple[ProviderCapability, ...]: ...
 
 
+@runtime_checkable
+class HistoricalCandleProvider(MarketDataProviderAdapter, Protocol):
+    """Historical OHLCV capability contract consumed by backfill workflows."""
+
+    def resolve_spot_instrument_token(self, symbol: str) -> int: ...
+
+    def get_historical_candles(
+        self,
+        symbol: str,
+        interval: str,
+        from_dt: datetime,
+        to_dt: datetime,
+    ) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class LiveOptionChainProvider(HistoricalCandleProvider, Protocol):
+    """Live capture capability contract used by the Kite stream owner."""
+
+    @property
+    def underlying(self) -> str: ...
+
+    def get_chain_snapshots(self) -> list[Any]: ...
+
+
 class MarketDataProviderRegistry:
     """Process-local registry with deterministic, explicit source selection."""
 
@@ -140,3 +166,19 @@ def kite_market_data_capabilities(intervals: tuple[str, ...] = ()) -> tuple[Prov
         ProviderCapability(("index", "equity"), ("historical_ohlcv",), ("historical",), intervals),
         ProviderCapability(("index_options", "equity_options"), ("option_chain_snapshot",), ("snapshot",)),
     )
+
+
+def select_provider_for_requests(
+    registry: MarketDataProviderRegistry,
+    provider_id: str,
+    requests: tuple[ProviderRequest, ...],
+) -> MarketDataProviderAdapter:
+    """Select one named provider only when it satisfies every run requirement."""
+    if not requests:
+        raise ProviderRegistryError("provider_selection_requires_at_least_one_request")
+    selected = registry.select(provider_id, requests[0])
+    for request in requests[1:]:
+        candidate = registry.select(provider_id, request)
+        if candidate is not selected:
+            raise ProviderRegistryError("provider_selection_must_resolve_to_one_adapter")
+    return selected

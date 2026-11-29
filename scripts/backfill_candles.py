@@ -26,6 +26,12 @@ from datetime import datetime, timedelta
 from nse_quant.core.settings import get_settings
 from nse_quant.integrations.kite_session import get_cached_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
+from nse_quant.market_data.provider_registry import (
+    HistoricalCandleProvider,
+    MarketDataProviderRegistry,
+    ProviderRequest,
+    select_provider_for_requests,
+)
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 KITE_MAX_RANGE_DAYS = {
@@ -85,7 +91,17 @@ def main() -> int:
     end_dt = parse_datetime(args.to_dt)
 
     kite = get_cached_kite(settings=settings)
-    provider = KiteMarketDataProvider(kite=kite, underlying=args.symbol)
+    candidate = KiteMarketDataProvider(kite=kite, underlying=args.symbol)
+    asset_class = "index" if args.symbol in set(settings.market_data.index_symbols) else "equity"
+    registry = MarketDataProviderRegistry()
+    registry.register(candidate)
+    provider = select_provider_for_requests(
+        registry,
+        "kite",
+        (ProviderRequest(asset_class, "historical_ohlcv", "historical", interval),),
+    )
+    if not isinstance(provider, HistoricalCandleProvider):
+        raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
     store = DuckDBStore()
 
     instrument_token = provider.resolve_spot_instrument_token(args.symbol)

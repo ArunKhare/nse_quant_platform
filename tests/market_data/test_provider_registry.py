@@ -10,6 +10,8 @@ from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
+    HistoricalCandleProvider,
+    LiveOptionChainProvider,
     MarketDataProviderRegistry,
     ProviderCapability,
     ProviderRegistryError,
@@ -17,6 +19,7 @@ from nse_quant.market_data.provider_registry import (
     UnknownProviderError,
     UnsupportedProviderCapability,
     kite_market_data_capabilities,
+    select_provider_for_requests,
 )
 
 
@@ -114,8 +117,50 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
     registry.register(adapter)
 
     assert adapter.provider_id == "kite"
+    assert isinstance(adapter, HistoricalCandleProvider)
+    assert isinstance(adapter, LiveOptionChainProvider)
     assert registry.select("kite", ProviderRequest("index", "spot_quote", "snapshot")) is adapter
     assert registry.select("kite", ProviderRequest("equity", "historical_ohlcv", "historical", "5m")) is adapter
     assert registry.select("kite", ProviderRequest("index_options", "option_chain_snapshot", "snapshot")) is adapter
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("kite", ProviderRequest("equity_options", "option_chain_snapshot", "historical"))
+
+
+def test_provider_selection_requires_all_run_capabilities() -> None:
+    provider = FakeProvider("kite", kite_market_data_capabilities(("1m", "5m")))
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+
+    selected = select_provider_for_requests(
+        registry,
+        "kite",
+        (
+            ProviderRequest("index", "spot_quote", "snapshot"),
+            ProviderRequest("index_options", "option_chain_snapshot", "snapshot"),
+            ProviderRequest("index", "historical_ohlcv", "historical", "5m"),
+        ),
+    )
+    assert selected is provider
+
+
+def test_provider_selection_rejects_run_if_any_capability_is_unsupported() -> None:
+    provider = FakeProvider("kite", kite_market_data_capabilities(("1m",)))
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+
+    with pytest.raises(UnsupportedProviderCapability, match="historical_ohlcv"):
+        select_provider_for_requests(
+            registry,
+            "kite",
+            (
+                ProviderRequest("index", "spot_quote", "snapshot"),
+                ProviderRequest("index", "historical_ohlcv", "historical", "5m"),
+            ),
+        )
+
+
+def test_provider_selection_requires_at_least_one_capability() -> None:
+    registry = MarketDataProviderRegistry()
+
+    with pytest.raises(ProviderRegistryError, match="at_least_one_request"):
+        select_provider_for_requests(registry, "kite", ())
