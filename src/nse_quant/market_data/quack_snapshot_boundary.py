@@ -13,6 +13,7 @@ from typing import Any, Literal
 from nse_quant.market_data.market_snapshot_service import MAX_BYTES, READ_SQL, read_snapshot
 
 GOLD_FEATURE_READ_SQL = "SELECT payload FROM gold_feature_snapshot_slot WHERE slot = 1"
+RESEARCH_GOLD_READ_SQL = "SELECT payload FROM research_gold_option_chain_slot WHERE slot = 1"
 
 
 class SnapshotPublisher:
@@ -72,10 +73,16 @@ def serve(
     port: int,
     memory_limit: str = "512MB",
     threads: int = 2,
-    service: Literal["market_snapshot", "gold_feature_snapshot"] = "market_snapshot",
+    service: Literal[
+        "market_snapshot", "gold_feature_snapshot", "research_gold_option_chain"
+    ] = "market_snapshot",
 ) -> tuple[str, str]:
     """Serve one allowlisted in-memory snapshot slot over loopback Quack."""
-    if service not in {"market_snapshot", "gold_feature_snapshot"}:
+    if service not in {
+        "market_snapshot",
+        "gold_feature_snapshot",
+        "research_gold_option_chain",
+    }:
         raise ValueError("unsupported_quack_service")
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("invalid_loopback_port")
@@ -87,7 +94,11 @@ def serve(
     connection.execute(f"SET threads = {threads}")
     connection.execute("LOAD httpfs")
     connection.execute("LOAD quack")
-    authorized_sql = READ_SQL if service == "market_snapshot" else GOLD_FEATURE_READ_SQL
+    authorized_sql = {
+        "market_snapshot": READ_SQL,
+        "gold_feature_snapshot": GOLD_FEATURE_READ_SQL,
+        "research_gold_option_chain": RESEARCH_GOLD_READ_SQL,
+    }[service]
     query = authorized_sql.replace("'", "''")
     connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
