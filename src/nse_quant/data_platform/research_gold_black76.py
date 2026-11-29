@@ -189,6 +189,9 @@ def build_research_gold_black76_bundle(
     ):
         raise ResearchGoldBlack76Rejected("AWARE_SNAPSHOT_CLOCK_REQUIRED")
     snapshot_ts = snapshot_ts.astimezone(UTC)
+    source_available_at = _clock(artifact.get("available_at"))
+    if source_available_at > snapshot_ts:
+        raise ResearchGoldBlack76Rejected("RESEARCH_GOLD_SOURCE_NOT_AVAILABLE_AT_SNAPSHOT")
     if not isinstance(policy, dict) or set(policy) != {
         "as_of", "max_age_seconds", "max_source_gap_seconds", "kernel", "delta"
     }:
