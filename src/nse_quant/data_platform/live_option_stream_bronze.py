@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
-from datetime import UTC, date, datetime
+import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,33 @@ MAX_ROWS = 10_000
 
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+
+def resolve_code_revision() -> str:
+    """Resolve the deployed Git revision without inventing a synthetic identity."""
+    for name in ("NSE_QUANT_CODE_REVISION", "GIT_COMMIT", "SOURCE_VERSION"):
+        value = os.environ.get(name)
+        if value is not None:
+            if re.fullmatch(r"[a-f0-9]{40}", value) is None:
+                raise ValueError("OPTION_STREAM_BRONZE_CODE_REVISION_INVALID")
+            return value
+    repository_root = Path(__file__).resolve().parents[3]
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repository_root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("OPTION_STREAM_BRONZE_CODE_REVISION_UNAVAILABLE") from exc
+    revision = result.stdout.strip()
+    if re.fullmatch(r"[a-f0-9]{40}", revision) is None:
+        raise ValueError("OPTION_STREAM_BRONZE_CODE_REVISION_INVALID")
+    return revision
 
 
 def option_stream_bronze_path(settings: Any) -> Path:
