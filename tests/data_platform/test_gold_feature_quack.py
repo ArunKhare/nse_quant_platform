@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 import pytest
 
+from nse_quant.data_platform import gold_feature_quack
 from nse_quant.data_platform.gold_feature_quack import (
     GoldFeatureSnapshotPublisher,
     read_gold_feature_snapshot,
@@ -211,4 +212,43 @@ def test_failed_slot_readback_rolls_back_replacement():
         publisher.publish(replacement)
 
     assert connection.execute(GOLD_FEATURE_READ_SQL).fetchall() == before
+    connection.close()
+
+
+
+def test_publish_from_gold_uses_point_in_time_retrieval(monkeypatch):
+    connection = duckdb.connect(":memory:")
+    publisher = GoldFeatureSnapshotPublisher(connection)
+    publisher.initialize()
+    gold_connection = object()
+    as_of = datetime(2026, 1, 3, tzinfo=UTC)
+    expected = _receipt()
+    calls = []
+
+    def retrieve(gold, *, underlying, as_of):
+        calls.append((gold, underlying, as_of))
+        return expected
+
+    monkeypatch.setattr(gold_feature_quack, "retrieve_gold_feature", retrieve)
+    assert publisher.publish_from_gold(
+        gold_connection, underlying="NIFTY", as_of=as_of
+    ) == expected["bundle_sha256"]
+    assert calls == [(gold_connection, "NIFTY", as_of)]
+    connection.close()
+
+
+def test_publish_from_gold_fails_closed_when_feature_unavailable(monkeypatch):
+    connection = duckdb.connect(":memory:")
+    publisher = GoldFeatureSnapshotPublisher(connection)
+    publisher.initialize()
+    monkeypatch.setattr(
+        gold_feature_quack,
+        "retrieve_gold_feature",
+        lambda *_args, **_kwargs: {"status": "FEATURE_NOT_AVAILABLE"},
+    )
+    with pytest.raises(ValueError, match="GOLD_FEATURE_NOT_AVAILABLE"):
+        publisher.publish_from_gold(
+            object(), underlying="NIFTY", as_of=datetime(2026, 1, 3, tzinfo=UTC)
+        )
+    assert connection.execute(GOLD_FEATURE_READ_SQL).fetchall() == []
     connection.close()
