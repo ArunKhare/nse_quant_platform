@@ -16,8 +16,10 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.native_iv30_store import NativeIV30StoreOwner
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as NATIVE_CODEC_VERSION,
+    canonical,
     derive_records,
     make_snapshot,
+    sha,
     snapshot_id,
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
@@ -143,7 +145,15 @@ def preserve_live_native_option_chain_snapshots(
                     capture_event_id=event.capture_event_id,
                     envelope_hash=event.envelope_hash,
                 )
-                if fingerprint != existing[0] or retained != payload:
+                expected_batch_fingerprint = sha(
+                    canonical(
+                        {
+                            "input_file_hash": expected_id,
+                            "events": [(event.capture_event_id, event.envelope_hash)],
+                        }
+                    )
+                )
+                if expected_batch_fingerprint != existing[0] or retained != payload:
                     raise ValueError("NATIVE_LIVE_OPTION_CHAIN_FIRST_WRITE_CONFLICT")
                 receipts.append(
                     {
