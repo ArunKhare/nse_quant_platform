@@ -181,6 +181,12 @@ The following sequence is binding for this cutover. Do not parallelize or skip s
       explicit reader-session lifecycle.
 - [x] Add opt-in real multi-process Quack integration coverage for concurrent
       reader progress, unauthorized SQL/token rejection, and service cleanup.
+- [x] Add an isolated Quack read adapter for exact `gold_decision_bundle@1`
+      receipts, with canonical hash/lineage validation and one-query authorization.
+- [x] Add focused receipt, slot-publication, and reader-revalidation tests plus
+      an opt-in real Quack integration test for the Gold query allowlist.
+- [ ] Run the new Gold Quack module and real integration tests on the local
+      Windows environment and a supported Linux environment before consumer wiring.
 - [ ] Execute the real Quack integration suite on supported Windows and Linux
       environments before any runner is migrated to the service.
 - Test simultaneous capture and paper-loop operation in separate processes.
