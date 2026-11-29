@@ -1021,26 +1021,27 @@ class DecisionLoop:
             metadata=metadata,
         )
 
-        self.positions.create_strategy_position(strategy_position)
-
         leg_positions: list[LegPosition] = []
 
-        for leg, leg_entry_price in zip(proposal.legs, leg_entry_prices, strict=True):
-            leg_position = LegPosition(
-                leg_position_id=(f"{strategy_position.strategy_position_id}:{leg.instrument.tradingsymbol}"),
-                strategy_position_id=strategy_position.strategy_position_id,
-                proposal_id=proposal.proposal_id,
-                strategy=proposal.strategy,
-                instrument=leg.instrument,
-                side=leg.side,
-                lots=leg.lots,
-                opened_at=filled_at,
-                entry_price=leg_entry_price,
-                current_price=leg_entry_price,
-            )
+        with self.positions.transaction():
+            self.positions.create_strategy_position(strategy_position)
 
-            self.positions.create_leg_position(leg_position)
-            leg_positions.append(leg_position)
+            for leg, leg_entry_price in zip(proposal.legs, leg_entry_prices, strict=True):
+                leg_position = LegPosition(
+                    leg_position_id=(f"{strategy_position.strategy_position_id}:{leg.instrument.tradingsymbol}"),
+                    strategy_position_id=strategy_position.strategy_position_id,
+                    proposal_id=proposal.proposal_id,
+                    strategy=proposal.strategy,
+                    instrument=leg.instrument,
+                    side=leg.side,
+                    lots=leg.lots,
+                    opened_at=filled_at,
+                    entry_price=leg_entry_price,
+                    current_price=leg_entry_price,
+                )
+
+                self.positions.create_leg_position(leg_position)
+                leg_positions.append(leg_position)
 
         return strategy_position, leg_positions
 
