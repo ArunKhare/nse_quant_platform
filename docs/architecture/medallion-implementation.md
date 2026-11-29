@@ -612,3 +612,40 @@ is not wired into the dashboard, daily research runner or paper decision loop.
 The focused durable-store and Quack-boundary regression suite is:
 
     uv run pytest -q tests/data_platform/test_research_gold_black76.py tests/data_platform/test_surface_evidence_bundle.py
+
+## Research Gold IV-surface consumer migration
+
+The first historical IV-surface consumer is now migrated from the legacy
+`option_stream` table to the immutable
+`research_option_chain_observations@1` artifact. The projection lives in
+`data_platform.research_gold_iv_surface`; it requires a validated receipt,
+checks the requested underlying and date range against the artifact manifest,
+and retains the Gold artifact ID, SHA-256, Silver revision ID and source ordinal
+on every projected row.
+
+`scripts/iv_surface_report.py` requires an explicit Gold database path,
+artifact ID, expected SHA-256 and timezone-aware `as_of` timestamp. It calls
+the exact audited Gold retrieval API on a read-only connection. It does not
+select a latest artifact, open the legacy operational database, read Parquet,
+or fall back when the requested artifact is unavailable. The existing
+snapshot-level and daily IV-surface formulas remain unchanged; the report is
+research-only and the source artifact's
+`decision_eligibility_asserted=false` value is surfaced in the output.
+
+Example (replace the identifiers and timestamp with the publication receipt
+for the exact artifact being analyzed):
+
+    uv run python scripts/iv_surface_report.py \
+      --gold-db data/gold.duckdb \
+      --artifact-id <artifact-id> \
+      --artifact-sha256 <artifact-sha256> \
+      --as-of 2026-11-29T12:00:00+05:30 \
+      --underlying NIFTY \
+      --from 2026-11-01 \
+      --to 2026-11-28
+
+This is the first consumer slice, not completion of the historical research
+migration. The IV regime classifier, Milestone 2 workflow, dashboard and
+remaining ParquetWarehouse consumers still require separate migration and
+acceptance. No consumer may use the legacy store as an implicit fallback.
+
