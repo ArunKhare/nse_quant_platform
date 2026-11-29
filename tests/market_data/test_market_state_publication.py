@@ -106,3 +106,27 @@ def test_old_source_timestamp_fails_even_if_snapshot_was_just_published(tmp_path
             max_age_seconds=30,
             now=AT + timedelta(seconds=1),
         )
+
+
+def test_medallion_bronze_receipt_is_preserved_as_observational_metadata(tmp_path) -> None:
+    source = payload()
+    source["medallion"] = {
+        "option_stream": {
+            "status": "RECORDED",
+            "source_label": "kite_live_option_stream:capture-run-1:2026-11-28T10:00:00+00:00",
+            "snapshot_id": "a" * 64,
+            "capture_event_id": "b" * 64,
+            "envelope_hash": "c" * 64,
+            "recording_fingerprint": "d" * 64,
+            "decision_eligibility_asserted": False,
+        },
+        "decision_eligibility_asserted": False,
+    }
+    published = publish_market_state_snapshot(tmp_path, source, published_at=AT)
+    latest = read_latest_market_state_snapshot(
+        tmp_path,
+        max_age_seconds=30,
+        now=AT + timedelta(seconds=1),
+    )
+    assert latest["medallion"] == source["medallion"]
+    assert published.exists()
