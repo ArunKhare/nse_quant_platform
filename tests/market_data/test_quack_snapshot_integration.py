@@ -883,7 +883,6 @@ def _market_state_server(port, status, stop):
 
 def _market_state_reader(uri, token, output):
     from nse_quant.market_data.quack_snapshot_boundary import (
-        MarketStateSnapshotUnavailable,
         connect_reader,
         read_market_state_snapshot,
     )
