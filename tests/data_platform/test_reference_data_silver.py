@@ -127,13 +127,13 @@ def _ingest(bronze: Any) -> dict[str, Any]:
     )
 
 
-def _persist(bronze: Any, silver_path: Path, normalizer: Any) -> dict[str, Any]:
+def _persist(bronze: Any, silver_path: Path, receipt: dict[str, Any], normalizer: Any) -> dict[str, Any]:
     with duckdb.connect(str(silver_path)) as silver:
         return normalize_reference_data_batch(
             bronze,
             silver,
-            batch_key=_receipt["batch_key"],
-            manifest_sha256=_receipt["manifest_sha256"],
+            batch_key=receipt["batch_key"],
+            manifest_sha256=receipt["manifest_sha256"],
             normalizer=normalizer,
             actor_id="test-operator",
             code_revision="b" * 40,
@@ -141,15 +141,11 @@ def _persist(bronze: Any, silver_path: Path, normalizer: Any) -> dict[str, Any]:
         )
 
 
-_receipt: dict[str, Any]
-
-
 def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Path) -> None:
-    global _receipt
     bronze, bronze_path, silver_path = _connections(tmp_path)
     try:
-        _receipt = _ingest(bronze)
-        persisted = _persist(bronze, silver_path, RateNormalizer())
+        receipt = _ingest(bronze)
+        persisted = _persist(bronze, silver_path, receipt, RateNormalizer())
     finally:
         bronze.close()
 
@@ -178,8 +174,8 @@ def test_reference_silver_retains_quarantine_without_promoting_it(tmp_path: Path
     global _receipt
     bronze, bronze_path, silver_path = _connections(tmp_path)
     try:
-        _receipt = _ingest(bronze)
-        persisted = _persist(bronze, silver_path, QuarantineNormalizer())
+        receipt = _ingest(bronze)
+        persisted = _persist(bronze, silver_path, receipt, QuarantineNormalizer())
     finally:
         bronze.close()
 
@@ -204,13 +200,13 @@ def test_new_normalizer_version_supersedes_old_assessment(tmp_path: Path) -> Non
     global _receipt
     bronze, bronze_path, silver_path = _connections(tmp_path)
     try:
-        _receipt = _ingest(bronze)
-        old = _persist(bronze, silver_path, RateNormalizer())
+        receipt = _ingest(bronze)
+        old = _persist(bronze, silver_path, receipt, RateNormalizer())
 
         class RateNormalizerV2(RateNormalizer):
             version = "canonical-rate@2"
 
-        new = _persist(bronze, silver_path, RateNormalizerV2())
+        new = _persist(bronze, silver_path, receipt, RateNormalizerV2())
     finally:
         bronze.close()
 
@@ -245,8 +241,8 @@ def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -
     global _receipt
     bronze, _bronze_path, silver_path = _connections(tmp_path)
     try:
-        _receipt = _ingest(bronze)
-        _persist(bronze, silver_path, RateNormalizer())
+        receipt = _ingest(bronze)
+        _persist(bronze, silver_path, receipt, RateNormalizer())
         with duckdb.connect(str(silver_path)) as silver:
             with pytest.raises(
                 ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"
@@ -254,8 +250,8 @@ def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -
                 normalize_reference_data_batch(
                     bronze,
                     silver,
-                    batch_key=_receipt["batch_key"],
-                    manifest_sha256=_receipt["manifest_sha256"],
+                    batch_key=receipt["batch_key"],
+                    manifest_sha256=receipt["manifest_sha256"],
                     normalizer=RateNormalizer(adjustment=0.001),
                     actor_id="test-operator",
                     code_revision="b" * 40,
