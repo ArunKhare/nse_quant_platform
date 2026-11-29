@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import islice
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -128,19 +129,29 @@ def inspect_redis_process_health(
     max_age_seconds: float = 45.0,
     now: datetime | None = None,
     scan_count: int = 100,
+    max_records: int = 1000,
 ) -> RedisHealthReport:
     """Inspect heartbeat keys without writing, deleting or extending their TTLs."""
     if max_age_seconds <= 0:
         raise ValueError("max_age_seconds_must_be_positive")
     if type(scan_count) is not int or scan_count < 1:
         raise ValueError("scan_count_must_be_positive")
+    if type(max_records) is not int or max_records < 1:
+        raise ValueError("max_records_must_be_positive")
     if any(not role or not isinstance(role, str) for role in expected_roles):
         raise ValueError("expected_roles_must_be_nonempty_strings")
     observed_at = (now or datetime.now(UTC)).astimezone(UTC)
     try:
         processes: list[ProcessHealth] = []
         invalid_count = 0
-        for raw_key in client.scan_iter(match="nse_quant:runtime:*", count=scan_count):
+        observed_keys = list(
+            islice(client.scan_iter(match="nse_quant:runtime:*", count=scan_count), max_records + 1)
+        )
+        record_limit_exceeded = len(observed_keys) > max_records
+        if record_limit_exceeded:
+            observed_keys = observed_keys[:max_records]
+            invalid_count += 1
+        for raw_key in observed_keys:
             key = _text(raw_key)
             raw_payload = client.get(key)
             if raw_payload is None:
@@ -195,7 +206,11 @@ def inspect_redis_process_health(
             processes=tuple(sorted(processes, key=lambda item: (item.role, item.key))),
             roles=tuple(role_reports),
             expected_roles=tuple(sorted(set(expected_roles))),
-            error=f"{invalid_count}_invalid_heartbeat_records" if invalid_count else None,
+            error=(
+                "heartbeat_record_limit_exceeded"
+                if record_limit_exceeded
+                else f"{invalid_count}_invalid_heartbeat_records" if invalid_count else None
+            ),
         )
     except Exception as exc:
         return RedisHealthReport(
