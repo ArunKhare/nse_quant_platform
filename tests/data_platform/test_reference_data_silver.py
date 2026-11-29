@@ -1,0 +1,264 @@
+"""Provider-neutral reference Silver assessment integration tests."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import pytest
+
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.reference_data_silver import (
+    NormalizedReferenceRecord,
+    normalize_reference_data_batch,
+    read_reference_data_silver,
+)
+from nse_quant.market_data.provider_registry import (
+    MarketDataProviderRegistry,
+    ProviderCapability,
+    ProviderPayload,
+)
+from nse_quant.market_data.reference_data_ingestion import ingest_reference_data
+
+
+class Provider:
+    provider_id = "rates_archive"
+    capabilities = (ProviderCapability(("reference",), ("risk_free_rate",), ("reference",)),)
+
+    def fetch_reference_data(
+        self, dataset: str, subject: str, from_dt: datetime, to_dt: datetime
+    ) -> tuple[ProviderPayload, ...]:
+        assert (dataset, subject) == ("risk_free_rate", "NIFTY")
+        return (
+            ProviderPayload(
+                "rate-001",
+                b'{"annual_rate":0.0625,"convention":"annual_continuously_compounded"}',
+                datetime(2026, 1, 1, tzinfo=UTC),
+                datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+            ),
+            ProviderPayload(
+                "rate-002",
+                b'{"annual_rate":0.06,"convention":"annual_continuously_compounded"}',
+                datetime(2026, 1, 2, tzinfo=UTC),
+                datetime(2026, 1, 2, 0, 1, tzinfo=UTC),
+            ),
+        )
+
+
+class RateNormalizer:
+    normalizer_id = "canonical_rate"
+    version = "canonical-rate@1"
+
+    def __init__(self, adjustment: float = 0.0) -> None:
+        self.adjustment = adjustment
+
+    def normalize(
+        self, *, dataset: str, subject: str, records: tuple[dict[str, Any], ...]
+    ) -> tuple[NormalizedReferenceRecord, ...]:
+        assert dataset == "risk_free_rate"
+        output = []
+        for row in records:
+            source = json.loads(row["payload"])
+            payload = json.dumps(
+                {
+                    "annual_rate": source["annual_rate"] + self.adjustment,
+                    "convention": source["convention"],
+                    "subject": subject,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+            output.append(
+                NormalizedReferenceRecord(
+                    source_record_id=row["source_record_id"],
+                    record_key=subject,
+                    effective_from=row["source_available_at"],
+                    normalized_payload=payload,
+                )
+            )
+        return tuple(output)
+
+
+class QuarantineNormalizer:
+    normalizer_id = "strict_rate"
+    version = "strict-rate@1"
+
+    def normalize(
+        self, *, dataset: str, subject: str, records: tuple[dict[str, Any], ...]
+    ) -> tuple[NormalizedReferenceRecord, ...]:
+        return tuple(
+            NormalizedReferenceRecord(
+                source_record_id=row["source_record_id"],
+                record_key=row["source_record_id"],
+                normalized_payload=None,
+                status="QUARANTINED",
+                reason_code="SOURCE_FORMAT_UNSUPPORTED",
+            )
+            for row in records
+        )
+
+
+def _connections(tmp_path: Path) -> tuple[Any, Path, Path]:
+    bronze_path = tmp_path / "bronze.duckdb"
+    silver_path = tmp_path / "silver.duckdb"
+    bronze = duckdb.connect(str(bronze_path))
+    AuditLedger(bronze).initialize()
+    BronzeEventStore(bronze).initialize()
+    return bronze, bronze_path, silver_path
+
+
+def _ingest(bronze: Any) -> dict[str, Any]:
+    registry = MarketDataProviderRegistry()
+    registry.register(Provider())
+    return ingest_reference_data(
+        registry,
+        bronze,
+        provider_id="rates_archive",
+        dataset="risk_free_rate",
+        subject="NIFTY",
+        from_dt=datetime(2026, 1, 1, tzinfo=UTC),
+        to_dt=datetime(2026, 1, 31, tzinfo=UTC),
+        actor_id="test-operator",
+        code_revision="a" * 40,
+    )
+
+
+def _persist(bronze: Any, silver_path: Path, normalizer: Any) -> dict[str, Any]:
+    with duckdb.connect(str(silver_path)) as silver:
+        return normalize_reference_data_batch(
+            bronze,
+            silver,
+            batch_key=_receipt["batch_key"],
+            manifest_sha256=_receipt["manifest_sha256"],
+            normalizer=normalizer,
+            actor_id="test-operator",
+            code_revision="b" * 40,
+            initialize=True,
+        )
+
+
+_receipt: dict[str, Any]
+
+
+def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Path) -> None:
+    global _receipt
+    bronze, bronze_path, silver_path = _connections(tmp_path)
+    try:
+        _receipt = _ingest(bronze)
+        persisted = _persist(bronze, silver_path, RateNormalizer())
+    finally:
+        bronze.close()
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+    ):
+        result = read_reference_data_silver(
+            bronze_reader,
+            silver_reader,
+            revision_id=persisted["revision_id"],
+            expected_context_sha256=persisted["context_sha256"],
+            normalizer=RateNormalizer(),
+        )
+
+    assert result["source_verified"] is True
+    assert result["supersession_resolved"] is True
+    assert result["decision_eligibility_asserted"] is False
+    assert len(result["records"]) == 2
+    first = result["records"][0]
+    assert first["status"] == "ACCEPTED"
+    assert json.loads(bytes.fromhex(first["normalized_payload_hex"]))["annual_rate"] == 0.0625
+
+
+def test_reference_silver_retains_quarantine_without_promoting_it(tmp_path: Path) -> None:
+    global _receipt
+    bronze, bronze_path, silver_path = _connections(tmp_path)
+    try:
+        _receipt = _ingest(bronze)
+        persisted = _persist(bronze, silver_path, QuarantineNormalizer())
+    finally:
+        bronze.close()
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+    ):
+        result = read_reference_data_silver(
+            bronze_reader,
+            silver_reader,
+            revision_id=persisted["revision_id"],
+            expected_context_sha256=persisted["context_sha256"],
+            normalizer=QuarantineNormalizer(),
+        )
+
+    assert {row["status"] for row in result["records"]} == {"QUARANTINED"}
+    assert {row["reason_code"] for row in result["records"]} == {"SOURCE_FORMAT_UNSUPPORTED"}
+    assert result["decision_eligibility_asserted"] is False
+
+
+def test_new_normalizer_version_supersedes_old_assessment(tmp_path: Path) -> None:
+    global _receipt
+    bronze, bronze_path, silver_path = _connections(tmp_path)
+    try:
+        _receipt = _ingest(bronze)
+        old = _persist(bronze, silver_path, RateNormalizer())
+
+        class RateNormalizerV2(RateNormalizer):
+            version = "canonical-rate@2"
+
+        new = _persist(bronze, silver_path, RateNormalizerV2())
+    finally:
+        bronze.close()
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+    ):
+        with pytest.raises(ValueError, match="REFERENCE_SILVER_ASSESSMENT_SUPERSEDED"):
+            read_reference_data_silver(
+                bronze_reader,
+                silver_reader,
+                revision_id=old["revision_id"],
+                expected_context_sha256=old["context_sha256"],
+                normalizer=RateNormalizer(),
+            )
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+    ):
+        current = read_reference_data_silver(
+            bronze_reader,
+            silver_reader,
+            revision_id=new["revision_id"],
+            expected_context_sha256=new["context_sha256"],
+            normalizer=RateNormalizerV2(),
+        )
+    assert current["supersession_resolved"] is True
+
+
+def test_same_normalizer_version_cannot_emit_different_content(tmp_path: Path) -> None:
+    global _receipt
+    bronze, _bronze_path, silver_path = _connections(tmp_path)
+    try:
+        _receipt = _ingest(bronze)
+        _persist(bronze, silver_path, RateNormalizer())
+        with duckdb.connect(str(silver_path)) as silver:
+            with pytest.raises(
+                ValueError, match="REFERENCE_SILVER_NORMALIZER_VERSION_CONTENT_MISMATCH"
+            ):
+                normalize_reference_data_batch(
+                    bronze,
+                    silver,
+                    batch_key=_receipt["batch_key"],
+                    manifest_sha256=_receipt["manifest_sha256"],
+                    normalizer=RateNormalizer(adjustment=0.001),
+                    actor_id="test-operator",
+                    code_revision="b" * 40,
+                )
+    finally:
+        bronze.close()
