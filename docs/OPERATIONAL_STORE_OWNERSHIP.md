@@ -196,6 +196,7 @@ Do not enable Quack merely because the extension installs or the synthetic capab
 - [x] Keep Quack disabled by default and move its extension into the optional `quack` installation extra; require a shared URL-safe token when enabled.
 - [x] Add an opt-in real multi-process integration test for the exact `market_state_snapshot` service used by `kite_stream` and `run_paper_loop.py`. It verifies advancing writer publications, three concurrent spawned readers, rejection of unauthorized slot reads/writes, wrong-token rejection, continued authorized reads, and explicit service shutdown.
 - [x] Add a spawned-process acceptance test for immutable file publication: a separate reader observes advancing capture snapshots, and a restarted writer advances the pointer without relying on mutable database access.
+- [x] User confirmed the immutable market-state publication cross-process/restart test and QA passed on 2026-11-29.
 - [x] User confirmed the market-state Quack integration test and QA passed on 2026-11-29.
 
 Focused command (PowerShell):
