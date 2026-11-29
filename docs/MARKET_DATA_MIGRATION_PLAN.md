@@ -1,361 +1,382 @@
-# Operational Market-Data Migration Plan
+# Market-Data and Native Analytics Migration to Medallion
 
-**Status:** Proposed migration contract; implementation and data cutover not authorized  
+**Status:** Proposed migration contract; migration execution and consumer cutover are not authorized  
 **Branch:** `feat/medallion-feature-store`  
-**Authority:** `docs/IMPLEMENTATION_CHARTER.md` and `docs/OPERATIONAL_STORE_OWNERSHIP.md`  
-**Scope:** Clean migration and rebuild of the operational `market_data.duckdb` store
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
+**Scope:** Retire the transitional `market_data.duckdb` path and consolidate live/historical market observations and analytical artifacts into the target Medallion store.
 
 ## 1. Purpose
 
-This plan defines how the operational market-data store is to be populated from provider-captured market observations without carrying forward legacy calculated features, legacy regime labels, or legacy derived market-state outputs.
+The target architecture has three primary DuckDB databases:
 
-The target is one authoritative, charter-compliant operational market-data implementation:
+- `medallion.duckdb`: Bronze, Silver, Gold, evidence evaluations and published analytical/decision-context bundles.
+- `decisions.duckdb`: decisions, consumed evidence, policy snapshots, eligibility and decision audit.
+- `paper_orders.duckdb`: paper orders, fills, positions, exits and lifecycle audit.
 
-- `kite_stream` remains the sole writer of `market_data.duckdb`.
-- Provider-captured observations are the migration inputs.
-- Captured realized-volatility (RV) observations that are available only from the live stream are preserved as source evidence.
-- Current feature definitions and the current canonical options-regime classifier are rebuilt from eligible source observations.
-- The validated immutable market-state publication is generated from the rebuilt operational state and is consumed by `paper_loop`.
-- The live decision path does not wait for Bronze, Silver, or Gold processing.
+`market_data.duckdb` is a transitional source store, not a target database. It must be retired only after its required source observations have been inventoried, migrated or explicitly excluded, the analytical outputs have been rebuilt, and all approved consumers have moved to published Gold decision context.
 
-This is a migration and rebuild plan, not evidence that the target database has been migrated or accepted.
+The migration preserves the P0 ownership guarantees already implemented:
+
+- `kite_stream` remains the sole live market-data capture owner.
+- `paper_loop` remains the owner of decisions and paper-order writes.
+- Quack remains an optional, validated snapshot transport.
+- Redis remains optional telemetry/cache infrastructure and is not an authority or data store.
+
+The target adds one Medallion store-owner process/service that serializes all writes to `medallion.duckdb`. `kite_stream` must not open that file as a competing writer.
+
+This document is a migration contract. It does not authorize live acquisition, historical backfill, user-data migration, publication eligibility, operational cutover, production trading or live broker execution.
 
 ## 2. Locked migration decisions
 
-1. The target `market_data.duckdb` must not contain legacy regime labels or legacy calculated feature values represented as current operational outputs.
-2. Only provider-captured market observations and explicitly approved captured RV observations are migrated as historical inputs.
-3. Current features, feature snapshots, and regime classifications are rebuilt using the current approved implementations.
-4. Derived values that cannot be reproduced from eligible source observations remain unavailable/incomplete. They are never copied from legacy outputs to fill gaps.
-5. Historical source records are preserved with their actual source identity, timestamps, origin, and provenance. Unknown provenance remains unknown.
-6. Migration must not modify or delete the source database. The original source remains available for rollback and audit until separate retention approval.
-7. The three operational stores remain separate. This plan changes only the market-data store.
-8. Bronze/Silver/Gold remain a separate governed analytical pipeline. They are not the live decision feed and are not a prerequisite for each market-data refresh.
-9. Paper-only execution remains in force. This migration grants no live broker execution or production cutover authority.
+1. No `market_data.duckdb` in the target topology.
+2. The target has exactly three primary DuckDB databases: Medallion, decisions and paper orders.
+3. Bronze, Silver and Gold are governed schemas in `medallion.duckdb`; they retain separate dataset contracts, write policies and lifecycle boundaries.
+4. A single Medallion store owner serializes all writes to the Medallion file. The live capture process hands off identified observations through a durable append-only intake journal.
+5. The intake journal is a transport/recovery boundary, not a fourth database, analytical store or independent source of market-data truth.
+6. `kite_stream` is the only live capture owner. No independent process may subscribe to Kite to duplicate capture.
+7. Bronze preserves original provider observations or the earliest retained decoded representation. It must not contain calculated IV, Greeks, IV30, PCR, RV/VRP, spot features or regime labels.
+8. Legacy mixed/enriched records are not reclassified as pristine raw observations. Their original provenance limitations remain explicit.
+9. Captured live-stream RV may be retained as a provenance-bearing historical observation only when its source/calculation identity, units, window and clocks are preserved. It must not be silently relabelled as a newly calculated Gold feature.
+10. Silver normalizes and validates exact Bronze inputs; Gold rebuilds versioned analytics from eligible Silver revisions and approved reference evidence.
+11. The decision loop consumes validated, published Gold context. It never queries arbitrary latest rows or synchronously waits for Medallion work.
+12. The dashboard reads the same published context and decision records as the decision loop.
+13. Migration does not grant decision eligibility. Existing false eligibility assertions remain false; any future eligibility contract requires a separate versioned approval.
+14. The source stores remain unchanged and available for rollback/audit until retention is separately approved.
+15. Paper-only execution remains in force.
 
-## 3. Migration scope and field-level classification
+## 3. Target data flow and ownership
 
-The migration unit is an observation or source record, not an entire legacy table. Tables containing both source fields and calculated fields must be split using an explicit reviewed field allowlist.
+```text
+Kite
+ |
+ v
+kite_stream — sole capture owner
+ |
+ v
+durable append-only intake journal
+ |
+ v
+Medallion store owner — sole writer of medallion.duckdb
+ |
+ +--> bronze schema: immutable source observations
+ |
+ +--> silver schema: normalized, validated, source-linked revisions
+ |
+ +--> gold schema: versioned analytics and live feature builds
+          |
+          v
+     published decision-context bundle
+          |
+     +----+------------------+
+     |                       |
+     v                       v
+ paper_loop               dashboard
+     |
+ +---+-----------------+
+ |                     |
+ v                     v
+decisions.duckdb   paper_orders.duckdb
+```
 
-### 3.1 Preserve and migrate
+The capture handoff must preserve capture-event identity, source sequence where supplied, event/receipt/durable clocks, ordering, payload/envelope hashes, schema version, acknowledgement and recovery position. Acknowledgement semantics must ensure that a process restart cannot silently lose an observation that the capture owner considered durable.
 
-| Source data | Treatment | Conditions |
+The Medallion owner processes the intake journal asynchronously. Bronze acknowledgement, Silver normalization and Gold publication have distinct lifecycle states. A failure in Silver/Gold must not block market capture; it must be visible as pipeline lag or publication unavailability.
+
+## 4. Source inventory and classification
+
+Inventory all current stores before migration, including:
+
+- `market_data.duckdb` and any legacy monolithic DuckDB source.
+- Existing option-stream Bronze/Silver/Gold databases.
+- Native IV30 option-chain Bronze and Silver recording stores.
+- Existing Gold research artifacts and publication manifests.
+- Existing immutable market-state JSON/Parquet snapshots and history manifests.
+- Existing decision and paper-order stores, which remain separate target databases.
+
+For each source, record exact path, database identity, schema, tables, row counts, date ranges, current owner, writer lock state, source contract version and checksums.
+
+### 4.1 Preserve as source observations
+
+| Source | Treatment | Required provenance |
 |---|---|---|
-| Provider-captured spot quotes/ticks | Preserve | Retain provider, instrument identity, source/exchange time when supplied, receipt/capture time, and original units |
-| Provider-captured option quote marks | Preserve | Retain contract identity, expiry, strike, option side, bid/ask/LTP and available source clocks |
-| Provider-captured option-chain observations | Preserve | Retain exact capture identity, expiry scope, quote rows, source provenance and completeness evidence |
-| Provider-captured OHLCV candles | Preserve | Retain interval, session/date, timestamp convention, volume semantics and provider identity |
-| Provider-captured instrument/contract references | Preserve as source references | Do not treat vendor identifiers as canonical identity without the approved instrument mapping |
-| Provider-captured market depth or other supported fields | Preserve | Only fields actually supplied by the provider and covered by an approved schema |
-| Live-stream RV observations | Preserve | These are an explicit exception because the captured RV series is not necessarily reconstructible from the other retained provider history; retain its original value, units, window, as-of/capture clocks, calculation/source identity and provenance |
+| Provider-captured spot ticks/quotes | Bronze source observation | Provider, instrument identifiers, event/source time when supplied, receipt/durable time, payload hash |
+| Provider-captured option quote marks | Bronze source observation | Contract identifiers, expiry, strike, option side, bid/ask/LTP, source clocks and capture identity |
+| Native option-chain snapshots | Bronze source observation | Exact snapshot identity, expiry scope, quote rows, source clocks, completeness and envelope pins |
+| Provider-captured OHLCV candles | Bronze source observation | Provider, interval, session/date, timestamp convention, volume semantics and source identity |
+| Instrument/reference-data payloads | Bronze source observation | Source record identity, original payload, availability/receipt time and source authority state |
+| Live-stream captured RV observations | Preserve as provenance-bearing observation | Original value, units, window, as-of/capture clocks, calculation/source identity and lineage |
 
-A captured RV record is retained as an observation with its actual origin and calculation semantics. It must not be relabelled as a newly rebuilt feature. If its source clock, window, units, or calculation identity is missing, preserve the record as provenance-limited historical evidence but do not make it decision-eligible until the missing contract is resolved.
+Captured RV is not to be overwritten by recomputed RV. If units, window, calculation identity or as-of semantics are missing, retain it only as provenance-limited evidence and do not make it decision-eligible.
 
-### 3.2 Do not migrate as current operational outputs
+### 4.2 Do not migrate as Bronze source observations
 
 | Legacy data | Treatment |
 |---|---|
-| Legacy spot/technical/option feature values | Exclude; rebuild from eligible source observations |
-| Legacy feature snapshots and feature caches | Exclude; regenerate |
-| Legacy daily spot regime labels such as `BULL|NORMAL` | Exclude from the target operational regime output |
-| Legacy daily IV regime labels | Exclude as current canonical regime classifications |
-| Legacy options-regime labels or partial regime labels | Exclude; rebuild with the current canonical classifier |
-| Legacy regime-policy decisions or derived policy labels | Do not migrate as current regime/policy outputs; use the separately governed approved policy artifact path |
-| Legacy derived market-state payloads and cached aggregates | Exclude; republish from the rebuilt target state |
-| Interpolated, synthesized, or gap-filled observations | Exclude unless separately specified as an explicitly labelled derived dataset; never present them as provider-captured observations |
-| Records with ambiguous source/derived semantics | Quarantine for review; do not silently classify as source observations |
+| Calculated IV/Greeks embedded in enriched `option_stream` rows | Do not classify as raw provider observations; retain only as explicitly labelled legacy derived evidence if a consumer requires it |
+| Legacy spot/technical/option feature values | Exclude from current Gold outputs; rebuild from eligible Silver inputs |
+| Legacy feature snapshots and caches | Exclude as current outputs; rebuild |
+| Legacy daily spot labels such as `BULL|NORMAL` | Preserve only as legacy context if needed; do not promote as canonical options regime |
+| Legacy daily IV regime labels | Exclude from canonical regime output |
+| Legacy partial/noncanonical options-regime labels | Exclude; rebuild with the approved classifier |
+| Legacy regime-policy outputs | Do not promote as current policy; rebuild from approved versioned policy |
+| Cached/derived market-state payloads | Do not treat as source observations or Gold decision bundles |
+| Interpolated, synthesized or gap-filled values | Exclude from source capture; any permitted estimate is a separately versioned derived dataset |
+| Ambiguous mixed records | Quarantine with exact source identity and reason |
 
-### 3.3 Mixed tables
+A table name does not prove that all its columns are raw. Every mixed table requires a reviewed field-level mapping. Unknown source/derived semantics remain unknown.
 
-Some legacy tables may contain both provider fields and calculated columns. The migration must:
+### 4.3 Legacy option-stream handling
 
-1. Inspect the actual schema and active writer.
-2. Define a version-controlled field mapping for each source table.
-3. Preserve only the approved source-observation fields and the captured-RV exception.
-4. Exclude calculated feature/Greek/regime fields from the operational source migration unless a field is independently proven to be a provider-supplied observation.
-5. Record rejected, quarantined, and unmapped columns in the migration report.
+The existing enriched option-stream snapshot contract contains calculated IV/Greeks and is not equivalent to the native raw option-chain snapshot contract. Do not merge or relabel these contracts.
 
-A table name alone does not establish that all of its columns are raw provider data.
+- Native raw option-chain snapshots are the preferred Bronze source for quote marks and exact native IV30 replay.
+- Existing enriched option-stream artifacts may be retained as legacy derived evidence with their existing schema/version, origin and hashes.
+- The existing option-stream Silver/Gold calculations must be rebuilt or reconciled from source-linked Silver inputs before they can feed a decision context.
+- No legacy artifact receives a provenance upgrade, decision eligibility or publication status by migration.
 
-## 4. Target operational data flow
+## 5. Target Medallion datasets
 
-```text
-Historical provider-captured observations
-             |
-             v
-      Migration staging
-             |
-   identity / clock / schema /
-   duplicate / provenance checks
-             |
-             v
-      market_data.duckdb
-      (source observations
-       + captured RV evidence)
-             |
-             v
-     Current feature builders
-             |
-             v
-     Current canonical regime
-          classifier
-             |
-             v
-    validated operational state
-             |
-             v
-    immutable market_state_v1
-             |
-             v
-         paper_loop
-```
+### Bronze
 
-For ongoing live operation, `kite_stream` continues to acquire provider observations and remains the sole writer. It updates the operational store, refreshes the current features and regimes, and publishes immutable snapshots. The migration runner must not become a second concurrent writer.
+At minimum, cover:
 
-The Medallion path is separate:
+- Spot source observations.
+- Option quote source observations.
+- Native option-chain snapshots.
+- Provider-captured candle batches.
+- Instrument/reference-data source payloads.
+- Approved external evidence observations.
 
-```text
-Provider capture / retained source evidence
-       -> Bronze -> Silver -> Gold
-```
+Bronze writes are append-only. Exact retries are idempotent; conflicting duplicates are preserved/quarantined. Corrected observations append and reference prior observations when identifiable.
 
-Medallion processing may preserve raw evidence, normalize source-linked records, and build governed analytical artifacts. It must not be inserted synchronously between the live operational store and `paper_loop`.
+### Silver
 
-## 5. Rebuild requirements
+At minimum, cover:
 
-### 5.1 Features
+- Normalized spot observations.
+- Normalized option quotes and option-chain snapshots.
+- Acquired/provider candles.
+- Stable instrument and contract identity versions.
+- Reference-data assessments.
+- Observation quality, quarantine, corrections and supersession.
 
-All current operational features must be generated from the approved feature implementations and eligible migrated observations.
+Every Silver revision must retain source observation IDs, Bronze pins, revision ID, normalizer/schema version, validation status/reasons and availability/recorded clocks.
 
-- Use the charter's canonical candle resampler and completed-bar semantics.
-- Enforce warm-up requirements and session boundaries.
-- Preserve source and calculation provenance.
-- Version feature definitions and calculation code.
-- Keep unavailable values null/unavailable with an explicit reason; never replace them with zero or legacy values.
-- Ensure live refresh and offline/rebuild implementations are reconciled before their outputs are treated as equivalent.
-- Rebuild dependent snapshots only after their source inputs pass validation.
+### Gold
 
-Captured RV observations are retained as described in Section 3.1. Any separately calculated RV feature may be rebuilt only where its input observations and formula contract support a reproducible calculation. Do not overwrite the preserved captured RV evidence with a recomputed value.
+At minimum, cover:
 
-### 5.2 Canonical options regimes
+- Spot features and multi-timeframe features.
+- Completed/aggregated candles.
+- Black-76 contract analytics and Greeks.
+- Native IV30 and volatility surface.
+- Skew and term structure.
+- Realized volatility/HAR-RV and VRP.
+- Canonical institutional options regimes and required spot/market context.
+- Approved breadth/sector/cross-asset features.
+- Live evidence evaluations.
+- Atomic published decision-context bundles.
 
-The operational regime output must use the current canonical four-component taxonomy:
+All calculations must reuse canonical kernels. Each Gold build pins exact Silver revisions, formula/classifier/config versions, parameters, quality rules and availability requirements.
 
-1. IV state
-2. Term structure
-3. Skew
-4. Price action
+## 6. Point-in-time and publication requirements
 
-Every regime result must retain, at minimum, the applicable regime version, classifier version, as-of timestamp, input references/provenance, and availability/completeness status.
+Preserve separate clocks:
 
-Daily spot labels such as `BULL|NORMAL` are contextual market information only. They are not canonical options regimes and must not be mapped into, or used as a fallback for, the four-component regime.
+- `event_ts`: source event time or defined bar/window end.
+- `received_at`: time the platform received the observation.
+- `durable_at`: time the intake/Bronze owner durably preserved it.
+- `published_at`: time a validated Silver/Gold revision became visible.
+- `publication_seq`: committed publication order.
+- `market_as_of`: permitted market-event boundary for a decision.
+- `knowledge_cutoff`: frozen publication/knowledge boundary for a decision.
 
-A regime must not be emitted as decision-eligible when any required component or its point-in-time input is unavailable. The implementation must preserve an explicit unavailable/incomplete state rather than inventing a classification.
+A decision may use only inputs whose event/input cutoff is no later than market_as_of and whose publication visibility is no later than the knowledge cutoff. Freshness, completeness, quality and coherent-input requirements must also pass.
 
-### 5.3 Snapshot publication
+A 10:00–10:15 bar published at 10:15:02 is unavailable to a 10:15:01 decision. Late data must not be backdated. Daily features cannot be published before their required session completion.
 
-After rebuilding and validation, publish a new immutable `market_state_v1` generation. The publisher must:
+Every published decision context pins:
 
-- Reference one coherent set of market-data, feature, and regime inputs.
-- Retain source watermarks and as-of/capture clocks.
-- Report component-level completeness and freshness.
-- Keep capture completeness distinct from decision eligibility.
-- Verify artifact hashes, row counts, schemas, and manifest references.
-- Atomically advance the latest pointer only after validation.
-- Leave the previous valid generation available if a new generation fails validation.
+- Bundle ID and contract version.
+- Underlying/instrument and market context.
+- Market-as-of and knowledge-cutoff boundaries.
+- Exact Gold build/revision IDs.
+- Regime classifier/version and result.
+- Evidence evaluation IDs and definition versions.
+- Strategy version and resolved evidence-policy version.
+- Quality, freshness, completeness and unavailable reasons.
+- Source lineage and content hashes.
 
-The existing `market_state_history_v1` capture-history bundle remains an operational history/read-model artifact. It is not a Gold decision artifact.
-
-## 6. Source inventory and mapping deliverables
-
-Before any write to the target database, produce and review the following inventories:
-
-1. **Source database inventory:** exact source paths, database identity, schema versions, tables, row counts, date ranges, and whether any process currently owns a writer lock.
-2. **Provider observation inventory:** table/column classification, provider, dataset, instrument/contract keys, source timestamp, receipt/capture timestamp, units, interval, and provenance availability.
-3. **Captured RV inventory:** source table, observation count, underlying, window, units/scaling, calculation/source identity, as-of semantics, capture time, and gaps.
-4. **Derived-data exclusion inventory:** legacy feature/regime/cache tables and columns excluded from migration.
-5. **Target mapping specification:** explicit source-to-target field mapping, canonical identity mapping, timestamp conversion rules, null handling, and duplicate policy.
-6. **Uncertainty/quarantine report:** ambiguous rows, missing clocks, unmapped instruments, invalid contracts, conflicting duplicates, and unknown provenance.
-7. **Rebuild dependency manifest:** ordered feature and regime builders, required source datasets, formula/classifier versions, warm-up and coverage requirements.
-8. **Reconciliation report:** counts and hashes by source, target, dataset, instrument, expiry, interval, and trading date.
-
-Do not infer exact table names, source authority, or field semantics from this plan. The inventory must be derived from the checked-out schema and active code at implementation time.
+Publication is atomic for the consumer-defined bundle. Failed publication must not replace the last valid bundle. Retrospective recomputation is explicitly labelled retrospective and is never represented as an operationally published historical artifact.
 
 ## 7. Migration execution protocol
 
-Migration is performed against a closed, verified source snapshot and a new target file. It must not run against a database actively held by `kite_stream` or another writer.
+Migration is performed from closed, verified source snapshots into a new/staged Medallion target. It must not run against a file actively held by a writer.
 
-### Phase 0 — Preflight (read-only)
+### Phase 0 — Read-only preflight
 
-- Record Git commit, configuration identity, data-root resolution, and migration tool version.
-- Confirm no active writer owns the source snapshot.
-- Create a consistent backup using the approved DuckDB ownership procedure.
-- Verify the backup by reopening it read-only and checking expected schema and counts.
-- Inventory source schemas, tables, columns, row counts, date ranges, and provider/source identity.
-- Produce the field-level allowlist and exclusion/quarantine report.
-- Resolve canonical instrument/contract identity mappings.
-- Abort on unresolved critical schema drift or ambiguous source-vs-derived fields.
+1. Record Git commit, configuration identity, `TRADING_DATA_ROOT`, migration-tool version and data-root resolution.
+2. Inventory every relevant DuckDB file, schema, table, row count, date range, owner and writer.
+3. Confirm source files are quiescent; take consistent backups under the current ownership contract.
+4. Verify backups by reopening read-only and reconciling schemas/counts.
+5. Classify source fields as provider observations, captured RV evidence, derived analytics, or unknown/mixed.
+6. Produce field allowlists, exclusions, quarantine report and source-to-target mappings.
+7. Resolve canonical instrument/contract identities and timestamp/unit semantics.
+8. Abort on unresolved critical schema drift or ambiguous source/derived fields.
 
-### Phase 1 — Build an isolated target
+### Phase 1 — Build staged Medallion target
 
-- Create a new target `market_data.duckdb` at a staging path using the current role-scoped schema.
-- Do not overwrite or mutate the existing operational database.
-- Apply only reviewed schema migrations.
-- Record schema version and migration-run identity.
-- Keep the target inaccessible to the live decision loop during staging.
+1. Create a new `medallion.duckdb` staging target with versioned Bronze/Silver/Gold schemas and contracts.
+2. Initialize the Medallion audit and migration ledgers.
+3. Establish one Medallion store owner; no other process opens the target for writes.
+4. Verify intake journal identity, ordering, durability, retry and recovery semantics.
+5. Keep the staged target unavailable to paper-loop and dashboard consumers.
 
-### Phase 2 — Migrate source observations
+### Phase 2 — Import historical source observations
 
-- Read the source snapshot read-only.
-- Migrate only approved provider-captured fields and the captured-RV exception.
-- Preserve original source timestamps and receipt/capture timestamps independently.
-- Normalize timestamps only under a documented, deterministic timezone contract; retain original values when available.
-- Preserve original units and explicitly record any unit conversion.
-- Resolve instrument/contract identity through the approved canonical mapping.
-- Use deterministic source-observation identities and idempotent retry semantics.
-- Do not synthesize missing bars, quotes, RV values, or source clocks.
-- Record every migrated, rejected, quarantined, and duplicate/conflict outcome.
+1. Read source snapshots read-only.
+2. Import only reviewed provider-observation fields and the captured-RV exception.
+3. Preserve original source identity, values, units and independent clocks.
+4. Record source DB/table/row or batch identity and original schema/version.
+5. Use deterministic observation IDs and idempotent retries.
+6. Record migrated, rejected, quarantined, duplicate and conflicting outcomes.
+7. Do not synthesize missing bars, quotes, RV values, clocks or contract identity.
 
-### Phase 3 — Rebuild features
+### Phase 3 — Consolidate existing Medallion artifacts
 
-- Run the current feature builders against the migrated source observations.
-- Use the exact code/config/formula versions recorded in the rebuild manifest.
-- Enforce completed-session/bar rules, warm-up, point-in-time cutoffs, and source availability.
-- Rebuild current feature snapshots; do not import legacy feature snapshots.
-- Preserve captured RV records separately from recomputed RV features.
-- Fail the rebuild when required inputs are absent or invalid; do not silently downgrade to legacy logic.
+1. Inventory existing option-stream Bronze/Silver/Gold and native IV30 Bronze/Silver stores.
+2. Verify every artifact against its original contract, hash, audit record and source pins.
+3. Import only through versioned schema mappings that preserve original IDs, hashes, origin and eligibility assertions.
+4. Keep legacy enriched option-stream evidence separate from native raw-chain observations.
+5. Reject conflicting identities, missing pins, broken lineage or unverifiable audit state.
+6. Retain the original stores unchanged until migration and replay acceptance.
 
-### Phase 4 — Rebuild regimes
+### Phase 4 — Build Silver and Gold
 
-- Run the current canonical options-regime classifier using point-in-time eligible rebuilt inputs.
-- Persist the required regime/classifier versions, as-of timestamps, input references, and component availability.
-- Do not import or translate legacy daily regime labels.
-- Do not publish a decision-eligible regime when any mandatory component is unavailable.
-- Validate deterministic replay for a fixed input set and as-of timestamp.
+1. Normalize migrated Bronze observations through the approved versioned Silver builders.
+2. Preserve invalid and ambiguous rows in quarantine.
+3. Build spot features, candles, option analytics, IV30, RV/VRP and regimes from exact eligible inputs.
+4. Use canonical Black-76, surface, candle-resampling and regime calculation implementations.
+5. Enforce warm-up, completed-session, source-availability and point-in-time rules.
+6. Keep missing inputs unavailable; do not use legacy feature/regime fallbacks.
+7. Preserve captured RV evidence separately from recomputed RV features.
 
 ### Phase 5 — Validate and stage publication
 
-- Run schema, identity, timestamp, duplicate, provenance, coverage, freshness, and feature/regime validation.
-- Compare source observation counts and hashes with target migrated counts and hashes.
-- Reconcile captured RV observations independently.
-- Verify feature and regime rebuild lineage and versions.
-- Generate and verify the immutable market-state manifest and Parquet artifacts.
-- Confirm that the previous published generation remains intact if validation fails.
-- Keep the target staged until all acceptance gates pass.
+1. Reconcile source/target counts and hashes by dataset, instrument, expiry, interval and trading date.
+2. Reconcile captured RV observations independently.
+3. Verify Bronze-to-Silver-to-Gold lineage and exact replay.
+4. Validate all required clocks, identity, schema, quality, completeness and freshness.
+5. Validate native IV30 source pins and Black-76 replay.
+6. Validate regime labels against the canonical registry.
+7. Verify immutable publication manifests and atomic pointer advancement.
+8. Verify failed builds leave the last valid publication intact.
+9. Keep all outputs non-eligible unless a separately approved eligibility contract says otherwise.
 
-### Phase 6 — Controlled cutover
+### Phase 6 — Consumer migration and cutover
 
 Cutover is a separate, explicitly approved operation:
 
-1. Stop the existing `kite_stream` process cleanly.
-2. Confirm all writers have closed their connections.
-3. Take a final source backup and record the cutover watermark.
-4. Apply any approved delta captured after the staging snapshot, using the same idempotent mapping and validation rules.
-5. Run final reconciliation and rebuild affected features/regimes.
-6. Configure the target operational data root/path for the new store.
-7. Start `kite_stream` as the sole market-data writer.
-8. Verify fresh live observations, features, regimes, and snapshot publication.
-9. Start `run_paper_loop.py` only after the published snapshot passes freshness and completeness checks.
-10. Keep paper-only execution and monitor the system through the defined acceptance window.
+1. Freeze and back up the current source stores; record exact watermarks.
+2. Stop legacy writers cleanly and verify all connections are closed.
+3. Start the durable capture intake and Medallion store owner.
+4. Start `kite_stream` as the sole capture owner, handing observations to the intake journal.
+5. Verify Bronze durability, ingestion lag, retry and restart recovery.
+6. Verify Silver and Gold continuously process the captured observations.
+7. Publish a validated point-in-time decision context.
+8. Migrate `paper_loop` to consume the exact published Gold context through the approved read-only interface/Quack transport.
+9. Migrate the dashboard to the same published context and decision records.
+10. Verify decision replay and parity against frozen as-of inputs.
+11. Confirm no active consumer reads `market_data.duckdb`.
+12. Retire the legacy market-data database only after all acceptance gates pass and rollback is rehearsed.
 
-Do not run old and new market-data writers concurrently against the same target. Do not let the paper loop open the mutable market-data database.
+Do not run multiple capture owners. Do not allow multiple processes to write to `medallion.duckdb`. Do not cut over the paper loop to an unvalidated Gold artifact.
 
-## 8. Data quality and reconciliation rules
+## 8. Reconciliation and quality rules
 
-The migration must prove all of the following:
+Migration acceptance must prove:
 
-- Every accepted target source observation maps to an identified source record or explicitly documented capture batch.
+- Every accepted Bronze observation maps to a source record or explicitly identified capture batch.
 - No source record is silently dropped.
-- No derived legacy feature or regime value enters the target as a current output.
-- Duplicate handling is deterministic and conflicts are reported, not silently overwritten.
-- Source time, exchange time, receipt time, capture time, and processing time are not conflated.
-- Timezone and session conversion rules are explicit and reproducible.
-- Instrument, expiry, strike, option side, interval, and provider identities are valid under current contracts.
-- RV units, window, scaling and as-of semantics are consistent; captured RV counts and hashes reconcile.
-- Missing historical coverage remains missing; no synthetic continuity is introduced.
-- Rebuilt features and regimes can be reproduced from the exact migrated input set and code/config versions.
-- Published snapshots contain only the validated target generation and are internally coherent.
-- The paper loop fails closed on missing, stale, incomplete, or inconsistent snapshots.
+- Source/receipt/durable/publication clocks are not conflated.
+- Legacy calculated features and regime labels are not promoted as current Gold outputs.
+- Exact retry and conflict semantics are deterministic.
+- Canonical instrument, expiry, strike, side and provider identity are valid.
+- Captured RV units, window, calculation identity, as-of semantics and hashes reconcile.
+- Missing historical coverage remains missing.
+- Silver revisions are source-linked and replayable.
+- Gold outputs reproduce from exact input revisions and code/config versions.
+- Published bundles are internally coherent and point-in-time valid.
+- The paper loop fails closed on stale, missing, incomplete or inconsistent required context.
+- The dashboard and decision loop resolve the same published bundle.
+- The three primary DuckDB databases have exactly one designated writer each.
+- Redis and Quack remain optional and do not become authoritative data stores.
 
 Any failed reconciliation gate blocks cutover.
 
 ## 9. Rollback and recovery
 
-- The original source database and pre-migration operational database remain unchanged and backed up.
-- The new target is built separately; staging failure does not alter the current operational path.
-- Before cutover, rollback means discard/quarantine the failed staging target and retain the previous operational path.
-- After cutover, rollback requires stopping `kite_stream`, closing all target connections, restoring the previously verified database/path and matching snapshot generation, and restarting only after validation.
-- Do not merge post-cutover target writes back into the legacy database by ad hoc SQL.
-- Capture the cutover watermark and retain post-cutover provider evidence so any recovery/replay can be performed deterministically.
-- A failed rebuild or publication must not replace the last known valid immutable snapshot pointer.
+- Original source stores remain unchanged and backed up until retention approval.
+- The staged Medallion target is isolated from live consumers until accepted.
+- Before cutover, rollback means discard/quarantine the failed staging target and continue the existing transitional path.
+- After cutover, rollback requires stopping the capture handoff and Medallion owner, closing all target connections, restoring the previously verified consumer configuration and immutable snapshot generation, and restarting only after validation.
+- Do not merge post-cutover writes into legacy stores with ad hoc SQL.
+- Retain capture watermarks and intake-journal segments needed for deterministic recovery/replay.
+- Failed builds or publications must not replace the last valid bundle.
+- A migration or replay failure must not invent successful audit events or upgrade eligibility.
 
 ## 10. Acceptance gates
 
 ### Migration acceptance
 
-- [ ] Source inventory and field-level mapping reviewed.
-- [ ] Backup and restore verified.
-- [ ] Target schema is current and role-scoped.
-- [ ] Provider-captured observations reconciled by source and dataset.
-- [ ] Captured live-stream RV observations reconciled independently.
-- [ ] Legacy feature and regime labels excluded.
-- [ ] Quarantined/unmapped records accounted for.
-- [ ] Current features rebuilt with recorded versions and deterministic inputs.
-- [ ] Canonical options regimes rebuilt with all required provenance.
-- [ ] Missing inputs remain explicitly unavailable/incomplete.
-- [ ] Immutable snapshot manifest and artifacts validate.
-- [ ] Rollback procedure rehearsed against staging.
+- [ ] Source inventory and field-level mappings reviewed.
+- [ ] Backups and restore verified.
+- [ ] Staged Medallion schema/contracts validated.
+- [ ] Intake journal durability, idempotency, conflict and restart recovery validated.
+- [ ] Provider observations reconciled by source/dataset.
+- [ ] Captured RV reconciled independently.
+- [ ] Legacy calculated features/regimes excluded from current Gold outputs.
+- [ ] Existing Medallion/native-IV30 artifacts consolidated with exact pins and audit provenance.
+- [ ] Silver normalization and quarantine replay validated.
+- [ ] Gold feature, IV30, RV/VRP and regime builds replay deterministically.
+- [ ] Published decision bundles pass point-in-time, freshness and completeness checks.
+- [ ] Paper-loop and dashboard consumer parity demonstrated.
+- [ ] Rollback rehearsed against staged data.
 
-### Operational acceptance (separate gate)
+### Operational acceptance — separate gate
 
-- [ ] Actual `kite_stream` and `run_paper_loop.py` run concurrently as separate processes.
-- [ ] Live observations continue advancing while the paper loop consumes snapshots.
-- [ ] The paper loop consumes the latest complete, fresh snapshot.
-- [ ] Stale, missing, partial, or inconsistent state blocks new entries.
-- [ ] Decision and paper-order writes remain isolated in their respective stores.
-- [ ] Restart, writer failure, snapshot recovery, and cleanup are verified.
-- [ ] No legacy labels or fallback calculations enter decision inputs.
-- [ ] Paper-only controls remain enforced.
+- [ ] Actual `kite_stream`, Medallion owner, `paper_loop` and dashboard run as independent processes.
+- [ ] Capture continues during Silver/Gold processing and failure.
+- [ ] The Medallion writer serializes writes without lock conflicts or lost acknowledgements.
+- [ ] Paper-loop cycles continue without synchronously waiting for Medallion builds.
+- [ ] Stale/missing/partial publications are detected and handled according to policy.
+- [ ] Process crash/restart and journal replay recover without loss or duplicate mutation.
+- [ ] Quack-enabled and non-Quack modes are validated separately; Quack remains disabled by default until approved.
+- [ ] Redis unavailable does not affect capture or decision processing.
+- [ ] Multi-day paper operation and exact decision replay pass.
+- [ ] `market_data.duckdb` has no remaining production consumer before retirement.
 
-Passing migration tests or synthetic replay does not by itself satisfy operational acceptance. Live broker execution is outside this plan and remains disabled.
+Passing unit, integration, replay or synthetic multi-process tests alone does not establish operational acceptance.
 
-## 11. Implementation work packages
+## 11. Prohibited migration shortcuts
 
-The implementation should proceed sequentially, with one reviewed tranche at a time:
+- Do not migrate derived feature or regime values as original Bronze observations.
+- Do not relabel enriched `option_stream` rows as raw provider ticks.
+- Do not merge native raw-chain and enriched option-stream artifacts into one contract.
+- Do not copy stores blindly or rename tables without versioned mappings.
+- Do not mutate source databases during migration.
+- Do not synthesize missing history, clocks, identity or RV.
+- Do not use a latest-row lookup as a substitute for exact artifact pins.
+- Do not allow the dashboard or paper loop to read mutable Bronze/Silver data.
+- Do not allow multiple writers to `medallion.duckdb`.
+- Do not delete `market_data.duckdb` before consumer migration, reconciliation and rollback acceptance.
+- Do not authorize live trading or production cutover through this migration plan.
 
-| Work package | Deliverable | Dependency |
-|---|---|---|
-| MD-MIG-01 | Source schema/table/column inventory and writer audit | None |
-| MD-MIG-02 | Provider observation and captured-RV field-level mapping | MD-MIG-01 |
-| MD-MIG-03 | Current target schema and isolated migration runner | MD-MIG-02 |
-| MD-MIG-04 | Idempotent source-observation migration and reconciliation ledger | MD-MIG-03 |
-| MD-MIG-05 | Feature rebuild orchestration and reproducibility tests | MD-MIG-04 |
-| MD-MIG-06 | Canonical options-regime rebuild and point-in-time tests | MD-MIG-05 |
-| MD-MIG-07 | Snapshot publication, validation, and rollback tests | MD-MIG-06 |
-| MD-MIG-08 | Controlled data-root cutover and live operational acceptance | MD-MIG-07 |
+## 12. Related contracts
 
-No work package may silently widen its source-field allowlist or import legacy derived outputs. Schema changes and formula/classifier changes must be versioned and reviewed.
-
-## 12. Explicit non-goals
-
-This plan does not:
-
-- Make Bronze the live feed to the decision engine.
-- Require Bronze/Silver/Gold processing before a live decision cycle.
-- Move decisions or paper orders into `market_data.duckdb`.
-- Merge the three operational databases.
-- Treat `market_state_history_v1` as a Gold decision artifact.
-- Promote legacy daily regimes to canonical options regimes.
-- Infer source authority from provider registration order.
-- Synthesize missing provider history or fabricate source clocks.
-- Enable Quack for operational use; it remains subject to its separate acceptance gate and disabled-by-default configuration.
-- Authorize live broker orders or production trading.
-
-## 13. Related contracts
-
-- `docs/IMPLEMENTATION_CHARTER.md`
-- `docs/OPERATIONAL_STORE_OWNERSHIP.md`
-- `docs/P0_IMPLEMENTATION_CLOSURE.md`
-- `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
-- `docs/MEDALLION_ARCHITECTURE_DESIGN.md`
-
-The option-stream Medallion migration is a separate evidence workflow. Its Bronze/Silver/Gold artifacts do not replace the operational source-observation migration or the live `market_data.duckdb` path.
+- `docs/IMPLEMENTATION_CHARTER.md` — authoritative target architecture and evidence/decision contracts.
+- `docs/P0_IMPLEMENTATION_CLOSURE.md` — implemented OP/QK code baseline and deferred operational acceptance.
+- `docs/OPERATIONAL_STORE_OWNERSHIP.md` — transitional operational store ownership and current consumer inventory.
+- `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` — option-stream-specific live/historical artifact migration; must remain consistent with this plan.
+- `docs/architecture/medallion-conceptual.md` — Bronze/Silver/Gold point-in-time principles.
+- `docs/architecture/medallion-implementation.md` — implementation packages, replay and migration controls.
