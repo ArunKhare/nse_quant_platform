@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +23,8 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.live_option_stream_bronze import (
     COMMAND as LIVE_BRONZE_COMMAND,
+)
+from nse_quant.data_platform.live_option_stream_bronze import (
     VERSION as LIVE_BRONZE_VERSION,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import (
@@ -98,10 +99,7 @@ CREATE TABLE IF NOT EXISTS silver.option_stream_attempts (
 def ensure_silver(conn: duckdb.DuckDBPyConnection) -> None:
     AuditLedger(conn).initialize()
     conn.execute(SILVER_DDL)
-    conn.execute(
-        "ALTER TABLE silver.option_stream_revisions "
-        "ADD COLUMN IF NOT EXISTS job_id VARCHAR"
-    )
+    conn.execute("ALTER TABLE silver.option_stream_revisions ADD COLUMN IF NOT EXISTS job_id VARCHAR")
 
 
 def bronze_snapshot_ids(
@@ -196,18 +194,32 @@ def read_bronze_payload(
     if len(rows) != 1:
         raise ValueError("Expected exactly one Bronze variant for snapshot pins")
     (
-        raw, payload_hash, source, session_id, source_record_id, received_at,
-        exchange_ts, payload_format, origin_kind, envelope_json, batch_key,
-        first_job_id, batch_fingerprint, input_file_hash, input_events,
-        inserted_variants, exact_retries, conflict_variants, batch_job_id,
+        raw,
+        payload_hash,
+        source,
+        session_id,
+        source_record_id,
+        received_at,
+        exchange_ts,
+        payload_format,
+        origin_kind,
+        envelope_json,
+        batch_key,
+        first_job_id,
+        batch_fingerprint,
+        input_file_hash,
+        input_events,
+        inserted_variants,
+        exact_retries,
+        conflict_variants,
+        batch_job_id,
         batch_committed_at,
     ) = rows[0]
     payload = bytes(raw)
     if (
         sha(payload) != snapshot_id
         or sha(payload) != payload_hash
-        or (expected_recording_fingerprint is not None
-            and batch_fingerprint != expected_recording_fingerprint)
+        or (expected_recording_fingerprint is not None and batch_fingerprint != expected_recording_fingerprint)
     ):
         raise ValueError("Bronze payload or recording fingerprint does not match exact pins")
     try:
@@ -232,32 +244,26 @@ def read_bronze_payload(
         or event.envelope_json != envelope_json
         or event.source_record_id != snapshot_id
         or event.origin_kind not in {"historical_import", "live_provider"}
-        or (event.origin_kind == "historical_import"
-            and (source != "legacy_option_stream_historical_import"
-                 or payload_format != BRONZE_PAYLOAD_FORMAT))
-        or (event.origin_kind == "live_provider"
-            and (source != LIVE_BRONZE_SOURCE
-                 or payload_format != LIVE_BRONZE_PAYLOAD_FORMAT))
+        or (
+            event.origin_kind == "historical_import"
+            and (source != "legacy_option_stream_historical_import" or payload_format != BRONZE_PAYLOAD_FORMAT)
+        )
+        or (
+            event.origin_kind == "live_provider"
+            and (source != LIVE_BRONZE_SOURCE or payload_format != LIVE_BRONZE_PAYLOAD_FORMAT)
+        )
         or not batch_key
     ):
         raise ValueError("Bronze event envelope or source contract mismatch")
     decoded = json.loads(payload)
-    if (
-        decoded.get("source_label") != source_label
-        or decoded.get("artifact_format") != payload_format
-    ):
+    if decoded.get("source_label") != source_label or decoded.get("artifact_format") != payload_format:
         raise ValueError("Bronze payload source label or format does not match pins")
     if origin_kind == "live_provider":
         artifact_rows = bronze_conn.execute(
-            "SELECT artifact_bytes,first_job_id FROM bronze.input_artifacts "
-            "WHERE artifact_hash=? LIMIT 2",
+            "SELECT artifact_bytes,first_job_id FROM bronze.input_artifacts WHERE artifact_hash=? LIMIT 2",
             [snapshot_id],
         ).fetchall()
-        if (
-            len(artifact_rows) != 1
-            or bytes(artifact_rows[0][0]) != payload
-            or artifact_rows[0][1] != batch_job_id
-        ):
+        if len(artifact_rows) != 1 or bytes(artifact_rows[0][0]) != payload or artifact_rows[0][1] != batch_job_id:
             raise ValueError("LIVE_OPTION_STREAM_BRONZE_INPUT_ARTIFACT_MISMATCH")
         expected_batch_key = sha(canonical([LIVE_BRONZE_COMMAND, source_label, snapshot_id]))
         expected_scope = sha(canonical([LIVE_BRONZE_VERSION, source_label]))
@@ -282,8 +288,7 @@ def read_bronze_payload(
             raise ValueError("LIVE_OPTION_STREAM_BRONZE_AUDIT_JOB_MISSING")
         command, scope_ref, config_hash, code_revision, parent_job_id, created_at = audit[0]
         history = bronze_conn.execute(
-            "SELECT event_index,state,recorded_at FROM medallion_audit.job_events "
-            "WHERE job_id=? ORDER BY event_index",
+            "SELECT event_index,state,recorded_at FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index",
             [batch_job_id],
         ).fetchall()
         if (
@@ -294,8 +299,7 @@ def read_bronze_payload(
             or len(code_revision) != 40
             or any(character not in "0123456789abcdef" for character in code_revision)
             or parent_job_id is not None
-            or [(item[0], item[1]) for item in history]
-            != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+            or [(item[0], item[1]) for item in history] != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
         ):
             raise ValueError("LIVE_OPTION_STREAM_BRONZE_AUDIT_BINDING_MISMATCH")
         planned_at, running_at, succeeded_at = (item[2] for item in history)
@@ -475,8 +479,7 @@ def build_silver_snapshot(
     if (
         not isinstance(document, dict)
         or document.get("source_label") != source_label
-        or document.get("artifact_format")
-        not in {BRONZE_PAYLOAD_FORMAT, LIVE_BRONZE_PAYLOAD_FORMAT}
+        or document.get("artifact_format") not in {BRONZE_PAYLOAD_FORMAT, LIVE_BRONZE_PAYLOAD_FORMAT}
     ):
         raise ValueError("OPTION_STREAM_BRONZE_PAYLOAD_CONTRACT_MISMATCH")
     live_payload = document["artifact_format"] == LIVE_BRONZE_PAYLOAD_FORMAT

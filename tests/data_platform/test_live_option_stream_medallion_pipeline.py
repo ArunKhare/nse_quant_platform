@@ -6,19 +6,18 @@ from types import SimpleNamespace
 
 import duckdb
 
-from scripts.migration.build_option_stream_silver import (
-    build_silver_snapshot,
-    ensure_silver,
-    live_bronze_snapshot_ids,
-    read_bronze_payload,
-)
-
 from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshots,
 )
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
+)
+from scripts.migration.build_option_stream_silver import (
+    build_silver_snapshot,
+    ensure_silver,
+    live_bronze_snapshot_ids,
+    read_bronze_payload,
 )
 
 AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)

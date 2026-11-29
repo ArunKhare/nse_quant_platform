@@ -16,6 +16,8 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.native_iv30_store import NativeIV30StoreOwner
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as NATIVE_CODEC_VERSION,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
     canonical,
     derive_records,
     make_snapshot,
@@ -24,6 +26,8 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     SOURCE as NATIVE_BRONZE_SOURCE,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     preserve_option_chain_snapshot,
     read_recording_bytes,
     scope_id,
@@ -98,18 +102,13 @@ def preserve_live_native_option_chain_snapshots(
     """Persist one native live Bronze event per expiry with verified idempotent retry."""
     if not snapshots:
         raise ValueError("NATIVE_OPTION_CHAIN_SNAPSHOT_REQUIRED")
-    if (
-        not run_id
-        or not actor_id
-        or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None
-    ):
+    if not run_id or not actor_id or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None:
         raise ValueError("NATIVE_OPTION_CHAIN_CAPTURE_IDENTITY_REQUIRED")
 
     prepared: list[tuple[Any, str, bytes, str, str, BronzeEvent]] = []
     for snapshot in snapshots:
         source_label = (
-            f"kite_live_option_chain:{run_id}:"
-            f"{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
+            f"kite_live_option_chain:{run_id}:{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
         )
         document = _snapshot_document(snapshot, ticks)
         payload = make_snapshot(source_label, document)

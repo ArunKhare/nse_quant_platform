@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-
 from migration.build_option_stream_silver import (
     already_built,
     build_silver_snapshot,
@@ -42,16 +41,8 @@ MAX_SILVER_BATCH = 100
 
 def _paths(settings: Any) -> tuple[Path, Path, Path]:
     bronze = option_stream_bronze_path(settings)
-    silver = (
-        Path(settings.medallion.silver.root_path).expanduser()
-        / "option_stream"
-        / "option_stream_silver.duckdb"
-    )
-    gold = (
-        Path(settings.medallion.gold.root_path).expanduser()
-        / "option_stream"
-        / "option_stream_gold.duckdb"
-    )
+    silver = Path(settings.medallion.silver.root_path).expanduser() / "option_stream" / "option_stream_silver.duckdb"
+    gold = Path(settings.medallion.gold.root_path).expanduser() / "option_stream" / "option_stream_gold.duckdb"
     resolved = (bronze.resolve(), silver.resolve(), gold.resolve())
     if len(set(resolved)) != 3:
         raise ValueError("OPTION_STREAM_MEDALLION_STORES_MUST_BE_SEPARATE")
