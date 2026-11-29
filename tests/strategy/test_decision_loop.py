@@ -394,3 +394,58 @@ def test_decision_loop_uses_calibrated_har_forecast_and_keeps_atm_iv_fail_closed
     assert accepted["gate_passed"] is True
     assert accepted["implied_volatility_input"]["source"] == "internal_cm"
     assert accepted["diagnostic_near_expiry_atm_iv"]["used_for_gate"] is False
+
+
+
+def test_split_store_mode_rejects_partial_operational_store_configuration() -> None:
+    with pytest.raises(ValueError, match="requires both decisions_store and paper_orders_store"):
+        DecisionLoop(
+            store=SimpleNamespace(conn=object()),
+            decisions_store=SimpleNamespace(conn=object()),
+            provider=object(),
+            chain_snapshot_provider=object(),
+            broker=PaperBroker(),
+            run_id="partial-split-store",
+            settings=get_settings(),
+        )
+
+
+def test_split_store_mode_rejects_shared_database_connections() -> None:
+    shared_connection = object()
+    with pytest.raises(ValueError, match="three independent database connections"):
+        DecisionLoop(
+            store=SimpleNamespace(conn=shared_connection),
+            decisions_store=SimpleNamespace(
+                conn=shared_connection,
+                schema_role=SimpleNamespace(value="decisions"),
+            ),
+            paper_orders_store=SimpleNamespace(
+                conn=object(),
+                schema_role=SimpleNamespace(value="paper_orders"),
+            ),
+            provider=object(),
+            chain_snapshot_provider=object(),
+            broker=PaperBroker(),
+            run_id="aliased-split-store",
+            settings=get_settings(),
+        )
+
+
+def test_split_store_mode_rejects_misrouted_write_store_roles() -> None:
+    with pytest.raises(ValueError, match="requires decisions and paper_orders schema roles"):
+        DecisionLoop(
+            store=SimpleNamespace(conn=object()),
+            decisions_store=SimpleNamespace(
+                conn=object(),
+                schema_role=SimpleNamespace(value="paper_orders"),
+            ),
+            paper_orders_store=SimpleNamespace(
+                conn=object(),
+                schema_role=SimpleNamespace(value="decisions"),
+            ),
+            provider=object(),
+            chain_snapshot_provider=object(),
+            broker=PaperBroker(),
+            run_id="misrouted-split-store",
+            settings=get_settings(),
+        )
