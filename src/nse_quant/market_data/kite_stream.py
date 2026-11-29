@@ -16,6 +16,10 @@ from kiteconnect import KiteTicker
 from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.integrations.kite_auth import get_authenticated_kite
+from nse_quant.data_platform.live_option_stream_bronze import (
+    preserve_live_option_stream_snapshot,
+    resolve_code_revision,
+)
 
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
@@ -327,6 +331,27 @@ def _market_state_payload(
     }
 
 
+
+def _option_stream_capture_rows(
+    *, store: Any, run_id: str, underlying: str, source_ts: datetime
+) -> list[dict[str, Any]]:
+    """Read the exact option_stream rows persisted for one capture cycle."""
+    cursor = store.conn.execute(
+        """
+        SELECT ts, underlying, expiry, strike, option_type, tradingsymbol,
+               instrument_token, lot_size, spot, ltp, bid, ask, volume, oi,
+               iv, delta, gamma, vega, theta, quote_status,
+               CAST(payload_json AS VARCHAR) AS payload_json
+        FROM option_stream
+        WHERE run_id = ? AND underlying = ? AND ts = ?
+        ORDER BY expiry, instrument_token
+        """,
+        [run_id, underlying, source_ts],
+    )
+    names = [item[0] for item in cursor.description]
+    return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
@@ -387,6 +412,27 @@ def main() -> int:
     data_root = store.path.parent.parent
     status_path = data_root / "market_data" / "latest_stream.json"
     market_state_root = data_root / "market_state"
+    medallion_capture_enabled = (
+        settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
+    )
+    medallion_code_revision: str | None = None
+    medallion_status: dict[str, Any] = {
+        "status": "PENDING" if medallion_capture_enabled else "DISABLED",
+        "decision_eligibility_asserted": False,
+    }
+    if medallion_capture_enabled:
+        try:
+            medallion_code_revision = resolve_code_revision()
+        except ValueError as exc:
+            medallion_status = {
+                "status": "UNAVAILABLE",
+                "reason": str(exc),
+                "decision_eligibility_asserted": False,
+            }
+            print(f"Live option-stream Bronze capture unavailable: {exc}")
+    pending_bronze_capture: tuple[datetime, list[dict[str, Any]]] | None = None
+    next_bronze_capture = 0.0
+    next_bronze_retry = 0.0
 
     try:
         quack_publisher: MarketStateSnapshotPublisher | None = None
@@ -507,6 +553,57 @@ def main() -> int:
                 snapshots=snapshots,
                 spot_token=spot_token,
             )
+
+            monotonic_now = time.monotonic()
+            if (
+                medallion_capture_enabled
+                and medallion_code_revision is not None
+                and pending_bronze_capture is None
+                and monotonic_now >= next_bronze_capture
+            ):
+                bronze_rows = _option_stream_capture_rows(
+                    store=store,
+                    run_id=run_id,
+                    underlying=provider.underlying,
+                    source_ts=capture_ts,
+                )
+                if bronze_rows:
+                    pending_bronze_capture = (capture_ts, bronze_rows)
+                else:
+                    medallion_status = {
+                        "status": "NO_OPTION_STREAM_ROWS",
+                        "source_ts": capture_ts.isoformat(),
+                        "decision_eligibility_asserted": False,
+                    }
+                    next_bronze_capture = monotonic_now + 15
+            if pending_bronze_capture is not None and monotonic_now >= next_bronze_retry:
+                pending_ts, pending_rows = pending_bronze_capture
+                try:
+                    medallion_status = preserve_live_option_stream_snapshot(
+                        settings,
+                        underlying=provider.underlying,
+                        snapshot_ts=pending_ts,
+                        run_id=run_id,
+                        rows=pending_rows,
+                        actor_id="kite_stream",
+                        code_revision=medallion_code_revision or "",
+                    )
+                    pending_bronze_capture = None
+                    next_bronze_capture = monotonic_now + 15
+                    next_bronze_retry = 0.0
+                except Exception as exc:
+                    medallion_status = {
+                        "status": "RETRY_PENDING",
+                        "source_ts": pending_ts.isoformat(),
+                        "reason": f"{type(exc).__name__}: {exc}",
+                        "decision_eligibility_asserted": False,
+                    }
+                    next_bronze_retry = monotonic_now + 1.0
+                    print(
+                        "Live option-stream Bronze append failed; retaining this capture for retry: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+
             atomic_write(
                 status_path,
                 {
@@ -516,6 +613,7 @@ def main() -> int:
                     "ticks": len(current),
                     "expiries": len(snapshots),
                     "completed_spot_candles": len(completed),
+                    "medallion_option_stream": medallion_status,
                 },
             )
 
@@ -542,6 +640,10 @@ def main() -> int:
                         max_age_seconds=int(settings.runtime.stale_seconds),
                     )
                     payload["history_manifest"] = history_manifest
+                    payload["medallion"] = {
+                        "option_stream": medallion_status,
+                        "decision_eligibility_asserted": False,
+                    }
                     published_path = publish_market_state_snapshot(
                         market_state_root,
                         payload,
