@@ -435,7 +435,7 @@ def already_built(
 
 
 def build_silver_snapshot(
-    bronze_conn: duckdb.DuckDBPyConnection,
+    bronze_conn: duckdb.DuckDBPyConnection | None,
     silver_conn: duckdb.DuckDBPyConnection,
     *,
     source_label: str,
@@ -457,6 +457,8 @@ def build_silver_snapshot(
         return {"revision_id": revision_id, "status": "SKIPPED"}
 
     if payload is None:
+        if bronze_conn is None:
+            raise ValueError("BRONZE_CONNECTION_REQUIRED_WHEN_PAYLOAD_NOT_PRELOADED")
         payload = read_bronze_payload(
             bronze_conn,
             source_label=source_label,
