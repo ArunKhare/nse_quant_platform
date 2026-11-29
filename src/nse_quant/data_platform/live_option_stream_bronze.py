@@ -1,0 +1,208 @@
+"""Live option-stream Bronze capture owned by the Kite market-data process.
+
+The operational option_stream remains the low-latency source for current state.
+This module snapshots the exact persisted capture batch into a separate,
+append-only Bronze database. It never opens or mutates market_data.duckdb.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+from nse_quant.data_platform.native_option_chain_snapshot import canonical, json_safe
+
+VERSION = "live-option-stream-bronze@1"
+COMMAND = "ingest.live_option_stream_snapshot@1"
+SOURCE = "kite_live_option_stream"
+PAYLOAD_FORMAT = "live-option-stream-snapshot@1"
+MAX_ROWS = 10_000
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def option_stream_bronze_path(settings: Any) -> Path:
+    """Resolve the dedicated option-stream Bronze file under the governed root."""
+    medallion = getattr(settings, "medallion", None)
+    if medallion is None or medallion.enabled is not True or medallion.bronze.enabled is not True:
+        raise ValueError("OPTION_STREAM_MEDALLION_BRONZE_DISABLED")
+    return (
+        Path(medallion.bronze.root_path).expanduser()
+        / "option_stream"
+        / "option_stream_bronze.duckdb"
+    )
+
+
+def _snapshot_payload(
+    *,
+    underlying: str,
+    snapshot_ts: datetime,
+    run_id: str,
+    rows: list[dict[str, Any]],
+) -> tuple[str, bytes]:
+    if not isinstance(underlying, str) or not underlying or underlying != underlying.strip():
+        raise ValueError("OPTION_STREAM_UNDERLYING_REQUIRED")
+    if not isinstance(run_id, str) or not run_id or run_id != run_id.strip():
+        raise ValueError("OPTION_STREAM_CAPTURE_RUN_REQUIRED")
+    if (
+        not isinstance(snapshot_ts, datetime)
+        or snapshot_ts.tzinfo is None
+        or snapshot_ts.utcoffset() is None
+    ):
+        raise ValueError("OPTION_STREAM_AWARE_CAPTURE_TIMESTAMP_REQUIRED")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
+        raise ValueError("OPTION_STREAM_ROW_BOUND")
+    normalized_rows: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("underlying") != underlying:
+            raise ValueError("OPTION_STREAM_ROW_UNDERLYING_MISMATCH")
+        row_ts = row.get("ts")
+        if not isinstance(row_ts, datetime) or row_ts.tzinfo is None or row_ts.utcoffset() is None:
+            raise ValueError("OPTION_STREAM_ROW_TIMESTAMP_INVALID")
+        if row_ts.astimezone(UTC) != snapshot_ts.astimezone(UTC):
+            raise ValueError("OPTION_STREAM_ROW_TIMESTAMP_MISMATCH")
+        normalized_rows.append(dict(row))
+    source_label = f"kite_live_option_stream:{run_id}:{snapshot_ts.astimezone(UTC).isoformat()}"
+    document = {
+        "artifact_format": PAYLOAD_FORMAT,
+        "source_label": source_label,
+        "snapshot": {
+            "underlying": underlying,
+            "trading_date": snapshot_ts.astimezone(UTC).date().isoformat(),
+            "snapshot_ts": snapshot_ts.astimezone(UTC).isoformat(),
+            "rows": normalized_rows,
+        },
+    }
+    payload = canonical(json_safe(document))
+    if len(payload) > 16_777_216:
+        raise ValueError("OPTION_STREAM_SNAPSHOT_BYTE_BOUND")
+    return source_label, payload
+
+
+def preserve_live_option_stream_snapshot(
+    settings: Any,
+    *,
+    underlying: str,
+    snapshot_ts: datetime,
+    run_id: str,
+    rows: list[dict[str, Any]],
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, Any]:
+    """Append one complete operational option-stream batch as live Bronze evidence.
+
+    The Bronze connection is opened and closed for this call only. This avoids
+    holding the Bronze file lock for the lifetime of kite_stream and allows the
+    independent Silver/Gold worker to read between capture writes.
+    """
+    if not isinstance(actor_id, str) or not 1 <= len(actor_id.encode()) <= 128:
+        raise ValueError("OPTION_STREAM_BRONZE_ACTOR_REQUIRED")
+    if not isinstance(code_revision, str) or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None:
+        raise ValueError("OPTION_STREAM_BRONZE_CODE_REVISION_REQUIRED")
+    source_label, payload = _snapshot_payload(
+        underlying=underlying,
+        snapshot_ts=snapshot_ts,
+        run_id=run_id,
+        rows=rows,
+    )
+    snapshot_id = _sha(payload)
+    batch_key = _sha(canonical([COMMAND, source_label, snapshot_id]))
+    event = BronzeEvent(
+        source=SOURCE,
+        capture_session_id=run_id,
+        source_record_id=snapshot_id,
+        received_at=snapshot_ts.astimezone(UTC),
+        payload=payload,
+        payload_format=PAYLOAD_FORMAT,
+        origin_kind="live_provider",
+    )
+    expected_fingerprint = _sha(
+        json.dumps(
+            {
+                "input_file_hash": snapshot_id,
+                "events": [(event.capture_event_id, event.envelope_hash)],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+    )
+    path = option_stream_bronze_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with duckdb.connect(str(path)) as bronze:
+        ledger = AuditLedger(bronze)
+        ledger.initialize()
+        store = BronzeEventStore(bronze)
+        store.initialize()
+        existing = bronze.execute(
+            "SELECT batch_fingerprint,job_id FROM bronze.ingest_batches WHERE batch_key=?",
+            [batch_key],
+        ).fetchone()
+        if existing is not None:
+            if existing[0] != expected_fingerprint:
+                raise ValueError("OPTION_STREAM_BRONZE_BATCH_IDENTITY_CONFLICT")
+            variants = bronze.execute(
+                "SELECT capture_event_id,envelope_hash FROM bronze.event_variants "
+                "WHERE capture_event_id=? AND envelope_hash=?",
+                [event.capture_event_id, event.envelope_hash],
+            ).fetchall()
+            if variants != [(event.capture_event_id, event.envelope_hash)]:
+                raise ValueError("OPTION_STREAM_BRONZE_EXISTING_VARIANT_MISSING")
+            return {
+                "source_label": source_label,
+                "snapshot_id": snapshot_id,
+                "capture_event_id": event.capture_event_id,
+                "envelope_hash": event.envelope_hash,
+                "recording_fingerprint": existing[0],
+                "job_id": existing[1],
+                "row_count": len(rows),
+                "origin_kind": "live_provider",
+                "decision_eligibility_asserted": False,
+                "status": "ALREADY_RECORDED",
+            }
+        scope = _sha(canonical([VERSION, source_label]))
+        job_id = ledger.plan_job(
+            command_name=COMMAND,
+            actor_id=actor_id,
+            code_revision=code_revision,
+            scope_ref="sha256:" + scope,
+            config_hash=_sha(canonical([VERSION, PAYLOAD_FORMAT, snapshot_id])),
+        )
+        with ledger.execution(job_id):
+            receipt = store.append_batch(
+                (event,),
+                batch_key=batch_key,
+                input_artifact=payload,
+                job_id=job_id,
+                max_events=1,
+                max_payload_bytes=settings.medallion.bronze.max_payload_bytes,
+            )
+            if (
+                receipt.inserted_variants != 1
+                or receipt.exact_retries
+                or receipt.conflict_variants
+                or receipt.already_committed
+            ):
+                raise ValueError("OPTION_STREAM_BRONZE_FIRST_WRITE_NOT_UNIQUE")
+    return {
+        "source_label": source_label,
+        "snapshot_id": snapshot_id,
+        "capture_event_id": event.capture_event_id,
+        "envelope_hash": event.envelope_hash,
+        "recording_fingerprint": expected_fingerprint,
+        "job_id": job_id,
+        "row_count": len(rows),
+        "origin_kind": "live_provider",
+        "decision_eligibility_asserted": False,
+        "status": "RECORDED",
+    }
