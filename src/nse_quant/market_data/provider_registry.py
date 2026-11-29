@@ -1,98 +1,129 @@
 """Vendor-neutral market-data provider contracts and explicit registry."""
+
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
+
 class ProviderRegistryError(ValueError):
     """Base error for provider registration and selection."""
+
+
 class DuplicateProviderError(ProviderRegistryError):
     """A provider identifier is already registered."""
+
+
 class UnknownProviderError(ProviderRegistryError):
     """The explicitly requested provider is not registered."""
+
+
 class UnsupportedProviderCapability(ProviderRegistryError):
     """A provider does not declare the requested capability."""
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderCapability:
     """One independently selectable data capability."""
+
     asset_classes: tuple[str, ...]
     datasets: tuple[str, ...]
     acquisition_modes: tuple[str, ...]
     intervals: tuple[str, ...] = ()
+
     def __post_init__(self) -> None:
-        assets={"index","equity","index_options","equity_options"}
-        modes={"snapshot","streaming","historical","reference"}
+        assets = {"index", "equity", "index_options", "equity_options"}
+        modes = {"snapshot", "streaming", "historical", "reference"}
         if not self.asset_classes or not set(self.asset_classes) <= assets:
             raise ValueError("provider_capability_asset_classes_invalid")
-        if not self.datasets or any(not x or x.strip()!=x for x in self.datasets):
+        if not self.datasets or any(not item or item.strip() != item for item in self.datasets):
             raise ValueError("provider_capability_datasets_required")
         if not self.acquisition_modes or not set(self.acquisition_modes) <= modes:
             raise ValueError("provider_capability_acquisition_modes_invalid")
-        for values, code in ((self.asset_classes,"asset_class"),(self.datasets,"dataset"),
-                             (self.acquisition_modes,"acquisition_mode"),(self.intervals,"interval")):
+        for values, code in (
+            (self.asset_classes, "asset_class"),
+            (self.datasets, "dataset"),
+            (self.acquisition_modes, "acquisition_mode"),
+            (self.intervals, "interval"),
+        ):
             if len(set(values)) != len(values):
                 raise ValueError(f"provider_capability_duplicate_{code}")
+        if any(not item or item.strip() != item for item in self.intervals):
+            raise ValueError("provider_capability_interval_invalid")
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderRequest:
     """A precise capability request; source selection is always explicit."""
+
     asset_class: str
     dataset: str
     acquisition_mode: str
     interval: str | None = None
+
     def __post_init__(self) -> None:
-        if self.asset_class not in {"index","equity","index_options","equity_options"}:
+        if self.asset_class not in {"index", "equity", "index_options", "equity_options"}:
             raise ValueError("provider_request_asset_class_invalid")
-        if not self.dataset or self.dataset.strip()!=self.dataset:
+        if not self.dataset or self.dataset.strip() != self.dataset:
             raise ValueError("provider_request_dataset_required")
-        if self.acquisition_mode not in {"snapshot","streaming","historical","reference"}:
+        if self.acquisition_mode not in {"snapshot", "streaming", "historical", "reference"}:
             raise ValueError("provider_request_acquisition_mode_invalid")
-        if self.interval is not None and (not self.interval or self.interval.strip()!=self.interval):
+        if self.interval is not None and (not self.interval or self.interval.strip() != self.interval):
             raise ValueError("provider_request_interval_invalid")
+
 
 @runtime_checkable
 class MarketDataProviderAdapter(Protocol):
     """Minimal metadata contract; data methods remain domain-specific."""
+
     @property
     def provider_id(self) -> str: ...
+
     @property
     def capabilities(self) -> tuple[ProviderCapability, ...]: ...
 
+
 class MarketDataProviderRegistry:
     """Process-local registry with deterministic, explicit source selection."""
+
     def __init__(self) -> None:
         self._providers: dict[str, MarketDataProviderAdapter] = {}
+
     def register(self, provider: MarketDataProviderAdapter) -> None:
-        provider_id=provider.provider_id
-        capabilities=provider.capabilities
-        if not isinstance(provider_id,str) or _PROVIDER_ID.fullmatch(provider_id) is None:
+        provider_id = provider.provider_id
+        capabilities = provider.capabilities
+        if not isinstance(provider_id, str) or _PROVIDER_ID.fullmatch(provider_id) is None:
             raise ProviderRegistryError("provider_id_must_be_lowercase_slug")
-        if not isinstance(capabilities,tuple) or not capabilities:
+        if not isinstance(capabilities, tuple) or not capabilities:
             raise ProviderRegistryError("provider_capabilities_required")
-        if any(not isinstance(item,ProviderCapability) for item in capabilities):
+        if any(not isinstance(item, ProviderCapability) for item in capabilities):
             raise ProviderRegistryError("provider_capability_contract_invalid")
         if provider_id in self._providers:
             raise DuplicateProviderError(f"provider_already_registered:{provider_id}")
-        self._providers[provider_id]=provider
+        self._providers[provider_id] = provider
+
     def get(self, provider_id: str) -> MarketDataProviderAdapter:
         try:
             return self._providers[provider_id]
         except KeyError as exc:
             raise UnknownProviderError(f"unknown_provider:{provider_id}") from exc
+
     def select(self, provider_id: str, request: ProviderRequest) -> MarketDataProviderAdapter:
         """Return only the named provider, or fail; never choose a fallback."""
-        provider=self.get(provider_id)
-        if not any(self._supports(capability,request) for capability in provider.capabilities):
+        provider = self.get(provider_id)
+        if not any(self._supports(capability, request) for capability in provider.capabilities):
             raise UnsupportedProviderCapability(
                 f"provider_capability_not_supported:{provider_id}:"
                 f"{request.asset_class}:{request.dataset}:{request.acquisition_mode}:{request.interval or '-'}"
             )
         return provider
+
     def provider_ids(self) -> tuple[str, ...]:
         return tuple(sorted(self._providers))
+
     @staticmethod
     def _supports(capability: ProviderCapability, request: ProviderRequest) -> bool:
         if request.asset_class not in capability.asset_classes or request.dataset not in capability.datasets:
@@ -101,10 +132,11 @@ class MarketDataProviderRegistry:
             return False
         return request.interval is None or "*" in capability.intervals or request.interval in capability.intervals
 
+
 def kite_market_data_capabilities(intervals: tuple[str, ...] = ()) -> tuple[ProviderCapability, ...]:
     """Capabilities currently implemented by Kite; no historical options backfill."""
     return (
-        ProviderCapability(("index","equity"),("spot_quote",),("snapshot",)),
-        ProviderCapability(("index","equity"),("historical_ohlcv",),("historical",),intervals),
-        ProviderCapability(("index_options","equity_options"),("option_chain_snapshot",),("snapshot",)),
+        ProviderCapability(("index", "equity"), ("spot_quote",), ("snapshot",)),
+        ProviderCapability(("index", "equity"), ("historical_ohlcv",), ("historical",), intervals),
+        ProviderCapability(("index_options", "equity_options"), ("option_chain_snapshot",), ("snapshot",)),
     )
