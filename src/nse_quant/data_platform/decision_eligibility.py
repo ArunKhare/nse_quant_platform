@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _EVIDENCE_KEYS = frozenset(
@@ -53,6 +53,7 @@ def validate_decision_eligibility(
     policy_id: object = None,
     policy_version: object = None,
     evidence: object = None,
+    evidence_verifier: Callable[[Mapping[str, Any]], bool] | None = None,
 ) -> None:
     """Validate an assertion against a trusted, version-specific policy.
 
@@ -75,8 +76,12 @@ def validate_decision_eligibility(
         or policy_version != policy.policy_version
     ):
         raise EligibilityRejected("ELIGIBILITY_POLICY_MISMATCH")
+    if not policy.policy_id.strip() or not policy.policy_version.strip():
+        raise EligibilityRejected("ELIGIBILITY_POLICY_IDENTITY_INVALID")
     if not policy.required_gate_ids:
         raise EligibilityRejected("ELIGIBILITY_POLICY_HAS_NO_GATES")
+    if evidence_verifier is None:
+        raise EligibilityRejected("ELIGIBILITY_EVIDENCE_VERIFIER_REQUIRED")
     if not isinstance(evidence, list):
         raise EligibilityRejected("ELIGIBILITY_EVIDENCE_REQUIRED")
 
@@ -99,6 +104,12 @@ def validate_decision_eligibility(
         verified_at = _aware_timestamp(item["verified_at"])
         if verified_at > evaluation_time:
             raise EligibilityRejected("ELIGIBILITY_EVIDENCE_FROM_FUTURE")
+        try:
+            independently_verified = evidence_verifier(item)
+        except Exception as exc:
+            raise EligibilityRejected("ELIGIBILITY_EVIDENCE_VERIFICATION_FAILED") from exc
+        if independently_verified is not True:
+            raise EligibilityRejected("ELIGIBILITY_EVIDENCE_NOT_VERIFIED")
         evidence_by_gate[gate_id] = item
 
     if set(evidence_by_gate) != set(policy.required_gate_ids):
