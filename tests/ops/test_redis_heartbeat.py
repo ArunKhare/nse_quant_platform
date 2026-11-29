@@ -98,3 +98,73 @@ def test_settings_loads_redis_url_from_environment(monkeypatch) -> None:
     monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
     settings = Settings(_env_file=None)
     assert settings.redis_url == "redis://localhost:6379/0"
+
+
+def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) -> None:
+    from nse_quant.market_data import kite_stream
+
+    class FakeHeartbeat:
+        def __init__(self) -> None:
+            self.statuses: list[str] = []
+            self.closed = False
+
+        def publish(self, status: str) -> None:
+            self.statuses.append(status)
+
+        def close(self) -> None:
+            self.closed = True
+
+    client = FakeHeartbeat()
+    calls: list[tuple[str | None, str, str, int]] = []
+
+    def from_url(url, *, role, run_id, ttl_seconds):
+        calls.append((url, role, run_id, ttl_seconds))
+        return client
+
+    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", from_url)
+    heartbeat = kite_stream._start_optional_redis_heartbeat(
+        "redis://localhost:6379/0",
+        run_id="capture-1",
+        ttl_seconds=90,
+    )
+    assert heartbeat is client
+    assert calls == [("redis://localhost:6379/0", "kite_stream", "capture-1", 90)]
+    assert client.statuses == ["starting"]
+
+    heartbeat = kite_stream._publish_optional_redis_heartbeat(heartbeat, "running")
+    assert heartbeat is client
+    assert client.statuses == ["starting", "running"]
+
+    kite_stream._close_optional_redis_heartbeat(heartbeat, "stopped")
+    assert client.statuses == ["starting", "running", "stopped"]
+    assert client.closed
+
+
+def test_kite_stream_heartbeat_start_failure_does_not_raise(monkeypatch) -> None:
+    from nse_quant.market_data import kite_stream
+
+    def fail_from_url(*_args, **_kwargs):
+        raise ConnectionError("redis_unavailable")
+
+    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", fail_from_url)
+    assert kite_stream._start_optional_redis_heartbeat(
+        "redis://localhost:6379/0",
+        run_id="capture-2",
+    ) is None
+
+
+def test_kite_stream_heartbeat_publish_failure_disables_telemetry(monkeypatch) -> None:
+    from nse_quant.market_data import kite_stream
+
+    class FailingHeartbeat:
+        closed = False
+
+        def publish(self, _status: str) -> None:
+            raise ConnectionError("redis_disconnected")
+
+        def close(self) -> None:
+            self.closed = True
+
+    heartbeat = FailingHeartbeat()
+    assert kite_stream._publish_optional_redis_heartbeat(heartbeat, "running") is None
+    assert heartbeat.closed
