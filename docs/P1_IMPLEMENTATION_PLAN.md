@@ -178,6 +178,9 @@ those existing records. Do not change the producer schema or heartbeat cadence.
 - Inspection is read-only: SCAN, GET and TTL only. No key refresh, deletion,
   write, restart, retry loop, or trading/decision-loop dependency.
 - Redis remains optional. Without REDIS_URL, the CLI reports DISABLED.
+- SCAN is bounded to at most 1,000 observed keys; exceeding the cap is
+  explicitly reported as degraded. An empty namespace with no expected roles
+  reports NO_EXPECTATIONS rather than HEALTHY.
 - The health snapshot is operational observability only and must never grant
   or revoke strategy, evidence, paper-order or execution eligibility.
 
