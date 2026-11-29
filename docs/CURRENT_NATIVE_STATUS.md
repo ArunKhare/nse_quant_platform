@@ -131,6 +131,29 @@ adoption, or execution.
 auto-coverable. `POINT_IN_TIME_DECISION` remains rejected before recording,
 replay, publication, admission, or execution.
 
+## Native Black-76 IV30 / VRP input integration — 2026-11-29
+
+The VRP decision-loop contract now accepts only a replay-validated native
+Black-76 30-calendar-day constant-maturity observation (`internal_cm`). The
+near-expiry ATM IV remains diagnostic and cannot satisfy the gate. India VIX
+remains a separate proxy-suitability research input and is not a fallback.
+
+`NativeSurfaceIV30Provider` retrieves one explicitly pinned audited Silver
+recording, replays it against its retained Bronze source snapshots, and returns
+the exact replayed result with observation, digest and audit-job identity.
+The DecisionLoop validates source/version/tenor, provenance pins, causal
+timestamps, expiry interpolation bracket and 300-second freshness. Missing or
+invalid evidence keeps the VRP gate closed.
+
+This is an additive contract/provider integration, not an operational
+cutover. The paper-loop runner does not construct the provider. Native
+Bronze/Silver reader ownership and transport must be integrated through the
+owning services; opening a second connection to an active writer's DuckDB file
+is not an accepted shortcut. No data loading, capture activation, publication,
+admission, strategy promotion, decision eligibility, or execution authority is
+granted. Exact replay and provider contract tests were added, but repository QA
+for these commits has not been independently run in this environment.
+
 ## Remaining gates
 
 1. Independently authenticated governance/namespace authority and real lifecycle
