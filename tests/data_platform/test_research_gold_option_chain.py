@@ -364,3 +364,32 @@ def test_builder_rejects_observation_lineage_mismatch(tmp_path):
         )
     silver.close()
     gold.close()
+
+
+
+def test_availability_uses_latest_observation_record_time(tmp_path):
+    silver, gold = _stores(tmp_path)
+    _insert_revision(silver)
+    silver.execute(
+        "UPDATE silver.option_stream_observations SET recorded_at=? "
+        "WHERE revision_id=? AND quality_status='VALID'",
+        [datetime(2026, 1, 2, 11, tzinfo=UTC), "a" * 64],
+    )
+    silver = _readonly_silver(silver, tmp_path)
+    receipt = build_research_gold_option_chain(
+        silver,
+        gold,
+        underlying="NIFTY",
+        start_date=date(2026, 1, 2),
+        end_date=date(2026, 1, 2),
+    )
+    assert receipt["available_at"] == "2026-01-02T11:00:00+00:00"
+    with pytest.raises(ResearchGoldRejected, match="NOT_AVAILABLE_AS_OF"):
+        retrieve_research_gold_option_chain(
+            gold,
+            artifact_id=receipt["artifact_id"],
+            expected_sha256=receipt["artifact_sha256"],
+            as_of=datetime(2026, 1, 2, 10, 30, tzinfo=UTC),
+        )
+    silver.close()
+    gold.close()
