@@ -10,7 +10,6 @@ dependencies = [
   "kiteconnect>=5.0.1",
   "duckdb>=2.0.0,<3.0.0",
   "duckdb-extensions>=0.1.0",
-  "duckdb-extension-quack>=2.0.0,<3.0.0",
   "polars>=1.8.0",
   "pandas>=2.2.0",
   "numpy>=2.0.0",
@@ -43,6 +42,7 @@ dev = [
   "ruff>=0.6.0",
 ]
 redis = ["redis>=5.0.0"]
+quack = ["duckdb-extension-quack>=2.0.0,<3.0.0"]
 
 [dependency-groups]
 dev = [
