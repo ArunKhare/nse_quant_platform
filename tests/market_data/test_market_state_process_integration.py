@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import multiprocessing as mp
 import time
 from datetime import UTC, date, datetime, timedelta
@@ -9,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
-from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateProvider
 from nse_quant.market_data.market_state_publication import (
     MarketStateSnapshotError,
     publish_market_state_snapshot,
     read_latest_market_state_snapshot,
 )
+from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateProvider
 
 
 def _publish_market_state_until_stopped(
@@ -108,10 +109,8 @@ def _publish_market_state_until_stopped(
             stop.wait(0.05)
         status.send(("stopped", generation))
     except BaseException as exc:
-        try:
+        with contextlib.suppress(BrokenPipeError, EOFError, OSError):
             status.send(("failed", type(exc).__name__))
-        except (BrokenPipeError, EOFError, OSError):
-            pass
         raise
     finally:
         status.close()
@@ -139,9 +138,7 @@ def _consume_market_state_until_advancing(
             assert len(provider.get_chain_snapshots()[0].quotes) == 2
             seen.add(str(snapshot["snapshot_id"]))
             time.sleep(0.05)
-        assert len(seen) >= minimum_generations, (
-            "consumer did not observe advancing immutable publications"
-        )
+        assert len(seen) >= minimum_generations, "consumer did not observe advancing immutable publications"
         output.put(("passed", len(seen)))
     except BaseException as exc:
         output.put(("failed", type(exc).__name__, str(exc)))
