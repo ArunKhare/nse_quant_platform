@@ -243,6 +243,17 @@ def read_bronze_payload(
     ):
         raise ValueError("Bronze payload source label or format does not match pins")
     if origin_kind == "live_provider":
+        artifact_rows = bronze_conn.execute(
+            "SELECT artifact_bytes,first_job_id FROM bronze.input_artifacts "
+            "WHERE artifact_hash=? LIMIT 2",
+            [snapshot_id],
+        ).fetchall()
+        if (
+            len(artifact_rows) != 1
+            or bytes(artifact_rows[0][0]) != payload
+            or artifact_rows[0][1] != batch_job_id
+        ):
+            raise ValueError("LIVE_OPTION_STREAM_BRONZE_INPUT_ARTIFACT_MISMATCH")
         expected_batch_key = sha(canonical([LIVE_BRONZE_COMMAND, source_label, snapshot_id]))
         expected_scope = sha(canonical([LIVE_BRONZE_VERSION, source_label]))
         expected_config = sha(canonical([LIVE_BRONZE_VERSION, LIVE_BRONZE_PAYLOAD_FORMAT, snapshot_id]))
