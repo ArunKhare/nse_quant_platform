@@ -15,6 +15,7 @@ from nse_quant.market_data.market_state_publication import (
     publish_market_state_snapshot,
     read_latest_market_state_snapshot,
 )
+from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateProvider
 
 
@@ -126,8 +127,8 @@ def _consume_market_state_until_advancing(
     deadline = time.monotonic() + 15
     try:
         while time.monotonic() < deadline and len(seen) < minimum_generations:
-            snapshot = read_latest_market_state_snapshot(
-                Path(root),
+            snapshot = read_published_market_state_payload(
+                market_state_root=Path(root),
                 max_age_seconds=5,
             )
             assert snapshot["schema_version"] == "market_state_v1"
