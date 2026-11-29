@@ -31,6 +31,17 @@ class EligibilityPolicy:
     policy_version: str
     required_gate_ids: frozenset[str]
 
+    def __post_init__(self) -> None:
+        if any(
+            not isinstance(value, str) or not value.strip()
+            for value in (self.contract_version, self.policy_id, self.policy_version)
+        ):
+            raise ValueError("eligibility_policy_identity_invalid")
+        if not isinstance(self.required_gate_ids, frozenset) or not self.required_gate_ids:
+            raise ValueError("eligibility_policy_gates_invalid")
+        if any(not isinstance(gate, str) or not gate.strip() for gate in self.required_gate_ids):
+            raise ValueError("eligibility_policy_gate_invalid")
+
 
 def _aware_timestamp(value: object) -> datetime:
     if not isinstance(value, str):
@@ -72,6 +83,8 @@ def validate_decision_eligibility(
         raise EligibilityRejected("V1_DECISION_ELIGIBILITY_IMMUTABLY_FALSE")
     if policy is None:
         raise EligibilityRejected("ELIGIBILITY_POLICY_NOT_REGISTERED")
+    if not isinstance(policy, EligibilityPolicy):
+        raise EligibilityRejected("ELIGIBILITY_POLICY_INVALID")
     if (
         policy.contract_version != contract_version
         or policy_id != policy.policy_id
@@ -82,8 +95,6 @@ def validate_decision_eligibility(
         raise EligibilityRejected("ELIGIBILITY_POLICY_IDENTITY_INVALID")
     if not policy.required_gate_ids:
         raise EligibilityRejected("ELIGIBILITY_POLICY_HAS_NO_GATES")
-    if any(not isinstance(gate, str) or not gate.strip() for gate in policy.required_gate_ids):
-        raise EligibilityRejected("ELIGIBILITY_POLICY_GATE_INVALID")
     if evidence_verifier is None:
         raise EligibilityRejected("ELIGIBILITY_EVIDENCE_VERIFIER_REQUIRED")
     if not isinstance(evidence, list):
