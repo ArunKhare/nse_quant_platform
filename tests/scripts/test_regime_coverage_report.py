@@ -106,6 +106,11 @@ def test_regime_report_closes_opened_stores_when_later_open_fails(monkeypatch):
         lambda **_kwargs: market,
     )
     monkeypatch.setattr(regime_coverage_report, "open_decisions_store", fail_open)
+    monkeypatch.setattr(
+        regime_coverage_report,
+        "parse_args",
+        lambda: SimpleNamespace(symbol="NIFTY"),
+    )
     try:
         regime_coverage_report.main()
     except RuntimeError as exc:
