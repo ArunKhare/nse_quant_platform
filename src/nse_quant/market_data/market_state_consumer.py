@@ -22,19 +22,20 @@ def read_published_market_state_payload(
     must obtain the same snapshot identity from the authenticated service; service
     errors and mismatches propagate without falling back to the file payload.
     """
-    file_payload = read_latest_market_state_snapshot(
-        market_state_root,
-        max_age_seconds=max_age_seconds,
-    )
-    if quack_session is None:
-        return file_payload
-    if (
+    if quack_session is not None and (
         isinstance(quack_max_age_seconds, bool)
         or not isinstance(quack_max_age_seconds, (int, float))
         or not math.isfinite(quack_max_age_seconds)
         or quack_max_age_seconds <= 0
     ):
         raise ValueError("quack_max_age_seconds must be finite and positive when Quack is enabled")
+
+    file_payload = read_latest_market_state_snapshot(
+        market_state_root,
+        max_age_seconds=max_age_seconds,
+    )
+    if quack_session is None:
+        return file_payload
 
     from nse_quant.market_data.quack_snapshot_boundary import (
         read_market_state_snapshot,
