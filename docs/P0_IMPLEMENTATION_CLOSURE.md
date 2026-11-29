@@ -1,5 +1,15 @@
 # P0 implementation closure — code baseline
 
+> **Target-architecture clarification — charter v1.2.0 (2026-11-30):**
+> OP-01 records the completed code-level implementation of three independent
+> operational stores in the transitional architecture. It is not a permanent
+> requirement to retain `market_data.duckdb`. The target topology is
+> `medallion.duckdb`, `decisions.duckdb` and `paper_orders.duckdb`;
+> the market-data store is retired only after the separate migration and
+> consumer-acceptance gates pass. This clarification does not reopen or
+> invalidate the completed OP/QK code baseline.
+
+
 **Status:** P0 implementation baseline QA confirmed by user on 2026-11-29. Production/operational acceptance is explicitly deferred.
 **Branch:** `feat/medallion-feature-store`
 **Scope:** OP-01–03, QK-01–03, and VR-01 from the controlling priority matrix.
