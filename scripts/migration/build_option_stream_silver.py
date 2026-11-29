@@ -492,13 +492,17 @@ def build_silver_snapshot(
         raise ValueError("OPTION_STREAM_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
     underlying = snapshot["underlying"]
     rows = snapshot["rows"]
+    expected_trading_date = (
+        snapshot_ts.astimezone(UTC).date()
+        if document["artifact_format"] == LIVE_BRONZE_PAYLOAD_FORMAT
+        else snapshot_ts.date()
+    )
     if (
         not isinstance(underlying, str)
         or not underlying.strip()
         or not isinstance(rows, list)
         or not 1 <= len(rows) <= 10_000
-        or date.fromisoformat(snapshot["trading_date"])
-        != snapshot_ts.astimezone(UTC).date()
+        or date.fromisoformat(snapshot["trading_date"]) != expected_trading_date
     ):
         raise ValueError("OPTION_STREAM_BRONZE_SNAPSHOT_CONTENT_INVALID")
     for row in rows:
