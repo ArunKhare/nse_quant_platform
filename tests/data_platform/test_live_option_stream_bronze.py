@@ -66,6 +66,7 @@ def test_live_option_stream_is_preserved_as_exact_bronze_payload(tmp_path: Path)
         settings,
         underlying="NIFTY",
         snapshot_ts=AT,
+        expiry=date(2026, 12, 3),
         run_id="capture-001",
         rows=_rows(),
         actor_id="kite_stream",
@@ -106,6 +107,7 @@ def test_live_option_stream_capture_is_idempotent_for_same_capture_identity(tmp_
     args = dict(
         underlying="NIFTY",
         snapshot_ts=AT,
+        expiry=date(2026, 12, 3),
         run_id="capture-002",
         rows=_rows(),
         actor_id="kite_stream",
