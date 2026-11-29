@@ -24,6 +24,7 @@ non-authoritative operational telemetry/cache infrastructure.
 |---|---|---|
 | OP-01–OP-03 | Operational store ownership, single-writer process boundaries and immutable market-state handoff | Implemented; user-confirmed code QA |
 | QK-01–QK-03 | Optional Quack publication, authenticated consumption and authorization/lifecycle | Implemented; user-confirmed code QA |
+| VR-01 | Exact-pinned native Black-76 30-calendar-day IV30 evidence for VRP | Code baseline implemented; real-data migration and sustained operational acceptance remain separate |
 
 P0 implementation is not operational migration or acceptance. Cross-process
 acceptance, source/native evidence migration, sustained live capture,
