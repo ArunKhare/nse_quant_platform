@@ -366,7 +366,8 @@ def main() -> int:
         candidate_heartbeat: RedisProcessHeartbeat | None = None
         try:
             if not replay_mode:
-                candidate_heartbeat = RedisProcessHeartbeat.from_environment(
+                candidate_heartbeat = RedisProcessHeartbeat.from_url(
+                    settings.redis_url,
                     role="paper_loop",
                     run_id=run_id,
                     ttl_seconds=heartbeat_ttl,
