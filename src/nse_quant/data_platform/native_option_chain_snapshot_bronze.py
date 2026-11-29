@@ -151,6 +151,7 @@ def preserve_option_chain_snapshot(
             )
         ),
         job_id=job,
+        origin_kind=origin_kind,
         decision_eligibility_asserted=False,
     )
 
