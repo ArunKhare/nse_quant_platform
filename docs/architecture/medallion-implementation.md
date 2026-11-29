@@ -1,5 +1,29 @@
 # Implementation and migration plan
 
+> **Target-architecture supersession — charter v1.2.0 (2026-11-30):**
+> This document records the Medallion foundation and several earlier
+> implementation slices. Sections 9–10 below describe the transitional
+> implementation: standalone native-IV30 Bronze/Silver stores and the
+> three-store operational topology including `market_data.duckdb`. They are
+> not the target persistence topology. The target is exactly three primary
+> DuckDB databases: `medallion.duckdb` (Bronze/Silver/Gold schemas),
+> `decisions.duckdb`, and `paper_orders.duckdb`.
+>
+> The target uses one Medallion store-owner process to serialize all writes
+> to `medallion.duckdb`. `kite_stream` remains the sole capture owner and
+> hands identified source observations through the durable intake journal.
+> Existing native-IV30 and option-stream layer databases are consolidated
+> without changing source pins, hashes, audit records or eligibility. The
+> market-data database is transitional and is retired only after the approved
+> migration, consumer cutover, replay, recovery and operational acceptance.
+>
+> The controlling documents are `docs/IMPLEMENTATION_CHARTER.md` v1.2.0,
+> `docs/MARKET_DATA_MIGRATION_PLAN.md` and
+> `docs/P1_IMPLEMENTATION_PLAN.md`. Where older work-package text below
+> conflicts with those documents, the v1.2.0 target and migration contract
+> take precedence. This notice does not itself authorize migration or cutover.
+
+
 Status: proposed rollout with Patch A1 foundation implemented in this bundle.
 No production tables, capture hooks, backfill scripts or trading settings are changed.
 
@@ -165,7 +189,7 @@ operating-environment and responsible-owner decisions. These are currently unres
 
 Do not describe this commit as a completed feature store or production migration.
 
-## 9. Native IV30 dedicated store owner (P0.1)
+## 9. Native IV30 dedicated stores — transitional implementation (P0.1)
 
 The native option-surface IV30 path now has an explicit connection-lifecycle
 boundary in `nse_quant.data_platform.native_iv30_store`.
@@ -200,7 +224,7 @@ read-only reader roles, missing-store behavior and reopening through a fresh
 owner instance. These tests must be run in the target local environment before
 this slice is considered validated.
 
-## 10. Three-store runtime ownership boundary (P0)
+## 10. Three-store operational ownership — transitional implementation (P0)
 
 The operational runtime uses three independent DuckDB write domains:
 
