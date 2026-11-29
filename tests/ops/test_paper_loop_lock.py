@@ -95,7 +95,6 @@ def test_process_lock_is_released_after_owner_process_is_terminated(tmp_path: Pa
             owner.wait(timeout=10)
 
 
-
 def test_kite_stream_lock_excludes_a_second_market_data_writer(tmp_path: Path) -> None:
     lock_path = tmp_path / "market-data.lock"
     owner = OperationalProcessLock(lock_path, role="kite_stream")
