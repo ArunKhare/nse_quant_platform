@@ -10,7 +10,9 @@ from nse_quant.data_platform import legacy_silver_common as silver_base
 from nse_quant.data_platform import native_option_chain_snapshot_silver as silver
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
-from nse_quant.market_data.historical_option_chain_ingestion import ingest_historical_option_chain
+from nse_quant.market_data.historical_option_chain_ingestion import (
+    ingest_historical_option_chain,
+)
 from nse_quant.market_data.provider_registry import (
     MarketDataProviderRegistry,
     ProviderCapability,
@@ -104,7 +106,8 @@ def test_historical_option_chain_ingests_to_native_bronze(tmp_path: Path) -> Non
         assert receipt["decision_eligibility_asserted"] is False
         assert receipt["source_label"] == "historical_option_chain:history_vendor:stable-source-record-001"
         row = bronze.execute(
-            f"SELECT origin_kind, payload_format FROM {BronzeEventStore(bronze).object_name('event_variants')} WHERE capture_event_id=?",
+            f"SELECT origin_kind, payload_format FROM {BronzeEventStore(bronze).object_name('event_variants')} \
+            WHERE capture_event_id=?",
             [receipt["capture_event_id"]],
         ).fetchone()
         assert row == ("historical_import", "native-option-chain-snapshot@1")
@@ -113,11 +116,11 @@ def test_historical_option_chain_ingests_to_native_bronze(tmp_path: Path) -> Non
         bronze.close()
 
 
-def test_historical_option_chain_rejects_unadvertised_capability_before_write(tmp_path: Path) -> None:
+def test_historical_option_chain_rejects_unadvertised_capability_before_write(
+    tmp_path: Path,
+) -> None:
     provider = HistoricalProvider([_snapshot()])
-    provider.capabilities = (
-        ProviderCapability(("index_options",), ("option_chain_snapshot",), ("snapshot",)),
-    )
+    provider.capabilities = (ProviderCapability(("index_options",), ("option_chain_snapshot",), ("snapshot",)),)
     registry = MarketDataProviderRegistry()
     registry.register(provider)
     bronze = _bronze(tmp_path / "bronze.duckdb")
@@ -135,7 +138,9 @@ def test_historical_option_chain_rejects_unadvertised_capability_before_write(tm
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
-        assert bronze.execute(f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}").fetchone() == (0,)
+        assert bronze.execute(
+            f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}"
+        ).fetchone() == (0,)
     finally:
         bronze.close()
 
@@ -172,12 +177,16 @@ def test_historical_option_chain_rejects_invalid_provider_results(
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
-        assert bronze.execute(f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}").fetchone() == (0,)
+        assert bronze.execute(
+            f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}"
+        ).fetchone() == (0,)
     finally:
         bronze.close()
 
 
-def test_historical_option_chain_rejects_duplicate_source_record_ids(tmp_path: Path) -> None:
+def test_historical_option_chain_rejects_duplicate_source_record_ids(
+    tmp_path: Path,
+) -> None:
     provider = HistoricalProvider([_snapshot(), _snapshot(at=datetime(2026, 1, 5, 9, 16, tzinfo=UTC))])
     registry = MarketDataProviderRegistry()
     registry.register(provider)
@@ -196,7 +205,9 @@ def test_historical_option_chain_rejects_duplicate_source_record_ids(tmp_path: P
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
-        assert bronze.execute(f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}").fetchone() == (0,)
+        assert bronze.execute(
+            f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}"
+        ).fetchone() == (0,)
     finally:
         bronze.close()
 
