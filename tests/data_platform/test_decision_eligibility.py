@@ -175,3 +175,20 @@ def test_future_true_rejects_future_dated_evidence():
             evidence_verifier=lambda _item: True,
         )
 
+
+
+
+def test_research_gold_v1_true_is_permanently_rejected():
+    with pytest.raises(
+        EligibilityRejected, match="V1_DECISION_ELIGIBILITY_IMMUTABLY_FALSE"
+    ):
+        validate_decision_eligibility(
+            contract_version="research_option_chain_observations@1",
+            asserted=True,
+            evaluated_at="2026-11-29T10:30:00+00:00",
+            policy=_policy(),
+            policy_id="native-iv30-production-acceptance",
+            policy_version="1.0.0",
+            evidence=_evidence(),
+            evidence_verifier=lambda _item: True,
+        )
