@@ -71,7 +71,7 @@ def _decode_evidence(
     raw: bytes,
     expected_sha256: str,
     kind: str,
-) -> dict[str, Any]:
+) -> Any:
     if (
         type(raw) is not bytes
         or not 0 < len(raw) <= MAX_EVIDENCE_BYTES
@@ -88,7 +88,10 @@ def _decode_evidence(
         or set(document) != {"kind", "data"}
         or document["kind"] != kind
         or native_canonical(document) != raw
-        or not isinstance(document["data"], dict)
+        or (
+            (kind in {"calendar", "rate"} and not isinstance(document["data"], dict))
+            or (kind == "forward" and not isinstance(document["data"], list))
+        )
     ):
         raise ResearchGoldBlack76Rejected("EVIDENCE_ARTIFACT_KIND_OR_CANONICAL_INVALID")
     return document["data"]
