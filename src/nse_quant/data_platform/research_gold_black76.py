@@ -53,12 +53,15 @@ def _pin(value: object) -> bool:
 
 
 def _clock(value: object) -> datetime:
-    if not isinstance(value, str):
+    if isinstance(value, datetime):
+        result = value
+    elif isinstance(value, str):
+        try:
+            result = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ResearchGoldBlack76Rejected("AWARE_SOURCE_CLOCK_REQUIRED") from exc
+    else:
         raise ResearchGoldBlack76Rejected("AWARE_SOURCE_CLOCK_REQUIRED")
-    try:
-        result = datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise ResearchGoldBlack76Rejected("AWARE_SOURCE_CLOCK_REQUIRED") from exc
     if result.tzinfo is None or result.utcoffset() is None:
         raise ResearchGoldBlack76Rejected("AWARE_SOURCE_CLOCK_REQUIRED")
     return result.astimezone(UTC)
@@ -193,6 +196,8 @@ def build_research_gold_black76_bundle(
         or policy["delta"] != cm.DELTA_CONVENTION
     ):
         raise ResearchGoldBlack76Rejected("UNSUPPORTED_OR_MISALIGNED_BLACK76_POLICY")
+    policy = dict(policy)
+    policy["as_of"] = snapshot_ts.isoformat()
     calendar = _decode_evidence(calendar_artifact, calendar_sha256, "calendar")
     forward_data = _decode_evidence(forward_artifact, forward_sha256, "forward")
     rate_data = _decode_evidence(rate_artifact, rate_sha256, "rate")
