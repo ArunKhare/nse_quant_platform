@@ -106,31 +106,53 @@ documentation updates and all mandatory quality gates before proceeding.
 
 **Remaining acceptance:**
 
-- [ ] Focused heartbeat tests pass on the target Windows environment.
-- [ ] Ruff and mypy pass for changed source/tests.
-- [ ] Full test suite passes.
+- [x] Focused heartbeat tests pass on the target Windows environment (user-confirmed 2026-11-29).
+- [x] Ruff, mypy and repository QA/tests pass for the RD-01 implementation and cleanup (user-confirmed 2026-11-29).
 - [ ] Opt-in real-Redis test validates status and TTL.
 - [ ] Capture and paper-loop operation continue normally with Redis absent,
       unavailable or disconnected.
 - [ ] Distinct process/run keys expire and terminal states are observable.
 
-### 5.3 RD-02 through RD-04 — controlled discovery and implementation
+### 5.3 RD-02 — runtime dependency and lifecycle isolation
 
-The current P1 plan records these as pending inspection; it does not yet
-provide independent, approved requirement-level acceptance text for each ID.
-Do not infer features from the existence of the Redis heartbeat.
+**Implementation boundary:**
 
-Before implementing each ID:
+- Redis connection creation, PING, heartbeat SET and client close run on a
+  dedicated process-owned background worker, never on the Kite capture loop
+  or paper decision loop.
+- Application loops submit heartbeat statuses through a bounded, non-blocking
+  latest-status queue. Stale pending updates are coalesced rather than allowed
+  to build an unbounded backlog.
+- The worker creates, uses and closes its Redis client on the same thread.
+  Startup and network failures disable only telemetry.
+- Shutdown queues the final lifecycle status and performs a bounded worker
+  join. Redis remains optional and non-authoritative; this does not introduce
+  a reconnect policy, cache consumer, lock, lease or coordination mechanism.
 
-1. Inspect Redis settings, dependency groups, connection lifecycle and all
-   Redis call sites.
-2. Inspect key namespaces, payload schemas, TTLs and current cache use.
-3. Inspect failure/reconnect behavior and whether any call can block a
-   capture or decision path.
-4. Map the findings to the approved RD-02/RD-03/RD-04 requirement wording.
-5. Define one bounded change and explicit tests for that requirement.
-6. Keep the service optional and non-authoritative unless a separate approved
-   architecture amendment says otherwise.
+**Acceptance:**
+
+- [ ] Worker connection setup can be blocked while capture/decision status
+      submission remains non-blocking.
+- [ ] Queue depth remains bounded and latest status wins under backpressure.
+- [ ] Client creation/use/close remain on the worker thread.
+- [ ] Connection and write failures do not block capture or decision work.
+- [ ] Terminal status is delivered when Redis is healthy and shutdown completes
+      within the documented bound.
+- [ ] Focused Windows QA, full Ruff, mypy and pytest gates pass.
+
+### 5.4 RD-03 through RD-04 — controlled discovery and implementation
+
+These remain pending focused inspection against the approved charter and
+actual runtime consumers. Do not infer features from the existence of the
+heartbeat or worker.
+
+Before each requirement:
+
+1. Inspect key namespaces, payload schemas, TTLs and actual consumers.
+2. Inspect health/degraded-state and recovery semantics already implemented.
+3. Map findings to the approved requirement wording before selecting a change.
+4. Define one bounded implementation and explicit tests.
+5. Keep Redis optional and non-authoritative.
 
 No Redis Streams, pub/sub, distributed locks, cache-as-source-of-truth or
 writer coordination may be added by inference.
