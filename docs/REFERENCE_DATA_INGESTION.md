@@ -1,7 +1,7 @@
 # Provider reference-data Bronze ingestion
 
-Status: provider-neutral raw Bronze ingestion boundary implemented; no provider
-or source authority selected.
+Status: provider-neutral raw Bronze ingestion and exact-pinned Bronze verification
+implemented; no provider or source authority selected.
 
 ## Contract
 
