@@ -112,7 +112,7 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
         def publish(self, status: str) -> None:
             self.statuses.append(status)
 
-        def close(self) -> None:
+        def close(self, final_status: str | None = None) -> None:
             self.closed = True
 
     client = FakeHeartbeat()
