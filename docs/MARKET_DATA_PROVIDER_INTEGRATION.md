@@ -9,7 +9,9 @@ The provider integration is a vendor-neutral acquisition boundary. It supports
 broker-connected market data today and future independent sources for historical
 backfill and research across index/equity cash and index/equity options, plus
 separate reference-data feeds such as expiry calendars, rates, forward
-observations and corporate actions.
+observations and corporate actions. External reference-data integration is a
+required platform capability; the specific providers and source authorities
+remain undecided and are intentionally not nominated by this contract.
 
 A provider adapter owns vendor-specific authentication, transport, pagination,
 streaming, rate limits, retries and native-response decoding. It does not own
