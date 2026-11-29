@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -14,7 +14,6 @@ from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     HistoricalCandleProvider,
-    HistoricalOptionChainProvider,
     HistoricalOptionChainProvider,
     LiveOptionChainProvider,
     MarketDataProviderRegistry,
