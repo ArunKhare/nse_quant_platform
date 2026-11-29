@@ -239,7 +239,7 @@ writer responsibilities.
 | Process | Store | Access | Responsibility |
 |---|---|---|---|
 | `kite_stream` | `market_data.duckdb` | Sole writer | Current option stream, chain summaries, option features, spot capture and market-state publication |
-| `kite_stream` | `option_stream_bronze.duckdb` | Short-lived append writer | Immutable `live_provider` option-stream snapshots; one append per 15-second capture sample |
+| `kite_stream` | `option_stream_bronze.duckdb` | Short-lived append writer | Immutable `live_provider` option-stream snapshots; one append per 30-second capture sample |
 | `run_option_stream_medallion.py` | `option_stream_bronze.duckdb` | Bounded read-only access | Copies exact Bronze payloads and pins; closes Bronze before Silver writes |
 | `run_option_stream_medallion.py` | `option_stream_silver.duckdb` | Sole writer | Audited `option-stream-silver@2` revisions and attempt records |
 | `run_option_stream_medallion.py` | `option_stream_gold.duckdb` | Sole writer | Audited, versioned `option_chain_features@1` builds |
