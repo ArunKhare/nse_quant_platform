@@ -21,7 +21,7 @@ from nse_quant.market_data.quack_snapshot_boundary import (
     serve,
 )
 
-MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
+MAX_ARTIFACT_BYTES = 65 * 1024 * 1024
 RECEIPT_KEYS = frozenset(
     {"status", "artifact", "artifact_sha256", "decision_eligibility_asserted"}
 )
