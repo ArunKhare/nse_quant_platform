@@ -191,6 +191,7 @@ def test_publish_from_gold_uses_exact_retrieval(monkeypatch):
     publisher = ResearchGoldSnapshotPublisher(connection)
     publisher.initialize()
     expected = _receipt()
+    gold = object()
     calls = []
     as_of = datetime(2026, 1, 3, tzinfo=UTC)
 
@@ -202,14 +203,14 @@ def test_publish_from_gold_uses_exact_retrieval(monkeypatch):
         research_gold_quack, "retrieve_research_gold_option_chain", retrieve
     )
     assert publisher.publish_from_gold(
-        object(),
+        gold,
         artifact_id=expected["artifact"]["artifact_id"],
         expected_sha256=expected["artifact_sha256"],
         as_of=as_of,
     ) == expected["artifact_sha256"]
     assert calls == [
         (
-            calls[0][0],
+            gold,
             expected["artifact"]["artifact_id"],
             expected["artifact_sha256"],
             as_of,
