@@ -266,3 +266,29 @@ def test_reference_silver_exact_retry_reuses_original_audit_job(tmp_path: Path) 
     assert second["inserted"] is False
     assert second["revision_id"] == first["revision_id"]
     assert second["job_id"] == first["job_id"]
+
+
+def test_reference_silver_reader_rejects_tampered_normalized_record(tmp_path: Path) -> None:
+    bronze, bronze_path, silver_path = _connections(tmp_path)
+    receipt = _ingest(bronze)
+    bronze.close()
+    persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
+    with duckdb.connect(str(silver_path)) as writer:
+        writer.execute(
+            "UPDATE silver.reference_data_records SET record_bytes=? "
+            "WHERE revision_id=? AND ordinal=0",
+            [b"tampered", persisted["revision_id"]],
+        )
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+        pytest.raises(ValueError, match="REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH"),
+    ):
+        read_reference_data_silver(
+            bronze_reader,
+            silver_reader,
+            revision_id=persisted["revision_id"],
+            expected_context_sha256=persisted["context_sha256"],
+            normalizer=RateNormalizer(),
+        )
