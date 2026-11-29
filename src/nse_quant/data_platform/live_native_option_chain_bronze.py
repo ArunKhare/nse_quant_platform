@@ -96,30 +96,34 @@ def preserve_live_native_option_chain_snapshots(
     ):
         raise ValueError("NATIVE_OPTION_CHAIN_CAPTURE_IDENTITY_REQUIRED")
 
+    prepared: list[tuple[Any, str, bytes, str, str, BronzeEvent]] = []
+    for snapshot in snapshots:
+        source_label = (
+            f"kite_live_option_chain:{run_id}:"
+            f"{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
+        )
+        document = _snapshot_document(snapshot, ticks)
+        payload = make_snapshot(source_label, document)
+        expected_id = snapshot_id(payload)
+        scope = scope_id(source_label)
+        event = BronzeEvent(
+            NATIVE_BRONZE_SOURCE,
+            scope,
+            NATIVE_BRONZE_SOURCE,
+            snapshot.ts.astimezone(UTC),
+            payload,
+            NATIVE_CODEC_VERSION,
+            "live_provider",
+        )
+        prepared.append((snapshot, source_label, payload, expected_id, scope, event))
+
     owner = NativeIV30StoreOwner(settings)
     receipts: list[dict[str, Any]] = []
     with owner.bronze_writer() as bronze:
         AuditLedger(bronze).initialize()
         store = BronzeEventStore(bronze)
         store.initialize()
-        for snapshot in snapshots:
-            source_label = (
-                f"kite_live_option_chain:{run_id}:"
-                f"{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
-            )
-            document = _snapshot_document(snapshot, ticks)
-            payload = make_snapshot(source_label, document)
-            expected_id = snapshot_id(payload)
-            scope = scope_id(source_label)
-            event = BronzeEvent(
-                NATIVE_BRONZE_SOURCE,
-                scope,
-                NATIVE_BRONZE_SOURCE,
-                snapshot.ts.astimezone(UTC),
-                payload,
-                NATIVE_CODEC_VERSION,
-                "live_provider",
-            )
+        for snapshot, source_label, payload, expected_id, scope, event in prepared:
             existing = bronze.execute(
                 "SELECT batch_fingerprint,job_id FROM bronze.ingest_batches WHERE batch_key=?",
                 [scope],
