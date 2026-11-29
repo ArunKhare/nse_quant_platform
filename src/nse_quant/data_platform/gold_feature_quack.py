@@ -99,7 +99,8 @@ def validate_gold_feature_receipt(receipt: object) -> tuple[dict[str, Any], byte
     feature = bundle["feature"]
     if not isinstance(bronze, dict) or set(bronze) != BRONZE_PIN_KEYS:
         raise ValueError("GOLD_FEATURE_BRONZE_LINEAGE_INCOMPLETE")
-    if not all(_pin(bronze[key]) for key in ("snapshot_id", "capture_event_id", "envelope_hash", "recording_fingerprint")):
+    required_pins = ("snapshot_id", "capture_event_id", "envelope_hash", "recording_fingerprint")
+    if not all(_pin(bronze[key]) for key in required_pins):
         raise ValueError("GOLD_FEATURE_BRONZE_PIN_INVALID")
     if not isinstance(bronze["source_label"], str) or not bronze["source_label"].strip():
         raise ValueError("GOLD_FEATURE_SOURCE_LABEL_REQUIRED")
@@ -146,7 +147,6 @@ class GoldFeatureSnapshotPublisher:
     def publish(self, receipt: object) -> str:
         self._owned()
         bundle, raw = validate_gold_feature_receipt(receipt)
-        del bundle
         payload = raw.decode("utf-8")
         self._connection.execute("BEGIN TRANSACTION")
         try:
@@ -161,7 +161,7 @@ class GoldFeatureSnapshotPublisher:
         except BaseException:
             self._connection.execute("ROLLBACK")
             raise
-        return str(receipt["bundle_sha256"])
+        return hashlib.sha256(_canonical(bundle)).hexdigest()
 
 
 def serve_gold_feature_snapshot(
