@@ -19,6 +19,7 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.native_option_chain_snapshot import (
     canonical,
@@ -26,8 +27,8 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     sha,
 )
 
-SILVER_COMMAND = "normalize.legacy_option_stream_silver@1"
-SILVER_VERSION = "legacy-option-stream-silver@1"
+SILVER_COMMAND = "normalize.option_stream_silver@2"
+SILVER_VERSION = "option-stream-silver@2"
 BRONZE_PAYLOAD_FORMAT = "legacy-option-stream-snapshot@1"
 LIVE_BRONZE_PAYLOAD_FORMAT = "live-option-stream-snapshot@1"
 LIVE_BRONZE_SOURCE = "kite_live_option_stream"
@@ -460,54 +461,70 @@ def build_silver_snapshot(
     )
     context_hash = sha(context)
 
-    silver_conn.execute("BEGIN TRANSACTION")
-    try:
-        silver_conn.execute(
-            """
-            INSERT INTO silver.option_stream_revisions (
-                revision_id, bronze_snapshot_id, bronze_capture_event_id,
-                bronze_envelope_hash, bronze_recording_fingerprint,
-                bronze_source_label, context_sha256, observation_count,
-                quarantined_count, recorded_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                revision_id,
-                snapshot_id,
-                capture_event_id,
-                envelope_hash,
-                recording_fingerprint,
-                source_label,
-                context_hash,
-                len(rows),
-                quarantined,
-                datetime.now(UTC),
-            ],
-        )
-        silver_conn.executemany(
-            """
-            INSERT INTO silver.option_stream_observations (
-                revision_id, source_ordinal, bronze_snapshot_id,
-                bronze_capture_event_id, bronze_envelope_hash,
-                bronze_recording_fingerprint, bronze_source_label,
-                ts, underlying, expiry, strike, option_type, tradingsymbol,
-                instrument_token, lot_size, spot, ltp, bid, ask, volume, oi,
-                iv, delta, gamma, vega, theta, quote_status, payload_json,
-                quality_status, quality_reason, recorded_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            observations,
-        )
-        silver_conn.execute("COMMIT")
-    except BaseException:
-        silver_conn.execute("ROLLBACK")
-        raise
+    ledger = AuditLedger(silver_conn)
+    job_id = ledger.plan_job(
+        command_name=SILVER_COMMAND,
+        actor_id=actor_id,
+        code_revision=code_revision,
+        scope_ref="sha256:" + revision_id,
+        config_hash=context_hash,
+    )
+    with ledger.execution(job_id):
+        silver_conn.execute("BEGIN TRANSACTION")
+        try:
+            recorded_at = datetime.now(UTC)
+            silver_conn.execute(
+                """
+                INSERT INTO silver.option_stream_revisions (
+                    revision_id, bronze_snapshot_id, bronze_capture_event_id,
+                    bronze_envelope_hash, bronze_recording_fingerprint,
+                    bronze_source_label, context_sha256, observation_count,
+                    quarantined_count, recorded_at, job_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    revision_id,
+                    snapshot_id,
+                    capture_event_id,
+                    envelope_hash,
+                    recording_fingerprint,
+                    source_label,
+                    context_hash,
+                    len(rows),
+                    quarantined,
+                    recorded_at,
+                    job_id,
+                ],
+            )
+            silver_conn.executemany(
+                """
+                INSERT INTO silver.option_stream_observations (
+                    revision_id, source_ordinal, bronze_snapshot_id,
+                    bronze_capture_event_id, bronze_envelope_hash,
+                    bronze_recording_fingerprint, bronze_source_label,
+                    ts, underlying, expiry, strike, option_type, tradingsymbol,
+                    instrument_token, lot_size, spot, ltp, bid, ask, volume, oi,
+                    iv, delta, gamma, vega, theta, quote_status, payload_json,
+                    quality_status, quality_reason, recorded_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                observations,
+            )
+            silver_conn.execute(
+                "INSERT INTO silver.option_stream_attempts VALUES (?,?,?)",
+                [revision_id, job_id, recorded_at],
+            )
+            silver_conn.execute("COMMIT")
+        except BaseException:
+            silver_conn.execute("ROLLBACK")
+            raise
 
     return {
         "revision_id": revision_id,
         "status": "BUILT",
         "observation_count": len(rows),
         "quarantined_count": quarantined,
+        "job_id": job_id,
     }
 
 
