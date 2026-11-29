@@ -96,8 +96,10 @@ def test_invalid_replacement_does_not_change_published_slot():
         (lambda item: item.update(status="FEATURE_NOT_AVAILABLE"), "NOT_SERVABLE"),
         (lambda item: item.update(decision_eligibility_asserted=True), "NOT_SERVABLE"),
         (lambda item: item["bundle"].update(feature_revision_id="bad"), "PIN_INVALID"),
+        (lambda item: item["bundle"].update(decision_eligibility_asserted=True), "BUNDLE_NOT_SERVABLE"),
         (lambda item: item["bundle"].update(available_at="2026-01-04T00:00:00+00:00"), "NOT_AVAILABLE_AS_OF"),
         (lambda item: item["bundle"]["feature"].update(underlying="BANKNIFTY"), "RECORD_MISMATCH"),
+        (lambda item: item["bundle"]["feature"].update(decision_eligibility_asserted=True), "RECORD_MISMATCH"),
     ],
 )
 def test_receipt_rejects_ineligible_or_invalid_bundle(mutate, reason):
