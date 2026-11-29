@@ -38,6 +38,7 @@ class RedisProcessHeartbeat:
         self.run_id = run_id
         self.ttl_seconds = ttl_seconds
         self.owner_id = uuid4().hex
+        self._pid = os.getpid()
         self.key = f"nse_quant:runtime:{role}:{socket.gethostname()}:{os.getpid()}:{run_id}"
         self._closed = False
 
@@ -71,7 +72,12 @@ class RedisProcessHeartbeat:
             client.close()
             raise
 
+    def _owned(self) -> None:
+        if os.getpid() != self._pid:
+            raise RuntimeError("heartbeat_process_mismatch")
+
     def publish(self, status: str) -> None:
+        self._owned()
         if self._closed:
             raise RuntimeError("heartbeat_client_closed")
         if status not in {"starting", "running", "stopped", "failed"}:
@@ -89,6 +95,7 @@ class RedisProcessHeartbeat:
         self._client.set(self.key, json.dumps(payload, sort_keys=True), ex=self.ttl_seconds)
 
     def close(self) -> None:
+        self._owned()
         if self._closed:
             return
         self._closed = True
