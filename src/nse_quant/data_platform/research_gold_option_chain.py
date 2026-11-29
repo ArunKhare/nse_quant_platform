@@ -216,6 +216,7 @@ def _build_payload(
             }
         )
 
+    manifest_by_revision = {item["revision_id"]: item for item in manifest}
     placeholders = ",".join("?" for _ in revision_ids)
     columns = ", ".join(_REQUIRED_COLUMNS)
     rows = silver.execute(
@@ -236,7 +237,8 @@ def _build_payload(
     observations: list[dict[str, Any]] = []
     for row in rows:
         record = dict(zip(_REQUIRED_COLUMNS, row, strict=True))
-        if record["revision_id"] not in revision_ids:
+        source_revision = manifest_by_revision.get(record["revision_id"])
+        if source_revision is None:
             raise ResearchGoldRejected("OBSERVATION_REVISION_NOT_MANIFESTED")
         if not all(
             _pin(record[key])
@@ -248,8 +250,15 @@ def _build_payload(
             )
         ):
             raise ResearchGoldRejected("OBSERVATION_BRONZE_LINEAGE_INVALID")
-        if not isinstance(record["bronze_source_label"], str) or not record["bronze_source_label"]:
-            raise ResearchGoldRejected("OBSERVATION_SOURCE_LABEL_REQUIRED")
+        if (
+            record["bronze_snapshot_id"] != source_revision["bronze_snapshot_id"]
+            or record["bronze_capture_event_id"] != source_revision["bronze_capture_event_id"]
+            or record["bronze_envelope_hash"] != source_revision["bronze_envelope_hash"]
+            or record["bronze_recording_fingerprint"]
+            != source_revision["bronze_recording_fingerprint"]
+            or record["bronze_source_label"] != source_revision["bronze_source_label"]
+        ):
+            raise ResearchGoldRejected("OBSERVATION_LINEAGE_MANIFEST_MISMATCH")
         if record["underlying"] != underlying:
             raise ResearchGoldRejected("OBSERVATION_UNDERLYING_MISMATCH")
         record["ts"] = _iso(record["ts"])
