@@ -3,9 +3,9 @@
 Safety:
 - Reads only Bronze.
 - Writes only to a dedicated Silver database.
-- Historical import lineage only.
-- No live acquisition, trading, decision eligibility, or production cutover.
-- Idempotent by Bronze snapshot identity and Silver revision identity.
+- Accepts historical_import and explicitly captured live_provider option-stream snapshots.
+- Never acquires live data or writes to operational stores.
+- Idempotent by exact Bronze recording identity and Silver revision identity.
 - Preserves missing values; does not fill, interpolate, or repair data.
 """
 
@@ -29,6 +29,8 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 SILVER_COMMAND = "normalize.legacy_option_stream_silver@1"
 SILVER_VERSION = "legacy-option-stream-silver@1"
 BRONZE_PAYLOAD_FORMAT = "legacy-option-stream-snapshot@1"
+LIVE_BRONZE_PAYLOAD_FORMAT = "live-option-stream-snapshot@1"
+LIVE_BRONZE_SOURCE = "kite_live_option_stream"
 
 SILVER_DDL = """
 CREATE SCHEMA IF NOT EXISTS silver;
@@ -95,26 +97,61 @@ def bronze_snapshot_ids(
     rows = bronze_conn.execute(
         """
         SELECT
-            json_extract_string(decode(payload), '$.source_label') AS source_label,
-            sha256(payload) AS snapshot_id,
-            capture_event_id,
-            envelope_hash,
-            payload_hash
-        FROM bronze.event_variants
-        WHERE origin_kind = 'historical_import'
-          AND payload_format = ?
-          AND source = 'legacy_option_stream_historical_import'
-          AND json_extract_string(decode(payload), '$.snapshot.underlying') = ?
-          AND received_at >= ?
-          AND received_at < ?
-        ORDER BY received_at
+            json_extract_string(decode(e.payload), '$.source_label') AS source_label,
+            sha256(e.payload) AS snapshot_id,
+            e.capture_event_id,
+            e.envelope_hash,
+            b.batch_fingerprint
+        FROM bronze.event_variants AS e
+        INNER JOIN bronze.ingest_batches AS b
+            ON b.batch_key = e.first_batch_key
+        WHERE (
+            (e.origin_kind = 'historical_import'
+             AND e.payload_format = ?
+             AND e.source = 'legacy_option_stream_historical_import')
+            OR
+            (e.origin_kind = 'live_provider'
+             AND e.payload_format = ?
+             AND e.source = ?)
+        )
+          AND json_extract_string(decode(e.payload), '$.snapshot.underlying') = ?
+          AND e.received_at >= ?
+          AND e.received_at < ?
+        ORDER BY e.received_at
         """,
         [
             BRONZE_PAYLOAD_FORMAT,
+            LIVE_BRONZE_PAYLOAD_FORMAT,
+            LIVE_BRONZE_SOURCE,
             underlying,
             datetime.combine(start_date, datetime.min.time()).isoformat(),
             (datetime.combine(end_date, datetime.min.time()) + timedelta(days=1)).isoformat(),
         ],
+    ).fetchall()
+    return [(row[0], row[1], row[2], row[3], row[4]) for row in rows]
+
+
+def live_bronze_snapshot_ids(
+    bronze_conn: duckdb.DuckDBPyConnection,
+) -> list[tuple[str, str, str, str, str]]:
+    """Return exact live-provider snapshot pins in Bronze append order."""
+    rows = bronze_conn.execute(
+        """
+        SELECT
+            json_extract_string(decode(e.payload), '$.source_label'),
+            sha256(e.payload),
+            e.capture_event_id,
+            e.envelope_hash,
+            b.batch_fingerprint
+        FROM bronze.event_variants AS e
+        INNER JOIN bronze.ingest_batches AS b
+            ON b.batch_key = e.first_batch_key
+        WHERE e.origin_kind = 'live_provider'
+          AND e.payload_format = ?
+          AND e.source = ?
+        ORDER BY e.ingest_sequence
+        """,
+        [LIVE_BRONZE_PAYLOAD_FORMAT, LIVE_BRONZE_SOURCE],
     ).fetchall()
     return [(row[0], row[1], row[2], row[3], row[4]) for row in rows]
 
@@ -126,25 +163,76 @@ def read_bronze_payload(
     snapshot_id: str,
     capture_event_id: str,
     envelope_hash: str,
+    expected_recording_fingerprint: str | None = None,
 ) -> bytes:
+    from nse_quant.data_platform.bronze import BronzeEvent
+
     rows = bronze_conn.execute(
         """
-        SELECT payload, payload_hash
-        FROM bronze.event_variants
-        WHERE capture_event_id = ?
-          AND envelope_hash = ?
+        SELECT e.payload, e.payload_hash, e.source, e.capture_session_id,
+               e.source_record_id, e.received_at, e.exchange_ts,
+               e.payload_format, e.origin_kind, e.envelope_json,
+               e.first_batch_key, b.batch_fingerprint
+        FROM bronze.event_variants AS e
+        INNER JOIN bronze.ingest_batches AS b
+            ON b.batch_key = e.first_batch_key
+        WHERE e.capture_event_id = ? AND e.envelope_hash = ?
         LIMIT 2
         """,
         [capture_event_id, envelope_hash],
     ).fetchall()
     if len(rows) != 1:
         raise ValueError("Expected exactly one Bronze variant for snapshot pins")
-    payload = bytes(rows[0][0])
-    if sha(payload) != snapshot_id or sha(payload) != rows[0][1]:
-        raise ValueError("Bronze payload hash does not match snapshot pins")
+    (
+        raw, payload_hash, source, session_id, source_record_id, received_at,
+        exchange_ts, payload_format, origin_kind, envelope_json, batch_key,
+        batch_fingerprint,
+    ) = rows[0]
+    payload = bytes(raw)
+    if (
+        sha(payload) != snapshot_id
+        or sha(payload) != payload_hash
+        or (expected_recording_fingerprint is not None
+            and batch_fingerprint != expected_recording_fingerprint)
+    ):
+        raise ValueError("Bronze payload or recording fingerprint does not match exact pins")
+    try:
+        envelope = json.loads(envelope_json)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Bronze event envelope is malformed") from exc
+    event = BronzeEvent(
+        source=source,
+        capture_session_id=session_id,
+        source_record_id=source_record_id,
+        received_at=received_at,
+        payload=payload,
+        payload_format=payload_format,
+        origin_kind=origin_kind,
+        exchange_ts=exchange_ts,
+        provider_event_id=envelope.get("provider_event_id"),
+        instrument_ref=envelope.get("instrument_ref"),
+    )
+    if (
+        event.capture_event_id != capture_event_id
+        or event.envelope_hash != envelope_hash
+        or event.envelope_json != envelope_json
+        or event.source_record_id != snapshot_id
+        or event.origin_kind not in {"historical_import", "live_provider"}
+        or (event.origin_kind == "historical_import"
+            and (source != "legacy_option_stream_historical_import"
+                 or payload_format != BRONZE_PAYLOAD_FORMAT))
+        or (event.origin_kind == "live_provider"
+            and (source != LIVE_BRONZE_SOURCE
+                 or payload_format != LIVE_BRONZE_PAYLOAD_FORMAT))
+        or not batch_key
+    ):
+        raise ValueError("Bronze event envelope or source contract mismatch")
     decoded = json.loads(payload)
-    if decoded.get("source_label") != source_label:
-        raise ValueError("Bronze payload source label does not match requested source label")
+    if (
+        decoded.get("source_label") != source_label
+        or decoded.get("artifact_format") != payload_format
+    ):
+        raise ValueError("Bronze payload source label or format does not match pins")
     return payload
 
 
@@ -278,6 +366,7 @@ def build_silver_snapshot(
     recording_fingerprint: str,
     actor_id: str,
     code_revision: str,
+    payload: bytes | None = None,
 ) -> dict[str, Any]:
     revision_id = revision_id_for(
         snapshot_id=snapshot_id,
@@ -288,13 +377,17 @@ def build_silver_snapshot(
     if already_built(silver_conn, revision_id=revision_id):
         return {"revision_id": revision_id, "status": "SKIPPED"}
 
-    payload = read_bronze_payload(
-        bronze_conn,
-        source_label=source_label,
-        snapshot_id=snapshot_id,
-        capture_event_id=capture_event_id,
-        envelope_hash=envelope_hash,
-    )
+    if payload is None:
+        payload = read_bronze_payload(
+            bronze_conn,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+            expected_recording_fingerprint=recording_fingerprint,
+        )
+    elif sha(payload) != snapshot_id:
+        raise ValueError("Preloaded Bronze payload does not match exact snapshot pin")
     document = json.loads(payload)
     snapshot = document["snapshot"]
     snapshot_ts = datetime.fromisoformat(snapshot["snapshot_ts"])
