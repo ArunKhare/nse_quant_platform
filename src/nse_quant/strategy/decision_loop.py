@@ -1158,15 +1158,13 @@ class DecisionLoop:
         leg_positions: list[LegPosition],
         exit_reason: Any,
     ) -> None:
+        """Close parent and legs with their post-trade review in one commit."""
         closed_at = datetime.now(UTC)
-
         strategy_position.status = StrategyPositionStatus.CLOSED
         strategy_position.closed_at = closed_at
         strategy_position.exit_reason = exit_reason
         strategy_position.realized_pnl = strategy_position.unrealized_pnl
         strategy_position.unrealized_pnl = 0.0
-
-        self.positions.update_strategy_position(strategy_position)
 
         for leg_position in leg_positions:
             leg_position.status = StrategyPositionStatus.CLOSED
@@ -1174,8 +1172,6 @@ class DecisionLoop:
             leg_position.exit_reason = exit_reason
             leg_position.realized_pnl = leg_position.unrealized_pnl
             leg_position.unrealized_pnl = 0.0
-
-            self.positions.update_leg_position(leg_position)
 
         review = PostTradeReview(
             strategy_position_id=strategy_position.strategy_position_id,
@@ -1189,7 +1185,11 @@ class DecisionLoop:
             outcome_notes=("Realized P&L is an outcome measure, not a decision-quality measure."),
         )
 
-        self.positions.save_post_trade_review(review)
+        with self.positions.transaction():
+            self.positions.update_strategy_position(strategy_position)
+            for leg_position in leg_positions:
+                self.positions.update_leg_position(leg_position)
+            self.positions.save_post_trade_review(review)
 
     def _monitor_open_positions(
         self,
