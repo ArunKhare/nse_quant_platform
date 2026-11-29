@@ -83,13 +83,24 @@ CREATE TABLE IF NOT EXISTS silver.option_stream_revisions (
     context_sha256 VARCHAR NOT NULL,
     observation_count BIGINT NOT NULL,
     quarantined_count BIGINT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+    job_id VARCHAR NOT NULL
+);
+CREATE TABLE IF NOT EXISTS silver.option_stream_attempts (
+    revision_id VARCHAR PRIMARY KEY,
+    job_id VARCHAR NOT NULL,
     recorded_at TIMESTAMPTZ NOT NULL
 );
 """
 
 
 def ensure_silver(conn: duckdb.DuckDBPyConnection) -> None:
+    AuditLedger(conn).initialize()
     conn.execute(SILVER_DDL)
+    conn.execute(
+        "ALTER TABLE silver.option_stream_revisions "
+        "ADD COLUMN IF NOT EXISTS job_id VARCHAR"
+    )
 
 
 def bronze_snapshot_ids(
