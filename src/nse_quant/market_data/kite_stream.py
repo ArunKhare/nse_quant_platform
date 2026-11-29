@@ -28,7 +28,9 @@ from ..market_data.market_state_publication import (
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 from ..market_data.normalizer import normalize_tick
 from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
+from ..ops.paper_loop_lock import OperationalProcessLock
 from ..persistence.store_factory import open_market_data_store
+from ..persistence.store_paths import market_data_store_path
 
 
 def _stamp_snapshot_batch(snapshots: list[Any], captured_at: datetime) -> None:
@@ -326,18 +328,27 @@ def main() -> int:
     args = parser.parse_args()
     settings = get_settings()
 
-    kite = get_authenticated_kite()
-    provider = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
-    warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
-    warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
-    if (warmup_from is None) != (warmup_to is None):
-        raise ValueError("--warmup-from and --warmup-to must be supplied together")
-    if (warmup_from is not None and warmup_to is not None) and (
-        warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from
-    ):
-        raise ValueError("warm-up range must be increasing and timezone-aware")
+    process_lock = OperationalProcessLock(
+        market_data_store_path().with_suffix(".lock"),
+        role="kite_stream",
+    )
+    process_lock.acquire()
+    try:
+        kite = get_authenticated_kite()
+        provider = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
+        warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
+        warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
+        if (warmup_from is None) != (warmup_to is None):
+            raise ValueError("--warmup-from and --warmup-to must be supplied together")
+        if (warmup_from is not None and warmup_to is not None) and (
+            warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from
+        ):
+            raise ValueError("warm-up range must be increasing and timezone-aware")
 
-    store = open_market_data_store()
+        store = open_market_data_store()
+    except BaseException:
+        process_lock.release()
+        raise
     ws: KiteTicker | None = None
     aggregator = SpotMinuteBarAggregator()
     completed_spot_candles: list[dict[str, Any]] = []
@@ -526,7 +537,10 @@ def main() -> int:
             if ws is not None:
                 ws.close()
         finally:
-            store.close()
+            try:
+                store.close()
+            finally:
+                process_lock.release()
     return 0
 
 
