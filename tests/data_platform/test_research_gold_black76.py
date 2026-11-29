@@ -1,0 +1,212 @@
+"""Research Gold to canonical Black-76 surface adapter tests."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from nse_quant.analytics import constant_maturity_inputs as cm
+from nse_quant.data_platform import research_gold_black76 as adapter
+from nse_quant.data_platform.native_option_chain_snapshot import canonical
+
+
+def _evidence(at: datetime):
+    calendar = {"source": "fixture-calendar", "available_at": at, "closes": []}
+    forwards = []
+    rates = {}
+    observations = []
+    for expiry_days in (25, 40, 80, 100):
+        close = at + timedelta(days=expiry_days)
+        calendar["closes"].append(close)
+        close_text = close.isoformat()
+        rates[close_text] = {
+            "annual_rate": 0.05,
+            "convention": "annual_continuously_compounded",
+            "source": "fixture-rate",
+            "available_at": at,
+        }
+        forwards.append(
+            {
+                "expiry_close": close_text,
+                "kind": "matched_forward_observation",
+                "evidence": {
+                    "underlying": "NIFTY",
+                    "forward": 22000.0,
+                    "source": "fixture-forward",
+                    "source_time": at,
+                    "received_at": at,
+                },
+            }
+        )
+        for kind in ("CE", "PE"):
+            for strike in (21000.0, 21500.0, 22000.0, 22500.0, 23000.0):
+                premium = cm.black76_price(
+                    22000.0, strike, expiry_days / 365, 0.05, 0.25, kind
+                )
+                quote = {
+                    "instrument": {
+                        "tradingsymbol": f"NIFTY-{expiry_days}-{kind}-{strike}",
+                        "instrument_token": len(observations) + 1,
+                        "underlying": "NIFTY",
+                        "expiry": close.date().isoformat(),
+                        "strike": strike,
+                        "option_type": kind,
+                        "lot_size": 25,
+                    },
+                    "ltp": premium,
+                    "bid": premium,
+                    "ask": premium,
+                    "volume": 100,
+                    "oi": 1000,
+                    "exchange_ts": at.isoformat(),
+                    "trade_ts": None,
+                    "received_at": at.isoformat(),
+                }
+                observations.append(
+                    {
+                        "instrument_token": quote["instrument"]["instrument_token"],
+                        "underlying": "NIFTY",
+                        "expiry": close.date().isoformat(),
+                        "strike": strike,
+                        "option_type": kind,
+                        "bid": premium,
+                        "ask": premium,
+                        "ts": at.isoformat(),
+                        "quality_status": "VALID",
+                        "payload_json": json.dumps(
+                            quote, sort_keys=True, separators=(",", ":")
+                        ),
+                    }
+                )
+    return calendar, forwards, rates, observations
+
+
+def _wrapped(kind, data):
+    raw = canonical({"kind": kind, "data": data})
+    return raw, adapter._sha(raw)
+
+
+def test_build_and_replay_research_gold_black76_surface():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    source_sha = adapter._sha(adapter._canonical(source))
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    result = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    replay = adapter.replay_research_gold_black76_bundle(
+        result,
+        expected_sha256=adapter._sha(adapter._canonical(result)),
+    )
+    assert replay["iv30"]["iv"] == pytest.approx(0.25)
+    assert replay["iv90"]["iv"] == pytest.approx(0.25)
+    assert replay["rr25"] == pytest.approx(0.0, abs=1e-8)
+    assert result["decision_eligibility_asserted"] is False
+
+
+def test_research_gold_black76_rejects_missing_original_quote_clock():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    quote = json.loads(observations[0]["payload_json"])
+    quote["exchange_ts"] = None
+    quote["trade_ts"] = None
+    observations[0]["payload_json"] = json.dumps(
+        quote, sort_keys=True, separators=(",", ":")
+    )
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    with pytest.raises(adapter.ResearchGoldBlack76Rejected, match="ORIGINAL_OPTION_SOURCE_CLOCK_MISSING"):
+        adapter.build_research_gold_black76_bundle(
+            source,
+            expected_source_sha256=adapter._sha(adapter._canonical(source)),
+            snapshot_ts=at,
+            calendar_artifact=cal_raw,
+            calendar_sha256=cal_sha,
+            forward_artifact=fwd_raw,
+            forward_sha256=fwd_sha,
+            rate_artifact=rate_raw,
+            rate_sha256=rate_sha,
+            policy={
+                "as_of": at.isoformat(),
+                "max_age_seconds": 300,
+                "max_source_gap_seconds": 30,
+                "kernel": cm.VERSION,
+                "delta": cm.DELTA_CONVENTION,
+            },
+        )
+
+
+def test_research_gold_black76_rejects_rehashed_bundle_mutation():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    result = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=adapter._sha(adapter._canonical(source)),
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    mutated = dict(result)
+    mutated["bundle"] = dict(result["bundle"])
+    mutated["bundle"]["result"] = dict(result["bundle"]["result"], rr25=99.0)
+    digest = adapter._sha(adapter._canonical(mutated))
+    with pytest.raises(adapter.ResearchGoldBlack76Rejected):
+        adapter.replay_research_gold_black76_bundle(mutated, expected_sha256=digest)
