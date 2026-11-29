@@ -130,7 +130,6 @@ def _schema(conn: duckdb.DuckDBPyConnection) -> None:
         raise ValueError("SILVER_OPTION_STREAM_SCHEMA_MISMATCH")
 
 
-
 def _verify_silver_audit(
     silver: duckdb.DuckDBPyConnection,
     *,
