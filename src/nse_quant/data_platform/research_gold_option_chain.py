@@ -113,6 +113,17 @@ def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
         raise ResearchGoldRejected("SILVER_READ_ONLY_CONNECTION_REQUIRED")
 
 
+def _readonly_gold(conn: duckdb.DuckDBPyConnection) -> None:
+    rows = conn.execute(
+        "SELECT path, readonly FROM duckdb_databases() "
+        "WHERE database_name=current_database()"
+    ).fetchall()
+    if len(rows) != 1 or not rows[0][0]:
+        raise ResearchGoldRejected("FILE_BACKED_GOLD_REQUIRED")
+    if rows[0][1] is not True:
+        raise ResearchGoldRejected("GOLD_READ_ONLY_CONNECTION_REQUIRED")
+
+
 def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnection) -> None:
     left_rows = left.execute(
         "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
@@ -409,6 +420,7 @@ def retrieve_research_gold_option_chain(
     as_of: datetime,
 ) -> dict[str, Any]:
     """Retrieve one exact artifact only when it was available at the requested time."""
+    _readonly_gold(gold)
     if not _pin(artifact_id) or not _pin(expected_sha256):
         raise ResearchGoldRejected("EXACT_RESEARCH_ARTIFACT_PINS_REQUIRED")
     if as_of.tzinfo is None or as_of.utcoffset() is None:
@@ -429,7 +441,10 @@ def retrieve_research_gold_option_chain(
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
     if available_at > as_of:
         raise ResearchGoldRejected("RESEARCH_GOLD_NOT_AVAILABLE_AS_OF")
-    document = json.loads(payload)
+    try:
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_MALFORMED") from exc
     if (
         not isinstance(document, dict)
         or set(document) != _ARTIFACT_KEYS
