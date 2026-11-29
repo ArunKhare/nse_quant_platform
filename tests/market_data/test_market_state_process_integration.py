@@ -1,0 +1,161 @@
+"""Cross-process acceptance for immutable market-state publication."""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nse_quant.market_data.market_state_publication import (
+    publish_market_state_snapshot,
+    read_latest_market_state_snapshot,
+)
+
+
+def _publish_market_state_until_stopped(
+    root: str,
+    status: Any,
+    stop: Any,
+) -> None:
+    path = Path(root)
+    generation = 0
+    try:
+        while not stop.is_set():
+            now = datetime.now(UTC)
+            payload = {
+                "run_id": f"capture-{generation}",
+                "source_ts": now.isoformat(),
+                "complete": True,
+                "decision_eligibility_asserted": False,
+                "completeness": {"capture_generation": generation},
+                "provenance": {"writer": "kite_stream_acceptance"},
+            }
+            publish_market_state_snapshot(path, payload, published_at=now)
+            generation += 1
+            if generation == 1:
+                status.send(("ready", generation))
+            stop.wait(0.05)
+        status.send(("stopped", generation))
+    except BaseException as exc:
+        try:
+            status.send(("failed", type(exc).__name__))
+        except (BrokenPipeError, EOFError, OSError):
+            pass
+        raise
+    finally:
+        status.close()
+
+
+def _consume_market_state_until_advancing(
+    root: str,
+    output: Any,
+    minimum_generations: int,
+) -> None:
+    seen: set[str] = set()
+    deadline = time.monotonic() + 15
+    try:
+        while time.monotonic() < deadline and len(seen) < minimum_generations:
+            snapshot = read_latest_market_state_snapshot(
+                Path(root),
+                max_age_seconds=5,
+            )
+            assert snapshot["schema_version"] == "market_state_v1"
+            assert snapshot["complete"] is True
+            assert snapshot["decision_eligibility_asserted"] is False
+            seen.add(str(snapshot["snapshot_id"]))
+            time.sleep(0.05)
+        assert len(seen) >= minimum_generations, (
+            "consumer did not observe advancing immutable publications"
+        )
+        output.put(("passed", len(seen)))
+    except BaseException as exc:
+        output.put(("failed", type(exc).__name__, str(exc)))
+        raise
+
+
+def test_capture_publications_are_consumable_across_processes_and_after_restart(
+    tmp_path: Path,
+) -> None:
+    """A reader sees writer progress and a restarted writer advances the pointer."""
+    ctx = mp.get_context("spawn")
+    status_recv, status_send = ctx.Pipe(duplex=False)
+    output = ctx.Queue()
+    stop = ctx.Event()
+    writer = ctx.Process(
+        target=_publish_market_state_until_stopped,
+        args=(str(tmp_path), status_send, stop),
+    )
+    reader = None
+    restarted_writer = None
+    writer.start()
+    status_send.close()
+
+    try:
+        assert status_recv.poll(15), "capture publisher did not become ready"
+        ready = status_recv.recv()
+        assert ready[0] == "ready", ready
+
+        reader = ctx.Process(
+            target=_consume_market_state_until_advancing,
+            args=(str(tmp_path), output, 3),
+        )
+        reader.start()
+        result = output.get(timeout=20)
+        assert result[0] == "passed", result
+        reader.join(timeout=10)
+        assert reader.exitcode == 0
+
+        stop.set()
+        assert status_recv.poll(10), "capture publisher did not report shutdown"
+        stopped = status_recv.recv()
+        assert stopped[0] == "stopped", stopped
+        writer.join(timeout=10)
+        assert writer.exitcode == 0
+
+        last_before_restart = read_latest_market_state_snapshot(
+            tmp_path,
+            max_age_seconds=5,
+        )
+        previous_id = str(last_before_restart["snapshot_id"])
+
+        restart_status_recv, restart_status_send = ctx.Pipe(duplex=False)
+        restart_stop = ctx.Event()
+        restarted_writer = ctx.Process(
+            target=_publish_market_state_until_stopped,
+            args=(str(tmp_path), restart_status_send, restart_stop),
+        )
+        restarted_writer.start()
+        restart_status_send.close()
+        try:
+            assert restart_status_recv.poll(15), "restarted capture publisher did not become ready"
+            restarted = restart_status_recv.recv()
+            assert restarted[0] == "ready", restarted
+            after_restart = read_latest_market_state_snapshot(
+                tmp_path,
+                max_age_seconds=5,
+            )
+            assert str(after_restart["snapshot_id"]) != previous_id
+            restart_stop.set()
+            assert restart_status_recv.poll(10), "restarted publisher did not report shutdown"
+            assert restart_status_recv.recv()[0] == "stopped"
+            restarted_writer.join(timeout=10)
+            assert restarted_writer.exitcode == 0
+        finally:
+            restart_stop.set()
+            if restarted_writer.is_alive():
+                restarted_writer.terminate()
+                restarted_writer.join(timeout=5)
+            restart_status_recv.close()
+    finally:
+        stop.set()
+        for process in (reader, writer, restarted_writer):
+            if process is not None:
+                process.join(timeout=5)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+        status_recv.close()
+        output.close()
+        output.join_thread()
