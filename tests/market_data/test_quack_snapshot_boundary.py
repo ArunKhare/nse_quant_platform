@@ -4,7 +4,11 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-from nse_quant.market_data.quack_snapshot_boundary import SnapshotPublisher, serve
+from nse_quant.market_data.quack_snapshot_boundary import (
+    QuackSnapshotSession,
+    SnapshotPublisher,
+    serve,
+)
 
 
 class PublisherTests(unittest.TestCase):
@@ -73,3 +77,45 @@ class PublisherTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaisesRegex(ValueError, error):
                     serve(None, port=12345, **kwargs)
+
+    def test_reader_session_is_process_and_thread_owned(self):
+        class Connection:
+            def __init__(self):
+                self.closed = False
+
+            def execute(self, *_args, **_kwargs):
+                return self
+
+            def fetchall(self):
+                return [(1,)]
+
+            def close(self):
+                self.closed = True
+
+        connection = Connection()
+        session = QuackSnapshotSession(
+            connection,
+            "quack:127.0.0.1:12345",
+            "A" * 43,
+        )
+        self.assertEqual(session.execute("SELECT 1").fetchall(), [(1,)])
+        failures = []
+
+        def execute_from_other_thread():
+            try:
+                session.execute("SELECT 1")
+            except BaseException as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=execute_from_other_thread)
+        worker.start()
+        worker.join(timeout=5)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertRegex(str(failures[0]), "quack_reader_thread_mismatch")
+        session.close()
+        session.close()
+        self.assertTrue(connection.closed)
+        with self.assertRaisesRegex(RuntimeError, "quack_reader_closed"):
+            session.execute("SELECT 1")
