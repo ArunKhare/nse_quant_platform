@@ -14,7 +14,7 @@ The live route does not replace the operational option stream. `market_data.duck
 ```text
 kite_stream
   ├── writes market_data.duckdb.option_stream (operational state)
-  ├── snapshots exact persisted rows every 15 seconds
+  ├── snapshots exact persisted rows every 30 seconds
   └── appends live_provider Bronze event
           ↓
 data/medallion/bronze/option_stream/option_stream_bronze.duckdb
