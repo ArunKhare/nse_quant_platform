@@ -110,11 +110,14 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
         or len(right_rows) != 1
         or not left_rows[0][0]
         or not right_rows[0][0]
-        or left_rows[0][1] is not True
-        or right_rows[0][1] is not False
-        or str(left_rows[0][0]).casefold() == str(right_rows[0][0]).casefold()
     ):
+        raise ResearchGoldRejected("FILE_BACKED_SILVER_AND_GOLD_REQUIRED")
+    if str(left_rows[0][0]).casefold() == str(right_rows[0][0]).casefold():
         raise ResearchGoldRejected("SILVER_GOLD_STORE_SEPARATION_REQUIRED")
+    if left_rows[0][1] is not True:
+        raise ResearchGoldRejected("SILVER_READ_ONLY_CONNECTION_REQUIRED")
+    if right_rows[0][1] is not False:
+        raise ResearchGoldRejected("GOLD_WRITER_CONNECTION_REQUIRED")
 
 
 def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
