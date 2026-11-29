@@ -619,7 +619,9 @@ def main() -> int:
     finally:
         stop_capture.set()
         if capture_thread is not None:
-            capture_thread.join(timeout=5)
+            # Do not close the market-data connection while its owner thread
+            # may still be writing to it.
+            capture_thread.join()
         end_status = "failed" if loop_failed and failure_error is not None else "completed"
 
         try:
