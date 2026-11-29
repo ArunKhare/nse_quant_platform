@@ -10,6 +10,8 @@ from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
+    HistoricalCandleProvider,
+    LiveOptionChainProvider,
     MarketDataProviderRegistry,
     ProviderCapability,
     ProviderRegistryError,
@@ -20,10 +22,12 @@ from nse_quant.market_data.provider_registry import (
     select_provider_for_requests,
 )
 
+
 @dataclass(frozen=True)
 class FakeProvider:
     provider_id: str
     capabilities: tuple[ProviderCapability, ...]
+
 
 def test_registry_selects_explicit_provider_and_capability() -> None:
     provider = FakeProvider("kite", kite_market_data_capabilities(("1m", "5m", "day")))
@@ -37,12 +41,14 @@ def test_registry_selects_explicit_provider_and_capability() -> None:
     assert selected is provider
     assert registry.provider_ids() == ("kite",)
 
+
 def test_historical_option_chain_backfill_is_not_advertised() -> None:
     registry = MarketDataProviderRegistry()
     registry.register(FakeProvider("kite", kite_market_data_capabilities()))
 
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("kite", ProviderRequest("index_options", "option_chain_snapshot", "historical"))
+
 
 def test_kite_option_chain_is_snapshot_only() -> None:
     registry = MarketDataProviderRegistry()
@@ -55,12 +61,14 @@ def test_kite_option_chain_is_snapshot_only() -> None:
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("kite", ProviderRequest("equity_options", "option_chain_snapshot", "streaming"))
 
+
 def test_unknown_explicit_provider_never_falls_back() -> None:
     registry = MarketDataProviderRegistry()
     registry.register(FakeProvider("kite", kite_market_data_capabilities()))
 
     with pytest.raises(UnknownProviderError):
         registry.select("archive", ProviderRequest("equity", "historical_ohlcv", "historical", "day"))
+
 
 def test_duplicate_provider_is_rejected() -> None:
     registry = MarketDataProviderRegistry()
@@ -70,6 +78,7 @@ def test_duplicate_provider_is_rejected() -> None:
     with pytest.raises(DuplicateProviderError):
         registry.register(provider)
 
+
 @pytest.mark.parametrize("provider_id", ["Kite", "bad-id", "", "1provider"])
 def test_provider_id_must_be_canonical(provider_id: str) -> None:
     registry = MarketDataProviderRegistry()
@@ -77,11 +86,13 @@ def test_provider_id_must_be_canonical(provider_id: str) -> None:
     with pytest.raises(ProviderRegistryError, match="provider_id"):
         registry.register(FakeProvider(provider_id, kite_market_data_capabilities()))
 
+
 def test_capability_rejects_invalid_asset_and_mode() -> None:
     with pytest.raises(ValueError, match="asset_classes"):
         ProviderCapability(("crypto",), ("spot_quote",), ("snapshot",))
     with pytest.raises(ValueError, match="acquisition_modes"):
         ProviderCapability(("equity",), ("spot_quote",), ("download",))
+
 
 def test_interval_must_be_declared() -> None:
     registry = MarketDataProviderRegistry()
@@ -90,6 +101,7 @@ def test_interval_must_be_declared() -> None:
 
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("archive", ProviderRequest("equity", "historical_ohlcv", "historical", "5m"))
+
 
 def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = SimpleNamespace(
@@ -102,6 +114,8 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
     registry.register(adapter)
 
     assert adapter.provider_id == "kite"
+    assert isinstance(adapter, HistoricalCandleProvider)
+    assert isinstance(adapter, LiveOptionChainProvider)
     assert registry.select(
         "kite", ProviderRequest("index", "spot_quote", "snapshot")
     ) is adapter
@@ -115,7 +129,6 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
         registry.select(
             "kite", ProviderRequest("equity_options", "option_chain_snapshot", "historical")
         )
-
 
 
 def test_provider_selection_requires_all_run_capabilities() -> None:
