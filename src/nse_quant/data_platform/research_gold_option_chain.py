@@ -103,7 +103,7 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
         "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     right_rows = right.execute(
-        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     if (
         len(left_rows) != 1
