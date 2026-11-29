@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -170,6 +171,17 @@ class DecisionRepository:
 class PositionRepository:
     def __init__(self, conn: Any) -> None:
         self.conn = conn
+
+    @contextmanager
+    def transaction(self):
+        """Commit a complete position lifecycle transition or roll it all back."""
+        self.conn.execute("BEGIN TRANSACTION")
+        try:
+            yield
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
 
     def create_strategy_position(self, position: StrategyPosition) -> None:
         self.conn.execute(
