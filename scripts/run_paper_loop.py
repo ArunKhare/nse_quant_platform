@@ -7,6 +7,7 @@ the persistent kill switch.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import json
 import shutil
 import tempfile
@@ -233,7 +234,7 @@ def main() -> int:
     active_snapshot_id: str | None = None
     snapshot_payload: dict[str, Any] | None = None
     published_provider: PublishedMarketStateProvider | None = None
-    surface_iv30_provider = None
+    surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None
     provider: ReplayMarketDataProvider | PublishedMarketStateProvider
     market_store: Any | None = None
     decisions_store: Any | None = None
