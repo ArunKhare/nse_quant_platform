@@ -16,7 +16,7 @@ from typing import Any
 
 import duckdb
 
-from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.audit import AuditLedger, JobState
 
 VERSION = "research_option_chain_observations@1"
 MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
@@ -426,9 +426,16 @@ def _verify_publication_audit(
     if (
         len(jobs) != 1
         or jobs[0][:4] != (BUILD_COMMAND, artifact_id, digest, None)
-        or len(events) != 3
+        or len(events) != 6
         or [(row[0], row[1], row[3]) for row in events]
-        != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+        != [
+            (1, "PLANNED", None),
+            (2, "RUNNING", None),
+            (3, "STAGED", None),
+            (4, "VALIDATED", None),
+            (5, "PUBLISHED", None),
+            (6, "SUCCEEDED", None),
+        ]
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_INVALID")
     timestamps = [
@@ -437,6 +444,9 @@ def _verify_publication_audit(
         events[1][2],
         recorded_at,
         events[2][2],
+        events[3][2],
+        events[4][2],
+        events[5][2],
     ]
     if any(not isinstance(value, datetime) or value.tzinfo is None for value in timestamps):
         raise ResearchGoldRejected("RESEARCH_GOLD_PUBLICATION_AUDIT_TIME_INVALID")
@@ -532,10 +542,13 @@ def build_research_gold_option_chain(
                 or readback[0][4] != job_id
             ):
                 raise ResearchGoldRejected("RESEARCH_GOLD_READBACK_MISMATCH")
+            ledger.transition(job_id, JobState.STAGED)
+            ledger.transition(job_id, JobState.VALIDATED)
             gold.execute("COMMIT")
         except BaseException:
             gold.execute("ROLLBACK")
             raise
+        ledger.transition(job_id, JobState.PUBLISHED)
     _verify_publication_audit(
         gold, job_id=job_id, artifact_id=artifact_id, digest=digest,
         recorded_at=recorded_at,
