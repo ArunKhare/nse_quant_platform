@@ -131,16 +131,20 @@ documentation updates and all mandatory quality gates before proceeding.
 
 **Acceptance:**
 
-- [ ] Worker connection setup can be blocked while capture/decision status
+- [x] Worker connection setup can be blocked while capture/decision status
       submission remains non-blocking.
-- [ ] Queue depth remains bounded and latest status wins under backpressure.
-- [ ] Client creation/use/close remain on the worker thread.
-- [ ] Connection and write failures do not block capture or decision work.
-- [ ] Terminal status is delivered when Redis is healthy and shutdown completes
-      within the documented bound.
+- [x] Queue depth remains bounded and latest status wins under backpressure.
+- [x] Client creation/use/close remain on the worker thread.
+- [x] Connection and write failures do not block capture or decision work.
+- [x] Terminal status is delivered when Redis is healthy and shutdown completes
+      within the documented bound (unit-tested with a controlled client).
 - [ ] Opt-in real-Redis integration validates the asynchronous worker, TTL and
       terminal status.
-- [ ] Focused Windows QA, full Ruff, mypy and pytest gates pass.
+- [x] Focused Windows QA, full Ruff, mypy and pytest gates pass (user-confirmed 2026-11-29).
+
+The opt-in real-Redis integration test remains separate and unaccepted because
+Redis was not running at `localhost:6379` during this QA run. This does not
+invalidate the standard test-suite acceptance.
 
 Real-service command (PowerShell; Redis must be explicitly available):
 
