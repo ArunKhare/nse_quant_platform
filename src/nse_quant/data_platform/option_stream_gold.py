@@ -342,6 +342,8 @@ def build_option_chain_features(
         """,
         params,
     ).fetchall()
+    if revision_ids is not None and len(revisions) != len(revision_ids):
+        raise ValueError("GOLD_SOURCE_SILVER_REVISION_MISSING")
     built = 0
     ledger = AuditLedger(target)
     print(f"Gold build started: silver_revisions={len(revisions)}", flush=True)
