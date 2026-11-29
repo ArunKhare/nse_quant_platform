@@ -1,11 +1,11 @@
 from datetime import date
 
 from nse_quant.ops.notifier import Notifier
-from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import open_market_data_store
 
 
 def main() -> int:
-    store = DuckDBStore(read_only=True)
+    store = open_market_data_store(read_only=True)
     today = date.today().isoformat()
 
     rows = store.conn.execute(
