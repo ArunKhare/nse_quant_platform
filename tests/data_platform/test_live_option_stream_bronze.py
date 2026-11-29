@@ -19,6 +19,13 @@ AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "a" * 40
 
 
+def _count(conn: duckdb.DuckDBPyConnection, query: str) -> int:
+    row = conn.execute(query).fetchone()
+    if row is None:
+        raise AssertionError("COUNT_QUERY_RETURNED_NO_ROW")
+    return int(row[0])
+
+
 def _settings(root: Path):
     return SimpleNamespace(
         medallion=SimpleNamespace(
@@ -99,7 +106,7 @@ def test_live_option_stream_is_preserved_as_exact_bronze_payload(tmp_path: Path)
         assert bytes(row[5])
         assert hashlib.sha256(bytes(row[5])).hexdigest() == row[6]
         assert row[7] == receipt["envelope_hash"]
-        assert conn.execute("SELECT count(*) FROM bronze.ingest_batches").fetchone()[0] == 1
+        assert _count(conn, "SELECT count(*) FROM bronze.ingest_batches") == 1
 
 
 def test_live_option_stream_capture_is_idempotent_for_same_capture_identity(tmp_path: Path) -> None:
@@ -119,8 +126,8 @@ def test_live_option_stream_capture_is_idempotent_for_same_capture_identity(tmp_
     assert first["capture_event_id"] == second["capture_event_id"]
     assert second["status"] == "ALREADY_RECORDED"
     with duckdb.connect(str(option_stream_bronze_path(settings)), read_only=True) as conn:
-        assert conn.execute("SELECT count(*) FROM bronze.event_variants").fetchone()[0] == 1
-        assert conn.execute("SELECT count(*) FROM medallion_audit.jobs").fetchone()[0] == 1
+        assert _count(conn, "SELECT count(*) FROM bronze.event_variants") == 1
+        assert _count(conn, "SELECT count(*) FROM medallion_audit.jobs") == 1
 
 
 def test_live_option_stream_rejects_timestamp_mismatch_before_bronze_write(tmp_path: Path) -> None:
