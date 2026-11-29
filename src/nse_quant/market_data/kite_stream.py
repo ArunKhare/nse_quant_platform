@@ -7,12 +7,11 @@ import json
 import threading
 import time
 import uuid
-
-import duckdb
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import duckdb
 from kiteconnect import KiteTicker
 
 from nse_quant.analytics.features import build_features
