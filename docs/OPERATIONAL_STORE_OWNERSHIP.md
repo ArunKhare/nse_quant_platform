@@ -240,6 +240,7 @@ writer responsibilities.
 |---|---|---|---|
 | `kite_stream` | `market_data.duckdb` | Sole writer | Current option stream, chain summaries, option features, spot capture and market-state publication |
 | `kite_stream` | `option_stream_bronze.duckdb` | Short-lived append writer | Immutable `live_provider` option-stream snapshots; one append per 30-second capture sample |
+| `kite_stream` | `native_iv30/option_chain_bronze.duckdb` | Short-lived append writer | Native per-expiry option-chain snapshots with raw quote marks and source clocks for exact-pinned IV30 evidence |
 | `run_option_stream_medallion.py` | `option_stream_bronze.duckdb` | Bounded read-only access | Copies exact Bronze payloads and pins; closes Bronze before Silver writes |
 | `run_option_stream_medallion.py` | `option_stream_silver.duckdb` | Sole writer | Audited `option-stream-silver@2` revisions and attempt records |
 | `run_option_stream_medallion.py` | `option_stream_gold.duckdb` | Sole writer | Audited, versioned `option_chain_features@1` builds |
@@ -257,11 +258,15 @@ Each capture opens, appends and closes it. The Silver/Gold worker reads at most
 and Gold. It never opens `market_data.duckdb`, authenticates to Kite, or writes
 to the operational plane. A transient Bronze file-lock collision is retried.
 
-The market-state JSON records the latest option-stream Bronze receipt/status
-as observational lineage. It does not claim Silver/Gold completion or decision
-eligibility. Bronze failure is reported and the pending sample is retried
-without blocking operational snapshot publication. The paper loop does not
-wait for the Medallion worker.
+The market-state JSON records the latest option-stream and native option-chain
+Bronze receipts/status as observational lineage. The enriched option-stream
+artifact preserves the exact operational rows, including IV/Greeks. The
+native per-expiry artifact uses the native option-chain codec and preserves
+raw quote marks/source clocks for the exact-pinned IV30 path. Neither receipt
+claims Silver/Gold completion or decision eligibility. Bronze failure is
+reported and the pending sample is retried without blocking operational
+snapshot publication. The paper loop does not wait for the option-stream
+Medallion worker.
 
 The Gold feature set remains analytical, with
 `decision_eligibility_asserted=false`. It is not yet a published,
