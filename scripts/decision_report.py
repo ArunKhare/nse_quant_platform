@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nse_quant.analytics.decision_analytics import DecisionAnalyticsRepository
-from nse_quant.persistence.duckdb_store import DuckDBStore
+from nse_quant.persistence.store_factory import open_decisions_store
 
 
 def parse_args() -> argparse.Namespace:
@@ -31,7 +31,7 @@ def main() -> int:
     from_ts = datetime.fromisoformat(args.from_ts) if args.from_ts else None
     to_ts = datetime.fromisoformat(args.to_ts) if args.to_ts else None
 
-    store = DuckDBStore(read_only=True)
+    store = open_decisions_store(read_only=True)
     repository = DecisionAnalyticsRepository(store=store)
 
     try:
