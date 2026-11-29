@@ -195,8 +195,10 @@ def test_historical_option_chain_rejects_duplicate_source_record_ids(tmp_path: P
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
+        assert bronze.execute("SELECT count(*) FROM bronze.event_variants").fetchone() == (0,)
     finally:
         bronze.close()
+
 
 def test_historical_provider_artifact_flows_through_existing_native_silver(
     tmp_path: Path,
