@@ -525,3 +525,29 @@ Run the full repository quality gates before consumer migration:
     uv run ruff check .
     uv run mypy
     uv run pytest -q
+
+
+## Versioned Black-76 research model
+
+The research Black-76 kernel is implemented in
+`src/nse_quant/data_platform/research_black76_model.py` as
+`research-european-black76-iv@1`. It is deliberately separate from the
+legacy Black-Scholes option-stream enrichment and the existing BSM research
+scenario model. It accepts explicit forward, discount factor, strike, time to
+expiry and premium inputs; it does not derive a forward from spot or a discount
+factor from the configured risk-free-rate parameter.
+
+The kernel prices European calls and puts, returns forward delta, forward
+gamma and vega per 1.00 absolute volatility unit, and solves IV with a bounded
+Brent profile. It validates strict discounted no-arbitrage bounds, solver
+convergence, price residual and local vega identifiability. Model/runtime and
+solver settings are included in the calculation fingerprint. Failed solves
+remain review-required; no IV is imputed. All results assert
+`decision_eligibility_asserted=false`.
+
+This is the numerical model layer, not yet a published Gold analytics dataset.
+The next layer must supply separately pinned, replay-verifiable forward,
+discount-factor, expiry/calendar and observation-time evidence for each
+snapshot. Until those evidence contracts exist, this kernel must not be used
+to manufacture historical inputs or populate decision features. Native IV30
+acceptance and its independent calibration gates remain unchanged.
