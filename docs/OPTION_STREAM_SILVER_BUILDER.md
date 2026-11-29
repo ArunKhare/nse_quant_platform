@@ -43,7 +43,7 @@ uv run python scripts/migration/build_option_stream_silver.py `
 ## Live processing
 
 The same Silver normalizer now accepts the explicit live-provider artifact
-`live-option-stream-snapshot@1` in addition to historical
+`live-option-stream-snapshot@2` in addition to historical
 `legacy-option-stream-snapshot@1` artifacts. It retains the Bronze snapshot,
 event, envelope, batch recording fingerprint, and source label on every
 observation and revision. Silver writes are versioned as
