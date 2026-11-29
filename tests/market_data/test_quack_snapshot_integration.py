@@ -468,6 +468,7 @@ def _research_gold_receipt():
         "status": "AVAILABLE",
         "artifact": artifact,
         "artifact_sha256": hashlib.sha256(canonical(artifact)).hexdigest(),
+        "decision_eligibility_asserted": False,
     }
 
 
