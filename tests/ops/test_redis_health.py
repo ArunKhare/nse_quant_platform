@@ -181,7 +181,18 @@ def test_health_observer_keeps_process_detail_when_role_has_multiple_instances()
         expected_roles=("paper_loop",),
         now=now,
     )
-    assert report.roles[0].health == "HEALTHY"
+    assert report.roles[0].health == "DEGRADED"
     assert report.roles[0].process_count == 2
     assert report.roles[0].healthy_process_count == 1
     assert {item.health for item in report.processes} == {"HEALTHY", "STALE"}
+
+
+def test_health_observer_bounds_scan_results() -> None:
+    now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
+    key, payload = heartbeat()
+    report = inspect_redis_process_health(
+        FakeRedis({key: (payload, 70)}),
+        now=now,
+        max_records=1,
+    )
+    assert report.health == "HEALTHY"
