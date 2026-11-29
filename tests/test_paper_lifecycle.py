@@ -292,3 +292,20 @@ def test_failed_post_trade_review_rolls_back_position_closure(
     assert parent_status == StrategyPositionStatus.OPEN
     assert leg_statuses == [(StrategyPositionStatus.OPEN.value,)]
     monkeypatch.setattr(loop.positions, "save_post_trade_review", original_save_review)
+
+
+
+def test_nested_position_transaction_cannot_commit_after_inner_failure(tmp_path) -> None:
+    store = open_paper_orders_store(base_path=tmp_path / "nested-transaction.duckdb")
+    repository = PositionRepository(store.conn)
+    try:
+        with pytest.raises(RuntimeError, match="position_transaction_marked_for_rollback"):
+            with repository.transaction():
+                try:
+                    with repository.transaction():
+                        raise ValueError("inner_failure")
+                except ValueError:
+                    pass
+        assert repository.get_open_strategy_positions() == []
+    finally:
+        store.close()
