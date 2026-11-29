@@ -43,9 +43,10 @@ from nse_quant.market_data.snapshot_market_data_store import (
 )
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
+from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.persistence.operational_schema import StoreSchemaRole
-from nse_quant.persistence.repositories import DecisionRepository
+from nse_quant.persistence.repositories import DecisionRepository, PositionRepository
 from nse_quant.persistence.store_factory import (
     open_decisions_store,
     open_paper_orders_store,
@@ -212,6 +213,12 @@ def main() -> int:
     if args.allow_stale_features and not replay_mode:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
 
+    process_lock = None if replay_mode else PaperLoopProcessLock(
+        paper_orders_store_path().with_suffix(".lock")
+    )
+    if process_lock is not None:
+        process_lock.acquire()
+
     replay_directory: tempfile.TemporaryDirectory | None = None
     active_snapshot_id: str | None = None
     snapshot_payload: dict[str, Any] | None = None
@@ -302,6 +309,11 @@ def main() -> int:
         ) if replay_directory is not None else open_paper_orders_store()
         if market_store is None or decisions_store is None or paper_orders_store is None:
             raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
+        lifecycle_errors = PositionRepository(paper_orders_store.conn).validate_lifecycle_consistency()
+        if lifecycle_errors:
+            raise RuntimeError(
+                "paper_orders_startup_reconciliation_failed: " + ";".join(lifecycle_errors)
+            )
         broker = PaperBroker()
         kill_switch = KillSwitch()
         notifier = Notifier() if settings.notifier.enabled else NullNotifier()
@@ -378,8 +390,12 @@ def main() -> int:
                     owned_store.close()
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
-        if replay_directory is not None:
-            replay_directory.cleanup()
+        try:
+            if replay_directory is not None:
+                replay_directory.cleanup()
+        finally:
+            if process_lock is not None:
+                process_lock.release()
         raise
 
     if market_store is None or decisions_store is None or paper_orders_store is None:
@@ -641,8 +657,12 @@ def main() -> int:
                     try:
                         paper_orders_store.close()
                     finally:
-                        if replay_directory is not None:
-                            replay_directory.cleanup()
+                        try:
+                            if replay_directory is not None:
+                                replay_directory.cleanup()
+                        finally:
+                            if process_lock is not None:
+                                process_lock.release()
 
     return 1 if loop_failed else 0
 

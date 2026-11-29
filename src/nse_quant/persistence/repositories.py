@@ -175,6 +175,75 @@ class PositionRepository:
         self._transaction_depth = 0
         self._transaction_rollback_only = False
 
+    def validate_lifecycle_consistency(self) -> list[str]:
+        """Return persisted paper-book inconsistencies without mutating state."""
+        errors: list[str] = []
+        orders = self.conn.execute(
+            "SELECT proposal_id, COUNT(*) FROM orders WHERE status = 'FILLED' GROUP BY proposal_id"
+        ).fetchall()
+        filled_order_counts = {str(row[0]): int(row[1]) for row in orders if row[0] is not None}
+
+        parents = self.conn.execute(
+            "SELECT strategy_position_id, proposal_id, strategy, status, metadata "
+            "FROM strategy_positions"
+        ).fetchall()
+        parent_by_id = {str(row[0]): row for row in parents}
+        parent_counts: dict[str, int] = {}
+        for row in parents:
+            proposal_id = str(row[1])
+            parent_counts[proposal_id] = parent_counts.get(proposal_id, 0) + 1
+            if filled_order_counts.get(proposal_id, 0) != 1:
+                errors.append(f"strategy_position_without_exactly_one_filled_order:{row[0]}")
+            try:
+                metadata = json.loads(row[4]) if isinstance(row[4], str) else row[4]
+            except (TypeError, ValueError):
+                metadata = None
+            original = metadata.get("original_proposal") if isinstance(metadata, dict) else None
+            if not isinstance(original, dict) or original.get("proposal_id") != proposal_id:
+                errors.append(f"strategy_position_original_proposal_missing_or_mismatched:{row[0]}")
+            elif not isinstance(original.get("legs"), list) or not original["legs"]:
+                errors.append(f"strategy_position_original_legs_missing:{row[0]}")
+
+        for proposal_id, count in filled_order_counts.items():
+            if count != 1:
+                errors.append(f"multiple_filled_orders_for_proposal:{proposal_id}")
+            if parent_counts.get(proposal_id, 0) != 1:
+                errors.append(f"filled_order_without_exactly_one_strategy_position:{proposal_id}")
+
+        legs = self.conn.execute(
+            "SELECT position_id, strategy_position_id, proposal_id, strategy, status FROM positions"
+        ).fetchall()
+        legs_by_parent: dict[str, list[tuple[Any, ...]]] = {}
+        for leg in legs:
+            parent_id = str(leg[1])
+            parent = parent_by_id.get(parent_id)
+            if parent is None:
+                errors.append(f"orphan_leg_position:{leg[0]}")
+                continue
+            legs_by_parent.setdefault(parent_id, []).append(leg)
+            if str(leg[2]) != str(parent[1]) or str(leg[3]) != str(parent[2]):
+                errors.append(f"leg_parent_identity_mismatch:{leg[0]}")
+            if str(leg[4]) != str(parent[3]):
+                errors.append(f"leg_parent_status_mismatch:{leg[0]}")
+
+        for parent in parents:
+            parent_id = str(parent[0])
+            parent_legs = legs_by_parent.get(parent_id, [])
+            if not parent_legs:
+                errors.append(f"strategy_position_without_legs:{parent_id}")
+                continue
+            metadata = parent[4]
+            try:
+                metadata = json.loads(metadata) if isinstance(metadata, str) else metadata
+            except (TypeError, ValueError):
+                metadata = None
+            original = metadata.get("original_proposal") if isinstance(metadata, dict) else None
+            expected_legs = original.get("legs") if isinstance(original, dict) else None
+            if isinstance(expected_legs, list) and len(expected_legs) != len(parent_legs):
+                errors.append(f"strategy_position_leg_count_mismatch:{parent_id}")
+
+        return sorted(set(errors))
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Commit the outer lifecycle transition or roll it all back."""

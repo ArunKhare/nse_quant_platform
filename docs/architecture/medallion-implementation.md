@@ -266,3 +266,39 @@ owner with all open legs and original proposal metadata intact. These tests
 are implemented but remain unvalidated until executed in the target
 environment. This does not claim external-broker reconciliation, multi-process
 paper-loop leader election, or live execution support.
+
+## 12. Paper-loop process ownership and startup reconciliation (P0)
+
+The operational paper loop now acquires an OS-backed, non-blocking process lock
+before opening its operational stores. The lock is scoped to the canonical
+paper-orders store path, so two processes targeting the same paper book cannot
+run concurrently. Isolated replay mode uses temporary databases and does not
+claim the operational lock.
+
+The lock file is persistent by design; file existence is not interpreted as
+ownership. The kernel lock is authoritative and is automatically released on
+normal process exit, termination or crash. A small owner record (PID, host,
+owner ID and acquisition time) is diagnostic only. It is not a lease, a
+heartbeat, or an authorization token. A subsequent process may acquire the
+same lock file after the previous process has exited; no unsafe stale-PID
+deletion or timeout-based takeover is used.
+
+After opening the paper-orders database and before starting the decision loop,
+startup reconciliation performs a read-only consistency check across:
+- every filled paper order and its unique strategy-position parent;
+- every strategy-position parent and its filled-order record;
+- every leg and its parent identity, proposal, strategy and lifecycle status;
+- non-empty leg sets and their count against the retained original proposal;
+- the original proposal metadata and its proposal identifier.
+
+Any mismatch blocks startup with explicit reconciliation error codes. The
+reconciliation path does not create, delete, repair, infer or re-open records.
+This is deliberate: a partial or ambiguous historical book requires operator
+investigation against retained evidence, not automatic repair.
+
+Regression coverage includes a second OS process being rejected while the
+owner holds the lock, successful reacquisition after release, idempotent
+release, a complete fill passing reconciliation, and a leg/parent status
+mismatch failing reconciliation. Run the target-environment quality gates
+before treating this work package as validated. This remains a paper-only
+process boundary; live execution is disabled.

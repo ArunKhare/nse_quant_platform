@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock
+
+
+def _attempt_lock_from_child(path: Path) -> subprocess.CompletedProcess[str]:
+    project_root = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    source_root = str(project_root / "src")
+    env["PYTHONPATH"] = source_root + os.pathsep + env.get("PYTHONPATH", "")
+    code = (
+        "from nse_quant.ops.paper_loop_lock import PaperLoopProcessLock; "
+        f"lock = PaperLoopProcessLock({str(path)!r}); "
+        "lock.acquire(); lock.release()"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=project_root,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_operational_paper_loop_lock_excludes_second_process_and_releases(tmp_path: Path) -> None:
+    lock_path = tmp_path / "paper-loop.lock"
+    owner = PaperLoopProcessLock(lock_path)
+    owner.acquire()
+    try:
+        competing = _attempt_lock_from_child(lock_path)
+        assert competing.returncode != 0
+        assert "paper_loop_already_running" in competing.stderr
+    finally:
+        owner.release()
+
+    restarted = _attempt_lock_from_child(lock_path)
+    assert restarted.returncode == 0, restarted.stderr
+
+
+def test_lock_release_is_idempotent_and_reacquirable(tmp_path: Path) -> None:
+    lock = PaperLoopProcessLock(tmp_path / "paper-loop.lock")
+    lock.acquire()
+    lock.release()
+    lock.release()
+
+    with PaperLoopProcessLock(tmp_path / "paper-loop.lock"):
+        pass
