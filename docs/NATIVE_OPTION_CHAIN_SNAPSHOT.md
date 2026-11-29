@@ -10,6 +10,29 @@ Native retained option-chain snapshot Bronze and Silver.
 - Retained snapshot is not market truth, option pricing truth, or execution replay
 - No positive decision eligibility; `decision_eligibility_asserted=False` always
 
+## Live Kite capture
+
+`kite_stream` now preserves each live expiry batch through the same
+`preserve_option_chain_snapshot` Bronze contract with
+`origin_kind=live_provider`. The dedicated store is
+`medallion.bronze.root_path/native_iv30/option_chain_bronze.duckdb`.
+Each artifact retains the canonical snapshot, per-contract quote marks,
+instrument identity, exchange/trade/receipt clocks, capture timestamp, source
+label, exact snapshot hash, event/envelope pins, recording fingerprint, and
+audit job. The append connection is short-lived and owned by `kite_stream`;
+the decision loop and option-stream Medallion worker do not write this store.
+
+This live native snapshot is distinct from the enriched
+`live-option-stream-snapshot@2` Bronze artifact. The native codec retains
+raw quote marks/source clocks and does not include calculated IV/Greeks. The
+enriched operational snapshot retains the persisted `option_stream` rows,
+including IV/Greeks, and feeds the option-stream Silver/Gold worker.
+
+Live Bronze capture does not automatically build a native surface Silver
+recording or a native IV30 observation. Reviewed expiry-calendar, forward,
+rate, and exact observation/hash pins remain mandatory. No latest-record
+discovery or decision eligibility is introduced.
+
 ## Historical provider ingestion
 
 `nse_quant.market_data.historical_option_chain_ingestion.ingest_historical_option_chain`
