@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -171,17 +172,29 @@ class DecisionRepository:
 class PositionRepository:
     def __init__(self, conn: Any) -> None:
         self.conn = conn
+        self._transaction_depth = 0
 
     @contextmanager
-    def transaction(self):
-        """Commit a complete position lifecycle transition or roll it all back."""
+    def transaction(self) -> Iterator[None]:
+        """Commit the outer lifecycle transition or roll it all back."""
+        if self._transaction_depth:
+            self._transaction_depth += 1
+            try:
+                yield
+            finally:
+                self._transaction_depth -= 1
+            return
+
         self.conn.execute("BEGIN TRANSACTION")
+        self._transaction_depth = 1
         try:
             yield
             self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
             raise
+        finally:
+            self._transaction_depth = 0
 
     def create_strategy_position(self, position: StrategyPosition) -> None:
         self.conn.execute(
