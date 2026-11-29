@@ -11,6 +11,7 @@ from typing import Any
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
 from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateProvider
 from nse_quant.market_data.market_state_publication import (
+    MarketStateSnapshotError,
     publish_market_state_snapshot,
     read_latest_market_state_snapshot,
 )
@@ -191,6 +192,17 @@ def test_capture_publications_are_consumable_across_processes_and_after_restart(
             max_age_seconds=5,
         )
         previous_id = str(last_before_restart["snapshot_id"])
+        published_at = datetime.fromisoformat(str(last_before_restart["published_at"]))
+        try:
+            read_latest_market_state_snapshot(
+                tmp_path,
+                max_age_seconds=5,
+                now=published_at + timedelta(seconds=6),
+            )
+        except MarketStateSnapshotError as exc:
+            assert str(exc) == "stale_market_state_snapshot"
+        else:
+            raise AssertionError("stopped capture was not rejected after its freshness limit")
 
         restart_status_recv, restart_status_send = ctx.Pipe(duplex=False)
         restart_stop = ctx.Event()
