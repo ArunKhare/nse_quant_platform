@@ -38,8 +38,9 @@ def test_quack_settings_reject_unbounded_runtime_configuration(values: dict, mes
 
 def test_settings_reads_quack_token_from_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     token = "B" * 43
+    monkeypatch.setenv("QUACK__ENABLED", "true")
     monkeypatch.setenv("QUACK__TOKEN", token)
 
-    settings = Settings(_env_file=None, quack={"enabled": True})
+    settings = Settings(_env_file=None)
 
     assert settings.quack.token == token
