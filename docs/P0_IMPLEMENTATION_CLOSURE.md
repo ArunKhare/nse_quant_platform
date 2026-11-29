@@ -46,7 +46,7 @@ The following are intentionally **not** part of this implementation closure:
 6. Quack activation or operational adoption. It remains disabled by default.
 7. Any production cutover or live-trading authorization.
 
-These activities require a separate migration and operational-acceptance plan with explicit preflight, backup, reconciliation, rollback and sign-off criteria. They must not be inferred from unit, integration, replay, or synthetic multi-process tests.
+The operational market-data migration contract is now documented in [docs/MARKET_DATA_MIGRATION_PLAN.md](MARKET_DATA_MIGRATION_PLAN.md). It specifies provider-observation-only migration, preservation of captured live-stream RV, exclusion of legacy features/regime labels, feature/regime rebuild, reconciliation, backup, rollback, and separate operational acceptance. The broader three-store and native IV30 migration activities remain subject to their respective contracts. These activities must not be inferred from unit, integration, replay, or synthetic multi-process tests.
 
 ## 5. QA and sign-off
 
@@ -61,5 +61,7 @@ uv run pytest -q
 A passing code QA run records implementation validation only. Operational acceptance remains deferred until the migration/live-data work in Section 4 is completed and separately signed off.
 
 ## 6. Authority
+
+The clean operational market-data migration policy is detailed in `docs/MARKET_DATA_MIGRATION_PLAN.md`. It supplements, and does not weaken, the charter or store-ownership contract.
 
 This closure does not supersede the implementation charter, store-ownership contract, or native IV30 evidence contract. If implementation and these documents diverge, stop and reconcile the contracts before proceeding.
