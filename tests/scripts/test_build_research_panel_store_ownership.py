@@ -23,10 +23,15 @@ def test_research_panel_reads_the_named_market_data_store_read_only(
 ) -> None:
     store = _ReadOnlyMarketStore()
     calls: list[dict[str, object]] = []
+
+    def open_store(**kwargs):
+        calls.append(kwargs)
+        return store
+
     monkeypatch.setattr(
         build_research_panel,
         "open_market_data_store",
-        lambda **kwargs: (calls.append(kwargs) or store),
+        open_store,
     )
     monkeypatch.setattr(
         build_research_panel,
