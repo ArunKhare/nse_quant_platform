@@ -20,6 +20,12 @@ from nse_quant.integrations.kite_auth import get_authenticated_kite
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
 from ..market_data.kite_provider import KiteMarketDataProvider
+from ..market_data.provider_registry import (
+    LiveOptionChainProvider,
+    MarketDataProviderRegistry,
+    ProviderRequest,
+    select_provider_for_requests,
+)
 from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,
@@ -335,7 +341,7 @@ def main() -> int:
     process_lock.acquire()
     try:
         kite = get_authenticated_kite()
-        provider = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
+        candidate = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
         warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
         warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
         if (warmup_from is None) != (warmup_to is None):
@@ -344,6 +350,24 @@ def main() -> int:
             warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from
         ):
             raise ValueError("warm-up range must be increasing and timezone-aware")
+
+        is_index = candidate.underlying in set(settings.market_data.index_symbols)
+        asset_class = "index" if is_index else "equity"
+        option_asset_class = "index_options" if is_index else "equity_options"
+        required_capabilities = [
+            ProviderRequest(asset_class, "spot_quote", "snapshot"),
+            ProviderRequest(option_asset_class, "option_chain_snapshot", "snapshot"),
+        ]
+        if warmup_from is not None:
+            required_capabilities.extend(
+                ProviderRequest(asset_class, "historical_ohlcv", "historical", interval)
+                for interval in settings.market_data.candle_intervals
+            )
+        registry = MarketDataProviderRegistry()
+        registry.register(candidate)
+        provider = select_provider_for_requests(registry, "kite", tuple(required_capabilities))
+        if not isinstance(provider, LiveOptionChainProvider):
+            raise TypeError("selected_provider_does_not_implement_live_option_chain_contract")
 
         store = open_market_data_store()
     except BaseException:
