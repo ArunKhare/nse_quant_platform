@@ -104,7 +104,7 @@ def test_historical_option_chain_ingests_to_native_bronze(tmp_path: Path) -> Non
         assert receipt["decision_eligibility_asserted"] is False
         assert receipt["source_label"] == "historical_option_chain:history_vendor:stable-source-record-001"
         row = bronze.execute(
-            "SELECT origin_kind, payload_format FROM bronze.event_variants WHERE capture_event_id=?",
+            f"SELECT origin_kind, payload_format FROM {BronzeEventStore(bronze).object_name('event_variants')} WHERE capture_event_id=?",
             [receipt["capture_event_id"]],
         ).fetchone()
         assert row == ("historical_import", "native-option-chain-snapshot@1")
@@ -135,7 +135,7 @@ def test_historical_option_chain_rejects_unadvertised_capability_before_write(tm
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
-        assert bronze.execute("SELECT count(*) FROM bronze.event_variants").fetchone() == (0,)
+        assert bronze.execute(f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}").fetchone() == (0,)
     finally:
         bronze.close()
 
@@ -172,7 +172,7 @@ def test_historical_option_chain_rejects_invalid_provider_results(
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
-        assert bronze.execute("SELECT count(*) FROM bronze.event_variants").fetchone() == (0,)
+        assert bronze.execute(f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}").fetchone() == (0,)
     finally:
         bronze.close()
 
@@ -196,7 +196,7 @@ def test_historical_option_chain_rejects_duplicate_source_record_ids(tmp_path: P
                 actor_id="test-operator",
                 code_revision=REVISION,
             )
-        assert bronze.execute("SELECT count(*) FROM bronze.event_variants").fetchone() == (0,)
+        assert bronze.execute(f"SELECT count(*) FROM {BronzeEventStore(bronze).object_name('event_variants')}").fetchone() == (0,)
     finally:
         bronze.close()
 
@@ -232,7 +232,7 @@ def test_historical_provider_artifact_flows_through_existing_native_silver(
         envelope_hash=result["envelope_hash"],
         recording_fingerprint=result["recording_fingerprint"],
     )
-    silver_path = tmp_path / "silver.duckdb"
+    silver_path = tmp_path / "option_chain_silver.duckdb"
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
         duckdb.connect(str(silver_path)) as silver_writer,
