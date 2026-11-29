@@ -5,8 +5,11 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from nse_quant.market_data.quack_snapshot_boundary import (
+    MarketStateSnapshotPublisher,
+    MarketStateSnapshotUnavailable,
     QuackSnapshotSession,
     SnapshotPublisher,
+    read_market_state_snapshot,
     serve,
 )
 
@@ -122,3 +125,79 @@ class PublisherTests(unittest.TestCase):
         self.assertTrue(connection.closed)
         with self.assertRaisesRegex(RuntimeError, "quack_reader_closed"):
             session.execute("SELECT 1")
+
+
+
+class MarketStateQuackTests(unittest.TestCase):
+    @staticmethod
+    def payload(now: datetime, snapshot_id: str = "snapshot-one") -> dict:
+        return {
+            "schema_version": "market_state_v1",
+            "snapshot_id": snapshot_id,
+            "run_id": "capture-run",
+            "source_ts": (now - timedelta(seconds=1)).isoformat(),
+            "published_at": now.isoformat(),
+            "complete": True,
+            "decision_eligibility_asserted": False,
+            "history_manifest": {"manifest_id": "history-one"},
+        }
+
+    def test_market_state_publisher_and_reader_round_trip(self):
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        publisher = MarketStateSnapshotPublisher(db)
+        publisher.initialize()
+        published_at = datetime.now(UTC) - timedelta(milliseconds=20)
+        payload = self.payload(published_at)
+        publisher.publish(payload, max_age_seconds=30)
+
+        result = read_market_state_snapshot(
+            db,
+            max_age_seconds=30,
+            now=published_at + timedelta(seconds=1),
+        )
+        self.assertEqual(result, payload)
+        db.close()
+
+    def test_market_state_publisher_preserves_last_good_slot_on_rejection(self):
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        publisher = MarketStateSnapshotPublisher(db)
+        publisher.initialize()
+        published_at = datetime.now(UTC) - timedelta(milliseconds=20)
+        valid = self.payload(published_at)
+        publisher.publish(valid, max_age_seconds=30)
+
+        invalid = self.payload(published_at + timedelta(seconds=1), "snapshot-two")
+        invalid["decision_eligibility_asserted"] = True
+        with self.assertRaises(MarketStateSnapshotUnavailable):
+            publisher.publish(invalid, max_age_seconds=30)
+
+        stored = db.execute("SELECT payload FROM market_state_snapshot_slot WHERE slot = 1").fetchone()
+        self.assertEqual(__import__("json").loads(stored[0]), valid)
+        db.close()
+
+    def test_market_state_reader_rejects_stale_or_ineligible_payload(self):
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE TABLE market_state_snapshot_slot "
+            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+        )
+        now = datetime.now(UTC)
+        stale = self.payload(now - timedelta(seconds=10))
+        db.execute(
+            "INSERT INTO market_state_snapshot_slot VALUES (1, ?)",
+            (__import__("json").dumps(stale),),
+        )
+        with self.assertRaisesRegex(MarketStateSnapshotUnavailable, "stale"):
+            read_market_state_snapshot(db, max_age_seconds=1, now=now)
+
+        stale["published_at"] = now.isoformat()
+        stale["source_ts"] = (now - timedelta(seconds=1)).isoformat()
+        stale["decision_eligibility_asserted"] = True
+        db.execute("UPDATE market_state_snapshot_slot SET payload = ?", (__import__("json").dumps(stale),))
+        with self.assertRaisesRegex(MarketStateSnapshotUnavailable, "identity_or_contract"):
+            read_market_state_snapshot(db, max_age_seconds=30, now=now)
+        db.close()
+
+    def test_market_state_service_is_allowlisted_and_token_is_validated_before_connection_use(self):
+        with self.assertRaisesRegex(ValueError, "invalid_quack_token"):
+            serve(None, port=12345, service="market_state_snapshot", token="not-a-token")
