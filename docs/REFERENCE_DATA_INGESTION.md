@@ -107,3 +107,9 @@ This is a generic assessment framework, not a universal reference-data schema.
 Each dataset still needs a reviewed normalizer, semantic quality rules and source
 authority policy. No provider is selected by this implementation. No Silver
 assessment asserts research/decision eligibility or publication.
+
+The Silver assessment snapshot and the Bronze replay are separate database
+transactions. They provide exact lineage and deterministic recomputation, not
+an atomic cross-database snapshot or a global lock against concurrent appends.
+Callers must use owner-managed connections/snapshots consistent with the
+platform's one-writer-per-store contract.
