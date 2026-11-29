@@ -18,8 +18,8 @@ from nse_quant.market_data.provider_registry import (
     LiveOptionChainProvider,
     MarketDataProviderRegistry,
     ProviderCapability,
-    ProviderRegistryError,
     ProviderPayload,
+    ProviderRegistryError,
     ProviderRequest,
     ReferenceDataProvider,
     UnknownProviderError,
@@ -183,20 +183,45 @@ def test_reference_data_provider_preserves_raw_payload_and_source_clocks() -> No
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"source_record_id": "", "payload": b"x", "source_available_at": None,
-          "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "source_record_id"),
-        ({"source_record_id": "id", "payload": b"", "source_available_at": None,
-          "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "non_empty_bytes"),
-        ({"source_record_id": "id", "payload": b"x", "source_available_at": None,
-          "received_at": datetime(2026, 1, 1)}, "receipt_clock"),
-        ({"source_record_id": "id", "payload": b"x",
-          "source_available_at": datetime(2026, 1, 1),
-          "received_at": datetime(2026, 1, 1, tzinfo=UTC)}, "source_clock"),
+        (
+            {
+                "source_record_id": "",
+                "payload": b"x",
+                "source_available_at": None,
+                "received_at": datetime(2026, 1, 1, tzinfo=UTC),
+            },
+            "source_record_id",
+        ),
+        (
+            {
+                "source_record_id": "id",
+                "payload": b"",
+                "source_available_at": None,
+                "received_at": datetime(2026, 1, 1, tzinfo=UTC),
+            },
+            "non_empty_bytes",
+        ),
+        (
+            {
+                "source_record_id": "id",
+                "payload": b"x",
+                "source_available_at": None,
+                "received_at": datetime(2026, 1, 1),
+            },
+            "receipt_clock",
+        ),
+        (
+            {
+                "source_record_id": "id",
+                "payload": b"x",
+                "source_available_at": datetime(2026, 1, 1),
+                "received_at": datetime(2026, 1, 1, tzinfo=UTC),
+            },
+            "source_clock",
+        ),
     ],
 )
-def test_reference_payload_requires_identity_bytes_and_aware_clocks(
-    kwargs: dict[str, Any], message: str
-) -> None:
+def test_reference_payload_requires_identity_bytes_and_aware_clocks(kwargs: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         ProviderPayload(**kwargs)
 
