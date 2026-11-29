@@ -416,7 +416,7 @@ version-independent assertion/evidence rules from version-specific policy:
 
 - A false assertion is valid without an eligibility policy and remains the
   default for new/unapproved contract versions.
-- A true assertion for either v1 contract is rejected unconditionally, even
+- A true assertion for any v1 contract is rejected unconditionally, even
   when a future policy object is supplied.
 - A future contract version may assert true only when the consumer supplies a
   trusted, independently configured `EligibilityPolicy` whose contract,
