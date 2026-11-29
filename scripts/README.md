@@ -14,7 +14,6 @@ cd /c/Projects/nse_quant_platform
 |---|---|---|
 | `run_paper_loop.py` | Consumes validated published market-state snapshots, evaluates gates, creates proposals, and writes only decisions/paper orders. It does not capture market data. | `python scripts/run_paper_loop.py` |
 
-The mandatory iron-condor VRP gate consumes native Black-76 IV30 only when an exact audited Silver recording is configured. Set both `NATIVE_IV30__OBSERVATION_ID` and `NATIVE_IV30__EXPECTED_SHA256` to the 64-character lowercase pins for the same recording. The runner replays that exact recording against its retained Bronze snapshots; it never discovers a latest row. Leave both unset to keep IV30 unavailable and the VRP gate fail-closed. After rotating the recording pin pair, restart the paper loop. Isolated replay mode does not open the native IV30 stores.
 
 | `loop_status.py` | Summarizes the latest loop cycle: features, regime, gates, proposal, orders, positions, exits, and expected-move diagnostics. | `python scripts/loop_status.py` |
 | `iv_progress.py` | Reports IV-history, IV-RV alignment, and feature availability. | `python scripts/iv_progress.py` |
@@ -22,6 +21,8 @@ The mandatory iron-condor VRP gate consumes native Black-76 IV30 only when an ex
 | `run_dashboard.py` | Starts the local dashboard. | `python scripts/run_dashboard.py` |
 | `start_paper_loop.ps1` | Windows PowerShell helper for starting the paper loop. | `powershell -File scripts/start_paper_loop.ps1` |
 | `start_eod_maintenance.ps1` | Windows PowerShell helper for end-of-day maintenance. | `powershell -File scripts/start_eod_maintenance.ps1` |
+
+The mandatory iron-condor VRP gate consumes native Black-76 IV30 only when an exact audited Silver recording is configured. Set both `NATIVE_IV30__OBSERVATION_ID` and `NATIVE_IV30__EXPECTED_SHA256` to the 64-character lowercase pins for the same recording. The runner replays that exact recording against its retained Bronze snapshots; it never discovers a latest row. Leave both unset to keep IV30 unavailable and the VRP gate fail-closed. After rotating the recording pin pair, restart the paper loop. Isolated replay mode does not open the native IV30 stores.
 
 ### Capture and paper-loop startup
 
