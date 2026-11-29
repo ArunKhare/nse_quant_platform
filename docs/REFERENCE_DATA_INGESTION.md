@@ -79,3 +79,31 @@ appends do not invalidate an earlier batch merely because the global ingest
 sequence advanced; the recorded batch sequence is checked against the append
 history rather than incorrectly required to remain the latest sequence.
 
+## Provider-neutral Silver assessments
+
+`nse_quant.data_platform.reference_data_silver` adds the governed Bronze-to-Silver
+assessment boundary without selecting a vendor or imposing one vendor's payload
+format on every reference dataset.
+
+A dataset-specific `ReferenceDataNormalizer` is explicitly supplied by the caller.
+It owns decoding and semantic validation and must return exactly one ordered
+`NormalizedReferenceRecord` for every source record. The Silver boundary enforces:
+
+- Stable source-record linkage and record keys
+- Explicit `ACCEPTED` or `QUARANTINED` disposition
+- Canonical bounded JSON objects for accepted normalized payloads
+- A short reason code and no normalized payload for quarantined records
+- Aware effective-time bounds and unique record-key/effective-from pairs
+- Exact normalizer identity/version and complete source-payload hash lineage
+
+Each assessment is immutable and audited in a dedicated Silver database. A new
+normalizer version creates a new revision and supersedes prior assessments for
+the same Bronze batch and normalizer identity. A changed result under the same
+normalizer version is rejected. The reader resolves supersession before returning
+records, replays the exact Bronze batch and the exact normalizer version, and
+requires complete normalized-byte equality.
+
+This is a generic assessment framework, not a universal reference-data schema.
+Each dataset still needs a reviewed normalizer, semantic quality rules and source
+authority policy. No provider is selected by this implementation. No Silver
+assessment asserts research/decision eligibility or publication.
