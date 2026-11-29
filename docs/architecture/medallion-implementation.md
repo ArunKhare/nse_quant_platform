@@ -354,3 +354,46 @@ explicitly on each supported OS before considering either adapter operational:
 
 On Windows PowerShell, set each environment variable with `$env:NAME="1"`
 before invoking its command.
+
+## 14. Quack serving for exact Gold feature bundles (P1)
+
+The first Gold-serving adapter is deliberately limited to the existing
+`gold_decision_bundle@1` output of `retrieve_gold_feature()`. It does not
+expose arbitrary Gold SQL, all Gold tables, or arbitrary Parquet paths.
+
+The serving flow is explicit:
+
+1. A caller obtains a point-in-time Gold retrieval receipt from the existing
+   Gold retrieval API using an exact decision-time cutoff.
+2. `GoldFeatureSnapshotPublisher` validates the receipt schema, feature-set
+   version, underlying, aware availability timestamps, Bronze/Silver/Gold
+   SHA-256 lineage pins, canonical bundle hash and false decision-eligibility
+   flags.
+3. The validated receipt is copied into a dedicated in-memory DuckDB slot.
+   Replacement is transactional and read-back checked; the publisher owns the
+   connection in one process and thread.
+4. `serve_gold_feature_snapshot()` enables only the exact
+   `SELECT payload FROM gold_feature_snapshot_slot WHERE slot = 1` query.
+   The existing Quack loopback/token boundary, bounded memory/threads and
+   process/thread-owned reader sessions remain in force.
+5. A reader revalidates the complete receipt and bundle hash after transport.
+
+The slot is a replaceable serving pointer, not the artifact store. The
+hash-pinned Gold bundle remains the immutable evidence object; the Gold owner
+database remains authoritative. The adapter never opens or attaches a Gold
+writer database, never writes back to Gold, never falls back to a local writer
+file, and does not make a candidate into a published or decision-eligible
+artifact. `decision_eligibility_asserted` must remain false.
+
+The adapter is not wired into the paper decision loop, dashboard or research
+runners. It is an opt-in serving primitive for independent analytical
+consumers. The current Gold quote-price builds remain unpublished candidates
+and are not eligible inputs to this adapter. Generic Gold table/Parquet serving
+requires a separate, versioned publication manifest and must not be inferred
+from this narrow bundle contract.
+
+Focused tests cover exact receipt validation, immutable bundle hash checking,
+atomic slot replacement, process/thread ownership and reader revalidation.
+The real Quack integration suite now also exercises the Gold query allowlist
+and rejects table scans and mutations. Run both focused and real integration
+tests locally before treating this slice as accepted.
