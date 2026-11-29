@@ -15,6 +15,11 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform.decision_eligibility import (
+    EligibilityRejected,
+    validate_decision_eligibility,
+)
+
 FEATURE_SET = "option_chain_features@1"
 REQUIRED_CONTEXT_KEYS = {
     "version",
@@ -84,8 +89,14 @@ def _validate_context(document: object, expected_feature_revision_id: Any) -> di
         raise Rejected("BRONZE_PIN_INVALID")
     if not isinstance(feature, dict) or feature.get("version") != FEATURE_SET:
         raise Rejected("GOLD_FEATURE_RECORD_MISMATCH")
-    if feature.get("decision_eligibility_asserted") is not False:
-        raise Rejected("DECISION_ELIGIBILITY_ASSERTED")
+    try:
+        validate_decision_eligibility(
+            contract_version=FEATURE_SET,
+            asserted=feature.get("decision_eligibility_asserted"),
+            evaluated_at="",
+        )
+    except EligibilityRejected as exc:
+        raise Rejected("DECISION_ELIGIBILITY_ASSERTED") from exc
     derived_revision = _sha(
         _canonical(
             [
