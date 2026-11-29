@@ -489,6 +489,10 @@ Contract and safety properties:
 - Exact replay rebuilds from the artifact's original Silver revision IDs, not
   from whichever revisions happen to be latest at replay time. A missing or
   changed source revision fails replay.
+- Derived IV-surface, term-structure and skew metrics are deliberately not
+  embedded in this raw-observation contract. They require a separate immutable
+  analytics contract with explicit formula versions and exact replay; this
+  prevents formula changes from mutating the historical observation evidence.
 - `research_option_chain_observations@1` carries
   `decision_eligibility_asserted=false`. It is an analytical evidence artifact,
   not a decision authorization or publication promotion. A future eligible
