@@ -31,6 +31,7 @@ _REQUIRED_COLUMNS = (
     "option_type",
     "tradingsymbol",
     "instrument_token",
+    "lot_size",
     "spot",
     "ltp",
     "bid",
@@ -42,6 +43,8 @@ _REQUIRED_COLUMNS = (
     "gamma",
     "vega",
     "theta",
+    "quote_status",
+    "payload_json",
     "quality_status",
     "quality_reason",
     "recorded_at",
@@ -86,16 +89,18 @@ def _iso(value: object) -> str:
 
 def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
     rows = conn.execute(
-        "SELECT path FROM duckdb_databases() "
+        "SELECT path, readonly FROM duckdb_databases() "
         "WHERE database_name=current_database()"
     ).fetchall()
     if len(rows) != 1 or not rows[0][0]:
         raise ResearchGoldRejected("FILE_BACKED_SILVER_REQUIRED")
+    if rows[0][1] is not True:
+        raise ResearchGoldRejected("SILVER_READ_ONLY_CONNECTION_REQUIRED")
 
 
 def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnection) -> None:
     left_rows = left.execute(
-        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     right_rows = right.execute(
         "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
@@ -105,6 +110,8 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
         or len(right_rows) != 1
         or not left_rows[0][0]
         or not right_rows[0][0]
+        or left_rows[0][1] is not True
+        or right_rows[0][1] is not False
         or str(left_rows[0][0]).casefold() == str(right_rows[0][0]).casefold()
     ):
         raise ResearchGoldRejected("SILVER_GOLD_STORE_SEPARATION_REQUIRED")
