@@ -5,7 +5,6 @@ from typing import Any
 
 import pytest
 
-from nse_quant.market_data import market_state_publication
 from nse_quant.market_data import quack_snapshot_boundary
 from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 
