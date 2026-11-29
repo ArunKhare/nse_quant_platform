@@ -84,6 +84,7 @@ def test_redis_heartbeat_closes_client_when_initial_ping_fails(monkeypatch) -> N
         RedisProcessHeartbeat.from_environment(role="paper_loop", run_id="run-1")
     assert client.closed
 
+
 def test_redis_heartbeat_rejects_use_after_process_fork() -> None:
     client = FakeRedisClient()
     heartbeat = RedisProcessHeartbeat(client, role="paper_loop", run_id="run-1")
