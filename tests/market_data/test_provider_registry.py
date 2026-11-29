@@ -7,11 +7,13 @@ from unittest.mock import Mock
 
 import pytest
 
+from nse_quant.core.models import ChainSnapshot
 from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     HistoricalCandleProvider,
+    HistoricalOptionChainProvider,
     HistoricalOptionChainProvider,
     LiveOptionChainProvider,
     MarketDataProviderRegistry,
@@ -121,6 +123,7 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
     assert adapter.provider_id == "kite"
     assert isinstance(adapter, HistoricalCandleProvider)
     assert isinstance(adapter, LiveOptionChainProvider)
+    assert not isinstance(adapter, HistoricalOptionChainProvider)
     assert registry.select("kite", ProviderRequest("index", "spot_quote", "snapshot")) is adapter
     assert registry.select("kite", ProviderRequest("equity", "historical_ohlcv", "historical", "5m")) is adapter
     assert registry.select("kite", ProviderRequest("index_options", "option_chain_snapshot", "snapshot")) is adapter
@@ -140,7 +143,7 @@ class FakeHistoricalOptionsProvider:
 
     def get_historical_chain_snapshots(
         self, underlying: str, from_dt: datetime, to_dt: datetime
-    ) -> list[object]:
+    ) -> list[ChainSnapshot]:
         return []
 
 
