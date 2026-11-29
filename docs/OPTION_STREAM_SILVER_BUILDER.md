@@ -44,9 +44,11 @@ uv run python scripts/migration/build_option_stream_silver.py `
 
 The same Silver normalizer now accepts the explicit live-provider artifact
 `live-option-stream-snapshot@2` in addition to historical
-`legacy-option-stream-snapshot@1` artifacts. It retains the Bronze snapshot,
-event, envelope, batch recording fingerprint, and source label on every
-observation and revision. Silver writes are versioned as
+`legacy-option-stream-snapshot@1` artifacts. Live snapshots are partitioned
+by underlying, capture timestamp, and expiry, so one Silver revision and one
+Gold feature set never aggregate option contracts from different expiries. It
+retains the Bronze snapshot, event, envelope, batch recording fingerprint,
+and source label on every observation and revision. Silver writes are versioned as
 `option-stream-silver@2`, audited through `medallion_audit`, and recorded
 in `silver.option_stream_attempts`.
 
