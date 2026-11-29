@@ -10,7 +10,6 @@ import argparse
 import json
 from bisect import bisect_right
 from collections import defaultdict
-from datetime import datetime
 from typing import Any
 
 from nse_quant.persistence.duckdb_store import DuckDBStore
