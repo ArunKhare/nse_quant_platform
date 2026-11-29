@@ -423,8 +423,11 @@ version-independent assertion/evidence rules from version-specific policy:
 - The policy defines the exact required acceptance gate IDs. Each gate must
   have one evidence record with a stable evidence ID, SHA-256 content pin,
   timezone-aware verification timestamp no later than the assertion time,
-  and a verifier identity. Duplicate/missing gates, future-dated evidence,
-  malformed pins, policy mismatch and repeated verifier identities fail closed.
+  and a verifier identity. A trusted consumer-supplied evidence-verifier callback
+  must independently resolve/verify every evidence ID against its SHA-256 pin;
+  a missing verifier, false result or verifier exception fails closed. Duplicate/
+  missing gates, future-dated evidence, malformed pins, policy mismatch and
+  repeated verifier identities also fail closed.
 - The artifact cannot self-register a policy or choose a different policy
   definition. Policy registration/approval remains an explicit trusted-code
   and governance action, not a payload-controlled capability.
