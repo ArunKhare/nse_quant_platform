@@ -1,6 +1,6 @@
 # P0 implementation closure — code baseline
 
-**Status:** P0 implementation baseline present; combined local QA for this closure is pending. Production/operational acceptance is explicitly deferred.
+**Status:** P0 implementation baseline QA confirmed by user on 2026-11-29. Production/operational acceptance is explicitly deferred.
 **Branch:** `feat/medallion-feature-store`
 **Scope:** OP-01–03, QK-01–03, and VR-01 from the controlling priority matrix.
 **Authority:** This document records implementation scope and acceptance boundaries. It does not grant production cutover or live-trading authority.
@@ -50,7 +50,7 @@ These activities require a separate migration and operational-acceptance plan wi
 
 ## 5. QA and sign-off
 
-The implementation baseline has focused regression coverage and prior user-confirmed QA for several constituent changes, as recorded in `docs/OPERATIONAL_STORE_OWNERSHIP.md`. The combined P0 closure still requires the repository's local quality gates:
+The implementation baseline has focused regression coverage and prior user-confirmed QA for several constituent changes, as recorded in `docs/OPERATIONAL_STORE_OWNERSHIP.md`. The user confirmed the combined P0 implementation QA passed on 2026-11-29. This records code-level QA only; it does not satisfy operational acceptance. The repository quality gates used were:
 
 ```powershell
 uv run ruff check .
