@@ -44,8 +44,73 @@ from ..market_data.provider_registry import (
 )
 from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..ops.paper_loop_lock import OperationalProcessLock
+from ..ops.redis_heartbeat import RedisProcessHeartbeat
 from ..persistence.store_factory import open_market_data_store
 from ..persistence.store_paths import market_data_store_path
+
+
+
+def _start_optional_redis_heartbeat(
+    redis_url: str | None,
+    *,
+    run_id: str,
+    ttl_seconds: int = 90,
+) -> RedisProcessHeartbeat | None:
+    """Start non-authoritative capture-process telemetry without gating market capture."""
+    candidate: RedisProcessHeartbeat | None = None
+    try:
+        candidate = RedisProcessHeartbeat.from_url(
+            redis_url,
+            role="kite_stream",
+            run_id=run_id,
+            ttl_seconds=ttl_seconds,
+        )
+        if candidate is not None:
+            candidate.publish("starting")
+        return candidate
+    except Exception as exc:  # noqa: BLE001
+        print("Optional Redis heartbeat unavailable; Kite capture continues without telemetry:", type(exc).__name__)
+        if candidate is not None:
+            try:
+                candidate.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
+
+def _publish_optional_redis_heartbeat(
+    heartbeat: RedisProcessHeartbeat | None,
+    status: str,
+) -> RedisProcessHeartbeat | None:
+    """Publish liveness; drop a failed telemetry connection without affecting capture."""
+    if heartbeat is None:
+        return None
+    try:
+        heartbeat.publish(status)
+        return heartbeat
+    except Exception as exc:  # noqa: BLE001
+        print("Optional Redis heartbeat lost; Kite capture continues without telemetry:", type(exc).__name__)
+        try:
+            heartbeat.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
+def _close_optional_redis_heartbeat(
+    heartbeat: RedisProcessHeartbeat | None,
+    final_status: str,
+) -> None:
+    if heartbeat is None:
+        return
+    try:
+        heartbeat.publish(final_status)
+    except Exception as exc:  # noqa: BLE001
+        print("Optional Redis final heartbeat unavailable:", type(exc).__name__)
+    try:
+        heartbeat.close()
+    except Exception as exc:  # noqa: BLE001
+        print("Optional Redis heartbeat close failed:", type(exc).__name__)
 
 
 def _stamp_snapshot_batch(snapshots: list[Any], captured_at: datetime) -> None:
@@ -421,6 +486,8 @@ def main() -> int:
     aggregator = SpotMinuteBarAggregator()
     completed_spot_candles: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
+    heartbeat: RedisProcessHeartbeat | None = None
+    stream_final_status = "failed"
     data_root = store.path.parent.parent
     status_path = data_root / "market_data" / "latest_stream.json"
     market_state_root = data_root / "market_state"
@@ -456,6 +523,11 @@ def main() -> int:
     quack_uri: str | None = None
 
     try:
+        heartbeat = _start_optional_redis_heartbeat(
+            settings.redis_url,
+            run_id=run_id,
+            ttl_seconds=90,
+        )
         quack_publisher: MarketStateSnapshotPublisher | None = None
         if settings.quack.enabled:
             quack_publisher = MarketStateSnapshotPublisher(store.conn)
@@ -536,6 +608,7 @@ def main() -> int:
         next_publication = 0.0
         while time.monotonic() < end:
             time.sleep(1)
+            heartbeat = _publish_optional_redis_heartbeat(heartbeat, "running")
             with lock:
                 current = dict(state)
                 completed = list(completed_spot_candles)
@@ -768,8 +841,9 @@ def main() -> int:
                         f"missing or mismatched service state: {type(exc).__name__}: {exc}"
                     )
 
+        stream_final_status = "stopped"
     except KeyboardInterrupt:
-        pass
+        stream_final_status = "stopped"
     finally:
         try:
             if ws is not None:
@@ -788,7 +862,10 @@ def main() -> int:
                 try:
                     store.close()
                 finally:
-                    process_lock.release()
+                    try:
+                        process_lock.release()
+                    finally:
+                        _close_optional_redis_heartbeat(heartbeat, stream_final_status)
     return 0
 
 
