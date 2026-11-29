@@ -79,8 +79,8 @@ def cap_duckdb_resources():
 
     def bounded_connect(*args, **kwargs):
         config = dict(kwargs.get("config") or {})
-        config.setdefault("memory_limit", "3750MB")
-        config.setdefault("threads", 2)
+        config.setdefault("memory_limit", "10000MB")
+        config.setdefault("threads", 1)
         kwargs["config"] = config
         return original_connect(*args, **kwargs)
 
@@ -167,6 +167,7 @@ def _seed_native_failure_lab(tmp_path_factory):
     lab_instance.publication_id = meta["publication_id"]
 
     return work_root, backup_root, lab_instance
+
 
 @pytest.fixture
 def lab(_seed_native_failure_lab):

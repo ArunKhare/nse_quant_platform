@@ -48,7 +48,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_unknown_service_is_rejected_before_database_access(self):
         with self.assertRaisesRegex(ValueError, "unsupported_quack_service"):
-            serve(None, port=12345, service="unknown")  # type: ignore[arg-type]
+            serve(None, port=12345, service="unknown")
 
     def test_publisher_rejects_cross_thread_connection_use(self):
         db = sqlite3.connect(":memory:", isolation_level=None)
@@ -78,9 +78,8 @@ class PublisherTests(unittest.TestCase):
             ({"threads": True}, "invalid_thread_limit"),
             ({"threads": 33}, "invalid_thread_limit"),
         ):
-            with self.subTest(kwargs=kwargs):
-                with self.assertRaisesRegex(ValueError, error):
-                    serve(None, port=12345, **kwargs)
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, error):
+                serve(None, port=12345, **kwargs)
 
     def test_reader_session_is_process_and_thread_owned(self):
         class Connection:
