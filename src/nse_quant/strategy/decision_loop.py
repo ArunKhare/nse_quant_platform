@@ -752,14 +752,10 @@ class DecisionLoop:
                 },
             )
 
-        # The paper fill, strategy parent and every leg are one durable state
-        # transition. A crash cannot leave a filled order without its position.
-        with self.positions.transaction():
-            self._persist_order(order)
-            strategy_position, leg_positions = self._open_positions(
-                proposal,
-                order,
-            )
+        strategy_position, leg_positions = self._persist_filled_order_and_open_positions(
+            proposal,
+            order,
+        )
 
         new_position_stale_marks = self._mark_positions(
             strategy_position=strategy_position,
@@ -989,6 +985,18 @@ class DecisionLoop:
                 order.model_dump_json(),
             ],
         )
+
+    def _persist_filled_order_and_open_positions(
+        self,
+        proposal: TradeProposal,
+        order: PaperOrder,
+    ) -> tuple[StrategyPosition, list[LegPosition]]:
+        """Persist a simulated fill and its complete multi-leg position atomically."""
+        if order.status.value != "FILLED":
+            raise ValueError("only_filled_orders_can_open_positions")
+        with self.positions.transaction():
+            self._persist_order(order)
+            return self._open_positions(proposal, order)
 
     def _open_positions(
         self,
