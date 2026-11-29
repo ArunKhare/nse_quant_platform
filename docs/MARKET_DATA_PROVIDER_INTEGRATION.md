@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, and provider-neutral raw reference-data Bronze ingestion implemented. No external provider adapter is selected; vendor/source authority remains open.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, and exact-pinned reference Bronze verification implemented. No external provider adapter is selected; vendor/source authority remains open.
 
 ## Purpose and boundary
 
@@ -100,6 +100,23 @@ record is authoritative, reconcile conflicting sources, create Silver
 reference datasets, or assert research/decision eligibility. Those steps require
 dataset-specific schemas, source policy and quality rules. Kite remains
 unsupported for reference-data acquisition.
+
+## Exact-pinned reference Bronze verification
+
+`nse_quant.data_platform.reference_data_bronze_reader.read_reference_data_batch`
+accepts the deterministic batch key and exact manifest SHA-256. It verifies
+canonical manifest bytes and scope, every event payload/envelope/hash, source
+and receipt clocks, conflict multiplicity, the committed batch fingerprint,
+the retained input artifact, and the original successful audit job. It reads
+the complete batch in one Bronze read transaction and returns no partial
+records when any obligation fails.
+
+This verifier is deliberately distinct from
+`native_reference_evidence.inspect_reference_pair`, which verifies the
+Kite HTTP instrument-list body/metadata pair and its transport-specific
+contract. The new verifier is provider-neutral and validates the reference
+ingestion batch; it does not decode vendor formats, normalize reference
+datasets, establish authority, or grant eligibility.
 
 ## Source authority and execution separation
 
