@@ -138,7 +138,17 @@ documentation updates and all mandatory quality gates before proceeding.
 - [ ] Connection and write failures do not block capture or decision work.
 - [ ] Terminal status is delivered when Redis is healthy and shutdown completes
       within the documented bound.
+- [ ] Opt-in real-Redis integration validates the asynchronous worker, TTL and
+      terminal status.
 - [ ] Focused Windows QA, full Ruff, mypy and pytest gates pass.
+
+Real-service command (PowerShell; Redis must be explicitly available):
+
+```powershell
+$env:NSE_RUN_REDIS_INTEGRATION = "1"
+$env:REDIS_URL = "redis://localhost:6379/0"
+uv run --extra redis pytest tests/ops/test_redis_heartbeat_integration.py -q
+```
 
 ### 5.4 RD-03 through RD-04 — controlled discovery and implementation
 
