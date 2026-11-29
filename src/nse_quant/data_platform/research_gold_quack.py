@@ -7,7 +7,7 @@ import json
 import os
 import re
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from nse_quant.data_platform.research_gold_option_chain import (
@@ -36,6 +36,18 @@ ARTIFACT_KEYS = frozenset(
         "source_revisions",
         "quality",
         "observations",
+    }
+)
+OBSERVATION_KEYS = frozenset(
+    {
+        "revision_id", "source_ordinal", "bronze_snapshot_id",
+        "bronze_capture_event_id", "bronze_envelope_hash",
+        "bronze_recording_fingerprint", "bronze_source_label", "ts",
+        "underlying", "expiry", "strike", "option_type", "tradingsymbol",
+        "instrument_token", "lot_size", "spot", "ltp", "bid", "ask",
+        "volume", "oi", "iv", "delta", "gamma", "vega", "theta",
+        "quote_status", "payload_json", "quality_status", "quality_reason",
+        "recorded_at",
     }
 )
 REVISION_KEYS = frozenset(
@@ -105,6 +117,16 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         or not isinstance(artifact["source_revisions"], list)
         or not isinstance(artifact["observations"], list)
         or not artifact["observations"]
+        or not isinstance(artifact["quality"], dict)
+        or set(artifact["quality"]) != {
+            "valid_observation_count", "quarantined_observation_count",
+            "quarantined_rows_included", "imputation_performed",
+        }
+        or artifact["quality"]["valid_observation_count"] != len(artifact["observations"])
+        or artifact["quality"]["quarantined_rows_included"] is not False
+        or artifact["quality"]["imputation_performed"] is not False
+        or type(artifact["quality"]["quarantined_observation_count"]) is not int
+        or artifact["quality"]["quarantined_observation_count"] < 0
     ):
         raise ValueError("RESEARCH_GOLD_ARTIFACT_NOT_SERVABLE")
     if (
@@ -113,11 +135,28 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
     ):
         raise ValueError("RESEARCH_GOLD_ARTIFACT_HASH_MISMATCH")
     available_at = _aware(artifact["available_at"])
+    try:
+        date.fromisoformat(artifact["start_date"])
+        date.fromisoformat(artifact["end_date"])
+    except (TypeError, ValueError) as exc:
+        raise ValueError("RESEARCH_GOLD_DATE_RANGE_INVALID") from exc
+    if artifact["end_date"] < artifact["start_date"]:
+        raise ValueError("RESEARCH_GOLD_DATE_RANGE_INVALID")
+    identity = {
+        "version": artifact["version"],
+        "underlying": artifact["underlying"],
+        "start_date": artifact["start_date"],
+        "end_date": artifact["end_date"],
+        "silver_revision_ids": artifact["silver_revision_ids"],
+    }
+    if hashlib.sha256(_canonical(identity)).hexdigest() != artifact["artifact_id"]:
+        raise ValueError("RESEARCH_GOLD_ARTIFACT_ID_MISMATCH")
     source_revisions = artifact["source_revisions"]
     if len(source_revisions) != len(artifact["silver_revision_ids"]):
         raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
 
     manifest: dict[str, dict[str, Any]] = {}
+    availability_times = [_aware(item["recorded_at"]) for item in source_revisions if isinstance(item, dict) and "recorded_at" in item]
     for item in source_revisions:
         if not isinstance(item, dict) or set(item) != REVISION_KEYS:
             raise ValueError("RESEARCH_GOLD_REVISION_SCHEMA_INVALID")
@@ -144,7 +183,7 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         raise ValueError("RESEARCH_GOLD_REVISION_MANIFEST_MISMATCH")
 
     for observation in artifact["observations"]:
-        if not isinstance(observation, dict):
+        if not isinstance(observation, dict) or set(observation) != OBSERVATION_KEYS:
             raise ValueError("RESEARCH_GOLD_OBSERVATION_SCHEMA_INVALID")
         source = manifest.get(observation.get("revision_id"))
         if source is None:
@@ -162,13 +201,16 @@ def validate_research_gold_receipt(receipt: object) -> tuple[dict[str, Any], byt
         ):
             raise ValueError("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
         _aware(observation["ts"])
-        _aware(observation["recorded_at"])
+        observation_recorded_at = _aware(observation["recorded_at"])
+        availability_times.append(observation_recorded_at)
+        if observation["option_type"] not in {"CE", "PE"}:
+            raise ValueError("RESEARCH_GOLD_OPTION_TYPE_INVALID")
+        if observation["expiry"] is not None:
+            date.fromisoformat(observation["expiry"])
     raw = _canonical(receipt)
     if len(raw) > MAX_ARTIFACT_BYTES:
         raise ValueError("RESEARCH_GOLD_RECEIPT_SIZE_LIMIT")
-    if available_at > max(
-        _aware(item["recorded_at"]) for item in artifact["source_revisions"]
-    ):
+    if not availability_times or available_at != max(availability_times):
         raise ValueError("RESEARCH_GOLD_AVAILABILITY_MISMATCH")
     return artifact, raw
 
