@@ -76,7 +76,7 @@ def test_health_observer_reports_missing_only_for_explicit_expected_roles() -> N
     assert report.health == "DEGRADED"
     assert report.roles[0].health == "MISSING"
     no_expectations = inspect_redis_process_health(FakeRedis({}), now=now)
-    assert no_expectations.health == "HEALTHY"
+    assert no_expectations.health == "NO_EXPECTATIONS"
     assert no_expectations.roles == ()
 
 
