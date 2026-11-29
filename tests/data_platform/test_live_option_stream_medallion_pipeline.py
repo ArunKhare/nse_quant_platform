@@ -9,6 +9,7 @@ import duckdb
 from scripts.migration.build_option_stream_silver import (
     build_silver_snapshot,
     ensure_silver,
+    live_bronze_snapshot_ids,
     read_bronze_payload,
 )
 
@@ -108,6 +109,8 @@ def test_live_option_stream_flows_bronze_to_expiry_scoped_silver_and_gold(tmp_pa
     gold_path.parent.mkdir(parents=True)
 
     with duckdb.connect(str(bronze_path), read_only=True) as bronze:
+        candidates = live_bronze_snapshot_ids(bronze)
+        assert len(candidates) == 2
         payloads = [
             read_bronze_payload(
                 bronze,
