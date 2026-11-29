@@ -134,7 +134,7 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
 
     heartbeat = kite_stream._publish_optional_redis_heartbeat(heartbeat, "running")
     assert heartbeat is client
-    assert client.statuses == ["starting", "running"]
+    assert client.statuses == ["running"]
 
     kite_stream._close_optional_redis_heartbeat(heartbeat, "stopped")
     assert client.statuses == ["running"]
@@ -175,18 +175,23 @@ def test_kite_stream_heartbeat_publish_failure_disables_telemetry(monkeypatch) -
 def test_redis_heartbeat_worker_owns_connection_and_publishes_terminal_status(monkeypatch) -> None:
     client = FakeRedisClient()
     published: list[str] = []
+    thread_ids: list[int] = []
     published_event = threading.Event()
+    caller_thread_id = threading.get_ident()
 
     class FakeHeartbeat:
         def publish(self, status: str) -> None:
+            thread_ids.append(threading.get_ident())
             published.append(status)
             if status == "stopped":
                 published_event.set()
 
         def close(self) -> None:
+            thread_ids.append(threading.get_ident())
             client.close()
 
     def from_url(_cls, *_args, **_kwargs):
+        thread_ids.append(threading.get_ident())
         return FakeHeartbeat()
 
     monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(from_url))
@@ -203,6 +208,8 @@ def test_redis_heartbeat_worker_owns_connection_and_publishes_terminal_status(mo
     assert published[-1] == "stopped"
     assert published_event.is_set()
     assert client.closed
+    assert len(set(thread_ids)) == 1
+    assert thread_ids[0] != caller_thread_id
 
 
 def test_redis_heartbeat_worker_submission_does_not_wait_for_connection(monkeypatch) -> None:
@@ -272,3 +279,20 @@ def test_redis_heartbeat_worker_coalesces_pending_statuses(monkeypatch) -> None:
     assert published[0] == "starting"
     assert published[-1] == "failed"
     assert "running" not in published[1:]
+
+
+
+def test_redis_heartbeat_worker_connection_failure_is_nonfatal(monkeypatch) -> None:
+    def fail_from_url(_cls, *_args, **_kwargs):
+        raise ConnectionError("redis_unavailable")
+
+    monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(fail_from_url))
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="paper_loop",
+        run_id="connection-failure-run",
+    )
+    assert worker is not None
+    worker.publish("running")
+    worker.close(final_status="failed")
+    assert not worker._thread.is_alive()
