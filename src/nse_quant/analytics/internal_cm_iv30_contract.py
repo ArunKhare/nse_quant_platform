@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from nse_quant.analytics.constant_maturity_inputs import VERSION as SURFACE_VERSION
