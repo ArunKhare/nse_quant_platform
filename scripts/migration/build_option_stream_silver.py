@@ -292,6 +292,7 @@ def read_bronze_payload(
             or config_hash != expected_config
             or not isinstance(code_revision, str)
             or len(code_revision) != 40
+            or any(character not in "0123456789abcdef" for character in code_revision)
             or parent_job_id is not None
             or [(item[0], item[1]) for item in history]
             != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
