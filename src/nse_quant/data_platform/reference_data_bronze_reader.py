@@ -338,9 +338,15 @@ def read_reference_data_batch(
                 }
             )
         )
+        batch_max_sequence = max(record["ingest_sequence"] for record in verified_records)
+        global_max_sequence = bronze.execute(
+            f"SELECT max(ingest_sequence) FROM {variants}"
+        ).fetchone()[0]
         if (
             expected_fingerprint != batch[0]
-            or max(record["ingest_sequence"] for record in verified_records) != batch[6]
+            or batch_max_sequence > batch[6]
+            or global_max_sequence is None
+            or batch[6] > global_max_sequence
         ):
             raise ValueError("REFERENCE_BATCH_FINGERPRINT_MISMATCH")
         bronze.execute("COMMIT")
