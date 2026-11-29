@@ -80,7 +80,8 @@ minimums returns only `DIAGNOSTIC_ONLY_REVIEW_REQUIRED`; it is not a pass.
 - No empirical dataset is bundled and no empirical conclusion is made.
 - `suitability_asserted`, `decision_eligibility_asserted`, and
   `publication_asserted` remain false.
-- No VRP evaluator or DecisionLoop input is changed.
+- The VRP evaluator now accepts only a replay-validated native `internal_cm` IV30 input. India VIX remains research-only and is not a fallback.
+- The DecisionLoop provider is dependency-injected; the production paper-loop runner does not yet construct it. Until that operational wiring and acceptance are complete, IV30 remains unavailable and the VRP gate stays closed.
 
 ## Required evidence before a suitability decision
 
@@ -144,8 +145,7 @@ a condition label. The journal proves that the numeric policy was registered
 before the pair set was recorded; it cannot prove that a researcher had never
 previously viewed the holdout data.
 
-The workflow remains offline, observation-only and fail-closed. It does not
-change the VRP evaluator, DecisionLoop, Gold publication or trading controls.
+The paired-source suitability workflow remains offline and observation-only. Its results do not grant decision eligibility, publish Gold artifacts, or change trading controls. The production VRP decision path independently requires replay-validated native `internal_cm` IV30; India VIX is never substituted.
 
 
 ## Paper-loop readiness report boundary
