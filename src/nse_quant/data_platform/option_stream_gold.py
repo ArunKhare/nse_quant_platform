@@ -153,6 +153,7 @@ def _verify_silver_audit(
         or not _pin(config_sha256)
         or not isinstance(code_revision, str)
         or len(code_revision) != 40
+        or any(character not in "0123456789abcdef" for character in code_revision)
         or parent_job_id is not None
     ):
         raise ValueError("SILVER_ORIGINAL_AUDIT_BINDING_MISMATCH")
