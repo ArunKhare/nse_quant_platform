@@ -479,7 +479,9 @@ Contract and safety properties:
   are retained in the manifest; quarantined rows are not silently repaired,
   imputed or promoted. Missing IV/Greeks remain missing.
 - The artifact is canonical JSON, SHA-256 pinned, size bounded, inserted
-  transactionally, read-back verified and immutable. An exact retry is
+  transactionally, read-back verified and immutable. Each build has a
+  `medallion_audit` job tied to artifact ID and digest; retrieval verifies the
+  complete PLANNED → RUNNING → SUCCEEDED audit sequence. An exact retry is
   idempotent; a changed payload for the same artifact identity is a conflict.
 - Retrieval requires the exact artifact ID and SHA-256 and enforces
   `available_at <= as_of`. It does not select an implicit latest artifact.
