@@ -255,6 +255,14 @@ llm_enrichment:
     max_headline_length: 512
     min_confidence: 0
     allowed_symbols: []
+quack:
+  # Disabled by default; enable only after platform-specific Quack acceptance.
+  enabled: false
+  port: 8765
+  memory_limit: 512MB
+  threads: 2
+  max_age_seconds: 60
+
 medallion:
   enabled: true
   root_path: data/medallion
