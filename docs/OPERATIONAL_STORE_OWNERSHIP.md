@@ -349,7 +349,9 @@ live market-data capture, and simultaneous execution of the actual
 acceptance activity. Quack remains disabled by default. No production cutover
 or live-trading authorization is implied.
 
-The focused and full local quality gates for the combined P0 closure remain
-pending. Prior user-confirmed QA for constituent Quack, snapshot-consumer,
+The user confirmed the combined P0 implementation QA passed on 2026-11-29.
+This confirms code-level implementation QA only; database migration, live-data
+acceptance, and simultaneous production-entrypoint validation remain deferred.
+Prior user-confirmed QA for constituent Quack, snapshot-consumer,
 process/restart, and reader migrations remains recorded above; it must not be
 interpreted as completion of the deferred live operational acceptance.
