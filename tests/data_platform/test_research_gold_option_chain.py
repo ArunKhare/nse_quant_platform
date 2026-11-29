@@ -391,7 +391,7 @@ def test_builder_rejects_observation_lineage_mismatch(tmp_path):
 
 
 
-def test_availability_uses_latest_observation_record_time(tmp_path):
+def test_builder_rejects_observation_recorded_after_silver_revision(tmp_path):
     silver, gold = _stores(tmp_path)
     _insert_revision(silver)
     silver.execute(
@@ -400,25 +400,18 @@ def test_availability_uses_latest_observation_record_time(tmp_path):
         [datetime(2026, 1, 2, 11, tzinfo=UTC), "a" * 64],
     )
     silver = _readonly_silver(silver, tmp_path)
-    receipt = build_research_gold_option_chain(
-        silver,
-        gold,
-        underlying="NIFTY",
-        start_date=date(2026, 1, 2),
-        end_date=date(2026, 1, 2),
-    )
-    assert receipt["available_at"] == "2026-01-02T11:00:00+00:00"
-    gold = _readonly_gold(gold, tmp_path)
-    with pytest.raises(ResearchGoldRejected, match="NOT_AVAILABLE_AS_OF"):
-        retrieve_research_gold_option_chain(
+    with pytest.raises(
+        ResearchGoldRejected, match="SILVER_REVISION_TIME_PRECEDES_OBSERVATIONS"
+    ):
+        build_research_gold_option_chain(
+            silver,
             gold,
-            artifact_id=receipt["artifact_id"],
-            expected_sha256=receipt["artifact_sha256"],
-            as_of=datetime(2026, 1, 2, 10, 30, tzinfo=UTC),
+            underlying="NIFTY",
+            start_date=date(2026, 1, 2),
+            end_date=date(2026, 1, 2),
         )
     silver.close()
     gold.close()
-
 
 
 def test_retrieval_rejects_writable_gold_connection(tmp_path):
