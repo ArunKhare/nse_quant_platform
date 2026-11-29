@@ -576,7 +576,7 @@ def main() -> int:
                         "source_ts": capture_ts.isoformat(),
                         "decision_eligibility_asserted": False,
                     }
-                    next_bronze_capture = monotonic_now + 15
+                    next_bronze_capture = monotonic_now + 30
             if pending_bronze_capture is not None and monotonic_now >= next_bronze_retry:
                 pending_ts, pending_rows = pending_bronze_capture
                 try:
