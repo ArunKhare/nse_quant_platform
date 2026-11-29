@@ -10,7 +10,7 @@ import argparse
 import json
 from bisect import bisect_right
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 from nse_quant.persistence.duckdb_store import DuckDBStore
@@ -26,7 +26,6 @@ COVERAGE_TIERS = [
     (100, "USABLE"),
     (300, "STRONG"),
 ]
-DECISION_TYPES = ("signal", "risk_rejected", "dry_run", "paper_filled")
 REQUIRED_REGIMES = {"RANGE|LOW", "RANGE|HIGH", "BULL|NORMAL", "BEAR|HIGH"}
 
 
