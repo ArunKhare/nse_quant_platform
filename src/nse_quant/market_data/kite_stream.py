@@ -607,6 +607,12 @@ def main() -> int:
                     [snapshot.model_copy(deep=True) for snapshot in snapshots],
                     {token: dict(tick) for token, tick in current.items()},
                 )
+                native_medallion_status = {
+                    "status": "PENDING",
+                    "source_ts": capture_ts.isoformat(),
+                    "expiry_count": len(snapshots),
+                    "decision_eligibility_asserted": False,
+                }
             if pending_native_capture is not None and monotonic_now >= next_native_retry:
                 pending_ts, pending_snapshots, pending_ticks = pending_native_capture
                 try:
