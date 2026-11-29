@@ -153,6 +153,7 @@ def test_live_option_stream_flows_bronze_to_expiry_scoped_silver_and_gold(tmp_pa
                 gold,
                 actor_id="option_stream_medallion",
                 code_revision=REVISION,
+                revision_ids=[receipt["revision_id"] for receipt in silver_receipts],
             )
             assert gold_receipt["built"] == 2
             features = gold.execute(
