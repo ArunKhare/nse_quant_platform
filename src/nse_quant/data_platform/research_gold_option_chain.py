@@ -263,7 +263,9 @@ def _build_payload(
             }
         )
 
+    assert available_at is not None
     manifest_by_revision = {item["revision_id"]: item for item in manifest}
+    placeholders = ",".join("?" for _ in revision_ids)
     quality_rows = silver.execute(
         f"""
         SELECT revision_id, count(*),
@@ -312,7 +314,6 @@ def _build_payload(
         or latest_source_row_time[0] > available_at
     ):
         raise ResearchGoldRejected("SILVER_REVISION_TIME_PRECEDES_OBSERVATIONS")
-    placeholders = ",".join("?" for _ in revision_ids)
     columns = ", ".join(_REQUIRED_COLUMNS)
     rows = silver.execute(
         f"""
@@ -329,7 +330,6 @@ def _build_payload(
     if not rows:
         raise ResearchGoldRejected("NO_VALID_RESEARCH_OBSERVATIONS")
 
-    assert available_at is not None
     observations: list[dict[str, Any]] = []
     for row in rows:
         record = dict(zip(_REQUIRED_COLUMNS, row, strict=True))
