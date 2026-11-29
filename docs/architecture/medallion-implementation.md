@@ -299,6 +299,7 @@ investigation against retained evidence, not automatic repair.
 Regression coverage includes a second OS process being rejected while the
 owner holds the lock, successful reacquisition after normal release and forced
 process termination, idempotent release, a complete fill passing reconciliation,
-and orphaned filled orders and leg/parent status mismatches failing reconciliation. Run the target-environment quality gates
+and orphaned filled orders and leg/parent status mismatches failing
+reconciliation. Run the target-environment quality gates
 before treating this work package as validated. This remains a paper-only
 process boundary; live execution is disabled.
