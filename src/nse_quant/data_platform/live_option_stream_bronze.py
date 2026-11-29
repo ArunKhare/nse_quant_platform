@@ -23,7 +23,7 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.native_option_chain_snapshot import canonical, json_safe
 
 VERSION = "live-option-stream-bronze@2"
-COMMAND = "ingest.live_option_stream_snapshot@1"
+COMMAND = "ingest.live_option_stream_snapshot@2"
 SOURCE = "kite_live_option_stream"
 PAYLOAD_FORMAT = "live-option-stream-snapshot@2"
 MAX_ROWS = 10_000
