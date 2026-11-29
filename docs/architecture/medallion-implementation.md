@@ -504,3 +504,20 @@ and hash after transport. The service is opt-in and is not wired into
 `ParquetWarehouse`, the Dash dashboard or the daily research runner. Consumer
 migration remains separate acceptance work; no consumer may infer historical
 observations from the existing decision feature snapshot.
+
+
+Research Gold focused validation (from the repository root):
+
+    uv run pytest -q tests/data_platform/test_decision_eligibility.py tests/data_platform/test_research_gold_option_chain.py tests/data_platform/test_research_gold_quack.py
+
+Real Quack authorization acceptance uses only temporary in-memory DuckDB
+instances and requires explicit opt-in:
+
+    $env:NSE_RUN_QUACK_INTEGRATION="1"
+    uv run pytest -q tests/market_data/test_quack_snapshot_integration.py
+
+Run the full repository quality gates before consumer migration:
+
+    uv run ruff check .
+    uv run mypy
+    uv run pytest -q
