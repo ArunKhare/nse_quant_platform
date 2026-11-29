@@ -216,7 +216,11 @@ def read_gold_feature_snapshot(session: QuackSnapshotSession) -> dict[str, Any]:
         raise ValueError("GOLD_FEATURE_SNAPSHOT_UNAVAILABLE")
     try:
         receipt = _strict_json(rows[0][0])
-    except (ValueError, TypeError, RecursionError) as exc:
+    except ValueError as exc:
+        if str(exc).startswith("GOLD_FEATURE_"):
+            raise
+        raise ValueError("GOLD_FEATURE_SNAPSHOT_MALFORMED") from exc
+    except (TypeError, RecursionError) as exc:
         raise ValueError("GOLD_FEATURE_SNAPSHOT_MALFORMED") from exc
     validate_gold_feature_receipt(receipt)
     if _canonical(receipt).decode("utf-8") != rows[0][0]:
