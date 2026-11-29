@@ -1756,7 +1756,6 @@ dependencies = [
     { name = "cryptography" },
     { name = "dash" },
     { name = "duckdb" },
-    { name = "duckdb-extension-quack" },
     { name = "duckdb-extensions" },
     { name = "kiteconnect" },
     { name = "numpy" },
@@ -1790,6 +1789,9 @@ dev = [
 redis = [
     { name = "redis" },
 ]
+quack = [
+    { name = "duckdb-extension-quack" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1810,8 +1812,8 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46.0.0" },
     { name = "dash", specifier = ">=2.18.0" },
     { name = "duckdb", specifier = ">=2.0.0,<3.0.0" },
-    { name = "duckdb-extension-quack", specifier = ">=2.0.0,<3.0.0" },
     { name = "duckdb-extensions", specifier = ">=0.1.0" },
+    { name = "duckdb-extension-quack", marker = "extra == 'quack'", specifier = ">=2.0.0,<3.0.0" },
     { name = "kiteconnect", specifier = ">=5.0.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13.0" },
     { name = "numpy", specifier = ">=2.0.0" },
@@ -1838,7 +1840,7 @@ requires-dist = [
     { name = "tenacity", specifier = ">=9.0.0" },
     { name = "vectorbt", specifier = ">=0.26.0" },
 ]
-provides-extras = ["dev", "redis"]
+provides-extras = ["dev", "redis", "quack"]
 
 [package.metadata.requires-dev]
 dev = [
