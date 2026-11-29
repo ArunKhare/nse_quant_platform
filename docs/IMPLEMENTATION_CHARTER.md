@@ -226,6 +226,16 @@ Where:
 
 A regime label permits strategy evaluation; it does not authorize a trade until VRP and all other mandatory gates pass.
 
+#### VRP decision-time implementation boundary
+
+- The live VRP input is the native Black-76 30-calendar-day constant-maturity surface (`internal_cm`), not nearest-expiry ATM IV, India VIX, or an EOD proxy.
+- The native surface is retained as an immutable, audited Silver recording linked to exact Bronze option-chain snapshots and pinned calendar, forward, and rate evidence.
+- The paper loop accepts IV30 only after replaying the exact configured `observation_id` and `expected_sha256` against the retained Bronze and Silver stores, then validating the underlying, 30-day expiry bracket, source/receipt/as-of ordering, 300-second freshness, and provenance.
+- Configure the pair with `NATIVE_IV30__OBSERVATION_ID` and `NATIVE_IV30__EXPECTED_SHA256` (or the `native_iv30` settings block). Both pins are required together. The provider never discovers a latest Silver row.
+- With no configured pin, missing stores, replay failure, stale data, or any contract mismatch, IV30 is unavailable and the mandatory VRP gate remains blocked. Near-expiry ATM IV remains diagnostic only.
+- Isolated replay mode does not open the operational native IV30 stores. Native IV30 remains observational evidence; the VRP gate itself retains its independent hard-gate authority.
+
+
 ### Regime-label rule
 
 Do not append RV, VRP, or trend to the regime label.

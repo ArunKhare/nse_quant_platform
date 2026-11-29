@@ -135,3 +135,23 @@ class NativeIV30StoreOwner:
             observation_id=observation_id,
             expected_sha256=expected_sha256,
         )
+
+
+def configured_native_iv30_provider(settings: Any) -> NativeSurfaceIV30Provider | None:
+    """Build the exact-pin read-only provider; no configured pin means unavailable.
+
+    The provider retains the owner through its bound connection factories.
+    It never initializes stores or discovers a latest recording.
+    """
+    configured = getattr(settings, "native_iv30", None)
+    observation_id = getattr(configured, "observation_id", None)
+    expected_sha256 = getattr(configured, "expected_sha256", None)
+    if observation_id is None and expected_sha256 is None:
+        return None
+    if not isinstance(observation_id, str) or not isinstance(expected_sha256, str):
+        raise ValueError("NATIVE_IV30_COMPLETE_CONFIGURED_PIN_REQUIRED")
+    owner = NativeIV30StoreOwner(settings)
+    return owner.provider(
+        observation_id=observation_id,
+        expected_sha256=expected_sha256,
+    )

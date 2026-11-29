@@ -85,6 +85,26 @@ class QuackSettings(BaseModel):
         return self
 
 
+class NativeIV30Settings(BaseModel):
+    """Exact immutable native Black-76 surface pin used by the VRP hard gate."""
+
+    observation_id: str | None = None
+    expected_sha256: str | None = None
+
+    @field_validator("observation_id", "expected_sha256")
+    @classmethod
+    def validate_pin(cls, value: str | None) -> str | None:
+        if value is not None and re.fullmatch(r"[0-9a-f]{64}", value) is None:
+            raise ValueError("native_iv30_pins_must_be_lowercase_sha256")
+        return value
+
+    @model_validator(mode="after")
+    def require_complete_pin_pair(self) -> Self:
+        if (self.observation_id is None) != (self.expected_sha256 is None):
+            raise ValueError("native_iv30_observation_id_and_expected_sha256_must_be_configured_together")
+        return self
+
+
 class AnalyticsSettings(BaseModel):
     risk_free_rate: float = 0.07
     rv_window: int = 20
@@ -692,6 +712,7 @@ class Settings(BaseSettings):
     notifier: NotifierSettings = Field(default_factory=NotifierSettings)
     redis_url: str | None = Field(default=None, repr=False)
     quack: QuackSettings = Field(default_factory=QuackSettings)
+    native_iv30: NativeIV30Settings = Field(default_factory=NativeIV30Settings)
     secrets: KiteSecrets = Field(default_factory=KiteSecrets)
     trading_calendar: TradingCalendarSettings = Field(default_factory=TradingCalendarSettings)
     research: ResearchSettings = Field(default_factory=ResearchSettings)

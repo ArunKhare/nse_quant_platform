@@ -257,6 +257,7 @@ llm_enrichment:
     max_headline_length: 512
     min_confidence: 0
     allowed_symbols: []
+
 medallion:
   enabled: true
   root_path: data/medallion

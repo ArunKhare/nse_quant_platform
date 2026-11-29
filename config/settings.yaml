@@ -263,6 +263,7 @@ quack:
   threads: 2
   max_age_seconds: 60
 
+
 medallion:
   enabled: true
   root_path: data/medallion
