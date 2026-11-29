@@ -44,7 +44,7 @@ class NativeSurfaceIV30Provider:
         """Return only a replay-verified envelope matching the requested symbol."""
         if not isinstance(underlying, str) or not underlying.strip():
             raise ValueError("SURFACE_UNDERLYING_REQUIRED")
-        if not isinstance(decision_as_of, datetime) or decision_as_of.tzinfo is None:
+        if not isinstance(decision_as_of, datetime) or decision_as_of.tzinfo is None or decision_as_of.utcoffset() is None:
             raise ValueError("DECISION_CLOCK_MUST_BE_TIMEZONE_AWARE")
         with self._bronze_reader() as bronze, self._silver_reader() as silver:
             document, job_id = recording.read_recording_metadata(
