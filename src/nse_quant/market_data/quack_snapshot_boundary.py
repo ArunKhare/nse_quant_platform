@@ -96,6 +96,9 @@ def serve(
         raise ValueError("invalid_memory_limit")
     if type(threads) is not int or not 1 <= threads <= 32:
         raise ValueError("invalid_thread_limit")
+    token = token or secrets.token_urlsafe(32)
+    if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
+        raise ValueError("invalid_quack_token")
     connection.execute(f"SET memory_limit = '{memory_limit}'")
     connection.execute(f"SET threads = {threads}")
     connection.execute("LOAD httpfs")
@@ -110,9 +113,6 @@ def serve(
     query = authorized_sql.replace("'", "''")
     connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
-    token = token or secrets.token_urlsafe(32)
-    if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
-        raise ValueError("invalid_quack_token")
     uri = f"quack:127.0.0.1:{port}"
     connection.execute("CALL quack_serve(?, token => ?)", [uri, token]).fetchall()
     return uri, token
