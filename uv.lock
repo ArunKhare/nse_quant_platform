@@ -1838,7 +1838,7 @@ requires-dist = [
     { name = "tenacity", specifier = ">=9.0.0" },
     { name = "vectorbt", specifier = ">=0.26.0" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["dev", "redis"]
 
 [package.metadata.requires-dev]
 dev = [
