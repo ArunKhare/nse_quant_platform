@@ -551,3 +551,19 @@ The Gold analytics artifact is a separate immutable, audited contract that
 pins the exact raw Research Gold artifact and all Black-76 evidence inputs.
 Its Quack boundary is read-only and non-authoritative. The existing native IV30
 calibration and independent decision-eligibility gates remain unchanged.
+
+
+The first Research Gold adapter slice is
+`data_platform.research_gold_black76`. It takes one exact retrieved raw
+Research Gold artifact and one explicitly selected snapshot timestamp, then
+reconstructs premium points only from the original retained option-quote
+payload. It requires the original exchange/trade timestamp and receipt
+timestamp; it does not substitute the Gold row's materialization timestamp.
+Calendar, forward and rate artifacts must each be supplied as exact canonical
+bytes with SHA-256 pins. The adapter delegates pricing, IV, forward delta,
+maturity interpolation and replay to the existing canonical Black-76
+`constant_maturity_inputs` and `surface_evidence_bundle` implementations.
+Unsupported historical payload shapes, missing clocks, missing expiries,
+stale/future evidence, incomplete maturity brackets and mismatched hashes fail
+closed. This adapter is a deterministic transformation boundary; durable Gold
+publication and its Quack serving slot are the next implementation slice.
