@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import threading
 from unittest.mock import patch
 
 import pytest
 
 from nse_quant.core.settings import Settings
-from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat
+from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeat, RedisProcessHeartbeatWorker
 
 
 class FakeRedisClient:
@@ -121,7 +122,7 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
         calls.append((url, role, run_id, ttl_seconds))
         return client
 
-    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", classmethod(from_url))
+    monkeypatch.setattr(kite_stream.RedisProcessHeartbeatWorker, "from_url", classmethod(from_url))
     heartbeat = kite_stream._start_optional_redis_heartbeat(
         "redis://localhost:6379/0",
         run_id="capture-1",
@@ -129,14 +130,14 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
     )
     assert heartbeat is client
     assert calls == [("redis://localhost:6379/0", "kite_stream", "capture-1", 90)]
-    assert client.statuses == ["starting"]
+    assert client.statuses == []
 
     heartbeat = kite_stream._publish_optional_redis_heartbeat(heartbeat, "running")
     assert heartbeat is client
     assert client.statuses == ["starting", "running"]
 
     kite_stream._close_optional_redis_heartbeat(heartbeat, "stopped")
-    assert client.statuses == ["starting", "running", "stopped"]
+    assert client.statuses == ["running"]
     assert client.closed
 
 
@@ -146,7 +147,7 @@ def test_kite_stream_heartbeat_start_failure_does_not_raise(monkeypatch) -> None
     def fail_from_url(_cls, *_args, **_kwargs):
         raise ConnectionError("redis_unavailable")
 
-    monkeypatch.setattr(kite_stream.RedisProcessHeartbeat, "from_url", classmethod(fail_from_url))
+    monkeypatch.setattr(kite_stream.RedisProcessHeartbeatWorker, "from_url", classmethod(fail_from_url))
     assert kite_stream._start_optional_redis_heartbeat(
         "redis://localhost:6379/0",
         run_id="capture-2",
@@ -168,3 +169,106 @@ def test_kite_stream_heartbeat_publish_failure_disables_telemetry(monkeypatch) -
     heartbeat = FailingHeartbeat()
     assert kite_stream._publish_optional_redis_heartbeat(heartbeat, "running") is None
     assert heartbeat.closed
+
+
+
+def test_redis_heartbeat_worker_owns_connection_and_publishes_terminal_status(monkeypatch) -> None:
+    client = FakeRedisClient()
+    published: list[str] = []
+    published_event = threading.Event()
+
+    class FakeHeartbeat:
+        def publish(self, status: str) -> None:
+            published.append(status)
+            if status == "stopped":
+                published_event.set()
+
+        def close(self) -> None:
+            client.close()
+
+    def from_url(_cls, *_args, **_kwargs):
+        return FakeHeartbeat()
+
+    monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(from_url))
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="kite_stream",
+        run_id="worker-run",
+    )
+    assert worker is not None
+    worker.publish("running")
+    worker.close(final_status="stopped")
+
+    assert published[0] == "starting"
+    assert published[-1] == "stopped"
+    assert published_event.is_set()
+    assert client.closed
+
+
+def test_redis_heartbeat_worker_submission_does_not_wait_for_connection(monkeypatch) -> None:
+    connection_started = threading.Event()
+    release_connection = threading.Event()
+    client = FakeRedisClient()
+
+    class FakeHeartbeat:
+        def publish(self, _status: str) -> None:
+            return None
+
+        def close(self) -> None:
+            client.close()
+
+    def from_url(_cls, *_args, **_kwargs):
+        connection_started.set()
+        release_connection.wait(timeout=2)
+        return FakeHeartbeat()
+
+    monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(from_url))
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="kite_stream",
+        run_id="nonblocking-run",
+    )
+    assert worker is not None
+    assert connection_started.wait(timeout=1)
+
+    # This call must return while the worker is still blocked in connection setup.
+    worker.publish("running")
+    release_connection.set()
+    worker.close(final_status="stopped")
+    assert client.closed
+
+
+def test_redis_heartbeat_worker_coalesces_pending_statuses(monkeypatch) -> None:
+    release_publish = threading.Event()
+    publish_started = threading.Event()
+    published: list[str] = []
+
+    class FakeHeartbeat:
+        def publish(self, status: str) -> None:
+            published.append(status)
+            if status == "starting":
+                publish_started.set()
+                release_publish.wait(timeout=2)
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        RedisProcessHeartbeat,
+        "from_url",
+        classmethod(lambda _cls, *_args, **_kwargs: FakeHeartbeat()),
+    )
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="paper_loop",
+        run_id="coalesce-run",
+    )
+    assert worker is not None
+    assert publish_started.wait(timeout=1)
+    worker.publish("running")
+    worker.publish("failed")
+    release_publish.set()
+    worker.close()
+    assert published[0] == "starting"
+    assert published[-1] == "failed"
+    assert "running" not in published[1:]
