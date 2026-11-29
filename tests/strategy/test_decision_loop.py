@@ -354,3 +354,43 @@ def test_decision_loop_uses_calibrated_har_forecast_and_keeps_atm_iv_fail_closed
     rv_input = result["expected_realized_volatility_input"]
     assert rv_input["gate_eligible"] is True
     assert rv_input["trailing_close_to_close_fallback"]["used_for_gate"] is False
+
+    lower_expiry = snapshot_ts + timedelta(days=25)
+    upper_expiry = snapshot_ts + timedelta(days=40)
+    loop.surface_iv30_provider = lambda underlying, _as_of: {
+        "replayed": True,
+        "observation_id": "a" * 64,
+        "surface_sha256": "b" * 64,
+        "recording_job_id": "native-surface-job",
+        "result": {
+            "underlying": underlying,
+            "version": "constant_maturity_black76_inputs_v1",
+            "iv_source": "internal_cm",
+            "mode": "observation",
+            "decision_eligibility_asserted": False,
+            "calendar_reference_id": "c" * 64,
+            "forward_reference_ids": ["d" * 64],
+            "used_tokens": [101, 102],
+            "as_of": snapshot_ts.isoformat(),
+            "source_time": snapshot_ts.isoformat(),
+            "received_at": snapshot_ts.isoformat(),
+            "iv30": {
+                "days": 30,
+                "iv": 0.22,
+                "lower_expiry": lower_expiry.isoformat(),
+                "upper_expiry": upper_expiry.isoformat(),
+                "upper_weight": 0.2,
+            },
+        },
+    }
+    accepted = loop._evaluate_vrp(
+        strategy_id="iron_condor_monitor",
+        features=features,
+        snapshot=snapshot,
+        instrument_token=256265,
+    )
+    assert accepted["implied_volatility"] == pytest.approx(0.22)
+    assert accepted["implied_volatility_gate_eligible"] is True
+    assert accepted["gate_passed"] is True
+    assert accepted["implied_volatility_input"]["source"] == "internal_cm"
+    assert accepted["diagnostic_near_expiry_atm_iv"]["used_for_gate"] is False
