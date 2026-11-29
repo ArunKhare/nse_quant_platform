@@ -1051,7 +1051,7 @@ class DecisionLoop:
         leg_positions: list[LegPosition],
         snapshot: ChainSnapshot,
     ) -> int:
-        """Update position marks and unrealized P&L from the latest chain snapshot."""
+        """Update all leg marks and the parent position atomically."""
         quote_lookup = self._quote_lookup(snapshot)
         remaining_credit = 0.0
         unrealized_pnl = 0.0
@@ -1059,21 +1059,17 @@ class DecisionLoop:
 
         for leg_position in leg_positions:
             leg_position.mark_stale = False
-
             quote = quote_lookup.get(
                 (
                     leg_position.instrument.option_type.value,
                     leg_position.instrument.strike,
                 )
             )
-
             mark = self._mark_price(quote)
-
             if mark is None:
                 mark = leg_position.current_price or leg_position.entry_price
                 leg_position.mark_stale = True
                 stale_marks += 1
-
             leg_position.current_price = mark
 
             if leg_position.side == OrderSide.SELL:
@@ -1086,12 +1082,9 @@ class DecisionLoop:
             leg_position.unrealized_pnl = leg_pnl
             unrealized_pnl += leg_pnl
 
-            self.positions.update_leg_position(leg_position)
-
         strategy_position.current_price = remaining_credit
         strategy_position.unrealized_pnl = unrealized_pnl
         leg_pnl_total = sum(leg_position.unrealized_pnl for leg_position in leg_positions)
-
         if abs(leg_pnl_total - strategy_position.unrealized_pnl) > 0.01:
             raise ValueError(
                 "Strategy unrealized P&L does not match leg-level P&L: "
@@ -1099,7 +1092,10 @@ class DecisionLoop:
                 f"legs={leg_pnl_total}"
             )
 
-        self.positions.update_strategy_position(strategy_position)
+        with self.positions.transaction():
+            for leg_position in leg_positions:
+                self.positions.update_leg_position(leg_position)
+            self.positions.update_strategy_position(strategy_position)
 
         return stale_marks
 
