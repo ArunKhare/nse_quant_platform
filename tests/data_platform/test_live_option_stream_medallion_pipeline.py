@@ -20,7 +20,7 @@ from nse_quant.data_platform.option_stream_gold import (
     initialize_option_chain_gold,
 )
 
-AT = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "b" * 40
 EXPIRIES = (date(2026, 12, 3), date(2026, 12, 10))
 
