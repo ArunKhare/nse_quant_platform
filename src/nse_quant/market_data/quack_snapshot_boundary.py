@@ -8,9 +8,11 @@ import re
 import secrets
 import threading
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from nse_quant.market_data.market_snapshot_service import MAX_BYTES, READ_SQL, read_snapshot
+
+GOLD_FEATURE_READ_SQL = "SELECT payload FROM gold_feature_snapshot_slot WHERE slot = 1"
 
 
 class SnapshotPublisher:
@@ -70,8 +72,9 @@ def serve(
     port: int,
     memory_limit: str = "512MB",
     threads: int = 2,
+    service: Literal["market_snapshot", "gold_feature_snapshot"] = "market_snapshot",
 ) -> tuple[str, str]:
-    """Serve one in-memory snapshot slot with bounded resources and loopback-only access."""
+    """Serve one allowlisted in-memory snapshot slot over loopback Quack."""
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("invalid_loopback_port")
     if not isinstance(memory_limit, str) or re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", memory_limit) is None:
@@ -82,7 +85,13 @@ def serve(
     connection.execute(f"SET threads = {threads}")
     connection.execute("LOAD httpfs")
     connection.execute("LOAD quack")
-    query = READ_SQL.replace("'", "''")
+    if service == "market_snapshot":
+        authorized_sql = READ_SQL
+    elif service == "gold_feature_snapshot":
+        authorized_sql = GOLD_FEATURE_READ_SQL
+    else:
+        raise ValueError("unsupported_quack_service")
+    query = authorized_sql.replace("'", "''")
     connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
     uri, token = f"quack:127.0.0.1:{port}", secrets.token_urlsafe(32)
