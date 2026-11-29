@@ -191,9 +191,13 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
   but provider and source-authority selection remains open. Reference providers
   use a distinct reference capability and preserve source record identity, raw
   payload bytes, source availability time when supplied, and receipt time.
-  Expiry calendars, rates, forward observations and corporate actions remain
-  subject to source-specific authority and quality review; Kite does not
-  currently provide this capability.
+  The provider-neutral raw Bronze ingestion boundary is implemented in
+  `market_data.reference_data_ingestion`; it validates the complete bounded
+  response, writes immutable audited `reference_import` events, and grants no
+  normalization, source-authority, research, or decision eligibility. Expiry
+  calendars, rates, forward observations and corporate actions remain subject
+  to source-specific authority and quality review; Kite does not currently
+  provide this capability.
 
 ### Multi-terminal validation boundary
 
