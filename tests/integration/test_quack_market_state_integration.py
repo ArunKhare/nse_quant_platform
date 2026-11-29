@@ -61,7 +61,7 @@ def test_market_state_quack_authentication_allowlist_and_reader_lifecycle() -> N
         assert observed["snapshot_id"] == payload["snapshot_id"]
 
         # The server must reject any query other than its exact authorized slot read.
-        with pytest.raises(Exception):
+        with pytest.raises(duckdb.Error):
             reader.execute("SELECT 1").fetchall()
     finally:
         reader.close()
@@ -93,7 +93,7 @@ def test_market_state_quack_wrong_token_is_rejected_by_server() -> None:
         wrong_token = ("A" if token[0] != "A" else "B") + token[1:]
         reader = connect_reader(uri, wrong_token)
         try:
-            with pytest.raises(Exception):
+            with pytest.raises(duckdb.Error):
                 reader.execute(
                     "SELECT payload FROM market_state_snapshot_slot WHERE slot = 1"
                 ).fetchall()
