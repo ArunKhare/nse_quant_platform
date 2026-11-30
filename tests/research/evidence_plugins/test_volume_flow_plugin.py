@@ -144,6 +144,7 @@ def test_sufficient_history_computes_volume_metrics() -> None:
     assert timeframe["volume_zscore"] is None
     assert timeframe["volume_trend"] == "FLAT"
     assert timeframe["available_bars"] == 30
+    assert timeframe["source_quality"]["sessions_evaluated"] == 1
 
 
 def test_high_volume_has_rising_trend() -> None:
