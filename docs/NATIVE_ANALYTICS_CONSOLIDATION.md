@@ -197,7 +197,10 @@ and returns exact source observation/revision/payload pins for downstream
 lineage. A multi-session history adapter now applies the same session contract
 to legacy research evidence inputs, resolving the calendar from the store's
 governed settings and requiring each 1-minute source candle to have completed
-by the explicit as-of clock. The multi-timeframe trend, technical-indicator,
+by the explicit as-of clock. For an in-progress session, quality coverage is
+clipped to elapsed exchange minutes; future session minutes are not reported
+as gaps, while prior sessions retain their full expected grids. The
+multi-timeframe trend, technical-indicator,
 volume-flow and market-structure evidence plugins now use this adapter instead
 of UTC wall-clock buckets. Each timeframe result carries a source-quality
 summary (missing, duplicate, conflicting and out-of-session minute counts)
