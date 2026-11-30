@@ -273,7 +273,10 @@ def replay(
         raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
     raw = _verified(reader, rows[0], observation_id)
     doc = _object(raw)
-    if assemble(bronze, **_inputs(doc)) != raw or _variants(reader, observation_id) != rows:
+    if (
+        assemble(bronze, **_inputs(doc), owner_connection=same_database) != raw
+        or _variants(reader, observation_id) != rows
+    ):
         raise ValueError("SURFACE_REPLAY_MISMATCH")
     return doc["bundle"]["result"]
 
