@@ -413,6 +413,12 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             [session_id],
         ).fetchone() == (1,)
         assert conn.execute(
+            "SELECT count(*) FROM silver.native_option_chain_session_receipts "
+            "WHERE capture_session_id = ? AND publication_asserted = FALSE "
+            "AND decision_eligibility_asserted = FALSE",
+            [session_id],
+        ).fetchone() == (1,)
+        assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
         event_identity = conn.execute("SELECT capture_event_id, envelope_hash FROM bronze.event_variants").fetchone()
