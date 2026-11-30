@@ -275,7 +275,12 @@ def read_recording_bytes(
         "child_job": [child[0], child[1], child[2], child[4], child[5], child[6]],
         "batch": [*batch[:8], _aware(batch[8]).isoformat()],
         "batch_events": [(item[0], item[1], item[2]) for item in batch_events],
-        "artifact": [batch[1], _sha(bytes(artifacts[0][0])), artifacts[1] if len(artifacts) > 1 else None],
+        "artifact": [
+            batch[1],
+            _sha(bytes(artifacts[0][0])),
+            artifacts[0][1],
+            _aware(artifacts[0][2]).isoformat(),
+        ],
     }
     return _sha(_canonical(metadata)), payload
 
