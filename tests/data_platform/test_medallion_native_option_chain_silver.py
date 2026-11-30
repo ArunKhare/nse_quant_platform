@@ -175,9 +175,25 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
             f"kite_live_option_chain:native-session:{AT.isoformat()}:2026-12-03",
         )
         assert snapshot_row[3:] == (False, False)
+        snapshot_identity = conn.execute(
+            """
+            SELECT source_observation_id, revision_id, recorded_at
+            FROM silver.native_option_chain_snapshots
+            WHERE capture_event_id=?
+            """,
+            [row[16]],
+        ).fetchone()
+        assert snapshot_identity is not None
+        assert all(isinstance(value, str) and len(value) == 64 for value in snapshot_identity[:2])
+        assert snapshot_identity[2] is not None
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.dataset_contracts "
+            "WHERE dataset_name IN ('silver.native_option_chain_snapshots', "
+            "'silver.native_option_quotes') AND contract_version='2'"
+        ).fetchone() == (2,)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name='medallion.normalize_native_option_chain@1'"
+            "WHERE command_name='medallion.normalize_native_option_chain@2'"
         ).fetchone() == (1,)
 
     # A fresh owner process replays the committed session and must not duplicate
