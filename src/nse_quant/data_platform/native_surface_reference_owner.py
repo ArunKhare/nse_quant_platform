@@ -8,9 +8,9 @@ eligibility.
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, time, timedelta
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 from nse_quant.data_platform.native_surface_reference_normalizers import (
     MatchedForwardNormalizer,
@@ -90,10 +90,9 @@ def acquire_resolve_and_freeze_native_surface_references(
 ) -> dict[str, Any]:
     """Acquire exact NSE/Kite sources, resolve them with RBI and freeze once.
 
-    The forward batch has a distinct acquisition identity for each attempted
-    session freeze. Its immutable receipt clocks define the replay-stable
-    freeze instant, including after a process restart between Bronze and the
-    freeze-ledger write.
+    The forward batch has a deterministic session-scoped acquisition identity.
+    Its immutable receipt clocks define the replay-stable freeze instant,
+    including after a process restart between Bronze and the freeze-ledger write.
     """
     if (
         not isinstance(underlying, str)
