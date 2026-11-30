@@ -137,6 +137,7 @@ def test_invalid_interval_is_rejected() -> None:
 def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins() -> None:
     conn = duckdb.connect(":memory:")
     try:
+        conn.execute('CREATE SCHEMA silver')
         conn.execute(
             '''
             CREATE TABLE silver.market_candles_1m (
