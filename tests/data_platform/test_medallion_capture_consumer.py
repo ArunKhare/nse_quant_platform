@@ -12,6 +12,8 @@ from typing import Any, cast
 import duckdb
 import pytest
 
+from nse_quant.data_platform import medallion_capture_consumer as consumer_module
+from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import (
     BronzeEvent,
@@ -726,3 +728,113 @@ def test_native_session_freeze_replay_outcome_is_json_serializable(monkeypatch: 
     assert outcome["session_freeze"]["rate_artifact_sha256"] == "a" * 64
     assert outcome["decision_eligibility_asserted"] is False
     json.dumps(outcome, sort_keys=True)
+
+
+def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal_root = tmp_path / "journals"
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.kite_forward_provider = cast(Any, object())
+    snapshot_at = "2026-11-30T10:00:00+00:00"
+    cohort = {
+        "as_of": snapshot_at,
+        "pins": [
+            {
+                "source_label": "kite_live_option_chain:session:2026-11-30T10:00:00+00:00:2026-12-03",
+                "snapshot_id": "1" * 64,
+                "capture_event_id": "2" * 64,
+                "envelope_hash": "3" * 64,
+                "expected_recording_fingerprint": "4" * 64,
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        consumer_module.medallion_native_option_chain_bronze,
+        "latest_snapshot_cohort_pins_owner",
+        lambda *_args, **_kwargs: cohort,
+    )
+    frozen_rate = (b"frozen-rate", "5" * 64)
+    monkeypatch.setattr(
+        consumer,
+        "_replay_rbi_session_rate_freeze_on_owner_connection",
+        lambda *_args, **_kwargs: {
+            "metadata": {"session_frozen_at": "2026-11-30T09:30:00+00:00"},
+            "rate": frozen_rate,
+        },
+    )
+    monkeypatch.setattr(
+        consumer_module,
+        "build_nse_expiry_calendar_provider",
+        lambda _day: object(),
+    )
+    owner_calls: list[dict[str, Any]] = []
+    artifacts = {
+        "calendar": (b"calendar", "6" * 64),
+        "forward": (b"fresh-forward", "7" * 64),
+        "rate": frozen_rate,
+    }
+
+    def resolve_references(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+        owner_calls.append(kwargs)
+        return {
+            "as_of": "2026-11-30T10:00:30+00:00",
+            "artifacts": artifacts,
+        }
+
+    monkeypatch.setattr(
+        consumer_module.native_surface_reference_owner,
+        "acquire_resolve_and_freeze_native_surface_references",
+        resolve_references,
+    )
+    expected = b'{"bundle":{"result":{"iv30":{"iv":0.2},"iv90":{"iv":0.22},"rr25":0.01,"decision_eligibility_asserted":false}}}'
+    assemble_calls: list[dict[str, Any]] = []
+
+    def assemble(_conn: Any, **kwargs: Any) -> bytes:
+        assemble_calls.append(kwargs)
+        return expected
+
+    monkeypatch.setattr(native_surface_recording, "assemble", assemble)
+    monkeypatch.setattr(native_surface_recording.bundle, "sha256", lambda _raw: "8" * 64)
+    persist_calls: list[dict[str, Any]] = []
+
+    def persist(_conn: Any, **kwargs: Any) -> dict[str, Any]:
+        persist_calls.append(kwargs)
+        return {"exact_retry": False, "conflicted": False}
+
+    monkeypatch.setattr(native_surface_recording, "persist_medallion", persist)
+
+    result = consumer._run_native_surface_recording_cycle(
+        cast(Any, object()),
+        cast(Any, object()),
+        underlying="NIFTY",
+        session_day=date(2026, 11, 30),
+        rbi_outcome={
+            "assessment_pin": {
+                "revision_id": "9" * 64,
+                "context_sha256": "a" * 64,
+            }
+        },
+    )
+
+    assert result["status"] == "SURFACE_RECORDED"
+    assert result["snapshot_as_of"] == snapshot_at
+    assert result["surface_as_of"] == "2026-11-30T10:00:30+00:00"
+    assert result["iv30"] == {"iv": 0.2}
+    assert result["decision_eligibility_asserted"] is False
+    assert owner_calls[0]["cycle_id"] == "20261130T100000000000Z"
+    assert owner_calls[0]["session_freeze_at"] == datetime(2026, 11, 30, 9, 30, tzinfo=UTC)
+    assert owner_calls[0]["include_artifacts"] is True
+    assert assemble_calls[0]["artifacts"]["rate"] == frozen_rate
+    assert persist_calls[0]["snapshots"] == cohort["pins"]
+
+    unchanged = consumer._run_native_surface_recording_cycle(
+        cast(Any, object()),
+        cast(Any, object()),
+        underlying="NIFTY",
+        session_day=date(2026, 11, 30),
+        rbi_outcome={"assessment_pin": {}},
+        last_snapshot_at=snapshot_at,
+    )
+    assert unchanged["status"] == "NO_NEW_NATIVE_SNAPSHOT"
+    assert len(owner_calls) == 1
