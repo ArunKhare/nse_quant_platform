@@ -78,9 +78,29 @@ Medallion store owner — sole writer of medallion.duckdb
 decisions.duckdb   paper_orders.duckdb
 ```
 
-The capture handoff must preserve capture-event identity, source sequence where supplied, event/receipt/durable clocks, ordering, payload/envelope hashes, schema version, acknowledgement and recovery position. Acknowledgement semantics must ensure that a process restart cannot silently lose an observation that the capture owner considered durable.
+The first MD-01 capture-side integration now runs inside the existing `kite_stream`
+owner. Its decoded `on_ticks` callback submits provider tick JSON to a bounded
+asynchronous journal worker; no second Kite subscriber is introduced. The worker
+writes ordered JSONL batches (maximum 256 events) to the configured Bronze journal
+root, fsyncs each touched segment, and writes a durable acknowledgement checkpoint
+with contiguous record IDs, payload hashes, touched segments and a durability clock.
+The callback queue is bounded at 8,192 observations. Envelopes retain the local
+capture sequence, receipt clock, optional exchange clock, provider instrument token,
+payload format and SHA-256 payload hash. This is the earliest retained decoded
+representation, not a byte-exact WebSocket frame.
 
-The Medallion owner processes the intake journal asynchronously. Bronze acknowledgement, Silver normalization and Gold publication have distinct lifecycle states. A failure in Silver/Gold must not block market capture; it must be visible as pipeline lag or publication unavailability.
+A queue overflow, serialization/persistence failure or bounded shutdown timeout
+marks the session non-clean and prevents automatic Bronze ingestion. Previously
+accepted records are drained when possible. Submitted/durable/pending/rejected
+counts and failure state are exposed in operational status. Disk writes and fsync
+run only on the journal worker, not on the WebSocket callback.
+
+The continuous Medallion store owner and unified `medallion.duckdb` Bronze
+consumer are not yet implemented. The existing operator-driven `drain_capture`
+path still targets the transitional dedicated Bronze store. Bronze acknowledgement,
+Silver normalization and Gold publication must retain distinct lifecycle states.
+A failure in Silver/Gold must not block market capture; it must be visible as
+pipeline lag or publication unavailability.
 
 ## 4. Source inventory and classification
 
