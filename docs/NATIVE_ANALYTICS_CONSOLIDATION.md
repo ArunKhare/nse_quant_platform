@@ -156,12 +156,11 @@ contracts. The consumer reconciles conflicts within the session's declared
 source and does not run the WebSocket tick normalizer against historical-candle
 payloads.
 
-This is plumbing only: `kite_stream` does not yet poll Kite's historical 1-minute
-candle endpoint, and no `silver.market_candles_1m` dataset or candle normalizer
-has been implemented. No historical candle is currently promoted into Silver
-by this tranche. The next implementation must add the provider poller, stable
-instrument/time identity, immutable Silver revisions and exact Bronze lineage
-before any warmup adapter can consume the data.
+This section records the journal-only milestone and is superseded by section
+5.3. The provider poller and `silver.market_candles_1m` normalizer are now
+implemented. Session-aware resampling, restart cursor recovery, completeness
+policy and RV/HAR-RV warmup remain pending before the candles can be used as
+warmup evidence.
 
 ### 5.3 Provider-captured 1-minute candles — first end-to-end tranche
 
