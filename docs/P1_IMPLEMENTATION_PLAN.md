@@ -517,6 +517,15 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 - [ ] Native snapshot builder produces the canonical payload without database
       I/O.
 
+- [ ] End-to-end native observation ingestion through the audited journal,
+      continuous Medallion owner, unified Bronze event store and ingestion
+      receipt; verify exact payload bytes/hash, session and record identity,
+      source clock, instrument reference, and idempotent second owner cycle.
+
+The end-to-end owner-path test is now present in
+`tests/data_platform/test_medallion_capture_consumer.py`. Its execution and
+repository-wide QA remain pending; this is not yet a QA-accepted completion.
+
 This is a bounded first MD-02 integration step, not completion of MD-02 or
 approval to retire the transitional stores.
 
