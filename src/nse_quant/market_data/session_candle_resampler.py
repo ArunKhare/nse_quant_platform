@@ -119,7 +119,11 @@ def resample_session_candles(
         bucket_expected = expected[offset : offset + interval_minutes]
         if len(bucket_expected) != interval_minutes:
             continue  # Never emit a truncated final session bucket.
-        if any(timestamp not in indexed for timestamp in bucket_expected):
+        rejected_timestamps = set(quality.duplicate_timestamps) | set(quality.conflicting_timestamps)
+        if any(
+            timestamp not in indexed or timestamp in rejected_timestamps
+            for timestamp in bucket_expected
+        ):
             continue
         rows = [indexed[timestamp] for timestamp in bucket_expected]
         prices: list[tuple[float, float, float, float, float]] = []
