@@ -29,6 +29,9 @@ def _payload(**overrides):
         "first_seen_at": FIRST_SEEN.isoformat(),
         "source_release_id": "2026-2027/1561",
         "source_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64039",
+        "auction_notice_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64014",
+        "auction_notice_release_id": "2026-2027/1536",
+        "auction_notice_response_sha256": "c" * 64,
         "source_response_base64": base64.b64encode(RAW_RESPONSE).decode("ascii"),
         "source_response_sha256": RAW_SHA,
     }
@@ -56,6 +59,9 @@ def _assessment(payload: dict | None = None):
         "received_at": RECEIVED.isoformat(),
         "source_release_id": "2026-2027/1561",
         "source_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64039",
+        "auction_notice_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64014",
+        "auction_notice_release_id": "2026-2027/1536",
+        "auction_notice_response_sha256": "c" * 64,
         "source_response_sha256": RAW_SHA,
     }
     if payload is not None:
@@ -157,7 +163,7 @@ def test_resolver_derives_one_flat_rate_and_returns_provisional_lineage(monkeypa
     expected = math.log1p((5.8846 / 100.0) * (91 / 365)) / (91 / 365)
 
     assert len(rates) == 2
-    assert {row["annual_rate"] for row in rates.values()} == {pytest.approx(expected)}
+    assert all(row["annual_rate"] == pytest.approx(expected) for row in rates.values())
     assert {row["source"] for row in rates.values()} == {
         "RBI_91D_TBILL_PRIMARY_AUCTION:2026-2027/1561"
     }
