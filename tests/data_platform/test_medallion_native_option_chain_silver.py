@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -100,6 +101,7 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
     assert silver["source_snapshots"] == 1
     assert silver["source_observations"] == 1
     assert silver["inserted_observations"] == 1
+    assert silver["inserted_snapshots"] == 1
     assert silver["publication_asserted"] is False
     assert silver["decision_eligibility_asserted"] is False
 
@@ -137,6 +139,22 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
         )
         assert all(isinstance(value, str) and len(value) == 64 for value in row[16:20])
         assert row[20:] == (False, False)
+        snapshot_row = conn.execute(
+            """
+            SELECT source_payload, snapshot_ts, source_label,
+                   publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_chain_snapshots
+            WHERE capture_event_id=?
+            """,
+            [row[16]],
+        ).fetchone()
+        assert snapshot_row is not None
+        assert hashlib.sha256(bytes(snapshot_row[0])).hexdigest() == row[18]
+        assert snapshot_row[1:3] == (
+            AT,
+            f"kite_live_option_chain:native-session:{AT.isoformat()}:2026-12-03",
+        )
+        assert snapshot_row[3:] == (False, False)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name='medallion.normalize_native_option_chain@1'"
@@ -149,5 +167,7 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
     assert replayed["native_option_chain_silver"]["status"] == "NORMALIZED"
     assert replayed["native_option_chain_silver"]["inserted_observations"] == 0
     assert replayed["native_option_chain_silver"]["exact_retries"] == 1
+    assert replayed["native_option_chain_silver"]["exact_snapshot_retries"] == 1
     with duckdb.connect(str(db_path), read_only=True) as conn:
         assert conn.execute("SELECT count(*) FROM silver.native_option_quotes").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM silver.native_option_chain_snapshots").fetchone() == (1,)
