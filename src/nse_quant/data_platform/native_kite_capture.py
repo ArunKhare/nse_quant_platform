@@ -327,13 +327,22 @@ class RawFrameJournalWorker:
             raise TypeError("Decoded provider tick must be a mapping")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("Receipt timestamp must be timezone-aware")
-        raw = json.dumps(
-            tick,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-            default=self._json_default,
-        ).encode("utf-8")
+        try:
+            raw = json.dumps(
+                tick,
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+                default=self._json_default,
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            with self._lock:
+                self._rejected += 1
+                self._last_error = type(exc).__name__
+                self._failed.set()
+                self._accepting = False
+                self._stop.set()
+            return False
         with self._lock:
             if not self._accepting or self._failed.is_set():
                 self._rejected += 1
