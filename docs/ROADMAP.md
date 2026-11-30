@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion, exact-pinned unified Bronze reader, and same-database surface persistence/replay are user-QA-accepted; three dataset-specific reference normalizers and shared Silver integrity regressions are user-QA-accepted (2026-11-30); exact-pinned native-surface artifact resolver is user-QA-accepted (2026-11-30); resolver-backed same-database owner persistence/replay integration is implemented with QA pending; source authority and broader migration remain open |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion, exact-pinned unified Bronze reader, and same-database surface persistence/replay are user-QA-accepted; three dataset-specific reference normalizers and shared Silver integrity regressions are user-QA-accepted (2026-11-30); exact-pinned native-surface artifact resolver is user-QA-accepted (2026-11-30); resolver-backed same-database owner persistence/replay and continuous owner-side S2 recording are user-QA-accepted (2026-11-30); native IV30 Quack snapshot transport is now implemented with focused QA pending; source authority and broader migration remain open |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -240,7 +240,7 @@ The current legacy live feature and daily-regime artifacts are not promoted
 to canonical Gold status by configuration alignment alone.
 
 
-## Native IV30 surface on unified Medallion — same-database persist/replay QA accepted; orchestration pending
+## Native IV30 surface on unified Medallion — owner-side S2 recording QA accepted; paper-loop serving transport in progress
 
 The native surface recorder now supports the single Medallion owner connection.
 It verifies exact journal-imported Bronze event, session receipt, segment
