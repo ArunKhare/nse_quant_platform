@@ -17,7 +17,10 @@ from nse_quant.data_platform.native_surface_reference_normalizers import (
     NSEExpiryCalendarNormalizer,
 )
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
-from nse_quant.data_platform.reference_data_silver import normalize_reference_data_batch
+from nse_quant.data_platform.reference_data_silver import (
+    initialize_reference_data_silver,
+    normalize_reference_data_batch,
+)
 from nse_quant.market_data.provider_registry import MarketDataProviderRegistry, ReferenceDataProvider
 from nse_quant.market_data.reference_data_ingestion import VERSION as INGESTION_VERSION
 from nse_quant.market_data.reference_data_ingestion import ingest_reference_data
@@ -65,6 +68,7 @@ def _acquire_and_normalize(
     actor_id: str,
     code_revision: str,
 ) -> dict[str, Any]:
+    initialize_reference_data_silver(silver)
     provider_id = provider.provider_id
     batch_key = _batch_key(
         provider_id=provider_id,
