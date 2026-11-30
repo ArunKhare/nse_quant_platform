@@ -173,7 +173,7 @@ def test_exact_retry_does_not_duplicate_source_observation(connection) -> None:
             code_revision="d" * 40,
         )
     # A second normalization attempt is separately audited and remains idempotent.
-    parent2 = _parent(ledger, connection)
+    parent2 = _parent(ledger)
     with ledger.execution(parent2):
         normalize_kite_session(
             connection,
