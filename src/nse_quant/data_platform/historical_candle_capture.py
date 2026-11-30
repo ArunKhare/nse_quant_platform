@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from contextlib import suppress
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -170,10 +171,8 @@ class ProviderCandleCaptureSession:
             )
             return succeeded
         except BaseException:
-            try:
+            with suppress(Exception):
                 self._ledger.transition(self.job_id, JobState.FAILED, "CAPTURE_FAILED")
-            except Exception:
-                pass
             raise
         finally:
             self._audit_conn.close()
