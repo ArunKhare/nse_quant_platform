@@ -306,6 +306,11 @@ medallion:
     stocks_enabled: false
     spreads_enabled: false
     multi_leg_strategies_enabled: false
+  # Explicitly opt in after confirming a valid Kite access token is available.
+  native_surface:
+    enabled: false
+    underlyings: [NIFTY]
+    max_forward_quote_age_seconds: 300
 
   # Warmup is opt-in. Never infer the instrument universe from index_instrument_tokens.
   # Populate explicit symbol/token pairs and versioned policies before enabling.
