@@ -312,7 +312,7 @@ def inspect_capture(
                         line,
                         session_id,
                         expected_record,
-                        require_payload_hash=start.get("acknowledgement_version") == 1,
+                        require_payload_hash=(start is not None and start.get("acknowledgement_version") == 1),
                     )
                 except (ValueError, TypeError, KeyError):
                     invalid = prefix
