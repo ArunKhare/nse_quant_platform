@@ -74,6 +74,7 @@ class MedallionCaptureConsumer:
         journal_root: Path,
         medallion_db: Path,
         manifest_root: Path,
+        reference_silver_db: Path | None = None,
         actor: str,
         code_revision: str,
         poll_seconds: float = 1.0,
@@ -84,11 +85,28 @@ class MedallionCaptureConsumer:
             raise ValueError("Medallion owner actor and code revision are required")
         if poll_seconds <= 0:
             raise ValueError("Polling interval must be positive")
-        if journal_root.is_symlink() or medallion_db.is_symlink() or manifest_root.is_symlink():
+        reference_path = (
+            reference_silver_db
+            if reference_silver_db is not None
+            else medallion_db.parent / "silver" / "reference_data.duckdb"
+        )
+        if (
+            journal_root.is_symlink()
+            or medallion_db.is_symlink()
+            or manifest_root.is_symlink()
+            or reference_path.is_symlink()
+        ):
             raise ValueError("Medallion owner paths must not be symlinks")
         self.journal_root = journal_root.resolve()
         self.medallion_db = medallion_db.resolve()
         self.manifest_root = manifest_root.resolve()
+        self.reference_silver_db = reference_path.resolve()
+        if self.reference_silver_db == self.medallion_db:
+            raise ValueError("Reference-data Silver database must be separate from the owner database")
+        if self.reference_silver_db == self.journal_root or self.journal_root in self.reference_silver_db.parents:
+            raise ValueError("Reference-data Silver database must be outside the capture journal root")
+        if self.reference_silver_db == self.manifest_root or self.manifest_root in self.reference_silver_db.parents:
+            raise ValueError("Reference-data Silver database must be outside ingestion manifests")
         self.actor = actor
         self.code_revision = code_revision
         self.poll_seconds = poll_seconds
@@ -774,6 +792,7 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
         manifest_root=settings.root_path / "manifests" / "capture_ingestion",
+        reference_silver_db=settings.silver.root_path / "reference_data.duckdb",
         actor=actor,
         code_revision=code_revision,
         poll_seconds=poll_seconds,
