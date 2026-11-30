@@ -172,7 +172,12 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
         artifact = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_INVALID") from exc
-    if not isinstance(artifact, dict) or set(artifact) != {"kind", "data"} or artifact["kind"] != "rate":
+    if (
+        not isinstance(artifact, dict)
+        or _canonical(artifact) != raw
+        or set(artifact) != {"kind", "data"}
+        or artifact["kind"] != "rate"
+    ):
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_INVALID")
     rates = artifact["data"]
     if not isinstance(rates, dict) or not rates:
