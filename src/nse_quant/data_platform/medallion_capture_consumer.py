@@ -885,12 +885,16 @@ class MedallionCaptureConsumer:
                 last_reference_success_day: date | None = None
                 next_reference_retry_at = 0.0
                 next_native_retry_at = 0.0
+                native_retry_day: date | None = None
                 last_reference_outcome: dict[str, object] | None = None
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
                     current_day = datetime.now(IST).date()
+                    if native_retry_day != current_day:
+                        native_retry_day = current_day
+                        next_native_retry_at = 0.0
                     if (
                         last_reference_success_day != current_day
                         and time.monotonic() >= next_reference_retry_at
