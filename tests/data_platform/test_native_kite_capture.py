@@ -583,6 +583,7 @@ def test_source_specific_journal_preserves_provider_identity(tmp_path):
         tmp_path / "historical-session",
         "historical-session",
         source="kite_rest_historical",
+        origin_kind="historical_import",
     )
     worker = module.RawFrameJournalWorker(
         store,
@@ -602,11 +603,12 @@ def test_source_specific_journal_preserves_provider_identity(tmp_path):
     start = json.loads((store.directory / "session_start.json").read_text())
     event = read_envelopes(module.verify_sealed_session(store.directory))[0]
     assert start["source"] == "kite_rest_historical"
-    assert start["origin_kind"] == "live_provider"
+    assert start["origin_kind"] == "historical_import"
     assert event["source"] == "kite_rest_historical"
     assert event["payload_format"] == "kite_historical_candle_json@1"
     assert base64.b64decode(event["payload_base64"]) == payload
     assert event["instrument_ref"] == "NSE:NIFTY:256265"
+    assert event["origin_kind"] == "historical_import"
 
 
 def test_websocket_tick_submission_rejects_non_websocket_journal(tmp_path):
@@ -614,6 +616,7 @@ def test_websocket_tick_submission_rejects_non_websocket_journal(tmp_path):
         tmp_path / "historical-session",
         "historical-session",
         source="kite_rest_historical",
+        origin_kind="historical_import",
     )
     worker = module.RawFrameJournalWorker(store, audit_job_id="capture-job")
     with pytest.raises(module.CaptureFailure, match="kite_websocket journal"):
