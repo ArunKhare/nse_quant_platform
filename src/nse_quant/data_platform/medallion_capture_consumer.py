@@ -19,7 +19,7 @@ from typing import Iterator
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_name
+from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
@@ -132,7 +132,7 @@ class MedallionCaptureConsumer:
 
     @staticmethod
     def _validate_segment_events(
-        events: tuple[object, ...],
+        events: tuple[BronzeEvent, ...],
         *,
         session_id: str,
         first_sequence: int,
@@ -274,6 +274,23 @@ class MedallionCaptureConsumer:
             )
         return result
 
+    @staticmethod
+    def _session_already_ingested(
+        conn: duckdb.DuckDBPyConnection,
+        session_id: str,
+        segments: tuple[VerifiedSegment, ...],
+    ) -> bool:
+        if not segments:
+            return False
+        table = qualified_bronze_name(conn, "ingest_batches")
+        for segment in segments:
+            key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+            if conn.execute(
+                f"SELECT 1 FROM {table} WHERE batch_key = ?", [key]
+            ).fetchone() is None:
+                return False
+        return True
+
     def _consume_ready_sessions(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -301,6 +318,11 @@ class MedallionCaptureConsumer:
                     )
                     continue
                 segments = verify_sealed_session(session_dir)
+                if not segments:
+                    outcomes.append(
+                        {"status": "EMPTY_SESSION", "session": session_dir.name}
+                    )
+                    continue
                 audit_job_id = final.get("audit_job_id")
                 if not isinstance(audit_job_id, str) or not self._capture_audit_succeeded(
                     session_dir, audit_job_id
@@ -315,6 +337,16 @@ class MedallionCaptureConsumer:
                         "status": "REJECTED",
                         "session": session_dir.name,
                         "reason": type(exc).__name__,
+                    }
+                )
+                continue
+            if self._session_already_ingested(
+                conn, final["capture_session_id"], segments
+            ):
+                outcomes.append(
+                    {
+                        "status": "ALREADY_INGESTED",
+                        "session_id": final["capture_session_id"],
                     }
                 )
                 continue
