@@ -19,7 +19,16 @@ from pathlib import Path
 
 import duckdb
 
-from nse_quant.data_platform.analytics_warmup_store import initialize_analytics_warmup_store
+from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy
+from nse_quant.data_platform.analytics_warmup_store import (
+    get_analytics_warmup_checkpoint_head_sha256,
+    initialize_analytics_warmup_store,
+)
+from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
+from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
+    evaluate_medallion_multi_timeframe_warmup,
+)
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
 from nse_quant.data_platform.bronze_import import parse_events
@@ -66,6 +75,8 @@ class MedallionCaptureConsumer:
         actor: str,
         code_revision: str,
         poll_seconds: float = 1.0,
+        warmup_settings: object | None = None,
+        trading_calendar: NSETradingCalendar | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -79,6 +90,10 @@ class MedallionCaptureConsumer:
         self.actor = actor
         self.code_revision = code_revision
         self.poll_seconds = poll_seconds
+        self.warmup_settings = warmup_settings
+        self.trading_calendar = trading_calendar
+        if bool(getattr(warmup_settings, "enabled", False)) and trading_calendar is None:
+            raise ValueError("Enabled Medallion warmup requires the governed NSE trading calendar")
         if self.journal_root == self.medallion_db.parent or self.journal_root in self.medallion_db.parents:
             raise ValueError("Medallion database must be outside the capture journal root")
         if self.journal_root == self.manifest_root or self.journal_root in self.manifest_root.parents:
@@ -462,6 +477,150 @@ class MedallionCaptureConsumer:
             outcomes.append(outcome)
         return outcomes
 
+    def _run_warmup_cycle(self, conn: duckdb.DuckDBPyConnection) -> list[dict[str, object]]:
+        """Run bounded, due instrument warmups inside the existing owner connection."""
+        settings = self.warmup_settings
+        if settings is None or not bool(getattr(settings, "enabled", False)):
+            return []
+        if self.trading_calendar is None:
+            raise RuntimeError("MEDALLION_WARMUP_GOVERNED_CALENDAR_UNAVAILABLE")
+
+        now = datetime.now(UTC)
+        interval_seconds = int(getattr(settings, "evaluation_interval_seconds"))
+        max_instruments = int(getattr(settings, "max_instruments_per_cycle"))
+        configured = list(getattr(settings, "instruments"))
+        scheduled = {
+            str(row[0]): row[1]
+            for row in conn.execute(
+                'SELECT instrument_symbol, last_evaluated_at '
+                'FROM "analytics_warmup"."runtime_schedule"'
+            ).fetchall()
+        }
+        due = [
+            item
+            for item in configured
+            if scheduled.get(item.symbol) is None
+            or (now - scheduled[item.symbol]).total_seconds() >= interval_seconds
+        ]
+        due.sort(
+            key=lambda item: (
+                scheduled.get(item.symbol) is not None,
+                scheduled.get(item.symbol) or datetime.min.replace(tzinfo=UTC),
+                item.symbol,
+            )
+        )
+
+        policies = [
+            AnalyticsWarmupPolicy(
+                policy_id=item.policy_id,
+                policy_version=item.policy_version,
+                analytics_family=item.analytics_family,
+                minimum_observations=item.minimum_observations,
+                minimum_window_seconds=item.minimum_window_seconds,
+                maximum_age_seconds=item.maximum_age_seconds,
+                maximum_gap_seconds=item.maximum_gap_seconds,
+                required_dependencies=tuple(item.required_dependencies),
+            )
+            for item in getattr(settings, "policies")
+        ]
+        outcomes: list[dict[str, object]] = []
+        for instrument in due[:max_instruments]:
+            instrument_outcome: dict[str, object] = {
+                "status": "WARMUP_EVALUATED",
+                "instrument": instrument.symbol,
+                "decision_eligible": False,
+                "families": {},
+            }
+            try:
+                rv_policies = [item for item in policies if item.analytics_family == "realized_volatility"]
+                mtf_policies = [item for item in policies if item.analytics_family == "multi_timeframe_trend"]
+                family_results: dict[str, object] = {}
+                if rv_policies:
+                    policy = rv_policies[0]
+                    previous = get_analytics_warmup_checkpoint_head_sha256(
+                        conn,
+                        policy_id=policy.policy_id,
+                        analytics_family=policy.analytics_family,
+                        instrument=f"NSE:{instrument.symbol}",
+                        timeframe="1d",
+                    )
+                    result = evaluate_medallion_har_rv_warmup(
+                        conn,
+                        symbol=instrument.symbol,
+                        instrument_token=instrument.instrument_token,
+                        as_of=now,
+                        evaluated_at=now,
+                        calendar=self.trading_calendar,
+                        policy=policy,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                        expected_previous_checkpoint_sha256=previous,
+                    )
+                    family_results["realized_volatility"] = {
+                        "state": result.warmup.state.value,
+                        "reasons": list(result.warmup.reasons),
+                        "checkpoint_persistence": result.checkpoint_persistence,
+                        "decision_eligible": False,
+                    }
+                if mtf_policies:
+                    timeframe_policies = {item.timeframe: item for item in mtf_policies}
+                    previous_heads = {
+                        item.timeframe: get_analytics_warmup_checkpoint_head_sha256(
+                            conn,
+                            policy_id=item.policy_id,
+                            analytics_family=item.analytics_family,
+                            instrument=f"NSE:{instrument.symbol}",
+                            timeframe=item.timeframe,
+                        )
+                        for item in mtf_policies
+                    }
+                    result = evaluate_medallion_multi_timeframe_warmup(
+                        conn,
+                        symbol=instrument.symbol,
+                        instrument_token=instrument.instrument_token,
+                        as_of=now,
+                        evaluated_at=now,
+                        calendar=self.trading_calendar,
+                        policies=timeframe_policies,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                        expected_previous_checkpoint_sha256=previous_heads,
+                    )
+                    family_results["multi_timeframe_trend"] = {
+                        timeframe: {
+                            "state": item.warmup.state.value,
+                            "reasons": list(item.warmup.reasons),
+                            "checkpoint_persistence": item.checkpoint_persistence,
+                            "decision_eligible": False,
+                        }
+                        for timeframe, item in result.timeframes.items()
+                    }
+                instrument_outcome["families"] = family_results
+            except Exception as exc:
+                instrument_outcome["status"] = "WARMUP_FAILED"
+                instrument_outcome["reason"] = type(exc).__name__
+
+            recorded_at = datetime.now(UTC)
+            conn.execute(
+                """
+                INSERT INTO "analytics_warmup"."runtime_schedule"
+                    (instrument_symbol, last_evaluated_at, last_status, last_error)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT (instrument_symbol) DO UPDATE SET
+                    last_evaluated_at = excluded.last_evaluated_at,
+                    last_status = excluded.last_status,
+                    last_error = excluded.last_error
+                """,
+                [
+                    instrument.symbol,
+                    recorded_at,
+                    str(instrument_outcome["status"]),
+                    str(instrument_outcome.get("reason", "")) or None,
+                ],
+            )
+            outcomes.append(instrument_outcome)
+        return outcomes
+
     def _open_store(self) -> tuple[duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger]:
         self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
         conn = duckdb.connect(str(self.medallion_db))
@@ -496,7 +655,9 @@ class MedallionCaptureConsumer:
             conn, store, ledger = self._open_store()
             try:
                 manifests = ManifestStore(self.manifest_root)
-                return self._consume_ready_sessions(conn, store, ledger, manifests)
+                outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                outcomes.extend(self._run_warmup_cycle(conn))
+                return outcomes
             finally:
                 conn.close()
 
@@ -509,6 +670,7 @@ class MedallionCaptureConsumer:
                 reported: dict[str, str] = {}
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                    outcomes.extend(self._run_warmup_cycle(conn))
                     for outcome in outcomes:
                         identity = str(outcome.get("session_id", outcome.get("session", "unknown")))
                         rendered = json.dumps(outcome, sort_keys=True)
@@ -534,4 +696,6 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         actor=actor,
         code_revision=code_revision,
         poll_seconds=poll_seconds,
+        warmup_settings=settings.warmup,
+        trading_calendar=NSETradingCalendar.from_settings(get_settings().trading_calendar),
     )
