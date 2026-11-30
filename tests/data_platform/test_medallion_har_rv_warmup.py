@@ -75,7 +75,7 @@ def _policy() -> AnalyticsWarmupPolicy:
         minimum_observations=2,
         minimum_window_seconds=0,
         maximum_age_seconds=60,
-        maximum_gap_seconds=100_000,
+        maximum_gap_seconds=300_000,
     )
 
 
