@@ -277,7 +277,7 @@ def latest_completed_session_candles(
         if session.session_date < as_of_local.date():
             effective_close = session.close_time
         elif session.session_date == as_of_local.date():
-            elapsed_close = as_of_minute
+            elapsed_close = as_of_local.replace(second=0, microsecond=0)
             if as_of_local.second == 0 and as_of_local.microsecond == 0:
                 elapsed_close -= timedelta(minutes=1)
             effective_close = min(session.close_time, elapsed_close.time())
