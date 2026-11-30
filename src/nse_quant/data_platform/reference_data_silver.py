@@ -276,6 +276,18 @@ def initialize_reference_data_silver(target: Any) -> None:
         f"ALTER TABLE {records} ADD COLUMN IF NOT EXISTS "
         "source_observation_id VARCHAR"
     )
+    target.execute(
+        f"UPDATE {records} SET source_observation_id = "
+        "json_extract_string(CAST(record_bytes AS VARCHAR), '$.source_record_id') "
+        "WHERE source_observation_id IS NULL"
+    )
+    if target.execute(
+        f"SELECT 1 FROM {records} WHERE source_observation_id IS NULL LIMIT 1"
+    ).fetchone():
+        raise ValueError("REFERENCE_SILVER_SOURCE_OBSERVATION_BACKFILL_FAILED")
+    target.execute(
+        f"ALTER TABLE {records} ALTER COLUMN source_observation_id SET NOT NULL"
+    )
 
 
 def _read_header(reader: Any, revision_id: str, expected_sha256: str) -> tuple[Any, ...]:
@@ -426,13 +438,16 @@ def normalize_reference_data_batch(
         if bytes(existing[0]) != context or existing[1] != context_sha:
             raise ValueError("REFERENCE_SILVER_REVISION_CONTENT_MISMATCH")
         stored = target.execute(
-            f"SELECT ordinal,record_bytes,record_sha256 FROM "
+            f"SELECT ordinal,source_observation_id,record_bytes,record_sha256 FROM "
             f"{_qualified(target, 'silver', RECORDS)} "
             "WHERE revision_id=? ORDER BY ordinal",
             [revision_id],
         ).fetchall()
-        if [(r[0], bytes(r[1]), r[2]) for r in stored] != [
-            (i, row, _sha(row)) for i, row in enumerate(rows)
+        if [
+            (r[0], r[1], bytes(r[2]), r[3]) for r in stored
+        ] != [
+            (i, _strict_json(row)["source_record_id"], row, _sha(row))
+            for i, row in enumerate(rows)
         ]:
             raise ValueError("REFERENCE_SILVER_RECORD_CONTENT_MISMATCH")
         job = str(existing[2])
@@ -537,16 +552,18 @@ def read_reference_data_silver(
         ):
             raise ValueError("REFERENCE_SILVER_RECORD_RESOURCE_BOUND")
         rows = reader.execute(
-            f"SELECT ordinal,record_bytes,record_sha256 FROM "
+            f"SELECT ordinal,source_observation_id,record_bytes,record_sha256 FROM "
             f"{_qualified(reader, 'silver', RECORDS)} "
             "WHERE revision_id=? ORDER BY ordinal LIMIT ?",
             [revision_id, MAX_RECORDS + 1],
         ).fetchall()
         if len(rows) != coverage[0]:
             raise ValueError("REFERENCE_SILVER_RECORD_COVERAGE_MISMATCH")
-        record_bytes = tuple(bytes(row[1]) for row in rows if row[1] is not None)
+        record_bytes = tuple(bytes(row[2]) for row in rows if row[2] is not None)
         if len(record_bytes) != len(rows) or any(
-            row[0] != index or row[2] != _sha(record_bytes[index])
+            row[0] != index
+            or row[1] != _strict_json(record_bytes[index])["source_record_id"]
+            or row[3] != _sha(record_bytes[index])
             for index, row in enumerate(rows)
         ):
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
