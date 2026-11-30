@@ -7,6 +7,10 @@ research/decision eligibility.
 
 from __future__ import annotations
 
+import csv
+import gzip
+import hashlib
+import io
 import json
 import math
 from datetime import UTC, datetime
@@ -284,4 +288,128 @@ class MatchedForwardNormalizer:
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 reason = str(exc) if str(exc).isupper() else "FORWARD_SOURCE_INVALID"
                 output.append(_source_record(row, record_key=key, effective_from=None, normalized=None, reason=reason))
+        return tuple(output)
+
+
+
+class NSEExpiryCalendarNormalizer:
+    """Decode and validate the exact raw NSE F&O-MII contract-master file."""
+
+    normalizer_id = "nse_expiry_calendar"
+    version = "nse-expiry-calendar@1"
+    max_file_bytes = 100_000_000
+
+    @staticmethod
+    def _field(row: dict[str, str], names: tuple[str, ...]) -> str:
+        for name in names:
+            value = row.get(name)
+            if value:
+                return value
+        raise ValueError("NSE_CONTRACT_MASTER_REQUIRED_COLUMN_MISSING")
+
+    @staticmethod
+    def _expiry(value: str):
+        from datetime import date
+
+        for fmt in ("%Y-%m-%d", "%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(value.strip(), fmt).date()
+            except ValueError:
+                continue
+        raise ValueError("NSE_CONTRACT_EXPIRY_INVALID")
+
+    def normalize(
+        self, *, dataset: str, subject: str, records: tuple[dict[str, Any], ...]
+    ) -> tuple[NormalizedReferenceRecord, ...]:
+        if dataset != CALENDAR_DATASET:
+            raise ValueError("EXPIRY_CALENDAR_DATASET_MISMATCH")
+        _identifier(subject, "EXPIRY_CALENDAR_SUBJECT_INVALID")
+        output: list[NormalizedReferenceRecord] = []
+        for row in records:
+            record_key = f"calendar:{subject}"
+            try:
+                raw = row["payload"]
+                if type(raw) is not bytes or not 0 < len(raw) <= 20_000_000:
+                    raise ValueError("NSE_CONTRACT_MASTER_COMPRESSED_SIZE_INVALID")
+                source_record_id = row["source_record_id"]
+                parts = source_record_id.split(":") if isinstance(source_record_id, str) else []
+                if (
+                    len(parts) != 3
+                    or parts[0] != "nsefo"
+                    or not parts[1]
+                    or len(parts[1].encode()) > 48
+                    or len(parts[2]) != 64
+                    or hashlib.sha256(raw).hexdigest() != parts[2]
+                ):
+                    raise ValueError("NSE_CONTRACT_MASTER_SOURCE_ID_OR_HASH_INVALID")
+                if raw[:2] == b"\\x1f\\x8b":
+                    try:
+                        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
+                            decoded = compressed.read(self.max_file_bytes + 1)
+                    except OSError as exc:
+                        raise ValueError("NSE_CONTRACT_MASTER_GZIP_INVALID") from exc
+                else:
+                    decoded = raw
+                if not decoded or len(decoded) > self.max_file_bytes:
+                    raise ValueError("NSE_CONTRACT_MASTER_DECOMPRESSED_SIZE_INVALID")
+                try:
+                    reader = csv.DictReader(io.StringIO(decoded.decode("utf-8-sig"), newline=""))
+                    if not reader.fieldnames:
+                        raise ValueError("NSE_CONTRACT_MASTER_HEADER_MISSING")
+                    rows = [
+                        {str(key).strip(): str(value or "").strip() for key, value in item.items()}
+                        for item in reader
+                    ]
+                except UnicodeDecodeError as exc:
+                    raise ValueError("NSE_CONTRACT_MASTER_ENCODING_INVALID") from exc
+                expiries = set()
+                for item in rows:
+                    symbol = self._field(item, ("SYMBOL", "Underlying", "TckrSymb", "UNDERLYING"))
+                    if symbol != subject:
+                        continue
+                    instrument = self._field(
+                        item, ("INSTRUMENT", "Instrument", "FinInstrmTp", "INSTRUMENT_TYPE")
+                    ).upper()
+                    if instrument not in {
+                        "FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUT", "CE", "PE", "IDF", "STF", "IDO", "STO"
+                    }:
+                        continue
+                    expiry = self._expiry(
+                        self._field(
+                            item,
+                            ("FinInstrmActlXpryDt", "EXPIRY_DT", "Expiry", "XpryDt", "EXPIRY"),
+                        )
+                    )
+                    expiries.add(expiry)
+                if not expiries or len(expiries) > 512:
+                    raise ValueError("NSE_EXPIRY_CALENDAR_COVERAGE_INVALID")
+                available = _record_clock(row["source_available_at"], "NSE_CONTRACT_MASTER_SOURCE_CLOCK_INVALID")
+                received = _record_clock(row["received_at"], "NSE_CONTRACT_MASTER_RECEIPT_CLOCK_INVALID")
+                if available > received:
+                    raise ValueError("NSE_CONTRACT_MASTER_NOT_AVAILABLE_AT_RECEIPT")
+                closes = [
+                    datetime.combine(expiry, datetime.min.time().replace(hour=15, minute=30), tzinfo=IST)
+                    .astimezone(UTC)
+                    .isoformat()
+                    for expiry in sorted(expiries)
+                ]
+                normalized = {
+                    "source": f"NSE_FO_MII_CONTRACT_MASTER:{parts[1]}",
+                    "available_at": available.isoformat(),
+                    "closes": closes,
+                }
+                output.append(
+                    _source_record(
+                        row,
+                        record_key=record_key,
+                        effective_from=available,
+                        normalized=normalized,
+                        reason=None,
+                    )
+                )
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                reason = str(exc) if str(exc).isupper() else "NSE_CONTRACT_MASTER_SOURCE_INVALID"
+                output.append(
+                    _source_record(row, record_key=record_key, effective_from=None, normalized=None, reason=reason)
+                )
         return tuple(output)
