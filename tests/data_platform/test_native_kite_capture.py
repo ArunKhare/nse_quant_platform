@@ -301,14 +301,14 @@ def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, 
     journal_store = journal(tmp_path)
     append_started = threading.Event()
     release_append = threading.Event()
-    original_append = journal_store.append
+    original_append = journal_store.append_batch
 
     def blocked_append(*args, **kwargs):
         append_started.set()
         assert release_append.wait(timeout=2)
         return original_append(*args, **kwargs)
 
-    monkeypatch.setattr(journal_store, "append", blocked_append)
+    monkeypatch.setattr(journal_store, "append_batch", blocked_append)
     worker = module.RawFrameJournalWorker(
         journal_store,
         audit_job_id="capture-job",
@@ -339,7 +339,7 @@ def test_async_intake_worker_persistence_failure_is_not_acknowledged(tmp_path, m
         failed.set()
         raise OSError("disk unavailable")
 
-    monkeypatch.setattr(journal_store, "append", fail_append)
+    monkeypatch.setattr(journal_store, "append_batch", fail_append)
     worker = module.RawFrameJournalWorker(
         journal_store,
         audit_job_id="capture-job",
@@ -376,13 +376,13 @@ def test_async_intake_worker_owns_journal_writes_on_background_thread(tmp_path, 
     journal_store = journal(tmp_path)
     append_threads: list[int] = []
     caller_thread = threading.get_ident()
-    original_append = journal_store.append
+    original_append = journal_store.append_batch
 
     def recording_append(*args, **kwargs):
         append_threads.append(threading.get_ident())
         return original_append(*args, **kwargs)
 
-    monkeypatch.setattr(journal_store, "append", recording_append)
+    monkeypatch.setattr(journal_store, "append_batch", recording_append)
     worker = module.RawFrameJournalWorker(
         journal_store,
         audit_job_id="capture-job",
