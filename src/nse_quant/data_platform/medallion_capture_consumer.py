@@ -25,6 +25,7 @@ from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_native_option_chain_bronze,
+    native_surface_quack,
     native_surface_recording,
     native_surface_reference_owner,
     rbi_reference_pipeline,
@@ -62,6 +63,8 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 )
 from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
 from nse_quant.data_platform.native_surface_reference_resolver import SilverAssessmentPin
+from nse_quant.data_platform.native_surface_quack import NativeSurfaceSnapshotPublisher
+from nse_quant.data_platform.native_surface_quack import serve_native_surface_snapshot
 from nse_quant.market_data.native_surface_reference_providers import (
     KiteMatchedFuturesForwardProvider,
     build_nse_expiry_calendar_provider,
@@ -96,6 +99,7 @@ class MedallionCaptureConsumer:
         trading_calendar: NSETradingCalendar | None = None,
         native_surface_underlyings: tuple[str, ...] = (),
         kite_forward_provider: KiteMatchedFuturesForwardProvider | None = None,
+        native_surface_quack_settings: object | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -130,6 +134,9 @@ class MedallionCaptureConsumer:
         self.trading_calendar = trading_calendar
         self.native_surface_underlyings = native_surface_underlyings
         self.kite_forward_provider = kite_forward_provider
+        self.native_surface_quack_settings = native_surface_quack_settings
+        if bool(getattr(native_surface_quack_settings, "enabled", False)) and not native_surface_underlyings:
+            raise ValueError("Native surface Quack serving requires an enabled native surface underlying scope")
         if bool(getattr(warmup_settings, "enabled", False)) and trading_calendar is None:
             raise ValueError("Enabled Medallion warmup requires the governed NSE trading calendar")
         if native_surface_underlyings and (trading_calendar is None or kite_forward_provider is None):
@@ -892,6 +899,7 @@ class MedallionCaptureConsumer:
         session_day: date,
         rbi_outcome: dict[str, object],
         last_snapshot_at: str | None = None,
+        quack_publisher: NativeSurfaceSnapshotPublisher | None = None,
     ) -> dict[str, object]:
         """Record the newest audited native snapshot cohort with fresh forwards and frozen RBI rate."""
         cohort = medallion_native_option_chain_bronze.latest_snapshot_cohort_pins_owner(
@@ -1053,6 +1061,13 @@ class MedallionCaptureConsumer:
         )
         if receipt.get("conflicted") is not False:
             raise ValueError("NATIVE_SURFACE_RECORDING_CONFLICTED")
+        quack_receipt_sha256: str | None = None
+        if quack_publisher is not None:
+            quack_receipt_sha256 = quack_publisher.publish_medallion(
+                conn,
+                observation_id=observation_id,
+                expected_sha256=expected_sha256,
+            )
         document = json.loads(expected)
         surface_result = document["bundle"]["result"]
         if surface_result.get("decision_eligibility_asserted") is not False:
@@ -1074,6 +1089,8 @@ class MedallionCaptureConsumer:
             "rr25": surface_result.get("rr25"),
             "exact_retry": receipt["exact_retry"],
             "conflicted": receipt["conflicted"],
+            "quack_published": quack_receipt_sha256 is not None,
+            "quack_receipt_sha256": quack_receipt_sha256,
             "decision_eligibility_asserted": False,
         }
 
@@ -1094,7 +1111,22 @@ class MedallionCaptureConsumer:
         with self._owner_lock():
             conn, store, ledger = self._open_store()
             silver: duckdb.DuckDBPyConnection | None = None
+            quack_publisher: NativeSurfaceSnapshotPublisher | None = None
             try:
+                if bool(getattr(self.native_surface_quack_settings, "enabled", False)):
+                    quack_settings = self.native_surface_quack_settings
+                    token = getattr(quack_settings, "token", None)
+                    if not isinstance(token, str) or not token:
+                        raise RuntimeError("NATIVE_SURFACE_QUACK_TOKEN_REQUIRED")
+                    quack_publisher = NativeSurfaceSnapshotPublisher(conn)
+                    quack_publisher.initialize()
+                    serve_native_surface_snapshot(
+                        conn,
+                        port=int(getattr(quack_settings, "port")),
+                        memory_limit=str(getattr(quack_settings, "memory_limit")),
+                        threads=int(getattr(quack_settings, "threads")),
+                        token=token,
+                    )
                 silver = self._open_reference_silver()
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
@@ -1184,6 +1216,7 @@ class MedallionCaptureConsumer:
                                         session_day=current_day,
                                         rbi_outcome=last_reference_outcome,
                                         last_snapshot_at=last_surface_snapshot_at.get(underlying),
+                                        quack_publisher=quack_publisher,
                                     )
                                 except Exception as exc:
                                     surface_outcome = {
@@ -1244,6 +1277,9 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
             kite,
             max_quote_age=timedelta(seconds=settings.native_surface.max_forward_quote_age_seconds),
         )
+    native_quack = configured.native_surface_quack
+    if native_quack.enabled and configured.quack.enabled and native_quack.port == configured.quack.port:
+        raise ValueError("Native surface and market-state Quack services require distinct loopback ports")
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
@@ -1258,4 +1294,5 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
             tuple(settings.native_surface.underlyings) if settings.native_surface.enabled else ()
         ),
         kite_forward_provider=kite_forward_provider,
+        native_surface_quack_settings=native_quack,
     )
