@@ -353,6 +353,8 @@ class NSEExpiryCalendarNormalizer:
                     reader = csv.DictReader(io.StringIO(decoded.decode("utf-8-sig"), newline=""))
                     if not reader.fieldnames:
                         raise ValueError("NSE_CONTRACT_MASTER_HEADER_MISSING")
+                    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+                        raise ValueError("NSE_CONTRACT_MASTER_DUPLICATE_HEADER")
                     rows = [
                         {str(key).strip(): str(value or "").strip() for key, value in item.items()}
                         for item in reader
