@@ -195,6 +195,8 @@ def test_consumer_requires_exclusive_process_owner_lock(tmp_path):
         assert not process.is_alive()
         assert process.exitcode == 0
         assert result_queue.get(timeout=2) == "LOCKED"
+    result_queue.close()
+    result_queue.join_thread()
     assert second.run_once() == []
 
 
