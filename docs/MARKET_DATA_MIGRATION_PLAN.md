@@ -115,10 +115,13 @@ reported, never promoted automatically.
 This is the initial live-capture-to-unified-Bronze path, not the full historical
 migration or the complete Bronze source-family inventory. The operator-driven
 `drain_capture` remains a transitional dedicated-Bronze utility and is not the
-unified store owner. Consumer QA and sustained Windows crash/restart acceptance
-remain pending. Bronze acknowledgement, Silver normalization and Gold
-publication retain distinct lifecycle states; a Silver/Gold failure must not
-block capture and must be visible as pipeline lag or publication unavailability.
+unified store owner. The continuous-owner focused Windows QA and repository
+quality gates were user-confirmed as passed on 2026-11-30. Sustained Windows
+crash/restart, multi-day operation and filesystem/backup restoration remain
+separate operational acceptance gates. Bronze acknowledgement, Silver
+normalization and Gold publication retain distinct lifecycle states; a
+Silver/Gold failure must not block capture and must be visible as pipeline lag
+or publication unavailability.
 
 ## 4. Source inventory and classification
 
@@ -132,6 +135,26 @@ Inventory all current stores before migration, including:
 - Existing decision and paper-order stores, which remain separate target databases.
 
 For each source, record exact path, database identity, schema, tables, row counts, date ranges, current owner, writer lock state, source contract version and checksums.
+
+### 4.0 Operator-reported legacy market-data state — 2026-11-30
+
+The operator reports that `market_data.duckdb` currently contains no data.
+Treat this as a no-backfill indication, not as a completed migration inventory:
+
+- The read-only preflight must verify the resolved file path, whether the file
+  exists, its schema/catalog objects and row counts before any migration action.
+- If the database is absent or every governed table is empty, record
+  `NO_SOURCE_ROWS` and do not create a historical import job or fabricate a
+  zero-row Bronze batch for it.
+- Still inspect active code references, configured paths, open/read/write
+  consumers and legacy monolithic-store paths. An empty database may remain an
+  active runtime dependency or be recreated by a writer.
+- This report does not imply that the standalone option-stream Bronze/Silver/
+  Gold stores, native IV30 Bronze/Silver stores, capture journal, immutable
+  snapshots or historical imports are empty. Inventory each source family
+  independently and preserve its original provenance contract.
+- Do not delete or redirect the legacy path until the consumer and rollback
+  acceptance gates are met.
 
 ### 4.1 Preserve as source observations
 
