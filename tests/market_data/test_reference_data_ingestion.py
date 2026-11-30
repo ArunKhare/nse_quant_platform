@@ -268,3 +268,59 @@ def test_reference_ingestion_rejects_aggregate_payload_overflow_before_write(
         assert bronze.execute("SELECT count(*) FROM medallion_audit.jobs").fetchone() == (0,)
     finally:
         bronze.close()
+
+
+
+def test_reference_ingestion_allows_distinct_explicit_acquisition_scopes(tmp_path: Path) -> None:
+    provider = ReferenceProvider(_payloads())
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+    bronze = _bronze(tmp_path / "bronze.duckdb")
+    try:
+        common: dict[str, Any] = dict(
+            provider_id="reference_archive",
+            dataset="forward_observation",
+            subject="NIFTY",
+            from_dt=FROM,
+            to_dt=TO,
+            actor_id="test-operator",
+            code_revision=REVISION,
+        )
+        first = ingest_reference_data(
+            registry, bronze, **common, acquisition_id="NIFTY:2026-01-01"
+        )
+        second = ingest_reference_data(
+            registry, bronze, **common, acquisition_id="NIFTY:2026-01-02"
+        )
+        assert first["batch_key"] != second["batch_key"]
+        assert first["acquisition_id"] == "NIFTY:2026-01-01"
+        assert second["acquisition_id"] == "NIFTY:2026-01-02"
+        assert len(provider.calls) == 2
+        table = BronzeEventStore(bronze).object_name("event_variants")
+        assert bronze.execute(f"SELECT count(*) FROM {table}").fetchone() == (4,)
+    finally:
+        bronze.close()
+
+
+def test_reference_ingestion_rejects_malformed_acquisition_identity(tmp_path: Path) -> None:
+    provider = ReferenceProvider(_payloads())
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+    bronze = _bronze(tmp_path / "bronze.duckdb")
+    try:
+        with pytest.raises(ValueError, match="REFERENCE_ACQUISITION_ID_INVALID"):
+            ingest_reference_data(
+                registry,
+                bronze,
+                provider_id="reference_archive",
+                dataset="forward_observation",
+                subject="NIFTY",
+                from_dt=FROM,
+                to_dt=TO,
+                actor_id="test-operator",
+                code_revision=REVISION,
+                acquisition_id="bad acquisition id",
+            )
+        assert provider.calls == []
+    finally:
+        bronze.close()
