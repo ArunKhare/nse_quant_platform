@@ -563,8 +563,11 @@ remain transitional and are not approved for retirement.
 ### Native option-chain Silver projection — implementation; QA pending
 
 The Medallion owner now projects `native-option-chain-snapshot@1` observations
-from committed capture sessions into the versioned
-`silver.native_option_quotes` dataset in the same unified `medallion.duckdb`.
+from committed capture sessions into versioned
+`silver.native_option_chain_snapshots` and `silver.native_option_quotes`
+tables in the same unified `medallion.duckdb`. The immutable source payload is
+stored once per snapshot in the parent snapshot table, not duplicated for each
+quote row.
 The projection runs only after the parent Bronze ingestion job and immutable
 capture-session receipt have committed. A failed Silver projection is retried
 from the existing receipt on a later owner pass; it does not re-ingest or
@@ -573,12 +576,13 @@ rewrite Bronze.
 Before writing any Silver rows, each native snapshot is replayed through the
 owner-only exact Bronze reader. That reader verifies the event/envelope and
 payload hashes, capture-session receipt, parent/child audit history, segment
-batch fingerprint and retained segment artifact. Silver retains the full
-source payload, snapshot/event/envelope/payload pins, recording fingerprint,
-source record and session identity, quote ordinal, contract identity, spot,
-market-open flag, source quote marks, volume/OI and exchange/trade/receipt
-clocks. Revisions are immutable and deterministic; exact retries are
-idempotent, while conflicting identities fail closed.
+batch fingerprint and retained segment artifact. The snapshot table retains
+the full source payload, snapshot/event/envelope/payload pins, recording
+fingerprint, source record/session identity, source label, snapshot clock,
+underlying, expiry, spot and market-open flag. The quote table retains the
+snapshot pins, quote ordinal, contract identity, source quote marks, volume/OI
+and exchange/trade/receipt clocks. Revisions are immutable and deterministic;
+exact retries are idempotent, while conflicting identities fail closed.
 
 This is a source-observation projection only. It does not calculate IV/Greeks,
 build Gold, publish a decision context or assert decision eligibility.
