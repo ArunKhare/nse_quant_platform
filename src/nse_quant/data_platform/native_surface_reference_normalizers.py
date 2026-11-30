@@ -13,7 +13,7 @@ import hashlib
 import io
 import json
 import math
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,7 +24,7 @@ IST = ZoneInfo("Asia/Kolkata")
 CALENDAR_DATASET = "expiry_calendar"
 RATE_DATASET = "risk_free_rate"
 FORWARD_DATASET = "forward_observation"
-RATE_CONVENTION = "annual_continuously_compounded"
+RATE_CONVENTION = "annual_continuously_compounded"\nMAX_MATCHED_FORWARD_AGE = timedelta(minutes=5)
 
 
 def _canonical(value: object) -> bytes:
@@ -265,6 +265,8 @@ class MatchedForwardNormalizer:
                 payload_received = _clock(doc["received_at"])
                 if payload_received != received or source_time > payload_received:
                     raise ValueError("FORWARD_RECEIPT_CLOCK_MISMATCH")
+                if payload_received - source_time > MAX_MATCHED_FORWARD_AGE:
+                    raise ValueError("FORWARD_OBSERVATION_STALE")
                 normalized = {
                     "expiry_close": expiry.isoformat(),
                     "kind": "matched_forward_observation",
