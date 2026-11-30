@@ -127,7 +127,7 @@ def _audit(source: Path, wanted_job: str | None) -> tuple[str, str | None]:
             query = (
                 "SELECT j.job_id, e.state FROM medallion_audit.jobs j "
                 "JOIN medallion_audit.job_events e ON j.job_id=e.job_id "
-                "WHERE j.command_name='capture.kite_raw@1'"
+                "WHERE j.command_name IN ('capture.kite_raw@1', 'capture.kite_decoded_ticks@1')"
             )
             params = []
             if wanted_job is not None:
