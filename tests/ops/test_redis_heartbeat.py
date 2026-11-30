@@ -296,3 +296,74 @@ def test_redis_heartbeat_worker_connection_failure_is_nonfatal(monkeypatch) -> N
     worker.publish("running")
     worker.close(final_status="failed")
     assert not worker._thread.is_alive()
+
+
+def test_redis_heartbeat_worker_recovers_without_blocking_application(monkeypatch) -> None:
+    first_failure = threading.Event()
+    recovered = threading.Event()
+    calls = 0
+    published: list[str] = []
+
+    class RecoveringHeartbeat:
+        def publish(self, status: str) -> None:
+            published.append(status)
+            if status == "running":
+                recovered.set()
+
+        def close(self) -> None:
+            return None
+
+    def from_url(_cls, *_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            first_failure.set()
+            raise ConnectionError("redis_temporarily_unavailable")
+        return RecoveringHeartbeat()
+
+    monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(from_url))
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="paper_loop",
+        run_id="recovering-run",
+    )
+    assert worker is not None
+    assert first_failure.wait(timeout=1)
+
+    # Status submission remains non-blocking while the worker retries.
+    worker.publish("running")
+    assert recovered.wait(timeout=3)
+    assert calls >= 2
+    assert worker.state == "CONNECTED"
+    assert worker.last_error is None
+    assert worker.reconnect_attempts >= 1
+
+    worker.close(final_status="stopped")
+    assert published[-1] == "stopped"
+    assert not worker._thread.is_alive()
+
+
+def test_redis_heartbeat_worker_exposes_degraded_state_during_retry(monkeypatch) -> None:
+    failure_observed = threading.Event()
+
+    def fail_from_url(_cls, *_args, **_kwargs):
+        failure_observed.set()
+        raise ConnectionError("redis_down")
+
+    monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(fail_from_url))
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="kite_stream",
+        run_id="degraded-run",
+    )
+    assert worker is not None
+    assert failure_observed.wait(timeout=1)
+
+    # The worker is degraded/retrying; this does not make publish wait for Redis.
+    worker.publish("running")
+    assert worker.state == "RECONNECTING"
+    assert worker.last_error == "ConnectionError"
+    assert worker.reconnect_attempts >= 1
+
+    worker.close(final_status="stopped")
+    assert not worker._thread.is_alive()
