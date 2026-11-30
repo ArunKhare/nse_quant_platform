@@ -240,6 +240,10 @@ def acquire_and_normalize_rbi_reference(
         "request_to": to_dt.isoformat(),
         "acquisition": acquisition,
         "silver": silver_result,
+        "assessment_pin": {
+            "revision_id": silver_result["revision_id"],
+            "context_sha256": silver_result["context_sha256"],
+        },
         "recovered_prior_batches": recovered_prior_batches,
         "decision_eligibility_asserted": False,
     }
