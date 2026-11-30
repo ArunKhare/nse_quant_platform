@@ -9,7 +9,7 @@ import json
 import threading
 import time
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -18,7 +18,9 @@ from kiteconnect import KiteTicker
 
 from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
+from nse_quant.core.constants import IST
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.historical_candle_capture import ProviderCandleCaptureSession
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
@@ -38,6 +40,7 @@ from ..market_data.market_state_publication import (
     atomic_write_json,
     publish_market_state_snapshot,
 )
+from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 from ..market_data.normalizer import normalize_tick
 from ..market_data.provider_registry import (
@@ -519,10 +522,14 @@ def main() -> int:
             ProviderRequest(asset_class, "spot_quote", "snapshot"),
             ProviderRequest(option_asset_class, "option_chain_snapshot", "snapshot"),
         ]
+        required_capabilities.append(
+            ProviderRequest(asset_class, "historical_ohlcv", "historical", "1m")
+        )
         if warmup_from is not None:
             required_capabilities.extend(
                 ProviderRequest(asset_class, "historical_ohlcv", "historical", interval)
                 for interval in settings.market_data.candle_intervals
+                if interval != "1m"
             )
         registry = MarketDataProviderRegistry()
         registry.register(candidate)
@@ -530,11 +537,9 @@ def main() -> int:
         if not isinstance(provider, LiveOptionChainProvider):
             raise TypeError("selected_provider_does_not_implement_live_option_chain_contract")
 
-        historical_provider: HistoricalCandleProvider | None = None
-        if warmup_from is not None:
-            if not isinstance(provider, HistoricalCandleProvider):
-                raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
-            historical_provider = provider
+        if not isinstance(provider, HistoricalCandleProvider):
+            raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
+        historical_provider: HistoricalCandleProvider = provider
 
         store = open_market_data_store()
     except BaseException:
