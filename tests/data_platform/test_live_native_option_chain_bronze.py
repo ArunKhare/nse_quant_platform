@@ -8,6 +8,7 @@ import duckdb
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
 from nse_quant.data_platform.live_native_option_chain_bronze import (
+    build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_recording_bytes
@@ -125,3 +126,21 @@ def test_live_native_option_chain_rejects_naive_quote_clock_before_write(tmp_pat
     else:
         raise AssertionError("naive quote clock must be rejected")
     assert not (tmp_path / "bronze" / "native_iv30" / "option_chain_bronze.duckdb").exists()
+
+def test_native_option_chain_capture_builder_emits_exact_codec_payload_without_database_io(
+    tmp_path: Path,
+) -> None:
+    records = build_live_native_option_chain_capture_records(
+        snapshots=[_snapshot()],
+        run_id="native-journal-001",
+        ticks={},
+    )
+    assert len(records) == 1
+    payload, received_at, payload_format, instrument_ref = records[0]
+    assert received_at == AT
+    assert payload_format == "native-option-chain-snapshot@1"
+    assert instrument_ref == "NIFTY:2026-12-03"
+    assert not (tmp_path / "bronze").exists()
+    assert b'"source_label":"kite_live_option_chain:native-journal-001:' in payload
+    assert b'"underlying":"NIFTY"' in payload
+
