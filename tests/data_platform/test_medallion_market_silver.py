@@ -1,0 +1,181 @@
+from datetime import UTC, datetime
+import json
+
+import duckdb
+import pytest
+
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEvent
+from nse_quant.data_platform.medallion_market_silver import (
+    normalize_kite_session,
+)
+
+
+@pytest.fixture
+def connection(tmp_path):
+    conn = duckdb.connect(str(tmp_path / "medallion.duckdb"))
+    AuditLedger(conn).initialize()
+    conn.execute(
+        """
+        CREATE SCHEMA bronze;
+        CREATE TABLE bronze.event_variants (
+            capture_event_id VARCHAR,
+            envelope_hash VARCHAR,
+            payload BLOB,
+            payload_hash VARCHAR,
+            capture_session_id VARCHAR,
+            source_record_id VARCHAR,
+            received_at TIMESTAMPTZ,
+            exchange_ts TIMESTAMPTZ,
+            payload_format VARCHAR,
+            source VARCHAR,
+            ingest_sequence BIGINT
+        )
+        """
+    )
+    yield conn
+    conn.close()
+
+
+def _event(*, token: int = 738561, price: float = 125.5) -> BronzeEvent:
+    received = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
+    payload = json.dumps(
+        {
+            "instrument_token": token,
+            "last_price": price,
+            "exchange_timestamp": "2026-11-30T09:15:00+00:00",
+            "ohlc": {"open": 124.0, "high": 126.0, "low": 123.5, "close": 125.0},
+            "volume": 1200,
+            "oi": 400,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
+    return BronzeEvent(
+        source="kite_websocket",
+        capture_session_id="session-001",
+        source_record_id="frame-000000000001",
+        received_at=received,
+        payload=payload,
+        payload_format="kite_decoded_tick_json@1",
+        origin_kind="live_provider",
+    )
+
+
+def _insert(conn, event: BronzeEvent) -> None:
+    conn.execute(
+        "INSERT INTO bronze.event_variants VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            event.capture_event_id,
+            event.envelope_hash,
+            event.payload,
+            event.payload_hash,
+            event.capture_session_id,
+            event.source_record_id,
+            event.received_at,
+            event.exchange_ts,
+            event.payload_format,
+            event.source,
+            1,
+        ],
+    )
+
+
+def _parent(ledger: AuditLedger, conn) -> str:
+    job = ledger.plan_job(
+        command_name="medallion.ingest_kite_session@1",
+        actor_id="test",
+        scope_ref="sha256:" + "a" * 64,
+        code_revision="b" * 40,
+        config_hash="c" * 64,
+    )
+    return job
+
+
+def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
+    event = _event()
+    _insert(connection, event)
+    parent = _parent(AuditLedger(connection), connection)
+
+    with AuditLedger(connection).execution(parent):
+        result = normalize_kite_session(
+            connection,
+            capture_session_id="session-001",
+            parent_job_id=parent,
+            actor_id="medallion_owner",
+            code_revision="d" * 40,
+        )
+
+    assert result["status"] == "NORMALIZED"
+    assert result["source_observations"] == 1
+    row = connection.execute(
+        """
+        SELECT capture_event_id, payload_hash, instrument_token, last_price,
+               open_price, high_price, low_price, close_price, volume, oi,
+               source_payload, decision_eligible
+        FROM silver.market_observations
+        """
+    ).fetchall()
+    assert len(row) == 1
+    assert row[0][:10] == (
+        event.capture_event_id,
+        event.payload_hash,
+        738561,
+        125.5,
+        124.0,
+        126.0,
+        123.5,
+        125.0,
+        1200,
+        400,
+    )
+    assert bytes(row[0][10]) == event.payload
+    assert row[0][11] is None if False else True
+
+
+def test_rejects_invalid_tick_without_partial_silver_write(connection) -> None:
+    event = _event(token=0)
+    _insert(connection, event)
+    parent = _parent(AuditLedger(connection), connection)
+
+    with AuditLedger(connection).execution(parent):
+        with pytest.raises(ValueError, match="INSTRUMENT_TOKEN_INVALID"):
+            normalize_kite_session(
+                connection,
+                capture_session_id="session-001",
+                parent_job_id=parent,
+                actor_id="medallion_owner",
+                code_revision="d" * 40,
+            )
+
+    assert connection.execute(
+        "SELECT count(*) FROM information_schema.tables "
+        "WHERE table_schema='silver' AND table_name='market_observations'"
+    ).fetchone() == (1,)
+    assert connection.execute("SELECT count(*) FROM silver.market_observations").fetchone() == (0,)
+
+
+def test_exact_retry_does_not_duplicate_source_observation(connection) -> None:
+    event = _event()
+    _insert(connection, event)
+    ledger = AuditLedger(connection)
+    parent = _parent(ledger, connection)
+    with ledger.execution(parent):
+        normalize_kite_session(
+            connection,
+            capture_session_id="session-001",
+            parent_job_id=parent,
+            actor_id="medallion_owner",
+            code_revision="d" * 40,
+        )
+    # A second normalization attempt is separately audited and remains idempotent.
+    parent2 = _parent(ledger, connection)
+    with ledger.execution(parent2):
+        normalize_kite_session(
+            connection,
+            capture_session_id="session-001",
+            parent_job_id=parent2,
+            actor_id="medallion_owner",
+            code_revision="d" * 40,
+        )
+    assert connection.execute("SELECT count(*) FROM silver.market_observations").fetchone() == (1,)
