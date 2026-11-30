@@ -20,6 +20,7 @@ from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.live_native_option_chain_bronze import (
+    build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
 from nse_quant.data_platform.live_option_stream_bronze import (
@@ -56,6 +57,16 @@ from ..persistence.store_paths import market_data_store_path
 class _CaptureIntakeSubmitter(Protocol):
     def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool: ...
 
+    def submit_observation(
+        self,
+        payload: bytes,
+        *,
+        payload_format: str,
+        received_at: datetime,
+        exchange_ts: datetime | None = None,
+        instrument_ref: str | None = None,
+    ) -> bool: ...
+
 
 def _submit_capture_intake_ticks(
     worker: _CaptureIntakeSubmitter | None,
@@ -68,6 +79,34 @@ def _submit_capture_intake_ticks(
         return
     for raw_tick in ticks:
         worker.submit_tick(raw_tick, received_at=received_at)
+
+
+def _submit_capture_intake_native_option_chain(
+    worker: _CaptureIntakeSubmitter | None,
+    *,
+    snapshots: list[Any],
+    run_id: str,
+    ticks: dict[int, dict[str, Any]],
+) -> int:
+    """Queue exact native snapshot artifacts; journal I/O remains asynchronous."""
+    if worker is None:
+        return 0
+    records = build_live_native_option_chain_capture_records(
+        snapshots=snapshots,
+        run_id=run_id,
+        ticks=ticks,
+    )
+    submitted = 0
+    for payload, received_at, payload_format, instrument_ref in records:
+        if not worker.submit_observation(
+            payload,
+            payload_format=payload_format,
+            received_at=received_at,
+            instrument_ref=instrument_ref,
+        ):
+            break
+        submitted += 1
+    return submitted
 
 
 def _start_optional_redis_heartbeat(
@@ -762,10 +801,18 @@ def main() -> int:
                     [snapshot.model_copy(deep=True) for snapshot in snapshots],
                     {token: dict(tick) for token, tick in current.items()},
                 )
+                journaled_count = _submit_capture_intake_native_option_chain(
+                    capture_intake_worker,
+                    snapshots=pending_native_capture[1],
+                    run_id=run_id,
+                    ticks=pending_native_capture[2],
+                )
                 native_medallion_status = {
                     "status": "PENDING",
                     "source_ts": capture_ts.isoformat(),
                     "expiry_count": len(snapshots),
+                    "journal_submitted_expiry_count": journaled_count,
+                    "journal_submission_complete": journaled_count == len(snapshots),
                     "decision_eligibility_asserted": False,
                 }
             if pending_native_capture is not None and monotonic_now >= next_native_retry:
