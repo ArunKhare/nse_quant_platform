@@ -53,6 +53,20 @@ def count(store, table="event_variants"):
     return row[0]
 
 
+def test_unified_medallion_schemas_are_allowed():
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("CREATE SCHEMA silver")
+        conn.execute("CREATE TABLE silver.normalized AS SELECT 1 AS value")
+        conn.execute("CREATE SCHEMA gold")
+        conn.execute("CREATE TABLE gold.features AS SELECT 1 AS value")
+        store = BronzeEventStore(conn)
+        store.initialize()
+        store.verify_target()
+    finally:
+        conn.close()
+
+
 def test_constructor_has_no_writes():
     conn = duckdb.connect(":memory:")
     try:
