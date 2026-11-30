@@ -248,3 +248,16 @@ nomenclature. Kite documents its daily generated instrument master and full
 quote endpoint. Those facts ground the adapter interfaces, but the platform
 still requires an operationally configured NSE transport and authenticated
 Kite client before owner scheduling can be enabled.
+
+
+The explicit acquisition/normalization entry points are
+`acquire_and_normalize_nse_expiry_calendar` and
+`acquire_and_normalize_kite_matched_forwards` in
+`nse_quant.data_platform.native_surface_reference_pipeline`. They use the
+existing first-write-only provider-reference Bronze ingestion, exact batch
+verification/replay and append-only Silver normalizers. Each returns the
+immutable Silver assessment revision and context hash needed to construct an
+explicit `SilverAssessmentPin`. For NSE calendar replay, callers must pass
+`NSEExpiryCalendarNormalizer()` as `calendar_normalizer` to the combined
+RBI resolver; the generic calendar normalizer remains the default for other
+already-supported JSON calendar sources.
