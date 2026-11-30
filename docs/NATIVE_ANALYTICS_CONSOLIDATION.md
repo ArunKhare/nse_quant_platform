@@ -199,7 +199,11 @@ to legacy research evidence inputs, resolving the calendar from the store's
 governed settings and requiring each 1-minute source candle to have completed
 by the explicit as-of clock. The multi-timeframe trend, technical-indicator,
 volume-flow and market-structure evidence plugins now use this adapter instead
-of UTC wall-clock buckets. The older UTC resampler remains available for
+of UTC wall-clock buckets. Each timeframe result carries a source-quality
+summary (missing, duplicate, conflicting and out-of-session minute counts)
+separate from indicator completeness. Market-structure opening range is
+anchored to the configured session open and reports completeness in source
+minutes. The older UTC resampler remains available for
 non-migrated legacy consumers, including the offline spot-feature builder.
 Holiday closures and special sessions are supplied through governed
 `trading_calendar` settings; the application does not yet fetch or certify
