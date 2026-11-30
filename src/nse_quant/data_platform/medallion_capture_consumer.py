@@ -31,6 +31,7 @@ from nse_quant.data_platform import (
     native_surface_reference_owner,
     rbi_reference_pipeline,
     rbi_session_freeze_store,
+    research_gold_black76,
 )
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy
 from nse_quant.data_platform.analytics_warmup_store import (
@@ -45,7 +46,6 @@ from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
 from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
-from nse_quant.data_platform import research_gold_black76 as research_gold_black76
 from nse_quant.data_platform.research_gold_black76_store import (
     initialize_research_gold_black76_store,
     publish_research_gold_black76,
