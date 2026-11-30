@@ -371,3 +371,51 @@ def test_redis_heartbeat_worker_exposes_degraded_state_during_retry(monkeypatch)
 
     worker.close(final_status="stopped")
     assert not worker._thread.is_alive()
+
+
+def test_redis_heartbeat_worker_recovers_after_heartbeat_write_failure(monkeypatch) -> None:
+    write_failed = threading.Event()
+    recovered = threading.Event()
+    calls = 0
+    recovered_statuses: list[str] = []
+
+    class InitiallyFailingHeartbeat:
+        def publish(self, status: str) -> None:
+            if status == "running":
+                write_failed.set()
+                raise ConnectionError("redis_write_failed")
+
+        def close(self) -> None:
+            return None
+
+    class RecoveredHeartbeat:
+        def publish(self, status: str) -> None:
+            recovered_statuses.append(status)
+            if status == "running":
+                recovered.set()
+
+        def close(self) -> None:
+            return None
+
+    def from_url(_cls, *_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return InitiallyFailingHeartbeat() if calls == 1 else RecoveredHeartbeat()
+
+    monkeypatch.setattr(RedisProcessHeartbeat, "from_url", classmethod(from_url))
+    worker = RedisProcessHeartbeatWorker.from_url(
+        "redis://localhost:6379/0",
+        role="paper_loop",
+        run_id="write-recovery-run",
+    )
+    assert worker is not None
+    worker.publish("running")
+    assert write_failed.wait(timeout=1)
+    assert recovered.wait(timeout=3)
+    assert calls >= 2
+    assert recovered_statuses[0] == "running"
+    assert worker.state == "CONNECTED"
+
+    worker.close(final_status="stopped")
+    assert recovered_statuses[-1] == "stopped"
+    assert not worker._thread.is_alive()
