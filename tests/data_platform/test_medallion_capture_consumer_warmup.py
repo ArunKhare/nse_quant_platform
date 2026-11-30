@@ -48,7 +48,10 @@ def _warmup_settings(*, enabled: bool = True) -> MedallionWarmupSettings:
         enabled=enabled,
         evaluation_interval_seconds=3600,
         max_instruments_per_cycle=1,
-        instruments=[MedallionWarmupInstrumentSettings(symbol="NIFTY", instrument_token=256265)],
+        instruments=[
+            MedallionWarmupInstrumentSettings(symbol="NIFTY", instrument_token=256265),
+            MedallionWarmupInstrumentSettings(symbol="RELIANCE", instrument_token=738561),
+        ],
         policies=[
             MedallionWarmupPolicySettings(
                 policy_id="har-rv-nifty-test",
@@ -69,7 +72,7 @@ def _warmup_settings(*, enabled: bool = True) -> MedallionWarmupSettings:
                 minimum_window_seconds=3_600,
                 maximum_age_seconds=7_200,
                 maximum_gap_seconds=0,
-            )
+            ),
         ],
     )
 
@@ -124,7 +127,8 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     # A fresh owner instance reads the persisted cadence and does not repeat
     # the same instrument immediately after a process restart.
     second = _consumer(root, journal_root, warmup_settings=_warmup_settings()).run_once()
-    assert not any(item.get("instrument") == "NIFTY" for item in second)
+    second_warmups = [item for item in second if item.get("instrument") is not None]
+    assert [item["instrument"] for item in second_warmups] == ["RELIANCE"]
 
 
 def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
