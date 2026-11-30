@@ -177,7 +177,9 @@ def normalize_historical_candle_session(
             raise ValueError("MEDALLION_MARKET_CANDLE_VOLUME_INVALID")
         if oi is not None and (type(oi) is not int or oi < 0):
             raise ValueError("MEDALLION_MARKET_CANDLE_OI_INVALID")
-        source_observation_id = _sha(_canonical([SOURCE, token, candle_ts.isoformat()]).encode())
+        source_observation_id = _sha(
+            _canonical([SOURCE, "NSE", symbol, token, candle_ts.isoformat()]).encode()
+        )
         revision_id = _sha(_canonical([VERSION, source_observation_id, payload_hash]).encode())
         lineage.append((event_id, envelope_hash, payload_hash))
         normalized.append((
