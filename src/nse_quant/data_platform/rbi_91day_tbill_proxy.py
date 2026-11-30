@@ -329,7 +329,11 @@ def resolve_rbi_91day_flat_proxy_artifact(
         or not session_id.strip()
     ):
         raise ValueError("RBI_TBILL_PROXY_SESSION_AND_SOURCE_PINS_REQUIRED")
-    if not isinstance(session_start, datetime) or session_start.tzinfo is None:
+    if (
+        not isinstance(session_start, datetime)
+        or session_start.tzinfo is None
+        or session_start.utcoffset() is None
+    ):
         raise ValueError("RBI_TBILL_PROXY_SESSION_START_AWARE_REQUIRED")
     freeze_at = session_start.astimezone(UTC)
     if not isinstance(expiry_closes, Sequence) or isinstance(expiry_closes, (str, bytes)):
@@ -426,6 +430,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         "rate_methodology_id": METHODOLOGY_ID,
         "decision_eligibility_asserted": False,
         "session_id": session_id,
+        "underlying": underlying,
         "session_frozen_at": freeze_at.isoformat(),
         "session_freeze_id": rbi_session_freeze_id(session_id=session_id, underlying=underlying),
         "auction_date": auction_date.isoformat(),
