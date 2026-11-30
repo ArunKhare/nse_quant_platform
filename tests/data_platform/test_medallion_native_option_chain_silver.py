@@ -135,6 +135,7 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
                    payload_hash, recording_fingerprint, publication_asserted,
                    decision_eligibility_asserted
             FROM silver.native_option_quotes
+            WHERE option_type='CE'
             """
         ).fetchone()
         assert row is not None
