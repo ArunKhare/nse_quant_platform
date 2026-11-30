@@ -8,7 +8,8 @@ eligibility.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any, Callable
 
 from nse_quant.data_platform.native_surface_reference_normalizers import (
@@ -27,6 +28,7 @@ from nse_quant.data_platform.rbi_91day_tbill_proxy import RBI91DayTBillYieldNorm
 from nse_quant.data_platform.reference_data_silver import read_reference_data_silver
 
 MAX_CALENDAR_LOOKAHEAD_DAYS = 550
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def _pin(result: dict[str, Any]) -> SilverAssessmentPin:
@@ -80,7 +82,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     forward_provider: Any,
     underlying: str,
     session_id: str,
-    session_freeze_scope_id: str,
+    session_date: date,
     rbi_assessment_pin: SilverAssessmentPin,
     freeze_writer: Callable[..., dict[str, Any]],
     actor_id: str,
@@ -99,19 +101,20 @@ def acquire_resolve_and_freeze_native_surface_references(
         or underlying.strip() != underlying
         or not isinstance(session_id, str)
         or not session_id.strip()
-        or not isinstance(session_freeze_scope_id, str)
-        or not session_freeze_scope_id.strip()
+        or not isinstance(session_date, date)
+        or isinstance(session_date, datetime)
     ):
         raise ValueError("NATIVE_SURFACE_OWNER_SESSION_IDENTITY_REQUIRED")
 
-    acquired_at = datetime.now(UTC)
-    horizon_end = acquired_at + timedelta(days=MAX_CALENDAR_LOOKAHEAD_DAYS)
+    request_start = datetime.combine(session_date, time.min, tzinfo=IST).astimezone(UTC)
+    horizon_end = request_start + timedelta(days=MAX_CALENDAR_LOOKAHEAD_DAYS)
+    session_freeze_scope_id = f"KITE:{underlying}:{session_id}"
     calendar_result = acquire_and_normalize_nse_expiry_calendar(
         bronze,
         silver,
         provider=calendar_provider,
         underlying=underlying,
-        from_dt=acquired_at,
+        from_dt=request_start,
         to_dt=horizon_end,
         actor_id=actor_id,
         code_revision=code_revision,
@@ -122,7 +125,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         silver,
         provider=forward_provider,
         underlying=underlying,
-        from_dt=acquired_at,
+        from_dt=request_start,
         to_dt=horizon_end,
         actor_id=actor_id,
         code_revision=code_revision,
