@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from nse_quant.core.constants import IST
@@ -157,6 +157,17 @@ class MarketStructurePlugin(EvidencePlugin):
                     self._opening_range(
                         completed,
                         minutes=self._settings.opening_range_minutes,
+                        session_start=(
+                            session.opens_at.astimezone(UTC).replace(tzinfo=None)
+                            if (
+                                session := self._calendar.session_for_date(
+                                    as_of.astimezone(IST).date(),
+                                    include_special=True,
+                                )
+                            )
+                            is not None
+                            else None
+                        ),
                     )
                     if timeframe != "day"
                     else None
@@ -273,16 +284,10 @@ class MarketStructurePlugin(EvidencePlugin):
         candles: list[Any],
         *,
         minutes: int,
+        session_start: datetime | None,
     ) -> dict[str, Any] | None:
-        if not candles:
+        if not candles or session_start is None:
             return None
-
-        session_start = candles[0].bucket_start.replace(
-            hour=9,
-            minute=15,
-            second=0,
-            microsecond=0,
-        )
 
         opening_candles = [
             candle
