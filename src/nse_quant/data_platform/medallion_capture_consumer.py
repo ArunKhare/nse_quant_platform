@@ -511,6 +511,7 @@ class MedallionCaptureConsumer:
             )
         )
 
+        policy_settings = list(getattr(settings, "policies"))  # noqa: B009
         policies = [
             AnalyticsWarmupPolicy(
                 policy_id=item.policy_id,
@@ -522,7 +523,7 @@ class MedallionCaptureConsumer:
                 maximum_gap_seconds=item.maximum_gap_seconds,
                 required_dependencies=tuple(item.required_dependencies),
             )
-            for item in getattr(settings, "policies")
+            for item in policy_settings
         ]
         outcomes: list[dict[str, object]] = []
         for instrument in due[:max_instruments]:
@@ -564,16 +565,20 @@ class MedallionCaptureConsumer:
                         "decision_eligible": False,
                     }
                 if mtf_policies:
-                    timeframe_policies = {item.timeframe: item for item in mtf_policies}
+                    timeframe_policies = {
+                        configured.timeframe: policy
+                        for configured, policy in zip(policy_settings, policies, strict=True)
+                        if policy.analytics_family == "multi_timeframe_trend"
+                    }
                     previous_heads = {
-                        item.timeframe: get_analytics_warmup_checkpoint_head_sha256(
+                        timeframe: get_analytics_warmup_checkpoint_head_sha256(
                             conn,
-                            policy_id=item.policy_id,
-                            analytics_family=item.analytics_family,
+                            policy_id=policy.policy_id,
+                            analytics_family=policy.analytics_family,
                             instrument=f"NSE:{instrument.symbol}",
-                            timeframe=item.timeframe,
+                            timeframe=timeframe,
                         )
-                        for item in mtf_policies
+                        for timeframe, policy in timeframe_policies.items()
                     }
                     result = evaluate_medallion_multi_timeframe_warmup(
                         conn,
