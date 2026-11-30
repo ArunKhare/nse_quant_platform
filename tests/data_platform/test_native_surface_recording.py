@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,8 +16,13 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
 from nse_quant.data_platform import native_surface_recording as surface
-from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_recording_bytes as read_medallion_recording_bytes,
+)
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.data_platform.native_surface_iv30_provider import NativeSurfaceIV30Provider
 
 REVISION = "a" * 40
