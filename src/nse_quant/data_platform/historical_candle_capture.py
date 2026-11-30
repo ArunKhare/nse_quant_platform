@@ -60,6 +60,107 @@ def encode_historical_candle(
     return payload, candle_ts, instrument_ref
 
 
+class ProviderCandleCaptureSession:
+    """One audited historical-candle journal session owned by kite_stream."""
+
+    def __init__(
+        self,
+        *,
+        journal_root: Path,
+        session_id: str,
+        actor_id: str,
+        code_revision: str,
+    ) -> None:
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (session_id, actor_id, code_revision)
+        ):
+            raise ValueError("HISTORICAL_CANDLE_CAPTURE_IDENTITY_REQUIRED")
+        journal_root.mkdir(parents=True, exist_ok=True)
+        journal = RawFrameJournal(
+            journal_root / session_id,
+            session_id,
+            source=SOURCE,
+            origin_kind=ORIGIN_KIND,
+        )
+        self._audit_conn = duckdb.connect(str(journal.directory / "audit.duckdb"))
+        self._ledger = AuditLedger(self._audit_conn)
+        self._ledger.initialize()
+        config = hashlib.sha256(
+            (PAYLOAD_FORMAT + ";provider=kite;interval=1m;origin=historical_import").encode()
+        ).hexdigest()
+        self.job_id = self._ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id=actor_id,
+            scope_ref="sha256:" + hashlib.sha256(session_id.encode()).hexdigest(),
+            code_revision=code_revision,
+            config_hash=config,
+        )
+        self._ledger.transition(self.job_id, JobState.RUNNING)
+        self.session_id = session_id
+        self.directory = journal.directory
+        self._worker = RawFrameJournalWorker(journal, audit_job_id=self.job_id)
+        self._closed = False
+        self._submitted = 0
+
+    @property
+    def submitted_count(self) -> int:
+        return self._submitted
+
+    @property
+    def durable_count(self) -> int:
+        return self._worker.durable_count
+
+    @property
+    def last_error(self) -> str | None:
+        return self._worker.last_error
+
+    def submit_candles(
+        self,
+        candles: list[dict[str, Any]],
+        *,
+        symbol: str,
+        instrument_token: int,
+    ) -> int:
+        if self._closed:
+            raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_SESSION_CLOSED")
+        received_at = datetime.now(UTC)
+        submitted = 0
+        for candle in candles:
+            payload, exchange_ts, instrument_ref = encode_historical_candle(
+                candle,
+                expected_symbol=symbol,
+                expected_instrument_token=instrument_token,
+            )
+            if not self._worker.submit_observation(
+                payload,
+                payload_format=PAYLOAD_FORMAT,
+                received_at=received_at,
+                exchange_ts=exchange_ts,
+                instrument_ref=instrument_ref,
+            ):
+                raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_INTAKE_REJECTED")
+            submitted += 1
+        self._submitted += submitted
+        return submitted
+
+    def close(self, *, clean: bool) -> bool:
+        if self._closed:
+            return False
+        self._closed = True
+        durable = self._worker.close(clean=clean)
+        succeeded = clean and durable
+        try:
+            self._ledger.transition(
+                self.job_id,
+                JobState.SUCCEEDED if succeeded else JobState.FAILED,
+                None if succeeded else "CAPTURE_FAILED",
+            )
+        finally:
+            self._audit_conn.close()
+        return succeeded
+
+
 def capture_provider_candles(
     *,
     journal_root: Path,
@@ -70,83 +171,32 @@ def capture_provider_candles(
     actor_id: str,
     code_revision: str,
 ) -> dict[str, object]:
-    """Journal provider-captured 1m candles under a separately audited session."""
+    """One-shot wrapper for importing a finite historical candle batch."""
     if not candles:
         return {"status": "EMPTY", "session_id": None, "record_count": 0}
-    if not all(isinstance(value, str) and value.strip() for value in (session_id, symbol, actor_id, code_revision)):
-        raise ValueError("HISTORICAL_CANDLE_CAPTURE_IDENTITY_REQUIRED")
-    if type(instrument_token) is not int or instrument_token <= 0:
-        raise ValueError("HISTORICAL_CANDLE_INSTRUMENT_TOKEN_INVALID")
-
-    journal_root.mkdir(parents=True, exist_ok=True)
-    journal = RawFrameJournal(
-        journal_root / session_id,
-        session_id,
-        source=SOURCE,
-        origin_kind=ORIGIN_KIND,
+    session = ProviderCandleCaptureSession(
+        journal_root=journal_root,
+        session_id=session_id,
+        actor_id=actor_id,
+        code_revision=code_revision,
     )
-    audit_conn = duckdb.connect(str(journal.directory / "audit.duckdb"))
-    worker: RawFrameJournalWorker | None = None
-    ledger: AuditLedger | None = None
-    job_id: str | None = None
     try:
-        ledger = AuditLedger(audit_conn)
-        ledger.initialize()
-        config = hashlib.sha256(
-            (PAYLOAD_FORMAT + ";provider=kite;interval=1m;origin=historical_import").encode()
-        ).hexdigest()
-        job_id = ledger.plan_job(
-            command_name="capture.kite_source_observations@1",
-            actor_id=actor_id,
-            scope_ref="sha256:" + hashlib.sha256(session_id.encode()).hexdigest(),
-            code_revision=code_revision,
-            config_hash=config,
+        submitted = session.submit_candles(
+            candles,
+            symbol=symbol,
+            instrument_token=instrument_token,
         )
-        ledger.transition(job_id, JobState.RUNNING)
-        worker = RawFrameJournalWorker(journal, audit_job_id=job_id)
-        received_at = datetime.now(UTC)
-        submitted = 0
-        for candle in candles:
-            payload, exchange_ts, instrument_ref = encode_historical_candle(
-                candle,
-                expected_symbol=symbol,
-                expected_instrument_token=instrument_token,
-            )
-            if not worker.submit_observation(
-                payload,
-                payload_format=PAYLOAD_FORMAT,
-                received_at=received_at,
-                exchange_ts=exchange_ts,
-                instrument_ref=instrument_ref,
-            ):
-                raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_INTAKE_REJECTED")
-            submitted += 1
-        if not worker.close(clean=True):
+        clean = session.close(clean=True)
+        if not clean:
             raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_NOT_DURABLE")
-        ledger.transition(job_id, JobState.SUCCEEDED)
         return {
             "status": "CLOSED",
             "session_id": session_id,
             "record_count": submitted,
-            "audit_job_id": job_id,
+            "audit_job_id": session.job_id,
             "decision_eligible": False,
         }
     except BaseException:
-        if worker is not None:
-            try:
-                worker.close(clean=False)
-            except Exception:
-                pass
-        else:
-            try:
-                journal.close(clean=False, audit_job_id=job_id or "capture-initialization-failed")
-            except Exception:
-                pass
-        if ledger is not None and job_id is not None:
-            try:
-                ledger.transition(job_id, JobState.FAILED, "CAPTURE_FAILED")
-            except Exception:
-                pass
+        if not session._closed:
+            session.close(clean=False)
         raise
-    finally:
-        audit_conn.close()
