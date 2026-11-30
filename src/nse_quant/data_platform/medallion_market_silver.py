@@ -1,0 +1,196 @@
+"""Medallion-native, audited normalization of live Kite tick observations.
+
+This is a Silver source-observation layer, not candle construction, Gold
+publication, or decision eligibility. The Medallion store owner is the only
+writer and invokes this after the sealed session has been committed to Bronze.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from datetime import UTC, datetime
+from typing import Any
+
+from nse_quant.data_platform.audit import AuditLedger
+
+VERSION = "medallion-market-silver@1"
+COMMAND = "medallion.normalize_market_ticks@1"
+PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
+MAX_ROWS = 2_000_000
+MAX_PAYLOAD = 1_048_576
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _aware(value: object) -> datetime | None:
+    if isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None:
+        return value.astimezone(UTC)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if parsed.tzinfo is not None and parsed.utcoffset() is not None:
+            return parsed.astimezone(UTC)
+    return None
+
+
+def _price(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def initialize_market_silver(conn: Any) -> None:
+    """Initialize only the versioned tables inside the unified Medallion file."""
+    conn.execute('CREATE SCHEMA IF NOT EXISTS "silver"')
+    conn.execute(
+        'CREATE TABLE IF NOT EXISTS "silver"."market_observation_schema_versions" '
+        "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
+    )
+    versions = conn.execute(
+        'SELECT version, definition FROM "silver"."market_observation_schema_versions"'
+    ).fetchall()
+    if versions and versions != [(1, VERSION)]:
+        raise ValueError("MEDALLION_MARKET_SILVER_SCHEMA_UNSUPPORTED")
+    conn.execute(
+        'CREATE TABLE IF NOT EXISTS "silver"."market_observations" ('
+        "capture_event_id VARCHAR PRIMARY KEY, envelope_hash VARCHAR NOT NULL, "
+        "payload_hash VARCHAR NOT NULL, capture_session_id VARCHAR NOT NULL, "
+        "source_record_id VARCHAR NOT NULL, instrument_token BIGINT NOT NULL, "
+        "exchange_ts TIMESTAMPTZ, received_at TIMESTAMPTZ NOT NULL, "
+        "last_price DOUBLE, open_price DOUBLE, high_price DOUBLE, low_price DOUBLE, "
+        "close_price DOUBLE, volume BIGINT, oi BIGINT, source_payload BLOB NOT NULL, "
+        "source_revision VARCHAR NOT NULL, normalized_at TIMESTAMPTZ NOT NULL, "
+        "job_id VARCHAR NOT NULL)"
+    )
+    if not versions:
+        if conn.execute('SELECT 1 FROM "silver"."market_observations" LIMIT 1').fetchone():
+            raise ValueError("MEDALLION_MARKET_SILVER_PARTIAL_SCHEMA_NOT_ADOPTABLE")
+        conn.execute(
+            'INSERT INTO "silver"."market_observation_schema_versions" VALUES (1, ?)',
+            [VERSION],
+        )
+
+
+def normalize_kite_session(
+    conn: Any,
+    *,
+    capture_session_id: str,
+    parent_job_id: str,
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, object]:
+    """Normalize every supported decoded tick in one committed capture session."""
+    if not all(
+        isinstance(value, str) and value.strip()
+        for value in (capture_session_id, parent_job_id, actor_id, code_revision)
+    ):
+        raise ValueError("MEDALLION_MARKET_SILVER_IDENTITY_REQUIRED")
+    initialize_market_silver(conn)
+    bronze = conn.execute(
+        'SELECT capture_event_id, envelope_hash, payload, payload_hash, '
+        'source_record_id, received_at, exchange_ts, payload_format '
+        'FROM "bronze"."event_variants" WHERE capture_session_id=? '
+        'AND source=? ORDER BY ingest_sequence',
+        [capture_session_id, "kite_websocket"],
+    ).fetchall()
+    selected = [row for row in bronze if row[7] == PAYLOAD_FORMAT]
+    if len(selected) > MAX_ROWS:
+        raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
+    rows: list[tuple[object, ...]] = []
+    lineage: list[tuple[str, str, str]] = []
+    for event_id, envelope_hash, payload_value, payload_hash, record_id, received, exchange, fmt in selected:
+        payload = bytes(payload_value)
+        if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
+            raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+        try:
+            tick = json.loads(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValueError("MEDALLION_MARKET_SILVER_TICK_JSON_INVALID") from None
+        if not isinstance(tick, dict):
+            raise ValueError("MEDALLION_MARKET_SILVER_TICK_OBJECT_REQUIRED")
+        token = tick.get("instrument_token")
+        if type(token) is not int or token <= 0:
+            raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
+        receipt = _aware(received)
+        if receipt is None:
+            raise ValueError("MEDALLION_MARKET_SILVER_RECEIPT_CLOCK_INVALID")
+        event_clock = _aware(tick.get("exchange_timestamp")) or _aware(exchange)
+        last = _price(tick.get("last_price"))
+        values: dict[str, float | None] = {}
+        for source_name, target_name in (
+            ("ohlc.open", "open"),
+            ("ohlc.high", "high"),
+            ("ohlc.low", "low"),
+            ("ohlc.close", "close"),
+        ):
+            value: object = tick.get("ohlc")
+            for part in source_name.split("."):
+                value = value.get(part) if isinstance(value, dict) else None
+            values[target_name] = _price(value)
+        volume = tick.get("volume")
+        oi = tick.get("oi")
+        if volume is not None and (type(volume) is not int or volume < 0):
+            raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
+        if oi is not None and (type(oi) is not int or oi < 0):
+            raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
+        revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash]).encode())
+        lineage.append((event_id, envelope_hash, payload_hash))
+        rows.append(
+            (
+                event_id, envelope_hash, payload_hash, capture_session_id, record_id,
+                token, event_clock, receipt, last, values["open"], values["high"],
+                values["low"], values["close"], volume, oi, payload, revision,
+            )
+        )
+    lineage_hash = _sha(_canonical(lineage).encode())
+    ledger = AuditLedger(conn)
+    job = ledger.plan_job(
+        command_name=COMMAND,
+        actor_id=actor_id,
+        scope_ref="sha256:" + _sha(capture_session_id.encode()),
+        code_revision=code_revision,
+        parent_job_id=parent_job_id,
+        config_hash=lineage_hash,
+    )
+    with ledger.execution(job):
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            for row in rows:
+                existing = conn.execute(
+                    'SELECT envelope_hash, payload_hash, source_revision '
+                    'FROM "silver"."market_observations" WHERE capture_event_id=?',
+                    [row[0]],
+                ).fetchone()
+                expected = (row[1], row[2], row[16])
+                if existing is not None:
+                    if existing != expected:
+                        raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
+                    continue
+                conn.execute(
+                    'INSERT INTO "silver"."market_observations" VALUES '
+                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    [*row, datetime.now(UTC), job],
+                )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    return {
+        "status": "NORMALIZED",
+        "capture_session_id": capture_session_id,
+        "source_observations": len(rows),
+        "lineage_sha256": lineage_hash,
+        "job_id": job,
+        "decision_eligible": False,
+    }
