@@ -1,14 +1,19 @@
 """Local integration: sealed session -> audited Bronze import -> exact replay retry."""
 
 import hashlib
+import json
 from datetime import UTC, datetime
 
 import duckdb
 
-from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import qualified_bronze_name
 from nse_quant.data_platform.drain_capture import main
-from nse_quant.data_platform.native_kite_capture import RawFrameJournal, file_hash
+from nse_quant.data_platform.native_kite_capture import (
+    RawFrameJournal,
+    RawFrameJournalWorker,
+    file_hash,
+)
 
 
 def test_audited_capture_segments_drain_without_duplicates(tmp_path):
@@ -61,5 +66,73 @@ def test_audited_capture_segments_drain_without_duplicates(tmp_path):
             f"SELECT payload FROM {variants} ORDER BY ingest_sequence"
         ).fetchall()
         assert [bytes(item[0]) for item in payloads] == [b"first", b"second"]
+    finally:
+        conn.close()
+
+
+def test_decoded_kite_intake_worker_drains_with_durable_acknowledgements(tmp_path):
+    source = tmp_path / "decoded-session"
+    journal = RawFrameJournal(source, "decoded-session-1")
+    audit_conn = duckdb.connect(str(source / "audit.duckdb"))
+    try:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        job = ledger.plan_job(
+            command_name="capture.kite_decoded_ticks@1",
+            actor_id="kite_stream",
+            scope_ref="decoded-session",
+            code_revision="qa-commit",
+            config_hash=hashlib.sha256(b"decoded-ticks").hexdigest(),
+        )
+        ledger.transition(job, JobState.RUNNING)
+        worker = RawFrameJournalWorker(journal, audit_job_id=job)
+        received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+        assert worker.submit_tick(
+            {
+                "instrument_token": 123,
+                "last_price": 245.5,
+                "exchange_timestamp": received_at,
+            },
+            received_at=received_at,
+        )
+        assert worker.submit_tick(
+            {"instrument_token": 456, "last_price": 12.25},
+            received_at=received_at,
+        )
+        assert worker.close(clean=True)
+        ledger.transition(job, JobState.SUCCEEDED)
+    finally:
+        audit_conn.close()
+
+    target = tmp_path / "medallion-bronze-fixture.duckdb"
+    arguments = [
+        "--session-dir",
+        str(source),
+        "--bronze-db",
+        str(target),
+        "--manifest-root",
+        str(tmp_path / "decoded-manifests"),
+        "--execute",
+        "--initialize",
+        "--code-revision",
+        "qa-commit",
+    ]
+    assert main(arguments) == 0
+    conn = duckdb.connect(str(target), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        rows = conn.execute(
+            f"SELECT payload, payload_format, exchange_ts, instrument_ref "
+            f"FROM {variants} ORDER BY ingest_sequence"
+        ).fetchall()
+        assert len(rows) == 2
+        first_payload = json.loads(bytes(rows[0][0]))
+        second_payload = json.loads(bytes(rows[1][0]))
+        assert first_payload["instrument_token"] == 123
+        assert second_payload["instrument_token"] == 456
+        assert rows[0][1] == "kite_decoded_tick_json@1"
+        assert rows[0][2] == received_at
+        assert rows[0][3] == "123"
+        assert rows[1][2] is None and rows[1][3] == "456"
     finally:
         conn.close()
