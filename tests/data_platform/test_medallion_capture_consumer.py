@@ -384,12 +384,10 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
     try:
         variants = qualified_bronze_name(conn, "event_variants")
         row = conn.execute(
-            f"SELECT source, payload_format, instrument_ref FROM {variants}"
+            f"SELECT source, payload_format, envelope_json FROM {variants}"
         ).fetchone()
-        assert row == (
-            "kite_rest_historical",
-            "kite_historical_candle_json@1",
-            "NSE:NIFTY:256265",
-        )
+        assert row is not None
+        assert row[:2] == ("kite_rest_historical", "kite_historical_candle_json@1")
+        assert json.loads(row[2])["instrument_ref"] == "NSE:NIFTY:256265"
     finally:
         conn.close()
