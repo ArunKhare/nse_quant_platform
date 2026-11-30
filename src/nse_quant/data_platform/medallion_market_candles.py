@@ -54,7 +54,7 @@ def initialize_market_candles_silver(conn: Any) -> None:
         "capture_event_id VARCHAR NOT NULL, envelope_hash VARCHAR NOT NULL, "
         "payload_hash VARCHAR NOT NULL, capture_session_id VARCHAR NOT NULL, "
         "source_record_id VARCHAR NOT NULL, source VARCHAR NOT NULL, origin_kind VARCHAR NOT NULL, "
-        "symbol VARCHAR NOT NULL, instrument_token BIGINT NOT NULL, interval VARCHAR NOT NULL, "
+        "symbol VARCHAR NOT NULL, instrument_token BIGINT NOT NULL, \"interval\" VARCHAR NOT NULL, "
         "candle_ts TIMESTAMPTZ NOT NULL, open DOUBLE NOT NULL, high DOUBLE NOT NULL, "
         "low DOUBLE NOT NULL, close DOUBLE NOT NULL, volume BIGINT NOT NULL, oi BIGINT, "
         "source_payload BLOB NOT NULL, source_revision VARCHAR NOT NULL, "
