@@ -137,7 +137,9 @@ def test_insufficient_history_has_no_structure() -> None:
 
     plugin, _ = build_plugin(rows)
 
-    result = plugin.build(build_context())
+    result = plugin.build(
+        build_context(decision_ts=DECISION_TS + timedelta(seconds=1))
+    )
     timeframe = result["timeframes"]["15m"]
 
     assert result["complete"] is False
@@ -305,7 +307,9 @@ def test_15m_structure_uses_completed_buckets() -> None:
 
     rows = [
         candle_row(
-            ts=decision_ts.replace(hour=3, minute=45) + timedelta(minutes=index),
+            ts=decision_ts.replace(
+    hour=3, minute=45, second=0, microsecond=0
+            ) + timedelta(minutes=index),
             high=110,
             low=90,
             close=100,
@@ -321,7 +325,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
     baseline_plugin, _ = build_plugin(rows, settings=settings)
     baseline = baseline_plugin.build(build_context(decision_ts=decision_ts))
 
-    # The completed 09:30-09:45 IST bucket is available at the 09:45 decision cutoff.
+    # The completed 09:30-09:45 IST bucket is available at 09:45:01.
     assert baseline["timeframes"]["15m"]["available_bars"] == 2
 
     rows.append(
@@ -337,7 +341,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
     result = plugin.build(build_context(decision_ts=decision_ts))
     timeframe = result["timeframes"]["15m"]
 
-    # The 09:45 IST 1m bar is not complete at the 09:45 decision cutoff.
+    # The 09:45 IST 1m bar is not complete at the 09:45:01 decision cutoff.
     assert result["bars_used"] == 30
     assert timeframe["available_bars"] == 2
     assert timeframe["opening_range"] is not None
