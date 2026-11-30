@@ -381,7 +381,7 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
         ).fetchone()
         assert row is not None
         assert row[:2] == ("kite_rest_historical", "kite_historical_candle_json@1")
-        assert json.loads(row[2])["instrument_ref"] == "NSE:NIFTY:256265"
+        assert json.loads(row[2])["instrument_ref"] == "NSE:NIFTY:256265:1m"
         assert json.loads(row[2])["origin_kind"] == "historical_import"
         candle = conn.execute(
             'SELECT symbol, instrument_token, interval, candle_ts, open, high, low, close, volume, '
