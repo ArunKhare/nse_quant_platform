@@ -298,7 +298,7 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
 def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, monkeypatch):
     journal_store = journal(tmp_path)
     append_started = threading.Event()
-    release_append = __import__("threading").Event()
+    release_append = threading.Event()
     original_append = journal_store.append
 
     def blocked_append(*args, **kwargs):
