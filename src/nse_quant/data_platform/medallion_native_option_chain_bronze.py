@@ -177,12 +177,35 @@ def read_recording_bytes(
         or type(record_count) is not int or record_count < 1
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_RECEIPT_INVALID")
+    session_counts = conn.execute(
+        """
+        SELECT count(DISTINCT first_batch_key), count(*)
+        FROM bronze.event_variants
+        WHERE capture_session_id = ?
+        """,
+        [session_id],
+    ).fetchone()
+    if session_counts != (segment_count, record_count):
+        raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_COUNTS_MISMATCH")
     parent = _verify_job(conn, parent_job_id, command=SESSION_COMMAND, parent_job_id=None)
     if parent[4] != "sha256:" + plan_hash:
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_PLAN_PIN_MISMATCH")
     child = _verify_job(conn, child_job_id, command=SEGMENT_COMMAND, parent_job_id=parent_job_id)
     if not isinstance(batch_key, str) or not batch_key.startswith(f"kite:{session_id}:"):
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_IDENTITY_INVALID")
+    segment_identity = batch_key.removeprefix(f"kite:{session_id}:")
+    if ":" not in segment_identity:
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_IDENTITY_INVALID")
+    segment_name, segment_hash = segment_identity.rsplit(":", 1)
+    if len(segment_hash) != 64 or any(char not in "0123456789abcdef" for char in segment_hash):
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_IDENTITY_INVALID")
+    expected_child_scope = "sha256:" + _sha(_canonical({
+        "session_id": session_id,
+        "segment": segment_name,
+        "sha256": segment_hash,
+    }))
+    if child[4] != expected_child_scope:
+        raise NativeBronzeRejected("NATIVE_BRONZE_SEGMENT_AUDIT_SCOPE_MISMATCH")
 
     batch_rows = conn.execute(
         """
