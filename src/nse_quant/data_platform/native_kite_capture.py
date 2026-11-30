@@ -55,6 +55,8 @@ class RawFrameJournal:
         max_segment_bytes: int = 8_388_608,
         max_segment_records: int = 1000,
         max_session_bytes: int = 1_073_741_824,
+        source: str = "kite_websocket",
+        origin_kind: str = "live_provider",
     ) -> None:
         if not session_id.strip():
             raise ValueError("Session identity is required")
@@ -64,6 +66,12 @@ class RawFrameJournal:
             raise ValueError("Segment record limit must be 1 to 1000")
         if max_session_bytes < max_segment_bytes:
             raise ValueError("Session capacity must cover at least one full segment")
+        if source not in {"kite_websocket", "kite_rest_historical"}:
+            raise ValueError("Unsupported Kite capture source")
+        if origin_kind != "live_provider":
+            raise ValueError("Unsupported live capture origin kind")
+        self.source = source
+        self.origin_kind = origin_kind
         self.max_session_bytes = max_session_bytes
         self._total_bytes = 0
         self.directory = session_dir
@@ -88,7 +96,8 @@ class RawFrameJournal:
                 "journal_version": 1,
                 "acknowledgement_version": 1,
                 "capture_session_id": session_id,
-                "source": "kite_websocket",
+                "source": self.source,
+                "origin_kind": self.origin_kind,
                 "started_at": datetime.now(UTC).isoformat(),
                 "max_segment_bytes": max_segment_bytes,
                 "max_segment_records": max_segment_records,
@@ -204,14 +213,14 @@ class RawFrameJournal:
                         _json_bytes(
                             {
                                 "envelope_version": 1,
-                                "source": "kite_websocket",
+                                "source": self.source,
                                 "capture_session_id": self.session_id,
                                 "source_record_id": record_id,
                                 "received_at": received_at.astimezone(UTC).isoformat(),
                                 "payload_base64": base64.b64encode(payload).decode("ascii"),
                                 "payload_sha256": payload_hash,
                                 "payload_format": payload_format,
-                                "origin_kind": "live_provider",
+                                "origin_kind": self.origin_kind,
                                 "exchange_ts": (
                                     exchange_ts.astimezone(UTC).isoformat()
                                     if exchange_ts is not None
@@ -455,6 +464,8 @@ class RawFrameJournalWorker:
 
     def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool:
         """Enqueue a decoded provider tick without serialization or disk I/O."""
+        if self.journal.source != "kite_websocket":
+            raise CaptureFailure("Decoded WebSocket ticks require a kite_websocket journal")
         if not isinstance(tick, dict):
             raise TypeError("Decoded provider tick must be a mapping")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
@@ -674,6 +685,10 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
         raise CaptureFailure("Session identities disagree")
     if start.get("acknowledgement_version") not in (None, 1):
         raise CaptureFailure("Unsupported capture acknowledgement version")
+    session_source = start.get("source", "kite_websocket")
+    session_origin = start.get("origin_kind", "live_provider")
+    if session_source not in {"kite_websocket", "kite_rest_historical"} or session_origin != "live_provider":
+        raise CaptureFailure("Unsupported capture session source/origin")
     paths = []
     observed_payload_hashes: list[str] = []
     observed_record_segments: list[str] = []
@@ -708,8 +723,8 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 if (
                     envelope["source_record_id"] != wanted_record
                     or envelope["capture_session_id"] != final["capture_session_id"]
-                    or envelope["source"] != "kite_websocket"
-                    or envelope["origin_kind"] != "live_provider"
+                    or envelope["source"] != session_source
+                    or envelope["origin_kind"] != session_origin
                 ):
                     raise CaptureFailure("Envelope identity/order mismatch")
                 payload = base64.b64decode(envelope["payload_base64"], validate=True)
