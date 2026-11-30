@@ -151,9 +151,7 @@ def inspect_redis_process_health(
     try:
         processes: list[ProcessHealth] = []
         invalid_count = 0
-        observed_keys = list(
-            islice(client.scan_iter(match="nse_quant:runtime:*", count=scan_count), max_records + 1)
-        )
+        observed_keys = list(islice(client.scan_iter(match="nse_quant:runtime:*", count=scan_count), max_records + 1))
         record_limit_exceeded = len(observed_keys) > max_records
         if record_limit_exceeded:
             observed_keys = observed_keys[:max_records]
@@ -201,11 +199,11 @@ def inspect_redis_process_health(
             else:
                 health = "STOPPED"
             role_reports.append(RoleHealth(role, health, len(matching), healthy_count))
-        if invalid_count:
-            overall = "DEGRADED"
-        elif any(item.health != "HEALTHY" for item in processes):
-            overall = "DEGRADED"
-        elif any(item.health == "MISSING" for item in role_reports):
+        if (
+            invalid_count
+            or any(item.health != "HEALTHY" for item in processes)
+            or any(item.health == "MISSING" for item in role_reports)
+        ):
             overall = "DEGRADED"
         else:
             overall = "HEALTHY" if processes else "NO_EXPECTATIONS"
@@ -219,7 +217,9 @@ def inspect_redis_process_health(
             error=(
                 "heartbeat_record_limit_exceeded"
                 if record_limit_exceeded
-                else f"{invalid_count}_invalid_heartbeat_records" if invalid_count else None
+                else f"{invalid_count}_invalid_heartbeat_records"
+                if invalid_count
+                else None
             ),
         )
     except Exception as exc:

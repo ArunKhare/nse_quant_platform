@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import contextlib
 import json
 import threading
 import time
@@ -483,9 +482,7 @@ def main() -> int:
     data_root = store.path.parent.parent
     status_path = data_root / "market_data" / "latest_stream.json"
     market_state_root = data_root / "market_state"
-    medallion_capture_enabled = (
-        settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
-    )
+    medallion_capture_enabled = settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
     medallion_code_revision: str | None = None
     medallion_status: dict[str, Any] = {
         "status": "PENDING" if medallion_capture_enabled else "DISABLED",
