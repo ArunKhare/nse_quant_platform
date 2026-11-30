@@ -196,3 +196,85 @@ def test_existing_batch_scope_mismatch_fails_before_normalization(tmp_path, monk
     finally:
         silver.close()
         bronze.close()
+
+
+
+def test_prior_committed_bronze_batch_is_recovered_before_new_daily_scope(
+    tmp_path, monkeypatch
+):
+    bronze = _bronze(tmp_path)
+    silver = _silver(tmp_path)
+    try:
+        old_day = date(2026, 11, 29)
+        old_start, old_end = pipeline.rbi_reference_request_window(old_day)
+        old_key = pipeline.rbi_reference_batch_key(from_dt=old_start, to_dt=old_end)
+        batches = BronzeEventStore(bronze).object_name("ingest_batches")
+        variants = BronzeEventStore(bronze).object_name("event_variants")
+        manifest_sha = "8" * 64
+        bronze.execute(
+            f"INSERT INTO {batches} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [old_key, "1" * 64, manifest_sha, 1, 1, 0, 0, 1, "bronze-job", datetime.now(UTC)],
+        )
+        bronze.execute(
+            f"INSERT INTO {variants} "
+            "(capture_event_id,envelope_hash,source,capture_session_id,source_record_id,"
+            "received_at,recorded_at,exchange_ts,payload,payload_hash,payload_format,"
+            "origin_kind,envelope_json,first_batch_key,first_job_id) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                "event-id",
+                "2" * 64,
+                f"reference_data:{pipeline.PROVIDER_ID}",
+                old_key,
+                "rbi-release-prior",
+                datetime.now(UTC),
+                datetime.now(UTC),
+                datetime.now(UTC),
+                b"{}",
+                "3" * 64,
+                "provider-reference-payload@1",
+                "reference_import",
+                "{}",
+                old_key,
+                "bronze-job",
+            ],
+        )
+        monkeypatch.setattr(
+            pipeline,
+            "read_reference_data_batch",
+            lambda *args, **kwargs: {
+                "provider_id": pipeline.PROVIDER_ID,
+                "dataset": pipeline.DATASET,
+                "subject": pipeline.SUBJECT,
+                "records": ({"source_record_id": "rbi-release-prior"},),
+            },
+        )
+        normalized = []
+
+        def normalize(*args, **kwargs):
+            normalized.append(kwargs["batch_key"])
+            return _normalization_result()
+
+        monkeypatch.setattr(pipeline, "normalize_reference_data_batch", normalize)
+
+        recovered = pipeline._recover_unassessed_rbi_batches(
+            bronze,
+            silver,
+            actor_id=ACTOR,
+            code_revision=REVISION,
+            exclude_batch_key="0" * 64,
+        )
+
+        assert normalized == [old_key]
+        assert recovered == [
+            {
+                "batch_key": old_key,
+                "manifest_sha256": manifest_sha,
+                "silver_revision_id": "b" * 64,
+                "record_count": 1,
+                "decision_eligibility_asserted": False,
+            }
+        ]
+    finally:
+        silver.close()
+        bronze.close()
