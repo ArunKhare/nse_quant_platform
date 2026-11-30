@@ -154,7 +154,6 @@ class RawFrameJournal:
         """Append a bounded ordered batch and fsync each touched segment."""
         if not isinstance(records, tuple) or not records or len(records) > 256:
             raise ValueError("Use a nonempty capture batch of at most 256 records")
-        prepared: list[bytes] = []
         for payload, received_at, payload_format, exchange_ts, provider_event_id, instrument_ref in records:
             if not isinstance(payload, bytes) or len(payload) > 1_048_576:
                 raise ValueError("Raw payload must be bytes and at most 1 MiB")
@@ -487,28 +486,19 @@ class RawFrameJournalWorker:
         try:
             while not self._stop.is_set() or not self._queue.empty():
                 try:
-                    (
-                        payload,
-                        received_at,
-                        payload_format,
-                        exchange_ts,
-                        provider_event_id,
-                        instrument_ref,
-                    ) = self._queue.get(timeout=0.1)
+                    batch = [self._queue.get(timeout=0.1)]
                 except queue.Empty:
                     continue
+                while len(batch) < 256:
+                    try:
+                        batch.append(self._queue.get_nowait())
+                    except queue.Empty:
+                        break
                 try:
                     if not self._failed.is_set():
-                        self.journal.append(
-                            payload,
-                            received_at=received_at,
-                            payload_format=payload_format,
-                            exchange_ts=exchange_ts,
-                            provider_event_id=provider_event_id,
-                            instrument_ref=instrument_ref,
-                        )
+                        self.journal.append_batch(tuple(batch))
                         with self._lock:
-                            self._durable += 1
+                            self._durable += len(batch)
                 except Exception as exc:  # noqa: BLE001
                     with self._lock:
                         self._last_error = type(exc).__name__
@@ -516,7 +506,8 @@ class RawFrameJournalWorker:
                     self._failed.set()
                     self._stop.set()
                 finally:
-                    self._queue.task_done()
+                    for _ in batch:
+                        self._queue.task_done()
             self.journal.close(
                 clean=not self._failed.is_set(),
                 audit_job_id=self.audit_job_id,
