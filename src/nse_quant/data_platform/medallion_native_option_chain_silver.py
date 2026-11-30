@@ -115,6 +115,16 @@ def normalize_native_option_chain_session(
     ):
         raise ValueError("NATIVE_OPTION_SILVER_IDENTITY_REQUIRED")
     initialize_native_option_chain_silver(conn)
+    receipt_rows = conn.execute(
+        """
+        SELECT ingestion_job_id
+        FROM medallion_audit.capture_session_receipts
+        WHERE capture_session_id=?
+        """,
+        [capture_session_id],
+    ).fetchall()
+    if len(receipt_rows) != 1 or receipt_rows[0][0] != parent_job_id:
+        raise ValueError("NATIVE_OPTION_SILVER_SESSION_RECEIPT_PARENT_MISMATCH")
     ledger = AuditLedger(conn)
     ledger.register_contract(
         DatasetContract(
