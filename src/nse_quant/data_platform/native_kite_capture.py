@@ -68,8 +68,11 @@ class RawFrameJournal:
             raise ValueError("Session capacity must cover at least one full segment")
         if source not in {"kite_websocket", "kite_rest_historical"}:
             raise ValueError("Unsupported Kite capture source")
-        if origin_kind != "live_provider":
-            raise ValueError("Unsupported live capture origin kind")
+        allowed_origins = {"live_provider", "historical_import"}
+        if origin_kind not in allowed_origins:
+            raise ValueError("Unsupported capture origin kind")
+        if (source == "kite_websocket") != (origin_kind == "live_provider"):
+            raise ValueError("Capture source and origin kind are incompatible")
         self.source = source
         self.origin_kind = origin_kind
         self.max_session_bytes = max_session_bytes
@@ -687,7 +690,11 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
         raise CaptureFailure("Unsupported capture acknowledgement version")
     session_source = start.get("source", "kite_websocket")
     session_origin = start.get("origin_kind", "live_provider")
-    if session_source not in {"kite_websocket", "kite_rest_historical"} or session_origin != "live_provider":
+    if (
+        session_source not in {"kite_websocket", "kite_rest_historical"}
+        or session_origin not in {"live_provider", "historical_import"}
+        or (session_source == "kite_websocket") != (session_origin == "live_provider")
+    ):
         raise CaptureFailure("Unsupported capture session source/origin")
     paths = []
     observed_payload_hashes: list[str] = []
