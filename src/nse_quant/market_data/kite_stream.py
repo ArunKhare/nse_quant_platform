@@ -11,7 +11,7 @@ import time
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import duckdb
 from kiteconnect import KiteTicker
@@ -53,8 +53,12 @@ from ..persistence.store_factory import open_market_data_store
 from ..persistence.store_paths import market_data_store_path
 
 
+class _CaptureIntakeSubmitter(Protocol):
+    def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool: ...
+
+
 def _submit_capture_intake_ticks(
-    worker: RawFrameJournalWorker | None,
+    worker: _CaptureIntakeSubmitter | None,
     ticks: list[dict[str, Any]],
     *,
     received_at: datetime,
