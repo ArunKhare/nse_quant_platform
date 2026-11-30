@@ -186,8 +186,13 @@ def _valid_envelope(
         decoded = json.loads(payload)
         if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
             raise ValueError("Decoded tick identity")
+    for field in ("provider_event_id", "instrument_ref"):
+        if value.get(field) is not None and not isinstance(value[field], str):
+            raise ValueError("Invalid provider identity field")
     exchange_ts = value.get("exchange_ts")
     if exchange_ts is not None:
+        if not isinstance(exchange_ts, str):
+            raise ValueError("Invalid exchange time")
         parsed_exchange_ts = datetime.fromisoformat(exchange_ts)
         if parsed_exchange_ts.tzinfo is None or parsed_exchange_ts.utcoffset() is None:
             raise ValueError("Naive exchange time")
