@@ -12,7 +12,8 @@ import duckdb
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_name
+from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
+from nse_quant.data_platform.native_option_chain_snapshot import make_snapshot, VERSION as NATIVE_CODEC_VERSION
 from nse_quant.data_platform.medallion_capture_consumer import (
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
@@ -257,3 +258,71 @@ def test_consumer_rejects_empty_clean_session_without_creating_ingest_job(tmp_pa
         ).fetchone() == (0,)
     finally:
         conn.close()
+
+def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
+    received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    source_label = "kite_live_option_chain:run-1:2026-11-30T10:00:00+00:00:2026-12-03"
+    payload = make_snapshot(
+        source_label,
+        {
+            "ts": received_at.isoformat(),
+            "underlying": "NIFTY",
+            "spot": 25000.0,
+            "expiry": "2026-12-03",
+            "is_market_open": True,
+            "quotes": [
+                {
+                    "instrument": {
+                        "tradingsymbol": "NIFTY26DEC25000CE",
+                        "instrument_token": 101,
+                        "underlying": "NIFTY",
+                        "expiry": "2026-12-03",
+                        "strike": 25000.0,
+                        "option_type": "CE",
+                        "lot_size": 75,
+                    },
+                    "ltp": 100.0,
+                    "bid": 99.0,
+                    "ask": 101.0,
+                    "volume": 100,
+                    "oi": 1000,
+                    "exchange_ts": received_at.isoformat(),
+                    "trade_ts": received_at.isoformat(),
+                    "received_at": received_at.isoformat(),
+                }
+            ],
+        },
+    )
+    event = BronzeEvent(
+        "kite_websocket",
+        "native-session",
+        "frame-000000000001",
+        received_at,
+        payload,
+        NATIVE_CODEC_VERSION,
+        "live_provider",
+        instrument_ref="NIFTY:2026-12-03",
+    )
+    MedallionCaptureConsumer._validate_segment_events(
+        (event,),
+        session_id="native-session",
+        first_sequence=1,
+    )
+
+    invalid = BronzeEvent(
+        "kite_websocket",
+        "native-session",
+        "frame-000000000001",
+        received_at,
+        payload,
+        NATIVE_CODEC_VERSION,
+        "live_provider",
+        instrument_ref="BANKNIFTY:2026-12-03",
+    )
+    with pytest.raises(Exception, match="Native option-chain source envelope mismatch"):
+        MedallionCaptureConsumer._validate_segment_events(
+            (invalid,),
+            session_id="native-session",
+            first_sequence=1,
+        )
+
