@@ -195,10 +195,14 @@ def assemble(
             rate_data=parts["rate"],
             rate_sha256=artifacts["rate"][1],
         )
+        freeze_clock = _clock(freeze_provenance["session_frozen_at"])
+        surface_clock = _clock(policy["as_of"])
         if (
             identity is None
             or identity[0] != freeze_provenance["underlying"]
             or identity[1].astimezone(IST).date().isoformat() != freeze_provenance["session_id"]
+            or freeze_clock.astimezone(IST).date().isoformat() != freeze_provenance["session_id"]
+            or freeze_clock > surface_clock
         ):
             raise ValueError("SESSION_FREEZE_SURFACE_SCOPE_MISMATCH")
     evidence = dict(policy=policy, calendar=calendar, forwards=forwards, premiums=premiums)
