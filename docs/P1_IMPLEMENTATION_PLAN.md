@@ -62,7 +62,7 @@ criteria must be reconciled with the existing module contracts and approved
 requirement matrix before each implementation. This plan does not invent
 missing RD/MD acceptance requirements or widen their authority.
 
-## 3.1 Native analytics storage reconciliation
+## 3.2 Native analytics storage reconciliation
 
 The code-inspected storage inventory, current writer/reader boundaries, unified Gold contract requirements and sequential migration gates are maintained in [`docs/NATIVE_ANALYTICS_CONSOLIDATION.md`](NATIVE_ANALYTICS_CONSOLIDATION.md). This is the implementation reference for consolidating native IV30, Black-76 research artifacts and option-stream analytics. The inventory is not a cutover authorization; exact-pinned replay, single-writer ownership and rollback gates remain mandatory.
 
