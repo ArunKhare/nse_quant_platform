@@ -8,7 +8,7 @@ eligibility.
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
