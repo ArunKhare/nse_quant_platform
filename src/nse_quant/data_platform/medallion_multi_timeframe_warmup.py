@@ -192,9 +192,11 @@ def evaluate_medallion_multi_timeframe_warmup(
     for source_id, revision_id, payload_hash, candle_ts, opened, high, low, close, volume in rows:
         if (
             not isinstance(source_id, str)
-            or not source_id
+            or len(source_id) != 64
+            or any(char not in "0123456789abcdef" for char in source_id)
             or not isinstance(revision_id, str)
-            or not revision_id
+            or len(revision_id) != 64
+            or any(char not in "0123456789abcdef" for char in revision_id)
             or not isinstance(payload_hash, str)
             or len(payload_hash) != 64
             or any(char not in "0123456789abcdef" for char in payload_hash)
