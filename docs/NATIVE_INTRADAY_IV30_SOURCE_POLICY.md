@@ -1,0 +1,131 @@
+# Native intraday IV30 source and rate policy
+
+**Status:** Approved provisional research policy, 2026-11-30. This decision approves initial source selection and a provisional rate methodology only. It does not approve decision eligibility, paper-loop cutover, live execution, or retirement of the existing daily IV30 implementation.
+
+## Decision
+
+Use the existing provider-neutral acquisition and reference-data architecture. Begin with the currently available free/public sources and the existing Kite integration. Keep provider selection explicit and extensible; adding a provider must not require changing canonical dataset semantics or creating another writer/owner.
+
+| Input | Initial source | Authority / use |
+|---|---|---|
+| Expiry and contract rules | NSE official contract specifications, circulars and holiday notices | Primary authority for exchange rules |
+| Currently listed contracts and tradable instrument identity | Kite daily instrument master, reconciled against NSE rules | Operational contract discovery; not the authority for expiry rules |
+| Live underlying spot and option quotes | Kite | Intraday observations |
+| Matched forward | Kite NFO future matching underlying and expiry | Independently observed forward; no synthetic parity substitution |
+| Initial risk-free proxy | Latest RBI-published 91-day T-bill primary auction cut-off YTM | Session-frozen, flat, provisional research proxy |
+
+No automatic cross-provider fallback, source mixing, or provider selection by registration order is permitted. Conflicting source observations are quarantined for review.
+
+## RBI 91-day T-bill proxy
+
+### Source selection
+
+The selected observation is the latest RBI-published **91-day Treasury Bill primary auction cut-off yield-to-maturity (YTM)** available at the start of the NSE trading session. Preserve the RBI auction result itself as the source observation, including the auction date, RBI publication date/time where available, cut-off price, quoted YTM, tenor, source URL/identifier and exact raw response bytes.
+
+The RBI Weekly Statistical Supplement's 91-Day Treasury Bill (Primary) Yield series is an independent reconciliation/reference series. It is not to be silently substituted for a missing auction result. RBI DBIE historical series may be used for research/backfill only after its exact observation date, unit and publication metadata are verified.
+
+Official source references:
+- RBI T-bill auction result archive: https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx
+- RBI Weekly Statistical Supplement: https://www.rbi.org.in/scripts/WSSView.aspx
+- RBI DBIE: https://data.rbi.org.in/DBIE/
+
+As inspected on 2026-11-30, the RBI WSS dated 2026-11-27 displays the 91-day primary yield series and weekly observation dates. The RBI auction result dated 2026-11-25 reports a 91-day cut-off YTM of 5.8846%. These are source examples, not hardcoded values.
+
+### Session freeze and freshness
+
+- Resolve the latest published RBI auction result whose publication/availability time is no later than the NSE session start.
+- Freeze that exact observation for the entire NSE trading session. Do not refresh or switch the rate during the session.
+- Retain exact source record identity, raw-payload hash, auction date, publication/availability time, receipt time and session identifier.
+- The observation must be no more than 10 calendar days old at session start. This permits one missed weekly auction cycle; the threshold is part of this methodology version and may only change through a new reviewed version.
+- Missing, future-dated, malformed, non-finite, unit-ambiguous or stale observations make the intraday surface unavailable. Do not use zero, a hardcoded rate, a stale prior session value, or a non-RBI fallback.
+
+### Conversion to the surface convention
+
+The RBI cut-off YTM is retained as quoted in source units (percent per annum). Convert to decimal annualized simple yield (y), then derive the equivalent continuously compounded annual rate over the 91-day reference tenor using ACT/365:
+
+`T = 91 / 365`
+
+`r_cc = ln(1 + y * T) / T`
+
+This conversion preserves the discount factor over the 91-day reference tenor: `exp(-r_cc * T) = 1 / (1 + y * T)`. It is a platform methodology conversion, not a claim that RBI publishes a continuously compounded rate. Apply the same resulting `r_cc` to every expiry in the intraday IV30 surface: no tenor interpolation, curve splice, expiry-specific claim or parity-derived rate is implied.
+
+The methodology identifier is **`rbi-91d-tbill-flat-proxy@1`**. Persist the source YTM, source tenor, ACT/365 convention, conversion formula/version, derived continuous rate, source timestamps and exact source pins together. A change in source series, tenor, conversion, freshness threshold or freeze semantics requires a new methodology version.
+
+## Silver and resolver design consequence
+
+The existing `RiskFreeRateNormalizer` models a directly supplied expiry-specific continuously compounded rate. It must not be misused to label the RBI auction observation as if it were an observed expiry-specific rate.
+
+Add a separate provider-neutral dataset/normalizer for the single RBI 91-day auction observation (for example, `risk_free_rate_proxy`). Bronze retains the exact RBI source payload. Silver validates the auction observation and preserves its native YTM convention and clocks. The exact-pinned native-surface resolver then consumes the pinned Silver observation plus the explicit methodology version and session freeze context, derives one flat continuous rate, and materializes the per-expiry rate map required by the existing surface artifact contract. Every derived expiry entry must link to the same exact source record and methodology version.
+
+This keeps raw source evidence distinct from the derived valuation input and avoids duplicating the RBI observation as multiple fictitious expiry-specific source records. The existing direct expiry-specific `risk_free_rate` normalizer remains available for future providers that genuinely supply expiry-specific rates.
+
+## Surface quality and eligibility
+
+Every surface using this proxy must expose:
+- `quality_status=PROVISIONAL_RBI_91D_FLAT_PROXY`
+- `rate_methodology_id=rbi-91d-tbill-flat-proxy@1`
+- RBI source auction date, publication/availability clock and source-record ID
+- Session-frozen timestamp/session ID
+- Source YTM and derived continuously compounded rate
+- Exact Bronze batch/manifest and Silver revision/context pins
+- `decision_eligibility_asserted=false`
+
+The proxy is approved for provisional research/monitoring only. It does not establish institutional-grade risk-free curve accuracy and must not make an otherwise ineligible surface decision-eligible.
+
+## Other source and provider rules
+
+### NSE expiry calendar
+
+NSE official contract specifications, circulars and holiday notices govern expiry rules. Kite's daily instrument master is used to discover currently listed contracts and cross-check actual listed expiries. Do not hardcode a weekday rule as a substitute for current NSE notices. If NSE and Kite disagree, quarantine the discrepancy; do not silently rewrite either source.
+
+### Kite matched forward
+
+Use the Kite NFO future for the same underlying and expiry as the option surface. Prefer a quality-validated bid/ask midpoint. Validate quote freshness, spread, depth and timestamp alignment against explicit, versioned thresholds. Do not synthesize a matched forward from spot plus the RBI proxy or silently substitute put-call parity. Thresholds must be calibrated against captured Kite distributions before production use.
+
+### Provider extensibility
+
+The existing `MarketDataProviderRegistry`, `ProviderCapability`, `ProviderRequest`, `ReferenceDataProvider` and `ProviderPayload` contracts remain the extension points. Each provider adapter owns vendor-specific transport, authentication, throttling, retries and native decoding. Canonical Bronze/Silver schemas, source authority, quality policy, Gold analytics and decision eligibility remain platform-owned.
+
+Future providers (for example, other broker APIs or licensed data vendors) must be added as explicit adapters with declared capabilities and independent source-policy review. No automatic failover or cross-vendor blending is introduced.
+
+## Ownership and exclusions
+
+- `kite_stream` remains the sole live market-data capture owner/writer.
+- It must not open or write `medallion.duckdb` as a competing writer.
+- The existing Medallion owner remains the sole Medallion writer and consumes only verified capture sessions.
+- Bronze preserves source observations; IV, Greeks, IV30 and converted rates are derived analytics, not Bronze source fields.
+- Existing daily IV30 behaviour and its implementation are unchanged.
+- The native intraday surface sidecar remains available until the unified Medallion path is separately accepted.
+- No decision, paper-loop, broker execution or eligibility changes are included.
+
+## Data rights gate
+
+Public availability is not equivalent to unrestricted data rights. Before enabling durable Kite raw-data retention or displaying/redistributing derived outputs outside the private platform, confirm the applicable Kite Connect terms and obtain written clarification where necessary. This gate is separate from provider-neutral code and test work.
+
+## Implementation sequence
+
+1. Record and preserve this source/methodology decision.
+2. Add RBI 91-day auction observation Bronze/Silver support using the existing provider-neutral reference pipeline; do not alter the existing direct expiry-rate normalizer.
+3. Extend the exact-pinned resolver to consume the pinned RBI proxy observation and session freeze context and derive the flat per-expiry continuous-rate artifact.
+4. Add Kite matched-forward and NSE/Kite expiry reconciliation adapters using existing registry/ingestion contracts.
+5. Add source freshness, quote-quality, replay, session-freeze, provenance and provisional-quality tests.
+6. Validate daily/intraday surface equivalence and retain the daily IV30 path and sidecar until separately accepted.
+
+## Acceptance criteria for the provisional rate path
+
+- The source is an exact RBI 91-day auction observation available before the session start.
+- The selected observation is at most 10 calendar days old.
+- The rate is frozen for the full session and cannot change on subsequent intraday refreshes.
+- Raw source bytes and source/receipt clocks are preserved in Bronze.
+- Silver replay verifies the exact source record and normalizer version.
+- The conversion formula and methodology version are explicit and deterministic.
+- Every expiry uses the same derived flat rate and links to the same exact RBI source record.
+- Missing/stale/invalid input fails closed.
+- Surface quality is provisional and decision eligibility remains false.
+- Existing daily IV30 tests and behaviour remain unchanged.
+
+## External evidence checked
+
+- RBI Weekly Statistical Supplement dated 2026-11-27: 91-Day Treasury Bill (Primary) Yield row and weekly observation dates.
+- RBI 91-day T-bill auction result dated 2026-11-25: cut-off YTM reported as 5.8846%.
+- RBI DBIE catalogue exposes the 91-Day Treasury Bill Yield indicator; observation-date metadata must be checked before using it as a historical source.
