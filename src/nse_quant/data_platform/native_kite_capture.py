@@ -1,6 +1,8 @@
-"""Native raw WebSocket-payload journal, before tick normalization or enrichment.
+"""Source-preserving Kite capture journal and bounded asynchronous intake writer.
 
-Synchronous fsync provides explicit backpressure. No volatile accepted-event queue.
+RawFrameJournal provides synchronous append/fsync semantics. RawFrameJournalWorker
+keeps disk writes off the existing WebSocket callback using a bounded volatile queue;
+only fsynced records with persisted acknowledgement checkpoints are counted durable.
 Sealed JSONL segments are compatible with the Bronze envelope importer.
 """
 
