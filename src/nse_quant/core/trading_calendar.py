@@ -95,12 +95,22 @@ class NSETradingCalendar:
         *,
         include_special: bool = False,
     ) -> TradingSession | None:
-        if not self.is_trading_day(
-            day,
-            include_special=include_special,
-        ):
+        if day in self.closed_dates:
             return None
-
+        if include_special:
+            special = self._special_sessions.get(day, [])
+            if special:
+                if len(special) != 1:
+                    raise ValueError("MULTIPLE_SPECIAL_SESSIONS_REQUIRE_EXPLICIT_SESSION_SELECTION")
+                item = special[0]
+                return TradingSession(
+                    session_date=day,
+                    open_time=item.open_time,
+                    close_time=item.close_time,
+                    session_type=item.session_type,
+                )
+        if day.weekday() >= 5:
+            return None
         return TradingSession(
             session_date=day,
             open_time=REGULAR_SESSION_OPEN,
