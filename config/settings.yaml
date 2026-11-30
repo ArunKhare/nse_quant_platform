@@ -306,3 +306,12 @@ medallion:
     stocks_enabled: false
     spreads_enabled: false
     multi_leg_strategies_enabled: false
+
+  # Warmup is opt-in. Never infer the instrument universe from index_instrument_tokens.
+  # Populate explicit symbol/token pairs and versioned policies before enabling.
+  warmup:
+    enabled: false
+    evaluation_interval_seconds: 60
+    max_instruments_per_cycle: 5
+    instruments: []
+    policies: []
