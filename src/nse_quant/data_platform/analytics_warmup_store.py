@@ -135,6 +135,8 @@ def initialize_analytics_warmup_store(conn: Any) -> None:
 
 
 def _decode_checkpoint(raw: str, expected_sha256: str) -> WarmupCheckpoint:
+    if _sha256(raw) != expected_sha256:
+        raise WarmupRejected("WARMUP_CHECKPOINT_HASH_MISMATCH")
     try:
         document = json.loads(raw)
         if not isinstance(document, dict) or _canonical(document) != raw:
