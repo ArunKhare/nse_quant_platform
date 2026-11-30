@@ -263,7 +263,6 @@ def latest_completed_session_candles(
         include_special=True,
     )
     as_of_local = as_of.astimezone(IST)
-    as_of_minute = as_of_local.time().replace(second=0, microsecond=0)
     output: list[ResampledCandle] = []
     qualities: list[SessionCandleQuality] = []
     for session in sessions:
