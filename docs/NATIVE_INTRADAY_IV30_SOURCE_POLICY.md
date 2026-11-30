@@ -230,10 +230,25 @@ used for that session's freeze. A subsequent pre-open acquisition may be
 eligible for the next session, subject to the existing ten-calendar-day
 freshness and exact resolver checks.
 
-This integration does not yet invoke the combined calendar/forward/RBI
-resolver or automatically persist a new session freeze. It does not invent
-calendar or forward pins, alter the existing EOD bootstrap script, change the
-paper loop, assert decision eligibility, or enable live order execution.
+The continuous Medallion owner now invokes the exact-pinned
+calendar/forward/RBI resolver and persists the returned immutable session rate
+freeze. The owner uses its existing write connection for the freeze ledger and
+the separate reference-data Silver connection for reference assessments.
+A previously persisted freeze is replayed and never recalculated.
+
+The session freeze is timestamped from the received Kite forward snapshot.
+The exact RBI observation must already be available at that timestamp and
+pass the ten-calendar-day age limit. The selected calendar, forward and RBI
+assessments and source-record IDs are explicit; duplicate/ambiguous accepted
+records fail closed. The provisional flat rate remains
+PROVISIONAL_RBI_91D_FLAT_PROXY with decision_eligibility_asserted=false.
+
+The new owner cycle is opt-in through medallion.native_surface.enabled and
+requires a pre-authenticated Kite access token. NSE acquisition downloads
+only the exact session-date F&O-MII contract file; it does not fall back to a
+previous date. The EOD bootstrap script and direct expiry-specific rate
+normalizer remain unchanged. The paper loop is not modified, decision
+eligibility is not asserted, and live order execution remains disabled.
 
 Focused QA (PowerShell):
 
