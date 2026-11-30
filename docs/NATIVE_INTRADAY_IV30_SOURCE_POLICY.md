@@ -129,3 +129,31 @@ Public availability is not equivalent to unrestricted data rights. Before enabli
 - RBI Weekly Statistical Supplement dated 2026-11-27: 91-Day Treasury Bill (Primary) Yield row and weekly observation dates.
 - RBI 91-day T-bill auction result dated 2026-11-25: cut-off YTM reported as 5.8846%.
 - RBI DBIE catalogue exposes the 91-Day Treasury Bill Yield indicator; observation-date metadata must be checked before using it as a historical source.
+
+
+## Implementation status — 2026-11-30
+
+The feature branch now contains:
+- `RBI91DayTBillAuctionProvider`: official RBI archive discovery, 91-day
+  auction-result parsing and cross-check against the linked auction notice;
+- `RBI91DayTBillYieldNormalizer`: a separate
+  `risk_free_rate_proxy` Silver contract retaining native YTM semantics,
+  exact response hashes and source/receipt clocks;
+- `resolve_rbi_91day_flat_proxy_artifact`: exact Silver-pin/source-record
+  selection, session-start freshness checks, ACT/365 conversion, flat
+  per-expiry rate artifact and provisional metadata;
+- focused parser, normalizer, conversion, stale-input and session-boundary
+  tests.
+
+The RBI page exposes a date-only publication date, not a precise publication
+timestamp. The adapter therefore records its own `first_seen_at` when it
+successfully captures the result and corresponding auction notice. This is
+the point-in-time availability clock used by the resolver. It is not a claim
+about the exact time RBI published the page.
+
+The implementation is deliberately not yet enabled in the continuous
+Medallion owner. A persistent owner-side session-freeze record, immutable
+same-session conflict/restart behavior, and owner-loop scheduling still need
+to be implemented and tested before this can be described as an operational
+session-frozen service. Decision eligibility remains false, the paper loop is
+unchanged, and live order execution remains out of scope.
