@@ -1038,6 +1038,7 @@ def main() -> int:
                     "completed_spot_candles": len(completed),
                     "medallion_option_stream": medallion_status,
                     "medallion_native_option_chain": native_medallion_status,
+                    "provider_candles_1m": historical_candle_capture_status,
                     "capture_intake": (
                         {
                             "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
@@ -1082,6 +1083,7 @@ def main() -> int:
                     payload["medallion"] = {
                         "option_stream": medallion_status,
                         "native_option_chain": native_medallion_status,
+                        "provider_candles_1m": historical_candle_capture_status,
                         "capture_intake": (
                             {
                                 "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
