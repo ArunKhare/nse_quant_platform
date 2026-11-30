@@ -169,7 +169,6 @@ def resample_session_candles(
     )
 
 
-
 def resample_medallion_session(
     conn: Any,
     *,
