@@ -94,15 +94,14 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
         for timeframe in self._timeframes:
             interval_minutes, required_buckets = TIMEFRAME_RULES[timeframe]
 
-            completed = list(
-                latest_completed_session_candles(
-                    candles,
-                    interval_minutes=interval_minutes,
-                    limit=required_buckets,
-                    as_of=as_of,
-                    calendar=self._calendar,
-                ).candles
+            session_result = latest_completed_session_candles(
+                candles,
+                interval_minutes=interval_minutes,
+                limit=required_buckets,
+                as_of=as_of,
+                calendar=self._calendar,
             )
+            completed = list(session_result.candles)
 
             trend = self._trend(completed) if len(completed) >= required_buckets else None
             # Relative change (last/first - 1) over the completed buckets. The
@@ -115,6 +114,7 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
                 "completed_buckets": len(completed),
                 "required_buckets": required_buckets,
                 "complete": trend is not None,
+                "source_quality": session_result.quality_summary,
             }
 
         available_trends = [
