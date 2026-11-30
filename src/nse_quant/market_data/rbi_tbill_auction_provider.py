@@ -205,43 +205,33 @@ class RBI91DayTBillAuctionProvider:
 
         from_date = from_dt.astimezone(UTC).date()
         to_date = to_dt.astimezone(UTC).date()
-        candidates: list[tuple[date, date, str, bytes, str, bytes, str, float, float]] = []
+        result_candidates: list[tuple[date, str, bytes, str, float, float]] = []
         for result_url in dict.fromkeys(result_links):
             result_raw = _fetch(result_url)
             published_date, release_id, cutoff_price, cutoff_ytm = _result_fields(result_raw)
-            if published_date < from_date or published_date > to_date:
-                continue
-            matching_notices = [
-                item for item in notices if item[2] == published_date
-            ]
-            if len(matching_notices) != 1:
-                raise ValueError("RBI_TBILL_PROVIDER_AUCTION_NOTICE_MATCH_MISSING_OR_CONFLICTED")
-            notice_url, notice_raw, auction_date, _notice_release_id = matching_notices[0]
-            candidates.append(
-                (
-                    auction_date,
-                    published_date,
-                    result_url,
-                    result_raw,
-                    notice_url,
-                    notice_raw,
-                    release_id,
-                    cutoff_price,
-                    cutoff_ytm,
+            if from_date <= published_date <= to_date:
+                result_candidates.append(
+                    (published_date, result_url, result_raw, release_id, cutoff_price, cutoff_ytm)
                 )
-            )
 
-        if not candidates:
+        if not result_candidates:
             return ()
-        selected = max(candidates, key=lambda item: (item[0], item[1]))
-        auction_date, published_date, result_url, result_raw, notice_url, notice_raw, release_id, price, ytm = selected
+        latest_published_date = max(item[0] for item in result_candidates)
+        latest_results = [item for item in result_candidates if item[0] == latest_published_date]
+        if len(latest_results) != 1:
+            raise ValueError("RBI_TBILL_PROVIDER_LATEST_RESULT_CONFLICTED")
+        published_date, result_url, result_raw, release_id, price, ytm = latest_results[0]
+        matching_notices = [item for item in notices if item[2] == published_date]
+        if len(matching_notices) != 1:
+            raise ValueError("RBI_TBILL_PROVIDER_AUCTION_NOTICE_MATCH_MISSING_OR_CONFLICTED")
+        notice_url, notice_raw, auction_date, notice_release_id = matching_notices[0]
+
 
         now = self._clock()
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("RBI_TBILL_PROVIDER_CLOCK_MUST_BE_AWARE")
         received_at = now.astimezone(UTC)
         first_seen_at = received_at
-        notice_release_id = next(item[3] for item in notices if item[0] == notice_url)
         raw_bundle = (
             b"RBI91D-RESULT\x00"
             + len(result_raw).to_bytes(8, "big")
