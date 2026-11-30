@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, exact-pinned reference Bronze verification, and an RBI 91-day T-bill auction adapter are implemented. The separate RBI proxy Silver normalizer and exact-pinned flat-rate resolver are implemented on the feature branch. Persistent session-freeze storage and continuous Medallion-owner consumption remain pending QA and integration.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, exact-pinned reference Bronze verification, RBI 91-day auction provider/normalizer/resolver, immutable owner session-freeze storage, and daily Medallion-owner RBI acquisition/Silver normalization are implemented on the feature branch. Owner-side resolver scheduling still requires exact calendar and matched-forward assessment pins.
 
 ## Purpose and boundary
 
@@ -185,3 +185,27 @@ pinned Bronze batch, reruns the exact normalizer version, and compares every
 normalized record byte. A changed result under an unchanged normalizer version
 is rejected. This does not nominate a provider, establish source authority,
 publish Gold, or grant research/decision eligibility.
+
+
+## RBI owner orchestration — implementation on feature branch
+
+The continuous `MedallionCaptureConsumer` now owns RBI reference acquisition
+and Silver normalization. It opens the dedicated reference-data Silver
+database at `medallion.silver.root_path / "reference_data.duckdb"` while
+retaining the unified Medallion database as the Bronze writer and owner of the
+immutable session-freeze ledger.
+
+The owner runs the acquisition cycle once at process startup and once per
+NSE-local date in `run_forever`; an explicit `run_once` also executes one
+cycle. The daily request scope is deterministic and covers the prior ten
+calendar days through the NSE-local date. Existing Bronze batches are exact-
+verified and replayed rather than re-fetched. Older committed RBI batches
+without an assessment are normalized before the current day's request.
+Normalization remains append-only and idempotent.
+
+The continuous owner does not yet schedule
+`resolve_native_surface_reference_artifacts_with_rbi_proxy` because calendar
+and matched-forward provider pins are not yet supplied by this workflow. It
+therefore does not automatically create a session freeze or route this proxy
+into surface decisions. The provisional quality label and false eligibility
+assertion remain mandatory.
