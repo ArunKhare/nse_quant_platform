@@ -319,6 +319,9 @@ def test_native_option_chain_capture_is_submitted_per_expiry_to_journal_intake()
             self.items.append({"payload": payload, **kwargs})
             return True
 
+        def mark_failed(self, reason: str) -> None:
+            raise AssertionError(f"Unexpected capture failure: {reason}")
+
     source_ts = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
     snapshots = [
         _snapshot(date(2026, 12, 3), 101, source_ts),
