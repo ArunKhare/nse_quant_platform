@@ -276,6 +276,8 @@ def test_multi_session_history_adapter_uses_session_open_and_as_of_clock() -> No
         calendar=NSETradingCalendar(),
     )
     assert len(partial.candles) == 1
+    assert partial.quality[0].expected_count == 15
+    assert partial.quality[0].complete is True
 
     before_bucket_close = latest_completed_session_candles(
         rows,
