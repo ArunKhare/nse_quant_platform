@@ -144,7 +144,7 @@ class BronzeEventStore:
               AND table_schema NOT IN ('bronze', 'silver', 'gold', 'medallion_audit')"""
         ).fetchall()
         if forbidden:
-            raise ValueError("Use a dedicated Bronze DB, not the legacy source database")
+            raise ValueError("Use the governed Medallion DB, not a legacy source database")
         if require_initialized:
             versions = self.conn.execute(f"SELECT version FROM {self.object_name('schema_versions')}").fetchall()
             if versions != [(1,)]:
