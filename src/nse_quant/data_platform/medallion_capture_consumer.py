@@ -25,6 +25,7 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualif
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     VerifiedSegment,
@@ -334,6 +335,15 @@ class MedallionCaptureConsumer:
             if conflicts is None:
                 raise RuntimeError("Capture conflict reconciliation returned no result")
             status = "COMMITTED_WITH_CONFLICTS" if conflicts[0] else "INGESTED"
+            silver_result: dict[str, object] | None = None
+            if conflicts[0] == 0:
+                silver_result = normalize_kite_session(
+                    conn,
+                    capture_session_id=session_id,
+                    parent_job_id=parent,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
             result: dict[str, object] = {
                 "status": status,
                 "session_id": session_id,
@@ -341,6 +351,7 @@ class MedallionCaptureConsumer:
                 "record_count": sum(item.records for item in segments),
                 "conflicting_capture_id_count": conflicts[0],
                 "receipts": receipts,
+                "silver": silver_result,
             }
             manifests.put(json.dumps(result, sort_keys=True, separators=(",", ":")).encode())
         conn.execute("BEGIN TRANSACTION")
