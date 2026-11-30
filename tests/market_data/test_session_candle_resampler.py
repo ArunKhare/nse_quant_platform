@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta
 
+import duckdb
 import pytest
 
 from nse_quant.core.trading_calendar import NSETradingCalendar, SpecialSession, TradingSession
 from nse_quant.market_data.session_candle_resampler import (
     SESSION_RESAMPLER_VERSION,
     expected_session_minute_timestamps,
+    resample_medallion_session,
     resample_session_candles,
     validate_session_candles,
 )
@@ -129,3 +131,92 @@ def test_multiple_special_sessions_require_explicit_selection() -> None:
 def test_invalid_interval_is_rejected() -> None:
     with pytest.raises(ValueError, match="greater than one"):
         resample_session_candles([], session=_session(), interval_minutes=1)
+
+
+
+def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute(
+            '''
+            CREATE TABLE silver.market_candles_1m (
+                source_observation_id VARCHAR,
+                revision_id VARCHAR,
+                payload_hash VARCHAR,
+                symbol VARCHAR,
+                instrument_token BIGINT,
+                "interval" VARCHAR,
+                candle_ts TIMESTAMPTZ,
+                open DOUBLE,
+                high DOUBLE,
+                low DOUBLE,
+                close DOUBLE,
+                volume BIGINT,
+                recorded_at TIMESTAMPTZ
+            )
+            '''
+        )
+        session = _session()
+        recorded = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+        for index, timestamp in enumerate(expected_session_minute_timestamps(session)):
+            conn.execute(
+                'INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                [
+                    f"observation-{index}",
+                    f"revision-{index}",
+                    f"hash-{index}",
+                    "NIFTY",
+                    256265,
+                    "1m",
+                    timestamp,
+                    100.0,
+                    102.0,
+                    99.0,
+                    101.0,
+                    10,
+                    recorded,
+                ],
+            )
+        first = expected_session_minute_timestamps(session)[0]
+        conn.execute(
+            'INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            [
+                "observation-0",
+                "revision-0-corrected",
+                "hash-0-corrected",
+                "NIFTY",
+                256265,
+                "1m",
+                first,
+                100.0,
+                103.0,
+                99.0,
+                102.0,
+                12,
+                datetime(2026, 11, 30, 11, 0, tzinfo=UTC),
+            ],
+        )
+        before_correction = resample_medallion_session(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            session=session,
+            interval_minutes=15,
+            as_of=datetime(2026, 11, 30, 10, 30, tzinfo=UTC),
+        )
+        after_correction = resample_medallion_session(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            session=session,
+            interval_minutes=15,
+            as_of=datetime(2026, 11, 30, 11, 30, tzinfo=UTC),
+        )
+        assert len(before_correction.candles) == 25
+        assert len(after_correction.candles) == 25
+        assert before_correction.source_pins[0][1] == "revision-0"
+        assert after_correction.source_pins[0][1] == "revision-0-corrected"
+        assert after_correction.source_pins[0][2] == "hash-0-corrected"
+        assert len(after_correction.source_pins) == 375
+    finally:
+        conn.close()
