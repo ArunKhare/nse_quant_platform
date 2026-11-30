@@ -142,19 +142,27 @@ def preserve_live_native_option_chain_snapshots(
         raise ValueError("NATIVE_OPTION_CHAIN_CAPTURE_IDENTITY_REQUIRED")
 
     prepared: list[tuple[Any, str, bytes, str, str, BronzeEvent]] = []
-    for snapshot in snapshots:
+    capture_records = build_live_native_option_chain_capture_records(
+        snapshots=snapshots,
+        run_id=run_id,
+        ticks=ticks,
+    )
+    for snapshot, (payload, received_at, _payload_format, _instrument_ref) in zip(
+        snapshots,
+        capture_records,
+        strict=True,
+    ):
         source_label = (
-            f"kite_live_option_chain:{run_id}:{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
+            f"kite_live_option_chain:{run_id}:"
+            f"{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
         )
-        document = _snapshot_document(snapshot, ticks)
-        payload = make_snapshot(source_label, document)
         expected_id = snapshot_id(payload)
         scope = scope_id(source_label)
         event = BronzeEvent(
             NATIVE_BRONZE_SOURCE,
             scope,
             NATIVE_BRONZE_SOURCE,
-            snapshot.ts.astimezone(UTC),
+            received_at,
             payload,
             NATIVE_CODEC_VERSION,
             "live_provider",
