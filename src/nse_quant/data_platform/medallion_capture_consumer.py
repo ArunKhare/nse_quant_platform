@@ -14,14 +14,18 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import duckdb
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform import rbi_reference_pipeline, rbi_session_freeze_store
+from nse_quant.data_platform import (
+    native_surface_reference_owner,
+    rbi_reference_pipeline,
+    rbi_session_freeze_store,
+)
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy
 from nse_quant.data_platform.analytics_warmup_store import (
     get_analytics_warmup_checkpoint_head_sha256,
@@ -53,6 +57,11 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     sha as native_snapshot_sha256,
 )
 from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
+from nse_quant.data_platform.native_surface_reference_resolver import SilverAssessmentPin
+from nse_quant.market_data.native_surface_reference_providers import (
+    KiteMatchedFuturesForwardProvider,
+    build_nse_expiry_calendar_provider,
+)
 
 _CAPTURE_COMMANDS = {
     "capture.kite_raw@1",
@@ -81,6 +90,8 @@ class MedallionCaptureConsumer:
         poll_seconds: float = 1.0,
         warmup_settings: object | None = None,
         trading_calendar: NSETradingCalendar | None = None,
+        native_surface_underlyings: tuple[str, ...] = (),
+        kite_forward_provider: KiteMatchedFuturesForwardProvider | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -113,8 +124,14 @@ class MedallionCaptureConsumer:
         self.poll_seconds = poll_seconds
         self.warmup_settings = warmup_settings
         self.trading_calendar = trading_calendar
+        self.native_surface_underlyings = native_surface_underlyings
+        self.kite_forward_provider = kite_forward_provider
         if bool(getattr(warmup_settings, "enabled", False)) and trading_calendar is None:
             raise ValueError("Enabled Medallion warmup requires the governed NSE trading calendar")
+        if native_surface_underlyings and (trading_calendar is None or kite_forward_provider is None):
+            raise ValueError("Enabled native surface references require the governed calendar and Kite provider")
+        if len(native_surface_underlyings) != len(set(native_surface_underlyings)):
+            raise ValueError("Native surface underlying scope must not contain duplicates")
         if self.journal_root == self.medallion_db.parent or self.journal_root in self.medallion_db.parents:
             raise ValueError("Medallion database must be outside the capture journal root")
         if self.journal_root == self.manifest_root or self.journal_root in self.manifest_root.parents:
@@ -790,6 +807,57 @@ class MedallionCaptureConsumer:
                 "decision_eligibility_asserted": False,
             }
 
+
+    def _run_native_surface_reference_cycle(
+        self,
+        bronze: duckdb.DuckDBPyConnection,
+        silver: duckdb.DuckDBPyConnection,
+        *,
+        underlying: str,
+        session_day: date,
+        rbi_outcome: dict[str, object],
+    ) -> dict[str, object]:
+        """Resolve exact owner-held reference pins and persist one session freeze."""
+        session_id = session_day.isoformat()
+        try:
+            replayed = self._replay_rbi_session_rate_freeze_on_owner_connection(
+                bronze, underlying=underlying, session_id=session_id
+            )
+        except ValueError as exc:
+            if str(exc) != "RBI_SESSION_FREEZE_MISSING_OR_CONFLICTED":
+                raise
+        else:
+            return {
+                "status": "SESSION_RATE_REPLAYED",
+                "underlying": underlying,
+                "session_id": session_id,
+                "session_freeze": replayed,
+                "decision_eligibility_asserted": False,
+            }
+
+        pin_value = rbi_outcome.get("assessment_pin")
+        if not isinstance(pin_value, dict):
+            raise ValueError("NATIVE_SURFACE_OWNER_RBI_ASSESSMENT_PIN_MISSING")
+        result = native_surface_reference_owner.acquire_resolve_and_freeze_native_surface_references(
+            bronze,
+            silver,
+            calendar_provider=build_nse_expiry_calendar_provider(session_day),
+            forward_provider=self.kite_forward_provider,
+            underlying=underlying,
+            session_id=session_id,
+            session_date=session_day,
+            rbi_assessment_pin=SilverAssessmentPin(
+                revision_id=str(pin_value["revision_id"]),
+                context_sha256=str(pin_value["context_sha256"]),
+            ),
+            freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(
+                bronze, **kwargs
+            ),
+            actor_id=self.actor,
+            code_revision=self.code_revision,
+        )
+        return result
+
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
         with self._owner_lock():
@@ -813,6 +881,9 @@ class MedallionCaptureConsumer:
                 reported: dict[str, str] = {}
                 last_reference_success_day: date | None = None
                 next_reference_retry_at = 0.0
+                next_native_retry_at = 0.0
+                last_reference_outcome: dict[str, object] | None = None
+                completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
@@ -823,10 +894,49 @@ class MedallionCaptureConsumer:
                     ):
                         reference_outcome = self._run_rbi_reference_data_cycle(conn, silver)
                         outcomes.append(reference_outcome)
+                        last_reference_outcome = reference_outcome
                         if reference_outcome.get("status") == "NORMALIZED":
                             last_reference_success_day = current_day
                         else:
                             next_reference_retry_at = time.monotonic() + 900.0
+                    if (
+                        self.native_surface_underlyings
+                        and last_reference_success_day == current_day
+                        and last_reference_outcome is not None
+                        and time.monotonic() >= next_native_retry_at
+                    ):
+                        session = self.trading_calendar.session_for_date(current_day, include_special=True)
+                        now_local = datetime.now(IST)
+                        if session is not None and session.contains(now_local):
+                            for underlying in self.native_surface_underlyings:
+                                identity = (underlying, current_day)
+                                if identity in completed_native_sessions:
+                                    continue
+                                try:
+                                    native_outcome = self._run_native_surface_reference_cycle(
+                                        conn,
+                                        silver,
+                                        underlying=underlying,
+                                        session_day=current_day,
+                                        rbi_outcome=last_reference_outcome,
+                                    )
+                                except Exception as exc:
+                                    native_outcome = {
+                                        "status": "FAILED",
+                                        "underlying": underlying,
+                                        "session_id": current_day.isoformat(),
+                                        "error_type": type(exc).__name__,
+                                        "reason": str(exc)[:512],
+                                        "decision_eligibility_asserted": False,
+                                    }
+                                outcomes.append(native_outcome)
+                                if native_outcome.get("status") in {
+                                    "SESSION_RATE_FROZEN",
+                                    "SESSION_RATE_REPLAYED",
+                                }:
+                                    completed_native_sessions.add(identity)
+                                else:
+                                    next_native_retry_at = time.monotonic() + 900.0
                     for outcome in outcomes:
                         identity = str(
                             outcome.get(
@@ -856,6 +966,23 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
     settings = configured.medallion
     if not settings.enabled or not settings.bronze.enabled or not settings.silver.enabled:
         raise RuntimeError("Medallion, Bronze, and Silver must be enabled for the store owner")
+    trading_calendar = NSETradingCalendar.from_settings(configured.trading_calendar)
+    kite_forward_provider = None
+    if settings.native_surface.enabled:
+        secrets = configured.secrets
+        if not secrets.kite_api_key or not secrets.kite_access_token:
+            raise RuntimeError(
+                "Native surface references require KITE_API_KEY and a pre-authenticated KITE_ACCESS_TOKEN"
+            )
+        from kiteconnect import KiteConnect
+
+        kite = KiteConnect(api_key=secrets.kite_api_key, timeout=10)
+        kite.set_access_token(secrets.kite_access_token)
+        kite.profile()
+        kite_forward_provider = KiteMatchedFuturesForwardProvider(
+            kite,
+            max_quote_age=timedelta(seconds=settings.native_surface.max_forward_quote_age_seconds),
+        )
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
@@ -865,5 +992,9 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         code_revision=code_revision,
         poll_seconds=poll_seconds,
         warmup_settings=settings.warmup,
-        trading_calendar=NSETradingCalendar.from_settings(configured.trading_calendar),
+        trading_calendar=trading_calendar,
+        native_surface_underlyings=(
+            tuple(settings.native_surface.underlyings) if settings.native_surface.enabled else ()
+        ),
+        kite_forward_provider=kite_forward_provider,
     )
