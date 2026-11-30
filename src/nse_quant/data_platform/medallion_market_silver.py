@@ -71,7 +71,8 @@ def initialize_market_silver(conn: Any) -> None:
         "last_price DOUBLE, open_price DOUBLE, high_price DOUBLE, low_price DOUBLE, "
         "close_price DOUBLE, volume BIGINT, oi BIGINT, source_payload BLOB NOT NULL, "
         "source_revision VARCHAR NOT NULL, normalized_at TIMESTAMPTZ NOT NULL, "
-        "job_id VARCHAR NOT NULL)"
+        "job_id VARCHAR NOT NULL, publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
+        "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
     )
     if not versions:
         if conn.execute('SELECT 1 FROM "silver"."market_observations" LIMIT 1').fetchone():
@@ -179,8 +180,8 @@ def normalize_kite_session(
                     continue
                 conn.execute(
                     'INSERT INTO "silver"."market_observations" VALUES '
-                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                    [*row, datetime.now(UTC), job],
+                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    [*row, datetime.now(UTC), job, False, False],
                 )
             conn.execute("COMMIT")
         except BaseException:
