@@ -23,6 +23,7 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.analytics_warmup_store import initialize_analytics_warmup_store
 from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
@@ -443,6 +444,7 @@ class MedallionCaptureConsumer:
             store.verify_target()
             ledger = AuditLedger(conn)
             ledger.initialize()
+            initialize_analytics_warmup_store(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
