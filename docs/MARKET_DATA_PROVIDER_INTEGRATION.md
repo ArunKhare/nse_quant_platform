@@ -293,7 +293,9 @@ For each new cohort, the owner:
   artifact or expiry coverage;
 - assembles and persists the S2 surface through
   native_surface_recording.persist_medallion in the existing unified
-  Medallion database, with an audited immutable observation ID.
+  Medallion database, with an audited immutable observation ID;
+- links the exact freeze ID/hash, underlying/session scope, RBI source record,
+  methodology version, provisional quality status and rate artifact hash.
 
 The owner retries for new cohorts on a 30-second cadence during the governed
 NSE session. Since only closed and audited capture sessions are imported, the
