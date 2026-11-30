@@ -511,6 +511,19 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
   decision eligibility is created by this step.
 - Queue pressure or persistence failure retains failed-session semantics. A
   partially submitted expiry set is therefore not eligible for ingestion.
+- Added `medallion_native_option_chain_bronze.py`, an exact-pinned reader over
+  the native snapshot already stored in unified `bronze.event_variants`.
+  It verifies the native codec/snapshot ID, capture-event and envelope hashes,
+  source/session/record identity, receipt clock and instrument reference.
+- The reader also verifies the durable session receipt, the parent ingestion
+  job, the segment child job and its scope, the segment batch fingerprint,
+  exact retained input artifact hash, and session/segment record counts.
+  Its recording fingerprint binds those identities and audit metadata; it
+  does not discover a latest row or assert eligibility.
+- Extended the existing owner-ingestion integration test to replay the exact
+  unified Bronze snapshot and reject payload tampering. This reuses the
+  existing capture consumer and Bronze tables; no new writer, service or
+  parallel option-chain Silver implementation was introduced.
 
 **Still transitional / not yet accepted:**
 
@@ -521,9 +534,13 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
   proven against unified Medallion Bronze.
 - The enriched option_stream snapshot path and operational market_data.duckdb
   writer are not migrated by this tranche.
-- Unified Bronze events are not yet promoted into the native snapshot
-  recording metadata contract consumed by native surface replay. That
-  consolidation, plus Silver/Gold normalization and publication, remains open.
+- The unified Bronze reader now reconstructs and verifies an exact
+  native recording fingerprint, but `native_surface_recording.py` and
+  `native_surface_iv30_provider.py` still depend on the sidecar reader and
+  separate Bronze/Silver database connections. Same-database Silver
+  persistence and read-only exact replay are a distinct next design/implementation
+  step; do not weaken `legacy_silver_common.separate()` globally.
+- Silver/Gold normalization and publication remain open.
 
 **Focused tests added (execution pending):**
 
@@ -538,11 +555,18 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
       continuous Medallion owner, unified Bronze event store and ingestion
       receipt; verify exact payload bytes/hash, session and record identity,
       source clock, instrument reference, and idempotent replay after a new
-      owner instance. User-confirmed focused and repository QA passed 2026-11-30.
+      owner instance. The original ingestion-only assertions were user-QA-
+      accepted 2026-11-30.
+- [ ] Unified Bronze exact-pinned reader replay validates the snapshot ID,
+      envelope, payload, session receipt, parent/child audit lineage, segment
+      batch fingerprint and retained input artifact.
+- [ ] Reader rejects payload tampering and missing/ambiguous session or batch
+      receipts; focused and full quality gates pass.
 
-The test is present in `tests/data_platform/test_medallion_capture_consumer.py`.
-This closes the code-QA gate for this integration test only; it does not close
-broader MD-02 source-family migration or operational acceptance.
+The extended integration coverage is in
+`tests/data_platform/test_medallion_capture_consumer.py`. The new reader
+assertions are not yet QA-accepted; this tranche does not complete same-database
+surface replay, broader MD-02 source-family migration or operational acceptance.
 
 This is a bounded first MD-02 integration step, not completion of MD-02 or
 approval to retire the transitional stores.
@@ -553,9 +577,9 @@ decision eligibility, paper-loop consumer migration or live broker execution.
 **Focused QA (PowerShell):**
 
 ```powershell
-uv run pytest tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_capture_health_integration.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py -q
-uv run ruff check src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/capture_health.py src/nse_quant/data_platform/bronze_import.py src/nse_quant/data_platform/drain_capture.py src/nse_quant/market_data/kite_stream.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py
-uv run mypy src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/capture_health.py src/nse_quant/data_platform/bronze_import.py src/nse_quant/data_platform/drain_capture.py src/nse_quant/market_data/kite_stream.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py
+uv run pytest tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_capture_health_integration.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_native_option_chain_bronze.py tests/data_platform/test_medallion_capture_consumer.py src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/capture_health.py src/nse_quant/data_platform/bronze_import.py src/nse_quant/data_platform/drain_capture.py src/nse_quant/market_data/kite_stream.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py
+uv run mypy src/nse_quant/data_platform/medallion_native_option_chain_bronze.py tests/data_platform/test_medallion_capture_consumer.py src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/capture_health.py src/nse_quant/data_platform/bronze_import.py src/nse_quant/data_platform/drain_capture.py src/nse_quant/market_data/kite_stream.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py
 ```
 
 After focused QA, run the repository-wide Ruff, mypy and pytest gates.
@@ -577,8 +601,12 @@ canonical candle dataset. Tick observations are intentionally not aggregated
 into canonical 1-minute candles. TF-01 canonical intraday bars are captured
 from the provider's historical 1-minute endpoint into the separate
 `silver.market_candles_1m` dataset, then validated and resampled against
-governed NSE sessions. RV/HAR-RV and family-specific warmup adapters over exact
-bar revisions remain pending.
+governed NSE sessions. The existing Medallion owner now runs bounded,
+policy-driven HAR-RV and multi-timeframe trend warmups over exact Silver
+revisions, with persisted cadence and audited optional checkpoints. These
+warmups remain diagnostic/initialization evidence only; they do not publish
+Gold or grant decision eligibility. Continuous Gold computation and
+publication remain pending.
 
 ### Silver
 
