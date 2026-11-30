@@ -333,7 +333,7 @@ def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, 
 
 def test_async_intake_worker_persistence_failure_is_not_acknowledged(tmp_path, monkeypatch):
     journal_store = journal(tmp_path)
-    failed = __import__("threading").Event()
+    failed = threading.Event()
 
     def fail_append(*args, **kwargs):
         failed.set()
