@@ -12,8 +12,18 @@ import pytest
 from nse_quant.data_platform import rbi_91day_tbill_proxy as proxy
 
 IST = ZoneInfo("Asia/Kolkata")
-RAW_RESPONSE = b"<html><title>RBI 91-Day T-Bill Auction Result</title></html>"
+RAW_RESULT_RESPONSE = b"<html><title>RBI 91-Day T-Bill Auction Result</title></html>"
+RAW_NOTICE_RESPONSE = b"<html><title>RBI 91-Day T-Bill Auction Notice</title></html>"
+RAW_RESPONSE = (
+    b"RBI91D-RESULT\\x00"
+    + len(RAW_RESULT_RESPONSE).to_bytes(8, "big")
+    + RAW_RESULT_RESPONSE
+    + b"RBI91D-NOTICE\\x00"
+    + len(RAW_NOTICE_RESPONSE).to_bytes(8, "big")
+    + RAW_NOTICE_RESPONSE
+)
 RAW_SHA = hashlib.sha256(RAW_RESPONSE).hexdigest()
+NOTICE_SHA = hashlib.sha256(RAW_NOTICE_RESPONSE).hexdigest()
 FIRST_SEEN = datetime(2026, 11, 25, 10, 0, tzinfo=UTC)
 RECEIVED = FIRST_SEEN + timedelta(seconds=3)
 SESSION_START = datetime(2026, 11, 30, 9, 15, tzinfo=IST)
@@ -31,7 +41,7 @@ def _payload(**overrides):
         "source_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64039",
         "auction_notice_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64014",
         "auction_notice_release_id": "2026-2027/1536",
-        "auction_notice_response_sha256": "c" * 64,
+        "auction_notice_response_sha256": NOTICE_SHA,
         "source_response_base64": base64.b64encode(RAW_RESPONSE).decode("ascii"),
         "source_response_sha256": RAW_SHA,
     }
