@@ -95,12 +95,27 @@ accepted records are drained when possible. Submitted/durable/pending/rejected
 counts and failure state are exposed in operational status. Tick JSON serialization,
 disk writes and fsync run only on the journal worker, not on the WebSocket callback.
 
-The continuous Medallion store owner and unified `medallion.duckdb` Bronze
-consumer are not yet implemented. The existing operator-driven `drain_capture`
-path still targets the transitional dedicated Bronze store. Bronze acknowledgement,
-Silver normalization and Gold publication must retain distinct lifecycle states.
-A failure in Silver/Gold must not block market capture; it must be visible as
-pipeline lag or publication unavailability.
+The continuous owner is implemented in
+`nse_quant.data_platform.medallion_capture_consumer` and launched by
+`scripts/run_medallion_store_owner.py`. It polls the configured journal root,
+ignores active sessions, verifies closed-session seals and acknowledgement
+coverage, and requires a SUCCEEDED capture audit job before ingestion. It writes
+append-only Bronze events and exact segment artifacts into
+`medallion.root_path/medallion.duckdb`, with parent/child audit jobs and
+content-addressed manifests. A cross-platform OS advisory lock enforces one
+owner process. Segment batch keys include session identity, segment name and
+SHA-256; committed segments are exact-retry idempotent and partially completed
+sessions resume after process restart. Invalid, failed, empty and unaudited
+sessions are not ingested. Conflicting observations remain preserved and
+reported, never promoted automatically.
+
+This is the initial live-capture-to-unified-Bronze path, not the full historical
+migration or the complete Bronze source-family inventory. The operator-driven
+`drain_capture` remains a transitional dedicated-Bronze utility and is not the
+unified store owner. Consumer QA and sustained Windows crash/restart acceptance
+remain pending. Bronze acknowledgement, Silver normalization and Gold
+publication retain distinct lifecycle states; a Silver/Gold failure must not
+block capture and must be visible as pipeline lag or publication unavailability.
 
 ## 4. Source inventory and classification
 
