@@ -37,8 +37,8 @@ consumer migration and Quack activation remain separate gates. See
 |---:|---|---|---|
 | 1 | RD-01 | Redis process heartbeat | Implemented; target-environment QA/tests confirmed 2026-11-29. Opt-in real-Redis acceptance remains separate |
 | 2 | RD-02 | Redis runtime dependency and lifecycle isolation | Background process-owned worker implemented; target-environment QA/tests confirmed 2026-11-29; opt-in real-Redis acceptance remains separate |
-| 3 | RD-03 | Read-only Redis process-health visibility | Observer, role aggregation and CLI implemented; target-environment QA pending |
-| 4 | RD-04 | Redis recovery visibility | Pending separate focused inspection; no automatic restart/failover inferred |
+| 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
+| 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA pending |
 | 5 | MD-01–MD-03 | Medallion capture, processing and publication | Target architecture and migration contract defined; implementation/consolidation remains |
 | 6 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 7 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
