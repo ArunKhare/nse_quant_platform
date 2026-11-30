@@ -101,7 +101,11 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
     )
     if not versions:
-        if conn.execute('SELECT 1 FROM "silver"."native_option_quotes" LIMIT 1').fetchone():
+        existing_rows = conn.execute(
+            'SELECT (SELECT count(*) FROM "silver"."native_option_quotes") + '
+            '(SELECT count(*) FROM "silver"."native_option_chain_snapshots")'
+        ).fetchone()
+        if existing_rows is None or existing_rows[0] != 0:
             raise ValueError("NATIVE_OPTION_SILVER_PARTIAL_SCHEMA_NOT_ADOPTABLE")
         conn.execute(
             'INSERT INTO "silver"."native_option_quote_schema_versions" VALUES (1, ?)',
@@ -379,7 +383,7 @@ def normalize_native_option_chain_session(
                 existing = conn.execute(
                     """
                     SELECT revision_id, envelope_hash, payload_hash,
-                           recording_fingerprint, source_payload
+                           recording_fingerprint
                     FROM silver.native_option_quotes
                     WHERE source_observation_id=?
                     """,
