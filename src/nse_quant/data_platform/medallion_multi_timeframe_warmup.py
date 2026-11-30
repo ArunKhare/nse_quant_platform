@@ -241,9 +241,20 @@ def evaluate_medallion_multi_timeframe_warmup(
         selected_quality = [
             quality_by_date[day] for day in sorted(selected_dates) if day in quality_by_date
         ]
+        expected_session_dates: set[str] = set()
+        if selected_dates:
+            first_selected = min(datetime.fromisoformat(day).date() for day in selected_dates)
+            last_selected = max(datetime.fromisoformat(day).date() for day in selected_dates)
+            expected_session_dates = {
+                session.session_date.isoformat()
+                for session in calendar.sessions_between(
+                    first_selected, last_selected, include_special=True
+                )
+            }
         quality_complete = (
             len(selected_dates) > 0
             and len(selected_quality) == len(selected_dates)
+            and expected_session_dates.issubset(quality_by_date)
             and all(item.complete for item in selected_quality)
         )
         pins = tuple(
