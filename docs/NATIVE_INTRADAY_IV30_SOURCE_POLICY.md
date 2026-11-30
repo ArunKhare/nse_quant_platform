@@ -156,9 +156,11 @@ the continuous Medallion owner. The owner uses a deterministic daily request
 window, verifies and replays an already committed Bronze batch instead of
 re-fetching it, and resumes older committed batches that have no Silver
 assessment. The immutable owner-side session-freeze ledger is also implemented.
-The continuous owner does not yet invoke the combined calendar/forward/RBI
-resolver or create session freezes automatically; exact calendar and matched-
-forward Silver pins must be supplied by their governed provider pipelines.
+The NSE expiry-calendar and Kite matched-futures provider adapters now exist,
+but are not yet configured or scheduled by the owner. The continuous owner
+does not yet invoke the combined calendar/forward/RBI resolver or create
+session freezes automatically; exact accepted Silver pins must be supplied by
+the governed provider ingestion workflows.
 Decision eligibility remains false, the paper loop is unchanged, and live
 order execution remains out of scope.
 
@@ -203,7 +205,9 @@ stores while holding its existing exclusive process lock:
 
 The owner registers `RBI91DayTBillAuctionProvider` explicitly and runs the
 RBI reference cycle once at startup and once when the NSE-local calendar date
-changes in `run_forever`. `run_once` performs one explicit bounded cycle.
+changes in `run_forever`. The one-shot `run_once` API remains limited to its
+existing bounded session-consumption and warmup contract; it does not acquire
+external RBI data.
 The daily request scope is deterministic: UTC midnight ten calendar days
 before the NSE-local date through the end of that date. The same request scope
 always produces the same Bronze batch key.
@@ -238,3 +242,29 @@ uv run pytest tests/data_platform/test_rbi_reference_pipeline.py tests/data_plat
 uv run ruff check src/nse_quant/data_platform/rbi_reference_pipeline.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_rbi_reference_pipeline.py
 uv run mypy src/nse_quant/data_platform/rbi_reference_pipeline.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_rbi_reference_pipeline.py
 ```
+
+
+## NSE calendar and Kite matched-forward adapters — implemented; owner wiring pending
+
+The feature branch now contains explicit reference-data adapters in
+`nse_quant.market_data.native_surface_reference_providers`:
+
+- `NSEExpiryCalendarProvider` parses an injected official NSE F&O-MII
+  contract-master payload, filters exact underlying/expiry coverage and emits
+  the ordered 15:30 IST expiry-close snapshot expected by
+  `ExpiryCalendarNormalizer`. The transport must provide file bytes, release
+  identity and collector first-seen clock.
+- `KiteMatchedFuturesForwardProvider` resolves exact-underlying NFO FUT
+  instruments and captures each futures contract's observed last price and
+  last-trade timestamp. The default maximum quote age is five minutes.
+  Missing/stale observations fail closed; no spot/parity-derived forward is
+  substituted.
+- Both adapters emit the existing `ProviderPayload` envelope and are
+  compatible with the current provider-neutral Bronze ingestion and Silver
+  normalizers. They are not globally registered.
+
+These are provider implementations, not owner scheduling. NSE transport
+configuration, authenticated Kite client lifecycle, explicit provider
+registration, exact Silver assessment pin selection, and continuous owner
+resolver/freeze orchestration remain outstanding. No automatic source
+precedence, fallback, or decision eligibility is introduced.
