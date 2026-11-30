@@ -55,6 +55,8 @@ class MedallionCaptureConsumer:
             raise ValueError("Medallion owner actor and code revision are required")
         if poll_seconds <= 0:
             raise ValueError("Polling interval must be positive")
+        if journal_root.is_symlink() or medallion_db.is_symlink() or manifest_root.is_symlink():
+            raise ValueError("Medallion owner paths must not be symlinks")
         self.journal_root = journal_root.resolve()
         self.medallion_db = medallion_db.resolve()
         self.manifest_root = manifest_root.resolve()
@@ -66,6 +68,10 @@ class MedallionCaptureConsumer:
         if self.journal_root == self.manifest_root or self.journal_root in self.manifest_root.parents:
             raise ValueError("Ingestion manifests must be outside capture session directories")
         self._lock_path = self.medallion_db.parent / ".locks" / "medallion-store-owner.lock"
+        if self._lock_path.parent.is_symlink() or self._lock_path.is_symlink():
+            raise ValueError("Medallion owner lock path must not be a symlink")
+        if self.manifest_root == self.medallion_db or self.medallion_db in self.manifest_root.parents:
+            raise ValueError("Ingestion manifests must not overlap the Medallion database file")
         self._completed_session_ids: set[str] = set()
 
     @contextmanager
