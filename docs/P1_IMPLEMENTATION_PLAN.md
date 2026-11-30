@@ -78,9 +78,14 @@ implemented in `analytics_warmup_store.py`.
   expected policy hash and exact source pins. Invalid or mismatched state fails
   closed.
 - Warmup remains separate from Gold publication and decision eligibility.
-- **Remaining:** connect validated Silver evidence adapters, beginning with
-  RV/HAR-RV and multi-timeframe families. Do not treat the current generic
-  evidence DTO as a production Silver adapter.
+- **RV/HAR-RV adapter implemented; QA pending:** `medallion_har_rv_warmup.py`
+  reads point-in-time provider-captured `silver.market_candles_1m` revisions,
+  requires 275 complete regular NSE sessions (274 daily RV observations),
+  and binds each session to a SHA-256 manifest of its 1m observation/revision/
+  payload identities. It evaluates the existing warmup policy and can persist
+  the resulting immutable checkpoint through the existing Medallion audit/CAS
+  store. The HAR-RV forecast remains diagnostic-only and never grants gate or
+  decision eligibility. Multi-timeframe warmup remains pending.
 
 Focused acceptance:
 `uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py -q`
@@ -100,8 +105,9 @@ passing it through the decoded-tick Silver normalizer.
 
 This was the journal-only milestone. It is superseded by section 3.2.2, which
 adds provider 1-minute polling and the canonical Silver candle dataset.
-Session-aware resampling and RV/HAR-RV warmup remain pending. Tick-aggregated
-live bars remain transitional and must not be relabelled as canonical candles.
+Session-aware resampling and the RV/HAR-RV family adapter are implemented; adapter QA remains pending.
+Tick-aggregated live bars remain transitional and must not be relabelled as
+canonical candles.
 
 ### 3.2.2 TF-01 — provider 1-minute Bronze/Silver path
 
@@ -125,8 +131,9 @@ buckets and never emits a truncated final bucket. Configured special sessions
 now resolve to their declared bounds; multiple special sessions on one date
 require explicit selection. Holiday closures and special sessions still come
 from governed `trading_calendar` configuration; this implementation does not
-fetch or certify the official NSE calendar. No derived candle persistence,
-warmup readiness, publication or decision eligibility is granted by this tranche.
+fetch or certify the official NSE calendar. No derived candle persistence, Gold publication or decision eligibility is
+granted by this tranche. RV/HAR-RV warmup reads the canonical 1m Silver revisions
+and records only its separate warmup checkpoint.
 
 Focused acceptance:
 `uv run pytest tests/market_data/test_session_candle_resampler.py tests/core/test_trading_calendar.py -q`
