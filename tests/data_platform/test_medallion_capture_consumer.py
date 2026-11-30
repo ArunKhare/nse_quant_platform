@@ -18,7 +18,7 @@ from nse_quant.data_platform.medallion_capture_consumer import (
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
 )
-from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
+from nse_quant.data_platform.native_kite_capture import CaptureFailure, RawFrameJournal, RawFrameJournalWorker
 
 
 def _capture_session(
@@ -319,7 +319,7 @@ def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
         "live_provider",
         instrument_ref="BANKNIFTY:2026-12-03",
     )
-    with pytest.raises(Exception, match="Native option-chain source envelope mismatch"):
+    with pytest.raises(CaptureFailure, match="Native option-chain source envelope mismatch"):
         MedallionCaptureConsumer._validate_segment_events(
             (invalid,),
             session_id="native-session",
