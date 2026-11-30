@@ -25,6 +25,25 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
 )
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.data_platform.native_surface_iv30_provider import NativeSurfaceIV30Provider
+from nse_quant.data_platform.native_surface_reference_normalizers import (
+    CALENDAR_DATASET,
+    FORWARD_DATASET,
+    RATE_DATASET,
+    ExpiryCalendarNormalizer,
+    MatchedForwardNormalizer,
+    RiskFreeRateNormalizer,
+)
+from nse_quant.data_platform.native_surface_reference_resolver import (
+    SilverAssessmentPin,
+    resolve_native_surface_reference_artifacts,
+)
+from nse_quant.data_platform.reference_data_silver import normalize_reference_data_batch
+from nse_quant.market_data.provider_registry import (
+    MarketDataProviderRegistry,
+    ProviderCapability,
+    ProviderPayload,
+)
+from nse_quant.market_data.reference_data_ingestion import ingest_reference_data
 
 REVISION = "a" * 40
 IST = ZoneInfo("Asia/Kolkata")
@@ -320,6 +339,149 @@ def test_native_surface_iv30_provider_rejects_underlying_mismatch(surface_case):
         provider("BANKNIFTY", AS_OF + timedelta(seconds=10))
 
 
+def _resolved_reference_artifacts(
+    tmp_path: Path, expiry_closes: list[datetime]
+) -> dict[str, tuple[bytes, str]]:
+    """Build real, replay-verified Silver assessments and resolve their exact pins."""
+    bronze_path = tmp_path / "native_reference_bronze.duckdb"
+    silver_path = tmp_path / "native_reference_silver.duckdb"
+    source_at = AS_OF.astimezone(UTC)
+    source_time = source_at.isoformat()
+    closes = [value.astimezone(UTC).isoformat() for value in expiry_closes]
+
+    class ReferenceProvider:
+        def __init__(self, dataset: str, records: tuple[ProviderPayload, ...]) -> None:
+            self.provider_id = f"test_{dataset}"
+            self.capabilities = (
+                ProviderCapability(("reference",), (dataset,), ("reference",)),
+            )
+            self.dataset = dataset
+            self.records = records
+
+        def fetch_reference_data(
+            self, dataset: str, subject: str, from_dt: datetime, to_dt: datetime
+        ) -> tuple[ProviderPayload, ...]:
+            assert dataset == self.dataset
+            return self.records
+
+    calendar_payload = common.canonical(
+        {
+            "source": "synthetic-reviewed-calendar",
+            "available_at": source_time,
+            "closes": [value.isoformat() for value in expiry_closes],
+        }
+    )
+    forward_payloads = tuple(
+        ProviderPayload(
+            f"forward-{index}",
+            common.canonical(
+                {
+                    "expiry_close": close,
+                    "underlying": "NIFTY",
+                    "forward": 25000.0,
+                    "source": "synthetic-forward-source",
+                    "source_time": source_time,
+                    "received_at": source_time,
+                }
+            ),
+            source_at,
+            source_at,
+        )
+        for index, close in enumerate(expiry_closes, start=1)
+    )
+    rate_payloads = tuple(
+        ProviderPayload(
+            f"rate-{index}",
+            common.canonical(
+                {
+                    "expiry_close": close,
+                    "annual_rate": 0.05,
+                    "convention": "annual_continuously_compounded",
+                    "source": "synthetic-rate-source",
+                    "available_at": source_time,
+                }
+            ),
+            source_at,
+            source_at,
+        )
+        for index, close in enumerate(expiry_closes, start=1)
+    )
+    providers = (
+        ReferenceProvider(
+            CALENDAR_DATASET,
+            (ProviderPayload("calendar-1", calendar_payload, source_at, source_at),),
+        ),
+        ReferenceProvider(FORWARD_DATASET, forward_payloads),
+        ReferenceProvider(RATE_DATASET, rate_payloads),
+    )
+    registry = MarketDataProviderRegistry()
+    for provider in providers:
+        registry.register(provider)
+
+    with duckdb.connect(str(bronze_path)) as bronze:
+        AuditLedger(bronze).initialize()
+        BronzeEventStore(bronze).initialize()
+        assessments: dict[str, tuple[dict[str, Any], Any]] = {}
+        specs = (
+            (CALENDAR_DATASET, "NSE", ExpiryCalendarNormalizer()),
+            (FORWARD_DATASET, "NIFTY", MatchedForwardNormalizer()),
+            (RATE_DATASET, "NIFTY", RiskFreeRateNormalizer()),
+        )
+        for dataset, subject, normalizer in specs:
+            receipt = ingest_reference_data(
+                registry,
+                bronze,
+                provider_id=f"test_{dataset}",
+                dataset=dataset,
+                subject=subject,
+                from_dt=source_at,
+                to_dt=source_at + timedelta(seconds=1),
+                actor_id="surface-reference-test",
+                code_revision=REVISION,
+            )
+            assessments[dataset] = (receipt, normalizer)
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path)) as silver_writer,
+    ):
+        resolved_pins: dict[str, SilverAssessmentPin] = {}
+        for dataset, (receipt, normalizer) in assessments.items():
+            result = normalize_reference_data_batch(
+                bronze_reader,
+                silver_writer,
+                batch_key=receipt["batch_key"],
+                manifest_sha256=receipt["manifest_sha256"],
+                normalizer=normalizer,
+                actor_id="surface-reference-test",
+                code_revision=REVISION,
+                initialize=True,
+            )
+            resolved_pins[dataset] = SilverAssessmentPin(
+                result["revision_id"], result["context_sha256"]
+            )
+
+    forward_ids = {close: f"forward-{index}" for index, close in enumerate(closes, start=1)}
+    rate_ids = {close: f"rate-{index}" for index, close in enumerate(closes, start=1)}
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze_reader,
+        duckdb.connect(str(silver_path), read_only=True) as silver_reader,
+    ):
+        return resolve_native_surface_reference_artifacts(
+            bronze_reader,
+            silver_reader,
+            underlying="NIFTY",
+            calendar_subject="NSE",
+            as_of=AS_OF,
+            calendar_pin=resolved_pins[CALENDAR_DATASET],
+            calendar_source_record_id="calendar-1",
+            forward_pin=resolved_pins[FORWARD_DATASET],
+            forward_source_record_ids=forward_ids,
+            rate_pin=resolved_pins[RATE_DATASET],
+            rate_source_record_ids=rate_ids,
+        )
+
+
 def _unified_surface_case(tmp_path: Path):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
@@ -471,35 +633,7 @@ def _unified_surface_case(tmp_path: Path):
                 )
             )
 
-    closes = [value.isoformat() for value in expiry_closes]
-    calendar = dict(source="synthetic-reviewed-calendar", available_at=AS_OF.isoformat(), closes=closes)
-    forwards = [
-        dict(
-            expiry_close=close,
-            kind="matched_forward_observation",
-            evidence=dict(
-                underlying="NIFTY",
-                forward=25000.0,
-                source="synthetic-forward-source",
-                source_time=AS_OF.isoformat(),
-                received_at=AS_OF.isoformat(),
-            ),
-        )
-        for close in closes
-    ]
-    rates = {
-        close: dict(
-            annual_rate=0.05,
-            convention="annual_continuously_compounded",
-            source="synthetic-rate-source",
-            available_at=AS_OF.isoformat(),
-        )
-        for close in closes
-    }
-    artifacts = {}
-    for kind, data in (("calendar", calendar), ("forward", forwards), ("rate", rates)):
-        raw = common.canonical(dict(kind=kind, data=data))
-        artifacts[kind] = (raw, surface.bundle.sha256(raw))
+    artifacts = _resolved_reference_artifacts(tmp_path, expiry_closes)
     policy = dict(
         as_of=AS_OF.isoformat(),
         max_age_seconds=300,
