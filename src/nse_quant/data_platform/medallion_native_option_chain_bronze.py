@@ -1,0 +1,290 @@
+"""Exact-pinned native option-chain replay from unified Medallion Bronze."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from nse_quant.data_platform.native_option_chain_snapshot import (
+    VERSION as CODEC_VERSION,
+    derive_records,
+    replay_snapshot,
+)
+
+VERSION = "medallion-native-option-chain-bronze-reader@1"
+SOURCE = "kite_websocket"
+PAYLOAD_FORMAT = CODEC_VERSION
+SESSION_COMMAND = "medallion.ingest_kite_session@1"
+SEGMENT_COMMAND = "medallion.ingest_kite_segment@1"
+
+
+class NativeBronzeRejected(ValueError):
+    """Unified Bronze observation or its retained ingestion lineage is invalid."""
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _aware(value: object) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise NativeBronzeRejected("NATIVE_BRONZE_AWARE_CLOCK_REQUIRED")
+    return value.astimezone(UTC)
+
+
+def _job_history(conn: Any, job_id: str) -> list[tuple[Any, ...]]:
+    return conn.execute(
+        """
+        SELECT event_index, state, recorded_at, reason_code
+        FROM medallion_audit.job_events
+        WHERE job_id = ?
+        ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+
+
+def _verify_job(conn: Any, job_id: str, *, command: str, parent_job_id: str | None) -> tuple[Any, ...]:
+    rows = conn.execute(
+        """
+        SELECT job_id, parent_job_id, command_name, actor_id, scope_ref,
+               code_revision, config_hash, created_at
+        FROM medallion_audit.jobs
+        WHERE job_id = ?
+        """,
+        [job_id],
+    ).fetchall()
+    if len(rows) != 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_MISSING_OR_AMBIGUOUS")
+    row = rows[0]
+    history = _job_history(conn, job_id)
+    if (
+        row[1] != parent_job_id
+        or row[2] != command
+        or not all(isinstance(value, str) and value for value in (row[3], row[4], row[5], row[6]))
+        or [(item[0], item[1], item[3]) for item in history]
+        != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
+    clocks = [_aware(row[7]), *(_aware(item[2]) for item in history)]
+    if clocks != sorted(clocks):
+        raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_CLOCK_ORDER_INVALID")
+    return row
+
+
+def read_recording_bytes(
+    conn: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+) -> tuple[str, bytes]:
+    """Read one native snapshot and verify unified Bronze, session, segment and audit pins."""
+    for value in (source_label, snapshot_id, capture_event_id, envelope_hash):
+        if not isinstance(value, str) or not value.strip():
+            raise NativeBronzeRejected("NATIVE_BRONZE_EXACT_PINS_REQUIRED")
+    if any(len(value) != 64 or any(char not in "0123456789abcdef" for char in value)
+           for value in (snapshot_id, capture_event_id, envelope_hash)):
+        raise NativeBronzeRejected("NATIVE_BRONZE_HASH_PIN_INVALID")
+
+    rows = conn.execute(
+        """
+        SELECT capture_event_id, envelope_hash, ingest_sequence, source,
+               capture_session_id, source_record_id, received_at, recorded_at,
+               exchange_ts, payload, payload_hash, payload_format, origin_kind,
+               envelope_json, first_batch_key, first_job_id
+        FROM bronze.event_variants
+        WHERE capture_event_id = ?
+        """,
+        [capture_event_id],
+    ).fetchall()
+    if len(rows) != 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
+    row = rows[0]
+    (
+        event_id, stored_envelope_hash, ingest_sequence, source, session_id,
+        source_record_id, received_at, recorded_at, exchange_ts, payload_value,
+        payload_hash, payload_format, origin_kind, envelope_json, batch_key, child_job_id,
+    ) = row
+    if (
+        stored_envelope_hash != envelope_hash
+        or source != SOURCE
+        or not isinstance(session_id, str) or not session_id
+        or not isinstance(source_record_id, str) or not source_record_id
+        or type(ingest_sequence) is not int or ingest_sequence <= 0
+        or payload_format != PAYLOAD_FORMAT
+        or origin_kind != "live_provider"
+        or not isinstance(payload_value, (bytes, bytearray))
+        or not isinstance(envelope_json, str)
+        or _sha(envelope_json.encode("utf-8")) != envelope_hash
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_ENVELOPE_INVALID")
+    payload = bytes(payload_value)
+    if not payload or _sha(payload) != payload_hash:
+        raise NativeBronzeRejected("NATIVE_BRONZE_PAYLOAD_HASH_MISMATCH")
+    try:
+        envelope = json.loads(envelope_json)
+        snapshot_doc = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise NativeBronzeRejected("NATIVE_BRONZE_NATIVE_CODEC_REJECTED") from exc
+    if not isinstance(envelope, dict) or _canonical(envelope).decode("utf-8") != envelope_json:
+        raise NativeBronzeRejected("NATIVE_BRONZE_ENVELOPE_NOT_CANONICAL")
+    expected_event_id = _sha(_canonical([source, session_id, source_record_id]))
+    snapshot = snapshot_doc.get("snapshot")
+    if not isinstance(snapshot, dict):
+        raise NativeBronzeRejected("NATIVE_BRONZE_SNAPSHOT_REQUIRED")
+    expected_source_label = (
+        f"kite_live_option_chain:{session_id}:{snapshot.get('ts')}:{snapshot.get('expiry')}"
+    )
+    source_time = _aware(datetime.fromisoformat(str(snapshot.get("ts"))))
+    if (
+        event_id != expected_event_id
+        or snapshot_doc.get("source_label") != source_label
+        or source_label != expected_source_label
+        or envelope.get("source") != source
+        or envelope.get("capture_session_id") != session_id
+        or envelope.get("source_record_id") != source_record_id
+        or envelope.get("payload_hash") != payload_hash
+        or envelope.get("payload_format") != payload_format
+        or envelope.get("origin_kind") != origin_kind
+        or envelope.get("instrument_ref") != f"{snapshot.get('underlying')}:{snapshot.get('expiry')}"
+        or _aware(received_at) != source_time
+        or (exchange_ts is not None and _aware(exchange_ts) != source_time)
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_SOURCE_IDENTITY_MISMATCH")
+
+    receipts = conn.execute(
+        """
+        SELECT ingestion_job_id, manifest_sha256, segment_count, record_count, ingested_at
+        FROM medallion_audit.capture_session_receipts
+        WHERE capture_session_id = ?
+        """,
+        [session_id],
+    ).fetchall()
+    if len(receipts) != 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_RECEIPT_MISSING_OR_AMBIGUOUS")
+    parent_job_id, plan_hash, segment_count, record_count, ingested_at = receipts[0]
+    if (
+        not isinstance(plan_hash, str) or len(plan_hash) != 64
+        or type(segment_count) is not int or segment_count < 1
+        or type(record_count) is not int or record_count < 1
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_RECEIPT_INVALID")
+    parent = _verify_job(conn, parent_job_id, command=SESSION_COMMAND, parent_job_id=None)
+    if parent[4] != "sha256:" + plan_hash:
+        raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_PLAN_PIN_MISMATCH")
+    child = _verify_job(conn, child_job_id, command=SEGMENT_COMMAND, parent_job_id=parent_job_id)
+    if not isinstance(batch_key, str) or not batch_key.startswith(f"kite:{session_id}:"):
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_IDENTITY_INVALID")
+
+    batch_rows = conn.execute(
+        """
+        SELECT batch_fingerprint, input_file_hash, input_events, inserted_variants,
+               exact_retries, conflict_variants, last_sequence, job_id, committed_at
+        FROM bronze.ingest_batches
+        WHERE batch_key = ?
+        """,
+        [batch_key],
+    ).fetchall()
+    if len(batch_rows) != 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_RECEIPT_MISSING_OR_AMBIGUOUS")
+    batch = batch_rows[0]
+    batch_events = conn.execute(
+        """
+        SELECT capture_event_id, envelope_hash, ingest_sequence, first_job_id
+        FROM bronze.event_variants
+        WHERE first_batch_key = ?
+        ORDER BY ingest_sequence
+        """,
+        [batch_key],
+    ).fetchall()
+    artifacts = conn.execute(
+        """
+        SELECT artifact_bytes, first_job_id, recorded_at
+        FROM bronze.input_artifacts
+        WHERE artifact_hash = ?
+        """,
+        [batch[1]],
+    ).fetchall()
+    if (
+        batch[7] != child_job_id
+        or child[1] != parent_job_id
+        or type(batch[2]) is not int
+        or batch[2] != len(batch_events)
+        or batch[3] != len(batch_events)
+        or batch[4] != 0
+        or batch[5] != 0
+        or not batch_events
+        or any(item[3] != child_job_id for item in batch_events)
+        or len(artifacts) != 1
+        or _sha(bytes(artifacts[0][0])) != batch[1]
+        or artifacts[0][1] != child_job_id
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_LINEAGE_INVALID")
+    expected_batch_fingerprint = _sha(_canonical({
+        "input_file_hash": batch[1],
+        "events": [(item[0], item[1]) for item in batch_events],
+    }))
+    if batch[0] != expected_batch_fingerprint or event_id not in {item[0] for item in batch_events}:
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
+
+    for clock in (recorded_at, ingested_at, batch[8], artifacts[0][2]):
+        _aware(clock)
+    if record_count < 1 or segment_count < 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_COUNTS_INVALID")
+
+    metadata = {
+        "version": VERSION,
+        "event": [event_id, envelope_hash, ingest_sequence, source, session_id, source_record_id,
+                  _aware(received_at).isoformat(), _aware(recorded_at).isoformat(),
+                  _aware(exchange_ts).isoformat() if exchange_ts is not None else None,
+                  payload_hash, payload_format, origin_kind, envelope_json],
+        "snapshot_id": snapshot_id,
+        "session_receipt": [parent_job_id, plan_hash, segment_count, record_count, _aware(ingested_at).isoformat()],
+        "parent_job": [parent[0], parent[2], parent[4], parent[5], parent[6]],
+        "child_job": [child[0], child[1], child[2], child[4], child[5], child[6]],
+        "batch": [*batch[:8], _aware(batch[8]).isoformat()],
+        "batch_events": [(item[0], item[1], item[2]) for item in batch_events],
+        "artifact": [batch[1], _sha(bytes(artifacts[0][0])), artifacts[1] if len(artifacts) > 1 else None],
+    }
+    return _sha(_canonical(metadata)), payload
+
+
+def read_option_chain_snapshot_bronze(
+    conn: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+    expected_recording_fingerprint: str,
+) -> tuple[bytes, ...]:
+    """Return canonical option records only when all unified Bronze pins match."""
+    if (
+        not isinstance(expected_recording_fingerprint, str)
+        or len(expected_recording_fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in expected_recording_fingerprint)
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_REQUIRED")
+    fingerprint, payload = read_recording_bytes(
+        conn,
+        source_label=source_label,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
+    if fingerprint != expected_recording_fingerprint:
+        raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_MISMATCH")
+    return derive_records(
+        payload,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
