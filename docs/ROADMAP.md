@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion, exact-pinned unified Bronze reader, and same-database surface persistence/replay are user-QA-accepted; three dataset-specific reference normalizers and exact Silver replay regressions are implemented; QA pending; source authority, pinned artifact resolution and broader migration remain open |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion, exact-pinned unified Bronze reader, and same-database surface persistence/replay are user-QA-accepted; three dataset-specific reference normalizers and shared Silver integrity regressions are user-QA-accepted (2026-11-30); exact-pinned native-surface artifact resolver is implemented with QA pending; source authority and broader migration remain open |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -95,11 +95,14 @@ branch status must be read from the implementation evidence above:
   equivalence are also user-QA-accepted. Three dataset-specific native surface
   reference normalizers (expiry calendar, risk-free rate, matched forward),
   exact Bronze-to-Silver replay/quarantine regressions, and shared Silver
-  catalog-qualification/source-observation-lineage fixes are implemented.
-  The reader now checks ordinal/hash in a separate pass before JSON parsing
-  and maps malformed persisted-record JSON/identity to the stable integrity
-  mismatch; QA for this tranche remains pending. Provider authority, pinned Silver artifact
-  resolution, owner-loop orchestration and sidecar cutover remain open.
+  catalog-qualification/source-observation-lineage fixes are implemented
+  and user-QA-accepted on 2026-11-30. The reader checks ordinal/hash before
+  parsing and maps malformed persisted-record identity to the stable integrity
+  mismatch. The next exact-pinned resolver accepts explicit assessment and
+  source-record pins, replays each assessment, and emits surface-compatible
+  calendar/forward/rate artifacts without latest-row discovery; its QA is
+  pending. Provider authority, owner-loop orchestration and sidecar cutover
+  remain open.
 - MD-03 and all downstream evidence, decision-context, dashboard and
   market_data.duckdb retirement work remain gated on MD-02 source contracts
   and Silver/Gold publication.
