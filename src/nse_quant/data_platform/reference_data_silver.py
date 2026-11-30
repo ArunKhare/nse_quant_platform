@@ -565,10 +565,14 @@ def read_reference_data_silver(
             for index, row in enumerate(rows)
         ):
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
-        if any(
-            row[1] != _strict_json(record_bytes[index])["source_record_id"]
-            for index, row in enumerate(rows)
-        ):
+        try:
+            source_ids = tuple(
+                _strict_json(record_bytes[index])["source_record_id"]
+                for index in range(len(rows))
+            )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH") from exc
+        if any(row[1] != source_ids[index] for index, row in enumerate(rows)):
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
         _verify_audit(reader, header[8], revision_id, expected_context_sha256)
         history_rows = reader.execute(
