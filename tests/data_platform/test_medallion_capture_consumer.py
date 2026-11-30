@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from multiprocessing import get_context
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
@@ -114,7 +115,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
 def _competing_owner_attempt(
     journal_root: Path,
     medallion_root: Path,
-    result_queue: object,
+    result_queue: Any,
 ) -> None:
     consumer = MedallionCaptureConsumer(
         journal_root=journal_root,
