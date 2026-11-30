@@ -252,3 +252,149 @@ def resolve_native_surface_reference_artifacts(
         "forward": _artifact("forward", forwards),
         "rate": _artifact("rate", rates),
     }
+
+
+def resolve_native_surface_reference_artifacts_with_rbi_proxy(
+    bronze_reader: Any,
+    silver_reader: Any,
+    *,
+    underlying: str,
+    calendar_subject: str,
+    as_of: datetime,
+    session_start: datetime,
+    session_id: str,
+    calendar_pin: SilverAssessmentPin,
+    calendar_source_record_id: str,
+    forward_pin: SilverAssessmentPin,
+    forward_source_record_ids: Mapping[str, str],
+    rbi_proxy_pin: SilverAssessmentPin,
+    rbi_proxy_source_record_id: str,
+) -> dict[str, Any]:
+    """Resolve calendar, matched forwards and RBI flat proxy from exact Silver pins.
+
+    This is the RBI alternative to the direct expiry-specific risk-free-rate
+    resolver above. It never requires or fabricates direct per-expiry rates.
+    """
+    if not isinstance(underlying, str) or not underlying.strip() or underlying.strip() != underlying:
+        raise ValueError("NATIVE_SURFACE_REFERENCE_UNDERLYING_REQUIRED")
+    if not isinstance(calendar_subject, str) or not calendar_subject.strip():
+        raise ValueError("NATIVE_SURFACE_REFERENCE_CALENDAR_SUBJECT_REQUIRED")
+    if (
+        not isinstance(as_of, datetime)
+        or as_of.tzinfo is None
+        or as_of.utcoffset() is None
+        or not isinstance(session_start, datetime)
+        or session_start.tzinfo is None
+        or session_start.utcoffset() is None
+    ):
+        raise ValueError("NATIVE_SURFACE_REFERENCE_AWARE_CLOCKS_REQUIRED")
+    cutoff = as_of.astimezone(UTC)
+    freeze_at = session_start.astimezone(UTC)
+    if freeze_at > cutoff:
+        raise ValueError("NATIVE_SURFACE_REFERENCE_SESSION_FREEZE_AFTER_AS_OF")
+    if (
+        not isinstance(forward_source_record_ids, Mapping)
+        or not 1 <= len(forward_source_record_ids) <= MAX_EXPIRIES
+    ):
+        raise ValueError("NATIVE_SURFACE_REFERENCE_FORWARD_SELECTION_INVALID")
+    expiry_keys = set(forward_source_record_ids)
+    if any(
+        not isinstance(key, str)
+        or _aware_utc(key, "NATIVE_SURFACE_REFERENCE_EXPIRY_CLOCK_INVALID").isoformat() != key
+        or not isinstance(value, str)
+        or not value.strip()
+        for key, value in forward_source_record_ids.items()
+    ):
+        raise ValueError("NATIVE_SURFACE_REFERENCE_RECORD_SELECTION_INVALID")
+
+    calendar_assessment = read_reference_data_silver(
+        bronze_reader,
+        silver_reader,
+        revision_id=calendar_pin.revision_id,
+        expected_context_sha256=calendar_pin.context_sha256,
+        normalizer=ExpiryCalendarNormalizer(),
+    )
+    forward_assessment = read_reference_data_silver(
+        bronze_reader,
+        silver_reader,
+        revision_id=forward_pin.revision_id,
+        expected_context_sha256=forward_pin.context_sha256,
+        normalizer=MatchedForwardNormalizer(),
+    )
+    calendar = _accepted_record(
+        calendar_assessment,
+        calendar_source_record_id,
+        dataset="expiry_calendar",
+        subject=calendar_subject,
+    )
+    calendar_available = _aware_utc(
+        calendar.get("available_at"), "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOCK_INVALID"
+    )
+    closes = calendar.get("closes")
+    if calendar_available > cutoff or not isinstance(closes, list) or not 1 <= len(closes) <= MAX_EXPIRIES:
+        raise ValueError("NATIVE_SURFACE_REFERENCE_CALENDAR_NOT_AVAILABLE_OR_INVALID")
+    canonical_closes = [
+        _aware_utc(value, "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOSE_INVALID").isoformat() for value in closes
+    ]
+    if canonical_closes != closes or canonical_closes != sorted(set(canonical_closes)):
+        raise ValueError("NATIVE_SURFACE_REFERENCE_CALENDAR_CLOSES_INVALID")
+    if not expiry_keys.issubset(set(canonical_closes)):
+        raise ValueError("NATIVE_SURFACE_REFERENCE_EXPIRY_NOT_IN_PINNED_CALENDAR")
+
+    forwards: list[dict[str, Any]] = []
+    for expiry_close in sorted(expiry_keys):
+        forward = _accepted_record(
+            forward_assessment,
+            forward_source_record_ids[expiry_close],
+            dataset="forward_observation",
+            subject=underlying,
+        )
+        if (
+            set(forward) != {"expiry_close", "kind", "evidence"}
+            or forward["expiry_close"] != expiry_close
+            or forward["kind"] != "matched_forward_observation"
+            or not isinstance(forward["evidence"], dict)
+            or set(forward["evidence"]) != {"underlying", "forward", "source", "source_time", "received_at"}
+        ):
+            raise ValueError("NATIVE_SURFACE_REFERENCE_FORWARD_CONTRACT_MISMATCH")
+        evidence = forward["evidence"]
+        source_time = _aware_utc(evidence["source_time"], "NATIVE_SURFACE_REFERENCE_FORWARD_CLOCK_INVALID")
+        received_at = _aware_utc(evidence["received_at"], "NATIVE_SURFACE_REFERENCE_FORWARD_CLOCK_INVALID")
+        value = evidence["forward"]
+        if (
+            evidence["underlying"] != underlying
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0
+            or not isinstance(evidence["source"], str)
+            or not evidence["source"]
+            or source_time > received_at
+            or source_time > cutoff
+            or received_at > cutoff
+        ):
+            raise ValueError("NATIVE_SURFACE_REFERENCE_FORWARD_EVIDENCE_INVALID")
+        forwards.append(forward)
+
+    from nse_quant.data_platform.rbi_91day_tbill_proxy import resolve_rbi_91day_flat_proxy_artifact
+
+    proxy_result = resolve_rbi_91day_flat_proxy_artifact(
+        bronze_reader,
+        silver_reader,
+        assessment_pin=rbi_proxy_pin,
+        subject="INR",
+        underlying=underlying,
+        source_record_id=rbi_proxy_source_record_id,
+        session_id=session_id,
+        session_start=session_start,
+        expiry_closes=sorted(expiry_keys),
+    )
+    return {
+        "artifacts": {
+            "calendar": _artifact("calendar", calendar),
+            "forward": _artifact("forward", forwards),
+            "rate": proxy_result["rate"],
+        },
+        "rate_metadata": proxy_result["metadata"],
+        "decision_eligibility_asserted": False,
+    }
