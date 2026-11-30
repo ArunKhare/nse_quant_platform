@@ -263,10 +263,10 @@ integration regression now drives four expiry snapshots through the existing
 capture journal and Medallion owner, builds the same surface from sidecar and
 unified Bronze, persists/retries the unified recording through the owner's
 single connection, and verifies read-only replay/provider equivalence. The
-test also asserts that decision eligibility remains false. Local focused and
-full QA for this integration tranche are pending; no configured provider
-cutover, historical backfill, surface rebuild, or sidecar retirement is
-implied.
+test also asserts that decision eligibility remains false. The user confirmed
+focused and full QA passed for this integration tranche on 2026-11-30. No
+configured provider cutover, historical backfill, surface rebuild, or sidecar
+retirement is implied.
 
 ## Provider-neutral reference-data Medallion path — generic foundation and three native surface normalizers implemented; QA pending
 
@@ -278,8 +278,9 @@ normalizer version, and resolves supersession before returning records.
 
 Remaining before any reference dataset can feed native analytics:
 
-- Implement and review dataset-specific normalizers for expiry calendars,
-  risk-free rates, forward observations and corporate actions.
+- Implement and review the remaining dataset-specific normalizers, including
+  corporate actions; native expiry-calendar, risk-free-rate and matched-forward
+  normalizers now exist, with focused/full QA pending.
 - Select and approve provider/source authority, licensing, precedence,
   revision semantics and coverage for each use case.
 - Define dataset-specific quality, effective-time and point-in-time availability
