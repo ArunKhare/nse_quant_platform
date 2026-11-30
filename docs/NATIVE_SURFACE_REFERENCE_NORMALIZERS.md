@@ -1,6 +1,6 @@
 # Native surface reference normalizers
 
-**Status:** Three deterministic Silver normalizers and the exact-pinned native-surface reference resolver are implemented. Normalizer/Silver QA was user-confirmed passed on 2026-11-30; resolver QA is pending. Provider selection, source authority and owner-loop consumption remain unconfigured.
+**Status:** Three deterministic Silver normalizers and the exact-pinned native-surface reference resolver are implemented and user-QA-accepted on 2026-11-30. The resolver-backed same-database owner persistence/replay integration test is implemented; QA pending. Provider selection, source authority and continuous owner-loop consumption remain unconfigured.
 
 ## Scope and ownership
 
@@ -80,7 +80,7 @@ Accepted and quarantined outputs both preserve one-to-one source-record coverage
 
 All outputs retain `decision_eligibility_asserted=false`.
 
-## Exact-pinned surface reference resolver — implementation; QA pending
+## Exact-pinned surface reference resolver — implementation; QA accepted 2026-11-30
 
 Module: `nse_quant.data_platform.native_surface_reference_resolver`.
 
@@ -126,6 +126,34 @@ Then run the repository-wide quality gates in the implementation plan.
 Provider/source authority review, same-database owner persistence/replay,
 continuous owner scheduling, paper-loop cutover and sidecar retirement remain
 separate gates.
+
+## Resolver-to-owner persistence integration — implementation; QA pending
+
+The unified native surface integration test now creates three real provider-neutral
+reference Bronze batches, normalizes them into append-only Silver assessments,
+and invokes the production exact-pinned resolver using the persisted revision
+and context hashes plus explicit source-record IDs. The resulting artifact
+bytes—not test-assembled substitute dictionaries—are supplied to both the
+sidecar comparison path and the existing Medallion owner connection.
+
+The test then verifies that the owner-only persistence path produces the
+same analytical result as the sidecar path (excluding the intentionally
+different transport-derived batch identity), that exact retry is immutable,
+and that read-only Medallion replay/provider output matches the retained
+result. No new owner, writer, database table family or lifecycle scheduling
+is introduced. Decision eligibility remains false.
+
+Focused QA is pending:
+
+```powershell
+uv run pytest tests/data_platform/test_native_surface_recording.py tests/data_platform/test_native_surface_reference_resolver.py tests/data_platform/test_native_surface_reference_normalizers.py tests/data_platform/test_reference_data_silver.py -q
+uv run ruff check src/nse_quant/data_platform/native_surface_reference_resolver.py src/nse_quant/data_platform/native_surface_recording.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_native_surface_reference_resolver.py
+uv run mypy src/nse_quant/data_platform/native_surface_reference_resolver.py src/nse_quant/data_platform/native_surface_recording.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_native_surface_reference_resolver.py
+```
+
+After focused QA, run the repository-wide gates in Section 11. This test
+acceptance is not source-authority approval, continuous owner orchestration,
+paper-loop cutover or sidecar retirement.
 
 ## Next gates
 
