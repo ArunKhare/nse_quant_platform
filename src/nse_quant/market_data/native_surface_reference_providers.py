@@ -134,9 +134,9 @@ class NSEExpiryCalendarProvider:
             if symbol != subject:
                 continue
             instrument = _column(row, ("INSTRUMENT", "Instrument", "FinInstrmTp", "INSTRUMENT_TYPE")).upper()
-            if instrument not in {"FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUT", "CE", "PE"}:
+            if instrument not in {"FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUT", "CE", "PE", "IDF", "STF", "IDO", "STO"}:
                 continue
-            expiry = _parse_expiry(_column(row, ("EXPIRY_DT", "Expiry", "XpryDt", "EXPIRY")))
+            expiry = _parse_expiry(_column(row, ("FinInstrmActlXpryDt", "EXPIRY_DT", "Expiry", "XpryDt", "EXPIRY")))
             if start <= expiry <= end:
                 expiries.add(expiry)
         if not expiries:
