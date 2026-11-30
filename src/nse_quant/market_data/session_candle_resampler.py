@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from nse_quant.core.trading_calendar import TradingSession
 from nse_quant.market_data.candle_resampler import ResampledCandle
@@ -238,7 +238,7 @@ def latest_completed_session_candles(
 
     from nse_quant.core.constants import IST
 
-    local_dates = [item["date"].astimezone(IST).date() for item in eligible]
+    local_dates = [cast(datetime, item["date"]).astimezone(IST).date() for item in eligible]
     sessions = calendar.sessions_between(
         min(local_dates),
         max(local_dates),
@@ -250,7 +250,7 @@ def latest_completed_session_candles(
         session_rows = [
             candle
             for candle in eligible
-            if candle["date"].astimezone(IST).date() == session.session_date
+            if cast(datetime, candle["date"]).astimezone(IST).date() == session.session_date
         ]
         if not session_rows:
             continue
