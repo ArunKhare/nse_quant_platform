@@ -62,10 +62,9 @@ class AnalyticsWarmupPolicy:
             raise WarmupRejected("WARMUP_POLICY_MINIMUMS_INVALID")
         if not isinstance(self.required_dependencies, tuple):
             raise WarmupRejected("WARMUP_DEPENDENCIES_INVALID")
-        if (
-            len(set(self.required_dependencies)) != len(self.required_dependencies)
-            or any(not isinstance(x, str) or not x.strip() for x in self.required_dependencies)
-        ):
+        if any(not isinstance(x, str) or not x.strip() for x in self.required_dependencies):
+            raise WarmupRejected("WARMUP_DEPENDENCIES_INVALID")
+        if len(set(self.required_dependencies)) != len(self.required_dependencies):
             raise WarmupRejected("WARMUP_DEPENDENCIES_INVALID")
 
     @property
@@ -176,16 +175,16 @@ def _validate_evidence(evidence: WarmupEvidence) -> tuple[str, ...]:
         raise WarmupRejected("WARMUP_QUALITY_FLAGS_INVALID")
     if not isinstance(evidence.source_pins, tuple) or len(evidence.source_pins) > _MAX_PINS:
         raise WarmupRejected("WARMUP_SOURCE_PINS_INVALID")
-    if (
-        len(set(evidence.source_pins)) != len(evidence.source_pins)
-        or any(not isinstance(pin, str) or not pin.strip() for pin in evidence.source_pins)
-    ):
+    if any(not isinstance(pin, str) or not pin.strip() for pin in evidence.source_pins):
+        raise WarmupRejected("WARMUP_SOURCE_PINS_INVALID")
+    if len(set(evidence.source_pins)) != len(evidence.source_pins):
         raise WarmupRejected("WARMUP_SOURCE_PINS_INVALID")
     if not isinstance(evidence.dependency_states, Mapping):
         raise WarmupRejected("WARMUP_DEPENDENCY_STATES_INVALID")
     if any(
         not isinstance(key, str)
         or not key.strip()
+        or not isinstance(value, str)
         or value not in {state.value for state in WarmupState}
         for key, value in evidence.dependency_states.items()
     ):
