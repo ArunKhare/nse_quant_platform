@@ -25,7 +25,7 @@
 
 
 Status: Medallion foundation and MD-01 capture-side intake integration implemented;
-target-environment QA is pending. This work does not change the transitional
+target-environment focused/full QA and tests confirmed by user on 2026-11-30. This work does not change the transitional
 operational market-data schema or authorize production cutover, consumer migration
 or live broker execution.
 
