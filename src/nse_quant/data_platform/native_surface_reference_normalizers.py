@@ -309,8 +309,6 @@ class NSEExpiryCalendarNormalizer:
 
     @staticmethod
     def _expiry(value: str):
-        from datetime import date
-
         for fmt in ("%Y-%m-%d", "%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y"):
             try:
                 return datetime.strptime(value.strip(), fmt).date()
