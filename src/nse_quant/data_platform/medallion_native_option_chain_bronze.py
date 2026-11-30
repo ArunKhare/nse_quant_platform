@@ -366,7 +366,11 @@ def read_option_chain_snapshot_bronze_owner(
     conn: Any, *, source_label: str, snapshot_id: str, capture_event_id: str,
     envelope_hash: str, expected_recording_fingerprint: str,
 ) -> tuple[bytes, ...]:
-    """Verify exact native Bronze pins inside the sole owner's transaction."""
+    """Verify exact native Bronze pins through the sole owner's writable connection.
+
+    The Medallion owner serializes all writes, so this reader does not manage
+    transaction boundaries or open a competing database connection.
+    """
     if (
         not isinstance(expected_recording_fingerprint, str)
         or len(expected_recording_fingerprint) != 64
