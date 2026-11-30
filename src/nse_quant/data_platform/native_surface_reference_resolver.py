@@ -12,14 +12,15 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Mapping
+from typing import Any
 
 from nse_quant.data_platform.native_surface_reference_normalizers import (
+    RATE_CONVENTION,
     ExpiryCalendarNormalizer,
     MatchedForwardNormalizer,
-    RATE_CONVENTION,
     RiskFreeRateNormalizer,
 )
 from nse_quant.data_platform.reference_data_silver import read_reference_data_silver
@@ -73,10 +74,7 @@ def _accepted_record(
         or assessment.get("decision_eligibility_asserted") is not False
     ):
         raise ValueError("NATIVE_SURFACE_REFERENCE_ASSESSMENT_CONTRACT_MISMATCH")
-    matches = [
-        row for row in assessment.get("records", ())
-        if row.get("source_record_id") == source_record_id
-    ]
+    matches = [row for row in assessment.get("records", ()) if row.get("source_record_id") == source_record_id]
     if len(matches) != 1:
         raise ValueError("NATIVE_SURFACE_REFERENCE_SOURCE_RECORD_PIN_MISMATCH")
     record = matches[0]
@@ -142,40 +140,40 @@ def resolve_native_surface_reference_artifacts(
         raise ValueError("NATIVE_SURFACE_REFERENCE_RECORD_SELECTION_INVALID")
 
     calendar_assessment = read_reference_data_silver(
-        bronze_reader, silver_reader,
+        bronze_reader,
+        silver_reader,
         revision_id=calendar_pin.revision_id,
         expected_context_sha256=calendar_pin.context_sha256,
         normalizer=ExpiryCalendarNormalizer(),
     )
     forward_assessment = read_reference_data_silver(
-        bronze_reader, silver_reader,
+        bronze_reader,
+        silver_reader,
         revision_id=forward_pin.revision_id,
         expected_context_sha256=forward_pin.context_sha256,
         normalizer=MatchedForwardNormalizer(),
     )
     rate_assessment = read_reference_data_silver(
-        bronze_reader, silver_reader,
+        bronze_reader,
+        silver_reader,
         revision_id=rate_pin.revision_id,
         expected_context_sha256=rate_pin.context_sha256,
         normalizer=RiskFreeRateNormalizer(),
     )
 
     calendar = _accepted_record(
-        calendar_assessment, calendar_source_record_id,
-        dataset="expiry_calendar", subject=calendar_subject,
+        calendar_assessment,
+        calendar_source_record_id,
+        dataset="expiry_calendar",
+        subject=calendar_subject,
     )
-    calendar_available = _aware_utc(
-        calendar.get("available_at"), "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOCK_INVALID"
-    )
+    calendar_available = _aware_utc(calendar.get("available_at"), "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOCK_INVALID")
     closes = calendar.get("closes")
-    if (
-        calendar_available > cutoff
-        or not isinstance(closes, list)
-        or not 1 <= len(closes) <= MAX_EXPIRIES
-    ):
+    if calendar_available > cutoff or not isinstance(closes, list) or not 1 <= len(closes) <= MAX_EXPIRIES:
         raise ValueError("NATIVE_SURFACE_REFERENCE_CALENDAR_NOT_AVAILABLE_OR_INVALID")
-    canonical_closes = [_aware_utc(value, "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOSE_INVALID").isoformat()
-                        for value in closes]
+    canonical_closes = [
+        _aware_utc(value, "NATIVE_SURFACE_REFERENCE_CALENDAR_CLOSE_INVALID").isoformat() for value in closes
+    ]
     if canonical_closes != closes or canonical_closes != sorted(set(canonical_closes)):
         raise ValueError("NATIVE_SURFACE_REFERENCE_CALENDAR_CLOSES_INVALID")
     close_set = set(canonical_closes)
@@ -186,17 +184,17 @@ def resolve_native_surface_reference_artifacts(
     rates: dict[str, dict[str, Any]] = {}
     for expiry_close in sorted(expiry_keys):
         forward = _accepted_record(
-            forward_assessment, forward_source_record_ids[expiry_close],
-            dataset="forward_observation", subject=underlying,
+            forward_assessment,
+            forward_source_record_ids[expiry_close],
+            dataset="forward_observation",
+            subject=underlying,
         )
         if (
             set(forward) != {"expiry_close", "kind", "evidence"}
             or forward["expiry_close"] != expiry_close
             or forward["kind"] != "matched_forward_observation"
             or not isinstance(forward["evidence"], dict)
-            or set(forward["evidence"]) != {
-                "underlying", "forward", "source", "source_time", "received_at"
-            }
+            or set(forward["evidence"]) != {"underlying", "forward", "source", "source_time", "received_at"}
         ):
             raise ValueError("NATIVE_SURFACE_REFERENCE_FORWARD_CONTRACT_MISMATCH")
         evidence = forward["evidence"]
@@ -219,16 +217,17 @@ def resolve_native_surface_reference_artifacts(
         forwards.append(forward)
 
         rate = _accepted_record(
-            rate_assessment, rate_source_record_ids[expiry_close],
-            dataset="risk_free_rate", subject=underlying,
+            rate_assessment,
+            rate_source_record_ids[expiry_close],
+            dataset="risk_free_rate",
+            subject=underlying,
         )
-        if set(rate) != {
-            "expiry_close", "annual_rate", "convention", "source", "available_at"
-        } or rate["expiry_close"] != expiry_close:
+        if (
+            set(rate) != {"expiry_close", "annual_rate", "convention", "source", "available_at"}
+            or rate["expiry_close"] != expiry_close
+        ):
             raise ValueError("NATIVE_SURFACE_REFERENCE_RATE_CONTRACT_MISMATCH")
-        available_at = _aware_utc(
-            rate["available_at"], "NATIVE_SURFACE_REFERENCE_RATE_CLOCK_INVALID"
-        )
+        available_at = _aware_utc(rate["available_at"], "NATIVE_SURFACE_REFERENCE_RATE_CLOCK_INVALID")
         annual_rate = rate["annual_rate"]
         if (
             isinstance(annual_rate, bool)
