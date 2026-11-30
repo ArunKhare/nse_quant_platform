@@ -367,9 +367,11 @@ class RawFrameJournalWorker:
         )
         self._stop = Event()
         self._failed = Event()
+        self._writer_failed = Event()
         self._closed = Event()
         self._lock = Lock()
         self._accepting = True
+        self._session_clean = True
         self._submitted = 0
         self._durable = 0
         self._rejected = 0
@@ -485,8 +487,7 @@ class RawFrameJournalWorker:
         """Drain queued observations and close the session within a fixed bound."""
         with self._lock:
             self._accepting = False
-            if not clean:
-                self._failed.set()
+            self._session_clean = clean
             self._stop.set()
         self._thread.join(timeout=self._close_timeout_seconds)
         if self._thread.is_alive():
@@ -494,7 +495,7 @@ class RawFrameJournalWorker:
                 self._last_error = "WORKER_SHUTDOWN_TIMEOUT"
             self._failed.set()
             return False
-        return self._closed.is_set() and not self.failed
+        return self._closed.is_set() and self._session_clean and not self.failed
 
     def _run(self) -> None:
         try:
@@ -509,7 +510,7 @@ class RawFrameJournalWorker:
                     except queue.Empty:
                         break
                 try:
-                    if not self._failed.is_set():
+                    if not self._writer_failed.is_set():
                         self.journal.append_batch(tuple(batch))
                         with self._lock:
                             self._durable += len(batch)
@@ -518,12 +519,13 @@ class RawFrameJournalWorker:
                         self._last_error = type(exc).__name__
                         self._accepting = False
                     self._failed.set()
+                    self._writer_failed.set()
                     self._stop.set()
                 finally:
                     for _ in batch:
                         self._queue.task_done()
             self.journal.close(
-                clean=not self._failed.is_set(),
+                clean=self._session_clean and not self._failed.is_set(),
                 audit_job_id=self.audit_job_id,
             )
         except Exception as exc:  # noqa: BLE001
