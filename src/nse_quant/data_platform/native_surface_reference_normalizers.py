@@ -291,7 +291,6 @@ class MatchedForwardNormalizer:
         return tuple(output)
 
 
-
 class NSEExpiryCalendarNormalizer:
     """Decode and validate the exact raw NSE F&O-MII contract-master file."""
 
