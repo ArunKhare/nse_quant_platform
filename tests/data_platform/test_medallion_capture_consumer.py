@@ -25,8 +25,14 @@ from nse_quant.data_platform.medallion_capture_consumer import (
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
+)
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze as read_medallion_native_snapshot,
+)
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze_owner as read_medallion_native_snapshot_owner,
+)
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_recording_bytes as read_medallion_native_recording_bytes,
 )
 from nse_quant.data_platform.native_kite_capture import (
@@ -36,6 +42,8 @@ from nse_quant.data_platform.native_kite_capture import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as NATIVE_CODEC_VERSION,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
     make_snapshot,
 )
 
@@ -80,7 +88,6 @@ def _capture_session(
     return session_dir
 
 
-
 def _capture_historical_candle_session(journal_root: Path, name: str) -> Path:
     capture_provider_candles(
         journal_root=journal_root,
@@ -105,6 +112,7 @@ def _capture_historical_candle_session(journal_root: Path, name: str) -> Path:
         code_revision="capture-test-revision",
     )
     return journal_root / name
+
 
 def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
     root = tmp_path / "medallion"
@@ -138,9 +146,9 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         variants = qualified_bronze_name(conn, "event_variants")
-        assert conn.execute(
-            'SELECT version, definition FROM "analytics_warmup"."schema_versions"'
-        ).fetchall() == [(1, "analytics-warmup-store@1")]
+        assert conn.execute('SELECT version, definition FROM "analytics_warmup"."schema_versions"').fetchall() == [
+            (1, "analytics-warmup-store@1")
+        ]
         assert conn.execute(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = 'silver' AND table_name = 's2_surface_variants'"
@@ -310,10 +318,7 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
     journal = RawFrameJournal(session_dir, session_id)
     audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
     received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
-    source_label = (
-        f"kite_live_option_chain:{session_id}:"
-        f"{received_at.isoformat()}:2026-12-03"
-    )
+    source_label = f"kite_live_option_chain:{session_id}:{received_at.isoformat()}:2026-12-03"
     payload = make_snapshot(
         source_label,
         {
@@ -397,17 +402,13 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
         assert envelope["instrument_ref"] == "NIFTY:2026-12-03"
         assert envelope["origin_kind"] == "live_provider"
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.capture_session_receipts "
-            "WHERE capture_session_id = ?",
+            "SELECT count(*) FROM medallion_audit.capture_session_receipts WHERE capture_session_id = ?",
             [session_id],
         ).fetchone() == (1,)
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
-        event_identity = conn.execute(
-            "SELECT capture_event_id, envelope_hash FROM bronze.event_variants"
-        ).fetchone()
+        event_identity = conn.execute("SELECT capture_event_id, envelope_hash FROM bronze.event_variants").fetchone()
         assert event_identity is not None
         capture_event_id, envelope_hash = event_identity
         session_receipt = conn.execute(
@@ -466,8 +467,7 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
         variants = qualified_bronze_name(conn, "event_variants")
         assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (1,)
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.capture_session_receipts "
-            "WHERE capture_session_id = ?",
+            "SELECT count(*) FROM medallion_audit.capture_session_receipts WHERE capture_session_id = ?",
             [session_id],
         ).fetchone() == (1,)
     finally:
@@ -628,16 +628,14 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
         variants = qualified_bronze_name(conn, "event_variants")
-        row = conn.execute(
-            f"SELECT source, payload_format, envelope_json FROM {variants}"
-        ).fetchone()
+        row = conn.execute(f"SELECT source, payload_format, envelope_json FROM {variants}").fetchone()
         assert row is not None
         assert row[:2] == ("kite_rest_historical", "kite_historical_candle_json@1")
         assert json.loads(row[2])["instrument_ref"] == "NSE:NIFTY:256265:1m"
         assert json.loads(row[2])["origin_kind"] == "historical_import"
         candle = conn.execute(
             'SELECT symbol, instrument_token, "interval", candle_ts, open, high, low, close, volume, '
-            'publication_asserted, decision_eligibility_asserted '
+            "publication_asserted, decision_eligibility_asserted "
             'FROM "silver"."market_candles_1m"'
         ).fetchone()
         assert candle == (
@@ -671,7 +669,7 @@ def test_identical_provider_candle_replay_across_sessions_is_idempotent(tmp_path
     try:
         assert conn.execute('SELECT count(*) FROM "silver"."market_candles_1m"').fetchone() == (1,)
         assert conn.execute(
-            'SELECT count(DISTINCT source_observation_id), count(DISTINCT revision_id) '
+            "SELECT count(DISTINCT source_observation_id), count(DISTINCT revision_id) "
             'FROM "silver"."market_candles_1m"'
         ).fetchone() == (1, 1)
     finally:

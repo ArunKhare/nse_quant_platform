@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -446,8 +447,7 @@ def _unified_surface_case(tmp_path: Path):
         for sidecar_pin in sidecar_pins:
             payload_hash = sidecar_pin["snapshot_id"]
             rows = reader.execute(
-                "SELECT capture_event_id, envelope_hash, payload FROM bronze.event_variants "
-                "WHERE payload_hash = ?",
+                "SELECT capture_event_id, envelope_hash, payload FROM bronze.event_variants WHERE payload_hash = ?",
                 [payload_hash],
             ).fetchall()
             assert len(rows) == 1
@@ -529,9 +529,7 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
         duckdb.connect(str(sidecar_path), read_only=True) as bronze,
         duckdb.connect(str(sidecar_target_path)) as target,
     ):
-        sidecar_raw = surface.assemble(
-            bronze, snapshots=sidecar_pins, artifacts=artifacts, policy=policy
-        )
+        sidecar_raw = surface.assemble(bronze, snapshots=sidecar_pins, artifacts=artifacts, policy=policy)
         sidecar_sha = surface.bundle.sha256(sidecar_raw)
         sidecar_receipt = surface.persist(
             bronze,
@@ -569,9 +567,9 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
             )
             unified_doc = json.loads(unified_raw)
             unified_result_before_persist = unified_doc["bundle"]["result"]
-            assert {
-                key: value for key, value in unified_result_before_persist.items() if key != "batch_id"
-            } == {key: value for key, value in sidecar_result.items() if key != "batch_id"}
+            assert {key: value for key, value in unified_result_before_persist.items() if key != "batch_id"} == {
+                key: value for key, value in sidecar_result.items() if key != "batch_id"
+            }
             assert unified_result_before_persist["batch_id"] != sidecar_result["batch_id"]
             unified_sha = surface.bundle.sha256(unified_raw)
             persist_kwargs = dict(
@@ -604,9 +602,9 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
             observation_id=observation_id,
             expected_sha256=unified_sha,
         )
-    assert {
-        key: value for key, value in unified_result.items() if key != "batch_id"
-    } == {key: value for key, value in sidecar_result.items() if key != "batch_id"}
+    assert {key: value for key, value in unified_result.items() if key != "batch_id"} == {
+        key: value for key, value in sidecar_result.items() if key != "batch_id"
+    }
     assert unified_result["batch_id"] != sidecar_result["batch_id"]
     assert unified_result["iv30"]["iv"] == pytest.approx(0.25)
     assert unified_result["iv90"]["iv"] == pytest.approx(0.25)
@@ -619,8 +617,8 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
     )
     envelope = provider("NIFTY", AS_OF + timedelta(seconds=10))
     assert envelope["replayed"] is True
-    assert {
-        key: value for key, value in envelope["result"].items() if key != "batch_id"
-    } == {key: value for key, value in sidecar_result.items() if key != "batch_id"}
+    assert {key: value for key, value in envelope["result"].items() if key != "batch_id"} == {
+        key: value for key, value in sidecar_result.items() if key != "batch_id"
+    }
     assert envelope["result"]["batch_id"] == unified_result["batch_id"]
     assert envelope["result"]["decision_eligibility_asserted"] is False

@@ -30,6 +30,7 @@ class NativeSurfaceIV30Provider:
         expected_sha256: str,
         medallion_reader: ConnectionFactory | None = None,
     ) -> None:
+        self._medallion_reader: ConnectionFactory | None = medallion_reader
         if not isinstance(observation_id, str) or len(observation_id) != 64:
             raise ValueError("EXACT_SURFACE_OBSERVATION_ID_REQUIRED")
         if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
@@ -64,22 +65,27 @@ class NativeSurfaceIV30Provider:
         if self._medallion_reader is not None:
             with self._medallion_reader() as medallion:
                 document, job_id = recording.read_recording_metadata(
-                    medallion, observation_id=self.observation_id,
+                    medallion,
+                    observation_id=self.observation_id,
                     expected_sha256=self.expected_sha256,
                 )
                 replayed = recording.replay_medallion(
-                    medallion, observation_id=self.observation_id,
+                    medallion,
+                    observation_id=self.observation_id,
                     expected_sha256=self.expected_sha256,
                 )
         else:
             assert self._bronze_reader is not None and self._silver_reader is not None
             with self._bronze_reader() as bronze, self._silver_reader() as silver:
                 document, job_id = recording.read_recording_metadata(
-                    silver, observation_id=self.observation_id,
+                    silver,
+                    observation_id=self.observation_id,
                     expected_sha256=self.expected_sha256,
                 )
                 replayed = recording.replay(
-                    bronze, silver, observation_id=self.observation_id,
+                    bronze,
+                    silver,
+                    observation_id=self.observation_id,
                     expected_sha256=self.expected_sha256,
                 )
         retained_bundle = document.get("bundle")
