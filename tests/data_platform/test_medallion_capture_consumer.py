@@ -12,13 +12,24 @@ import duckdb
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
-from nse_quant.data_platform.native_option_chain_snapshot import make_snapshot, VERSION as NATIVE_CODEC_VERSION
+from nse_quant.data_platform.bronze import (
+    BronzeEvent,
+    BronzeEventStore,
+    qualified_bronze_name,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
+    VERSION as NATIVE_CODEC_VERSION,
+    make_snapshot,
+)
 from nse_quant.data_platform.medallion_capture_consumer import (
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
 )
-from nse_quant.data_platform.native_kite_capture import CaptureFailure, RawFrameJournal, RawFrameJournalWorker
+from nse_quant.data_platform.native_kite_capture import (
+    CaptureFailure,
+    RawFrameJournal,
+    RawFrameJournalWorker,
+)
 
 
 def _capture_session(
