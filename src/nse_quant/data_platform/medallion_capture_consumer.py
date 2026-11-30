@@ -45,6 +45,9 @@ from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
 from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
+from nse_quant.data_platform.research_gold_black76_store import (
+    initialize_research_gold_black76_store,
+)
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
@@ -760,6 +763,10 @@ class MedallionCaptureConsumer:
                 code_revision=self.code_revision,
                 medallion_owner=True,
             )
+            # MD-03 starts by placing the existing immutable Black-76 Gold
+            # artifact store under the single Medallion writer. Build scheduling
+            # and publication remain separate, versioned work.
+            initialize_research_gold_black76_store(conn)
             initialize_analytics_warmup_store(conn)
             rbi_session_freeze_store.initialize(conn)
             rbi_session_freeze_store.verify_all(conn)
