@@ -110,11 +110,14 @@ class RedisProcessHeartbeatWorker:
     """Keep optional Redis connection and heartbeat I/O off application hot paths.
 
     The worker owns its Redis client on one background thread. A one-item
-    latest-status queue bounds memory and coalesces stale heartbeat updates
-    when Redis is slower than the application loop.
+    latest-status queue bounds memory and coalesces stale heartbeat updates.
+    Connection and publish failures are retried only by this worker with
+    bounded exponential backoff; application threads never wait for Redis.
     """
 
     _JOIN_TIMEOUT_SECONDS = 3.0
+    _INITIAL_RETRY_SECONDS = 1.0
+    _MAX_RETRY_SECONDS = 30.0
 
     def __init__(
         self,
@@ -140,6 +143,10 @@ class RedisProcessHeartbeatWorker:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._closed = False
+        self._latest_status = "starting"
+        self._state = "CONNECTING"
+        self._last_error: str | None = None
+        self._reconnect_attempts = 0
         self._thread = threading.Thread(
             target=self._run,
             name=f"redis-heartbeat-{role}",
@@ -187,6 +194,30 @@ class RedisProcessHeartbeatWorker:
                 pass
             self._queue.put_nowait(status)
 
+    def _set_state(self, state: str, *, error: str | None = None) -> None:
+        with self._lock:
+            self._state = state
+            if error is not None:
+                self._last_error = error
+            elif state == "CONNECTED":
+                self._last_error = None
+
+    @property
+    def state(self) -> str:
+        """Current local telemetry-worker state; never a trading authority."""
+        with self._lock:
+            return self._state
+
+    @property
+    def last_error(self) -> str | None:
+        with self._lock:
+            return self._last_error
+
+    @property
+    def reconnect_attempts(self) -> int:
+        with self._lock:
+            return self._reconnect_attempts
+
     def publish(self, status: str) -> None:
         """Queue a status without waiting for Redis network I/O."""
         self._owned()
@@ -194,6 +225,7 @@ class RedisProcessHeartbeatWorker:
         with self._lock:
             if self._closed:
                 raise RuntimeError("heartbeat_worker_closed")
+            self._latest_status = status
             self._enqueue_latest(status)
 
     def close(self, final_status: str | None = None) -> None:
@@ -205,6 +237,7 @@ class RedisProcessHeartbeatWorker:
             if self._closed:
                 return
             if final_status is not None:
+                self._latest_status = final_status
                 self._enqueue_latest(final_status)
             self._closed = True
             self._stop.set()
@@ -215,40 +248,96 @@ class RedisProcessHeartbeatWorker:
                 self._JOIN_TIMEOUT_SECONDS,
             )
 
-    def _run(self) -> None:
-        heartbeat: RedisProcessHeartbeat | None = None
+    def _close_client(self, heartbeat: RedisProcessHeartbeat | None) -> None:
+        if heartbeat is None:
+            return
         try:
-            heartbeat = RedisProcessHeartbeat.from_url(
-                self._url,
-                role=self._role,
-                run_id=self._run_id,
-                ttl_seconds=self._ttl_seconds,
-            )
-            if heartbeat is None:
-                return
-            heartbeat.publish("starting")
-            while not self._stop.is_set() or not self._queue.empty():
-                try:
-                    status = self._queue.get(timeout=0.1)
-                except queue.Empty:
-                    continue
-                try:
-                    heartbeat.publish(status)
-                finally:
-                    self._queue.task_done()
+            heartbeat.close()
         except Exception as exc:  # noqa: BLE001
             logging.getLogger(__name__).warning(
-                "Optional Redis heartbeat worker disabled for role %s (%s)",
+                "Redis heartbeat worker close failed for role %s (%s)",
                 self._role,
                 type(exc).__name__,
             )
-        finally:
-            if heartbeat is not None:
-                try:
-                    heartbeat.close()
-                except Exception as exc:  # noqa: BLE001
-                    logging.getLogger(__name__).warning(
-                        "Redis heartbeat worker close failed for role %s (%s)",
-                        self._role,
-                        type(exc).__name__,
+
+    def _record_failure(self, exc: Exception) -> int:
+        with self._lock:
+            self._reconnect_attempts += 1
+            attempts = self._reconnect_attempts
+            self._last_error = type(exc).__name__
+            self._state = "REDIS_UNAVAILABLE" if self._stop.is_set() else "RECONNECTING"
+        logging.getLogger(__name__).warning(
+            "Optional Redis heartbeat unavailable for role %s; retry %d (%s)",
+            self._role,
+            attempts,
+            type(exc).__name__,
+        )
+        return attempts
+
+    def _retry_delay(self, attempts: int) -> float:
+        exponent = min(max(attempts - 1, 0), 5)
+        return min(self._INITIAL_RETRY_SECONDS * (2**exponent), self._MAX_RETRY_SECONDS)
+
+    def _run(self) -> None:
+        heartbeat: RedisProcessHeartbeat | None = None
+        try:
+            while True:
+                if heartbeat is None:
+                    if self._stop.is_set() and self._queue.empty():
+                        break
+                    self._set_state(
+                        "RECONNECTING" if self.reconnect_attempts else "CONNECTING"
                     )
+                    try:
+                        heartbeat = RedisProcessHeartbeat.from_url(
+                            self._url,
+                            role=self._role,
+                            run_id=self._run_id,
+                            ttl_seconds=self._ttl_seconds,
+                        )
+                        if heartbeat is None:
+                            self._set_state("DISABLED")
+                            break
+                        with self._lock:
+                            latest_status = self._latest_status
+                        heartbeat.publish(latest_status)
+                        recovered = self.reconnect_attempts > 0
+                        self._set_state("CONNECTED")
+                        if recovered:
+                            logging.getLogger(__name__).info(
+                                "Optional Redis heartbeat recovered for role %s",
+                                self._role,
+                            )
+                    except Exception as exc:  # noqa: BLE001
+                        self._close_client(heartbeat)
+                        heartbeat = None
+                        attempts = self._record_failure(exc)
+                        if self._stop.is_set():
+                            break
+                        self._stop.wait(self._retry_delay(attempts))
+                        continue
+
+                while not self._stop.is_set() or not self._queue.empty():
+                    try:
+                        status = self._queue.get(timeout=0.1)
+                    except queue.Empty:
+                        continue
+                    try:
+                        if heartbeat is None:
+                            continue
+                        heartbeat.publish(status)
+                    except Exception as exc:  # noqa: BLE001
+                        self._close_client(heartbeat)
+                        heartbeat = None
+                        attempts = self._record_failure(exc)
+                        if not self._stop.is_set():
+                            self._stop.wait(self._retry_delay(attempts))
+                        break
+                    finally:
+                        self._queue.task_done()
+                if heartbeat is not None and self._stop.is_set() and self._queue.empty():
+                    break
+        finally:
+            self._close_client(heartbeat)
+            if self._stop.is_set():
+                self._set_state("STOPPED")
