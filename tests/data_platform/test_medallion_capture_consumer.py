@@ -875,3 +875,22 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
     )
     assert unchanged["status"] == "NO_NEW_NATIVE_SNAPSHOT"
     assert len(owner_calls) == 1
+
+    monkeypatch.setattr(
+        native_surface_recording,
+        "persist_medallion",
+        lambda *_args, **_kwargs: {"exact_retry": False, "conflicted": True},
+    )
+    with pytest.raises(ValueError, match="NATIVE_SURFACE_RECORDING_CONFLICTED"):
+        consumer._run_native_surface_recording_cycle(
+            cast(Any, object()),
+            cast(Any, object()),
+            underlying="NIFTY",
+            session_day=date(2026, 11, 30),
+            rbi_outcome={
+                "assessment_pin": {
+                    "revision_id": "9" * 64,
+                    "context_sha256": "a" * 64,
+                }
+            },
+        )
