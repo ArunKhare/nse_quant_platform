@@ -261,7 +261,7 @@ def test_multi_session_history_adapter_uses_session_open_and_as_of_clock() -> No
         rows,
         interval_minutes=15,
         limit=100,
-        as_of=session.closes_at,
+        as_of=session.closes_at + timedelta(seconds=1),
         calendar=NSETradingCalendar(),
     )
     assert len(result.candles) == 25
@@ -272,7 +272,7 @@ def test_multi_session_history_adapter_uses_session_open_and_as_of_clock() -> No
         rows,
         interval_minutes=15,
         limit=100,
-        as_of=datetime(2026, 11, 30, 4, 0, tzinfo=UTC),
+        as_of=datetime(2026, 11, 30, 4, 0, 1, tzinfo=UTC),
         calendar=NSETradingCalendar(),
     )
     assert len(partial.candles) == 1
@@ -283,7 +283,7 @@ def test_multi_session_history_adapter_uses_session_open_and_as_of_clock() -> No
         rows,
         interval_minutes=15,
         limit=100,
-        as_of=datetime(2026, 11, 30, 3, 59, tzinfo=UTC),
+        as_of=datetime(2026, 11, 30, 3, 59, 1, tzinfo=UTC),
         calendar=NSETradingCalendar(),
     )
     assert before_bucket_close.candles == ()
@@ -297,7 +297,7 @@ def test_multi_session_history_adapter_omits_bucket_with_missing_source_minute()
         rows,
         interval_minutes=15,
         limit=100,
-        as_of=session.closes_at,
+        as_of=session.closes_at + timedelta(seconds=1),
         calendar=NSETradingCalendar(),
     )
     assert len(result.candles) == 24
@@ -313,7 +313,7 @@ def test_multi_session_history_adapter_preserves_validated_one_minute_bars() -> 
         _candles(session),
         interval_minutes=1,
         limit=10,
-        as_of=session.closes_at,
+        as_of=session.closes_at + timedelta(seconds=1),
         calendar=NSETradingCalendar(),
     )
     assert len(result.candles) == 10
@@ -331,7 +331,7 @@ def test_multi_session_history_adapter_keeps_prior_sessions_complete() -> None:
         rows,
         interval_minutes=15,
         limit=100,
-        as_of=datetime(2026, 12, 1, 4, 0, tzinfo=UTC),
+        as_of=datetime(2026, 12, 1, 4, 0, 1, tzinfo=UTC),
         calendar=calendar,
     )
     assert len(result.candles) == 26
