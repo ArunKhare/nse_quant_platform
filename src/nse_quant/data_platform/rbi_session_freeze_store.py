@@ -323,7 +323,7 @@ def persist(
                     underlying,
                     session_id,
                     normalized["rate_methodology_id"],
-                    _aware(normalized["session_frozen_at"], "RBI_SESSION_FREEZE_CLOCK_INVALID"),
+                    _aware(datetime.fromisoformat(normalized["session_frozen_at"]), "RBI_SESSION_FREEZE_CLOCK_INVALID"),
                     digest,
                     record,
                     job_id,
