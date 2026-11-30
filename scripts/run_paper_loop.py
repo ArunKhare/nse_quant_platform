@@ -273,6 +273,8 @@ def main() -> int:
             if settings.native_surface_quack.enabled:
                 if not settings.medallion.native_surface.enabled:
                     raise RuntimeError("Native surface Quack reader requires Medallion native surface recording")
+                if settings.quack.enabled and settings.quack.port == settings.native_surface_quack.port:
+                    raise RuntimeError("Native surface and market-state Quack services require distinct loopback ports")
                 native_quack_uri = f"quack:127.0.0.1:{settings.native_surface_quack.port}"
 
                 @contextmanager
