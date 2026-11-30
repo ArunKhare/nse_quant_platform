@@ -14,7 +14,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Mapping, Any
+from typing import Any, Mapping
 
 from nse_quant.data_platform.native_surface_reference_normalizers import (
     ExpiryCalendarNormalizer,
@@ -88,7 +88,7 @@ def _accepted_record(
     try:
         raw = bytes.fromhex(payload_hex)
         value = json.loads(raw)
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+    except (ValueError, TypeError) as exc:
         raise ValueError("NATIVE_SURFACE_REFERENCE_NORMALIZED_PAYLOAD_INVALID") from exc
     if not isinstance(value, dict) or _canonical(value) != raw:
         raise ValueError("NATIVE_SURFACE_REFERENCE_NORMALIZED_PAYLOAD_INVALID")
