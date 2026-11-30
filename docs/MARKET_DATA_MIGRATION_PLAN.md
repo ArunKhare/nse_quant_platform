@@ -5,6 +5,10 @@
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
 **Scope:** Retire the transitional `market_data.duckdb` path and consolidate live/historical market observations and analytical artifacts into the target Medallion store.
 
+## Native analytics reconciliation reference
+
+The code-inspected inventory of native IV30, Black-76 research and option-stream analytics storage, including current writer/reader paths and the sequential unified-Gold migration contract, is maintained in [`docs/NATIVE_ANALYTICS_CONSOLIDATION.md`](NATIVE_ANALYTICS_CONSOLIDATION.md). Treat standalone analytics databases as transitional. Do not redirect, delete or retire them until the exact replay, audit, consumer-cutover and rollback gates in that document are accepted.
+
 ## 1. Purpose
 
 The target architecture has three primary DuckDB databases:
