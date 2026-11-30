@@ -201,14 +201,14 @@ def test_resolver_fails_closed_for_quarantined_or_missing_record(monkeypatch):
         _resolve(monkeypatch, missing)
 
 
-def test_session_observation_id_is_stable_and_underlying_scoped():
-    first = proxy.rbi_session_freeze_observation_id(
+def test_session_freeze_id_is_stable_and_underlying_scoped():
+    first = proxy.rbi_session_freeze_id(
         session_id="NSE:2026-11-30", underlying="NIFTY"
     )
-    repeated = proxy.rbi_session_freeze_observation_id(
+    repeated = proxy.rbi_session_freeze_id(
         session_id="NSE:2026-11-30", underlying="NIFTY"
     )
-    banknifty = proxy.rbi_session_freeze_observation_id(
+    banknifty = proxy.rbi_session_freeze_id(
         session_id="NSE:2026-11-30", underlying="BANKNIFTY"
     )
 
