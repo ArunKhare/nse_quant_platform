@@ -334,7 +334,7 @@ class MedallionCaptureConsumer:
                         {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
                     )
                     continue
-            except (CaptureFailure, OSError, ValueError, KeyError) as exc:
+            except (CaptureFailure, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 outcomes.append(
                     {
                         "status": "REJECTED",
