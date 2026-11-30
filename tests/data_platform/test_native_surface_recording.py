@@ -226,6 +226,7 @@ def test_native_surface_recording_pins_provisional_rbi_session_freeze(surface_ca
         "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
         "session_frozen_at": AS_OF.isoformat(),
         "rbi_source_record_id": "rbi-91d-auction-record",
+        "rbi_source_release_id": "synthetic-release",
         "decision_eligibility_asserted": False,
     }
     with (
