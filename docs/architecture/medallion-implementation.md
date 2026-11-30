@@ -400,7 +400,23 @@ CLI reports DISABLED.
 
 This is operational observability only. It does not mutate Redis, restart
 processes, alter heartbeat cadence, or affect strategy/evidence/order
-eligibility. Target-environment QA remains pending.
+eligibility. Target-environment QA/tests were user-confirmed on 2026-11-30.
+
+RD-04 makes the optional heartbeat worker resilient to Redis outages without
+placing Redis on the trading critical path. Connection and heartbeat-write
+failures are retried only by the worker thread, using interruptible exponential
+backoff from 1 second to a 30-second cap. Backoff resets after a successful
+reconnect. The one-item latest-status queue remains bounded; after reconnect
+the worker republishes the current process status rather than replaying stale
+updates. Worker state, last error type and reconnect-attempt count are exposed
+locally, and failure/recovery transitions are logged.
+
+The application threads only enqueue status and never wait for Redis. Redis
+failure therefore degrades telemetry, not market capture, decision/risk
+evaluation or broker order handling. Shutdown is bounded and terminal status
+is best-effort if Redis is unavailable. This is not application-process
+restart/failover, order repair, process-lock coordination or trading
+eligibility. RD-04 target-environment QA remains pending.
 
 ## 14. Quack serving for exact Gold feature bundles (P1)
 
