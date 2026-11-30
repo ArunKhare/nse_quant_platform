@@ -763,6 +763,10 @@ class MedallionSettings(BaseModel):
 
     @model_validator(mode="after")
     def validate_medallion_safety(self) -> MedallionSettings:
+        if self.warmup.enabled and (
+            not self.enabled or not self.bronze.enabled or not self.silver.enabled
+        ):
+            raise ValueError("Medallion warmup requires Medallion, Bronze, and Silver to be enabled")
         if self.execution.mode == MedallionExecutionMode.LIVE:
             if not self.execution.live_enabled:
                 raise ValueError("Live Medallion execution requires execution.live_enabled=true")
