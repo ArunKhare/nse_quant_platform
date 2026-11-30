@@ -249,11 +249,12 @@ uv run mypy src/nse_quant/data_platform/rbi_reference_pipeline.py src/nse_quant/
 The feature branch now contains explicit reference-data adapters in
 `nse_quant.market_data.native_surface_reference_providers`:
 
-- `NSEExpiryCalendarProvider` parses an injected official NSE F&O-MII
-  contract-master payload, filters exact underlying/expiry coverage and emits
-  the ordered 15:30 IST expiry-close snapshot expected by
-  `ExpiryCalendarNormalizer`. The transport must provide file bytes, release
-  identity and collector first-seen clock.
+- `NSEExpiryCalendarProvider` retains the exact injected official NSE
+  F&O-MII contract-master bytes in Bronze. The dedicated
+  `NSEExpiryCalendarNormalizer` decodes the MII/UDiFF contract fields,
+  filters the exact underlying and emits the ordered 15:30 IST expiry-close
+  snapshot. The transport provides file bytes, release identity and collector
+  first-seen clock.
 - `KiteMatchedFuturesForwardProvider` resolves exact-underlying NFO FUT
   instruments and captures each futures contract's observed last price and
   last-trade timestamp. The default maximum quote age is five minutes.
