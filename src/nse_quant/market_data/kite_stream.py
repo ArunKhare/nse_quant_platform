@@ -922,9 +922,13 @@ def main() -> int:
         finally:
             try:
                 if capture_intake_worker is not None:
-                    intake_clean = capture_intake_worker.close(
-                        clean=stream_final_status == "stopped"
-                    )
+                    try:
+                        intake_clean = capture_intake_worker.close(
+                            clean=stream_final_status == "stopped"
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        intake_clean = False
+                        print("Capture intake shutdown failed:", type(exc).__name__)
                     capture_intake_status = {
                         "status": "CLOSED" if intake_clean else "FAILED",
                         "session_id": run_id,
@@ -937,31 +941,36 @@ def main() -> int:
                         "decision_eligibility_asserted": False,
                     }
                     if capture_audit_ledger is not None and capture_audit_job_id is not None:
-                        capture_audit_ledger.transition(
-                            capture_audit_job_id,
-                            JobState.SUCCEEDED if intake_clean else JobState.FAILED,
-                            None if intake_clean else "CAPTURE_INTAKE_FAILED",
-                        )
-            finally:
-                if capture_audit_conn is not None:
-                    capture_audit_conn.close()
-            try:
-                if quack_uri is not None:
-                    try:
-                        store.conn.execute("CALL quack_stop(?)", [quack_uri])
-                    except Exception as exc:  # noqa: BLE001
-                        print(
-                            "Quack market-state service shutdown failed; closing the owner connection:",
-                            f"{type(exc).__name__}: {exc}",
-                        )
+                        try:
+                            capture_audit_ledger.transition(
+                                capture_audit_job_id,
+                                JobState.SUCCEEDED if intake_clean else JobState.FAILED,
+                                None if intake_clean else "CAPTURE_INTAKE_FAILED",
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            print("Capture intake audit finalization failed:", type(exc).__name__)
             finally:
                 try:
-                    store.close()
+                    if capture_audit_conn is not None:
+                        capture_audit_conn.close()
                 finally:
                     try:
-                        process_lock.release()
+                        if quack_uri is not None:
+                            try:
+                                store.conn.execute("CALL quack_stop(?)", [quack_uri])
+                            except Exception as exc:  # noqa: BLE001
+                                print(
+                                    "Quack market-state service shutdown failed; closing the owner connection:",
+                                    f"{type(exc).__name__}: {exc}",
+                                )
                     finally:
-                        _close_optional_redis_heartbeat(heartbeat, stream_final_status)
+                        try:
+                            store.close()
+                        finally:
+                            try:
+                                process_lock.release()
+                            finally:
+                                _close_optional_redis_heartbeat(heartbeat, stream_final_status)
     return 0
 
 
