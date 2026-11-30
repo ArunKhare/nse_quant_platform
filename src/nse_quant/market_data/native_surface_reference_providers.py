@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.provider_registry import ProviderCapability, ProviderPayload
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -24,7 +25,7 @@ CALENDAR_DATASET = "expiry_calendar"
 FORWARD_DATASET = "forward_observation"
 NSE_PROVIDER_ID = "nse_fo_contract_master"
 KITE_FORWARD_PROVIDER_ID = "kite_matched_futures_forward"
-MAX_CONTRACT_MASTER_BYTES = 20_000_000
+MAX_CONTRACT_MASTER_BYTES = 100_000_000
 MAX_FORWARD_AGE = timedelta(minutes=5)
 
 
@@ -62,9 +63,12 @@ def _csv_rows(raw: bytes) -> list[dict[str, str]]:
         raise ValueError("NSE_CONTRACT_MASTER_SIZE_INVALID")
     if raw[:2] == b"\x1f\x8b":
         try:
-            raw = gzip.decompress(raw)
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
+                raw = compressed.read(MAX_CONTRACT_MASTER_BYTES + 1)
         except OSError as exc:
             raise ValueError("NSE_CONTRACT_MASTER_GZIP_INVALID") from exc
+        if not raw or len(raw) > MAX_CONTRACT_MASTER_BYTES:
+            raise ValueError("NSE_CONTRACT_MASTER_DECOMPRESSED_SIZE_INVALID")
     try:
         reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
         if not reader.fieldnames:
@@ -219,8 +223,8 @@ class KiteMatchedFuturesForwardProvider:
                     raise ValueError("KITE_FORWARD_QUOTE_MISSING")
                 symbol = key.removeprefix("NFO:")
                 expiry = next(item[0] for item in selected if item[1] == symbol)
-                last_trade = quote.get("last_trade_time")
-                if not isinstance(last_trade, datetime):
+                last_trade = normalize_kite_rest_timestamp(quote.get("last_trade_time"), field="last_trade_time")
+                if last_trade is None:
                     raise ValueError("KITE_FORWARD_LAST_TRADE_CLOCK_MISSING")
                 source_time = _aware_utc(last_trade, "KITE_FORWARD_LAST_TRADE_CLOCK_INVALID")
                 if source_time > received_at or received_at - source_time > self._max_quote_age:
