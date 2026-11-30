@@ -12,6 +12,7 @@ import duckdb
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.bronze import (
     BronzeEvent,
     BronzeEventStore,
@@ -76,40 +77,29 @@ def _capture_session(
 
 
 def _capture_historical_candle_session(journal_root: Path, name: str) -> Path:
-    session_dir = journal_root / name
-    journal = RawFrameJournal(
-        session_dir,
-        name,
-        source="kite_rest_historical",
-        origin_kind="historical_import",
+    capture_provider_candles(
+        journal_root=journal_root,
+        session_id=name,
+        candles=[
+            {
+                "date": datetime(2026, 11, 30, 10, 0),
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 1250,
+                "oi": 0,
+                "symbol": "NIFTY",
+                "interval": "1m",
+                "instrument_token": 256265,
+            }
+        ],
+        symbol="NIFTY",
+        instrument_token=256265,
+        actor_id="kite_stream",
+        code_revision="capture-test-revision",
     )
-    audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
-    try:
-        ledger = AuditLedger(audit_conn)
-        ledger.initialize()
-        job = ledger.plan_job(
-            command_name="capture.kite_source_observations@1",
-            actor_id="kite_stream",
-            scope_ref=name,
-            code_revision="capture-test-revision",
-            config_hash="d" * 64,
-        )
-        ledger.transition(job, JobState.RUNNING)
-        worker = RawFrameJournalWorker(journal, audit_job_id=job)
-        received_at = datetime(2026, 11, 30, 10, 1, tzinfo=UTC)
-        payload = b'{"date":"2026-11-30T10:00:00+05:30","open":100}'
-        assert worker.submit_observation(
-            payload,
-            payload_format="kite_historical_candle_json@1",
-            received_at=received_at,
-            exchange_ts=received_at,
-            instrument_ref="NSE:NIFTY:256265",
-        )
-        assert worker.close(clean=True)
-        ledger.transition(job, JobState.SUCCEEDED)
-    finally:
-        audit_conn.close()
-    return session_dir
+    return journal_root / name
 
 def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
     root = tmp_path / "medallion"
@@ -379,7 +369,7 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
     outcomes = _consumer(tmp_path, journal_root).run_once()
     assert len(outcomes) == 1
     assert outcomes[0]["status"] == "INGESTED"
-    assert outcomes[0]["silver"] is None
+    assert outcomes[0]["silver"]["candles"] == 1
 
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
@@ -391,5 +381,23 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
         assert row[:2] == ("kite_rest_historical", "kite_historical_candle_json@1")
         assert json.loads(row[2])["instrument_ref"] == "NSE:NIFTY:256265"
         assert json.loads(row[2])["origin_kind"] == "historical_import"
+        candle = conn.execute(
+            'SELECT symbol, instrument_token, interval, candle_ts, open, high, low, close, volume, '
+            'publication_asserted, decision_eligibility_asserted '
+            'FROM "silver"."market_candles_1m"'
+        ).fetchone()
+        assert candle == (
+            "NIFTY",
+            256265,
+            "1m",
+            datetime(2026, 11, 30, 4, 30, tzinfo=UTC),
+            100.0,
+            102.0,
+            99.0,
+            101.0,
+            1250,
+            False,
+            False,
+        )
     finally:
         conn.close()
