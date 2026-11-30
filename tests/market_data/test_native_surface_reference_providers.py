@@ -136,7 +136,11 @@ def test_kite_matched_forward_provider_emits_independent_future_observation():
             }
         },
     )
-    provider = KiteMatchedFuturesForwardProvider(kite, clock=lambda: received)
+    def receipt_clock():
+        assert kite.requested == ["NFO:NIFTY26DECFUT"]
+        return received
+
+    provider = KiteMatchedFuturesForwardProvider(kite, clock=receipt_clock)
     payloads = provider.fetch_reference_data(
         "forward_observation",
         "NIFTY",
