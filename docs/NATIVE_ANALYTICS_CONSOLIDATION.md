@@ -170,9 +170,10 @@ representation of each decoded Kite REST candle (not raw HTTP response bytes),
 with the provider candle timestamp, NSE symbol/token/interval reference, and
 `historical_import` origin. A bounded asynchronous journal worker applies
 backpressure for larger historical warm-up ranges. The owner polls the Kite
-historical 1-minute endpoint for completed candles and submits only timestamps
-newer than its in-process high-water mark; overlapping REST reads are used to
-cover provider publication delay.
+historical 1-minute endpoint for completed candles. It fingerprints a bounded
+overlap window, submits new candles and changed provider revisions, and skips
+unchanged repeats. The high-water timestamp and recent fingerprints are
+in-process only; they are not restart-durable.
 
 The Medallion consumer validates source/origin, envelope and payload hashes,
 provider instrument identity, 1-minute interval, candle/exchange clock
