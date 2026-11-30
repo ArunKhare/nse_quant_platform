@@ -751,7 +751,11 @@ with three versioned dataset-specific contracts:
   clock and receipt-clock consistency.
 
 Tests exercise each normalizer through provider-neutral Bronze ingestion,
-append-only Silver assessment and exact replay. Invalid calendar, rate and
+append-only Silver assessment and exact replay. The shared Silver service now
+fully qualifies catalog/schema/table references (including databases named
+`silver`) and persists/verifies `source_observation_id` as required Silver
+lineage metadata. A regression test rejects a tampered observation ID. Focused
+and full QA remain pending. Invalid calendar, rate and
 forward records are quarantined. The implementation deliberately does not
 choose provider/source authority, create a provider configuration, infer
 forwards from spot, resolve latest Silver rows, build/publish Gold, or schedule
