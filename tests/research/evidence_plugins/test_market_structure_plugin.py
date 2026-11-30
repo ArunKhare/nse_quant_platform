@@ -308,7 +308,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
     rows = [
         candle_row(
             ts=decision_ts.replace(
-    hour=3, minute=45, second=0, microsecond=0
+                hour=3, minute=45, second=0, microsecond=0
             ) + timedelta(minutes=index),
             high=110,
             low=90,
