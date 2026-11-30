@@ -230,33 +230,52 @@ def evaluate_medallion_multi_timeframe_warmup(
             bar.bucket_start.replace(tzinfo=UTC).astimezone(IST).date().isoformat() for bar in selected_bars
         }
         quality_by_date = {item.session_date: item for item in history.quality}
-        selected_quality = [quality_by_date[day] for day in sorted(selected_dates) if day in quality_by_date]
         expected_session_dates: set[str] = set()
         if selected_dates:
             first_selected = min(datetime.fromisoformat(day).date() for day in selected_dates)
             last_selected = max(datetime.fromisoformat(day).date() for day in selected_dates)
             expected_session_dates = {
                 session.session_date.isoformat()
-                for session in calendar.sessions_between(first_selected, last_selected, include_special=True)
+                for session in calendar.sessions_between(
+                    first_selected, last_selected, include_special=True
+                )
             }
+        selected_quality = [
+            quality_by_date[day]
+            for day in sorted(expected_session_dates)
+            if day in quality_by_date
+        ]
         quality_complete = (
             len(selected_dates) > 0
-            and len(selected_quality) == len(selected_dates)
             and expected_session_dates.issubset(quality_by_date)
+            and len(selected_quality) == len(expected_session_dates)
             and all(item.complete for item in selected_quality)
         )
-        pins = tuple(_session_pin(day, lineage_by_day[day]) for day in sorted(selected_dates) if day in lineage_by_day)
-        quality_passed = quality_complete and len(selected_bars) >= required and len(pins) == len(selected_dates)
+        pins = tuple(
+            _session_pin(day, lineage_by_day[day])
+            for day in sorted(expected_session_dates)
+            if day in lineage_by_day
+        )
+        quality_passed = (
+            quality_complete
+            and len(selected_bars) >= required
+            and len(pins) == len(expected_session_dates)
+        )
         if selected_bars:
             starts = [bar.bucket_start.replace(tzinfo=UTC) for bar in selected_bars]
             interval_delta = timedelta(minutes=interval)
             window_start = starts[0]
             window_end = starts[-1] + interval_delta
             latest_at = window_end
+            starts_by_session: dict[str, list[datetime]] = {}
+            for start in starts:
+                session_day = start.astimezone(IST).date().isoformat()
+                starts_by_session.setdefault(session_day, []).append(start)
             maximum_gap = max(
                 (
                     int((right - (left + interval_delta)).total_seconds())
-                    for left, right in zip(starts, starts[1:], strict=False)
+                    for session_starts in starts_by_session.values()
+                    for left, right in zip(session_starts, session_starts[1:], strict=False)
                 ),
                 default=0,
             )
