@@ -441,6 +441,9 @@ class RawFrameJournalWorker:
         with self._lock:
             if not self._accepting or self._failed.is_set():
                 self._rejected += 1
+                if not self._closed.is_set():
+                    self._last_error = self._last_error or "INTAKE_NOT_ACCEPTING"
+                    self._failed.set()
                 return False
             exchange_ts = tick.get("exchange_timestamp")
             if exchange_ts is not None and (
