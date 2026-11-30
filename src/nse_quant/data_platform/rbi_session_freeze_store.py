@@ -130,6 +130,7 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
         or metadata.get("day_count") != "ACT/365"
         or type(max_age) is not int
         or max_age != 10
+        or auction_date > published_date
         or auction_date > freeze_clock.date()
         or published_date > freeze_clock.date()
         or (freeze_clock.date() - auction_date).days > max_age
@@ -144,6 +145,7 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
         isinstance(ytm, bool)
         or not isinstance(ytm, (int, float))
         or not math.isfinite(float(ytm))
+        or not -100.0 < float(ytm) <= 100.0
         or isinstance(derived_rate, bool)
         or not isinstance(derived_rate, (int, float))
         or not math.isfinite(float(derived_rate))
