@@ -69,6 +69,19 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
     if versions and versions != [(1, VERSION)]:
         raise ValueError("NATIVE_OPTION_SILVER_SCHEMA_UNSUPPORTED")
     conn.execute(
+        'CREATE TABLE IF NOT EXISTS "silver"."native_option_chain_snapshots" ('
+        "capture_event_id VARCHAR PRIMARY KEY, envelope_hash VARCHAR NOT NULL, "
+        "payload_hash VARCHAR NOT NULL, recording_fingerprint VARCHAR NOT NULL, "
+        "capture_session_id VARCHAR NOT NULL, source_record_id VARCHAR NOT NULL, "
+        "snapshot_id VARCHAR NOT NULL, source_label VARCHAR NOT NULL, "
+        "snapshot_ts TIMESTAMPTZ NOT NULL, underlying VARCHAR NOT NULL, "
+        "expiry DATE NOT NULL, spot DOUBLE NOT NULL, is_market_open BOOLEAN NOT NULL, "
+        "source_payload BLOB NOT NULL, normalized_at TIMESTAMPTZ NOT NULL, "
+        "recorded_at TIMESTAMPTZ NOT NULL, job_id VARCHAR NOT NULL, "
+        "publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
+        "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
+    )
+    conn.execute(
         'CREATE TABLE IF NOT EXISTS "silver"."native_option_quotes" ('
         "source_observation_id VARCHAR PRIMARY KEY, revision_id VARCHAR NOT NULL, "
         "capture_event_id VARCHAR NOT NULL, envelope_hash VARCHAR NOT NULL, "
@@ -82,7 +95,7 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         "lot_size BIGINT NOT NULL, ltp DOUBLE, bid DOUBLE, ask DOUBLE, "
         "volume BIGINT, oi BIGINT, exchange_ts TIMESTAMPTZ, trade_ts TIMESTAMPTZ, "
         "quote_received_at TIMESTAMPTZ NOT NULL, capture_received_at TIMESTAMPTZ NOT NULL, "
-        "source_payload BLOB NOT NULL, normalized_at TIMESTAMPTZ NOT NULL, "
+        "normalized_at TIMESTAMPTZ NOT NULL, "
         "recorded_at TIMESTAMPTZ NOT NULL, job_id VARCHAR NOT NULL, "
         "publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
         "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
@@ -128,6 +141,25 @@ def normalize_native_option_chain_session(
     ledger = AuditLedger(conn)
     ledger.register_contract(
         DatasetContract(
+            name="silver.native_option_chain_snapshots",
+            version="1",
+            layer=Layer.SILVER,
+            write_policy=WritePolicy.APPEND_REVISIONS,
+            entity_keys=("capture_event_id",),
+            required_columns=(
+                "capture_event_id",
+                "envelope_hash",
+                "payload_hash",
+                "recording_fingerprint",
+                "source_label",
+                "snapshot_ts",
+                "source_payload",
+            ),
+            owner="medallion_native_option_chain_silver",
+        )
+    )
+    ledger.register_contract(
+        DatasetContract(
             name="silver.native_option_quotes",
             version="1",
             layer=Layer.SILVER,
@@ -143,7 +175,6 @@ def normalize_native_option_chain_session(
                 "snapshot_id",
                 "source_ordinal",
                 "quote_received_at",
-                "source_payload",
             ),
             owner="medallion_native_option_chain_silver",
         )
@@ -169,6 +200,7 @@ def normalize_native_option_chain_session(
     if len(events) > MAX_SNAPSHOTS_PER_SESSION:
         raise ValueError("NATIVE_OPTION_SILVER_SESSION_SNAPSHOT_BOUND")
 
+    prepared_snapshots: list[tuple[object, ...]] = []
     prepared: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str, int]] = []
     for event in events:
@@ -208,6 +240,24 @@ def normalize_native_option_chain_session(
         capture_clock = _aware(capture_received)
         if snapshot_clock != capture_clock:
             raise ValueError("NATIVE_OPTION_SILVER_CAPTURE_CLOCK_MISMATCH")
+        prepared_snapshots.append(
+            (
+                event_id,
+                envelope_hash,
+                payload_hash,
+                recording_fingerprint,
+                capture_session_id,
+                source_record_id,
+                payload_hash,
+                source_label,
+                snapshot_clock,
+                snapshot["underlying"],
+                date.fromisoformat(snapshot["expiry"]),
+                float(snapshot["spot"]),
+                snapshot["is_market_open"],
+                payload,
+            )
+        )
         records = derive_records(
             payload,
             snapshot_id=payload_hash,
@@ -258,7 +308,6 @@ def normalize_native_option_chain_session(
                     _optional_clock(quote["trade_ts"]),
                     _aware(quote["received_at"]),
                     capture_clock,
-                    payload,
                 )
             )
         lineage.append((str(event_id), recording_fingerprint, payload_hash, len(records)))
@@ -275,9 +324,57 @@ def normalize_native_option_chain_session(
     normalized_at = datetime.now(UTC)
     inserted = 0
     exact_retries = 0
+    inserted_snapshots = 0
+    exact_snapshot_retries = 0
     with ledger.execution(job_id):
         conn.execute("BEGIN TRANSACTION")
         try:
+            for snapshot_row in prepared_snapshots:
+                existing_snapshot = conn.execute(
+                    """
+                    SELECT envelope_hash, payload_hash, recording_fingerprint,
+                           source_label, source_payload
+                    FROM silver.native_option_chain_snapshots
+                    WHERE capture_event_id=?
+                    """,
+                    [snapshot_row[0]],
+                ).fetchone()
+                expected_snapshot = (
+                    snapshot_row[1],
+                    snapshot_row[2],
+                    snapshot_row[3],
+                    snapshot_row[7],
+                    snapshot_row[13],
+                )
+                if existing_snapshot is not None:
+                    if (
+                        existing_snapshot[:4] != expected_snapshot[:4]
+                        or bytes(existing_snapshot[4]) != expected_snapshot[4]
+                    ):
+                        raise ValueError("NATIVE_OPTION_SILVER_SNAPSHOT_IMMUTABLE_CONFLICT")
+                    exact_snapshot_retries += 1
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO silver.native_option_chain_snapshots (
+                        capture_event_id, envelope_hash, payload_hash,
+                        recording_fingerprint, capture_session_id, source_record_id,
+                        snapshot_id, source_label, snapshot_ts, underlying, expiry,
+                        spot, is_market_open, source_payload, normalized_at,
+                        recorded_at, job_id, publication_asserted,
+                        decision_eligibility_asserted
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    [
+                        *snapshot_row,
+                        normalized_at,
+                        normalized_at,
+                        job_id,
+                        False,
+                        False,
+                    ],
+                )
+                inserted_snapshots += 1
             for row in prepared:
                 existing = conn.execute(
                     """
@@ -288,11 +385,10 @@ def normalize_native_option_chain_session(
                     """,
                     [row[0]],
                 ).fetchone()
-                expected = (row[1], row[3], row[4], row[5], row[30])
+                expected = (row[1], row[3], row[4], row[5])
                 if existing is not None:
                     if (
-                        existing[:4] != expected[:4]
-                        or bytes(existing[4]) != expected[4]
+                        existing != expected
                     ):
                         raise ValueError("NATIVE_OPTION_SILVER_IMMUTABLE_CONFLICT")
                     exact_retries += 1
@@ -307,11 +403,11 @@ def normalize_native_option_chain_session(
                         spot, is_market_open,
                         tradingsymbol, instrument_token, strike, option_type,
                         lot_size, ltp, bid, ask, volume, oi, exchange_ts, trade_ts,
-                        quote_received_at, capture_received_at, source_payload,
+                        quote_received_at, capture_received_at,
                         normalized_at, recorded_at, job_id, publication_asserted,
                         decision_eligibility_asserted
                     ) VALUES (
-                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
                     )
                     """,
                     [
@@ -335,6 +431,8 @@ def normalize_native_option_chain_session(
         "source_observations": len(prepared),
         "inserted_observations": inserted,
         "exact_retries": exact_retries,
+        "inserted_snapshots": inserted_snapshots,
+        "exact_snapshot_retries": exact_snapshot_retries,
         "lineage_sha256": lineage_hash,
         "job_id": job_id,
         "publication_asserted": False,
