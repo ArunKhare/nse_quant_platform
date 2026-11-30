@@ -24,7 +24,8 @@ IST = ZoneInfo("Asia/Kolkata")
 CALENDAR_DATASET = "expiry_calendar"
 RATE_DATASET = "risk_free_rate"
 FORWARD_DATASET = "forward_observation"
-RATE_CONVENTION = "annual_continuously_compounded"\nMAX_MATCHED_FORWARD_AGE = timedelta(minutes=5)
+RATE_CONVENTION = "annual_continuously_compounded"
+MAX_MATCHED_FORWARD_AGE = timedelta(minutes=5)
 
 
 def _canonical(value: object) -> bytes:
