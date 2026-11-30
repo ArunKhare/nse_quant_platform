@@ -229,6 +229,15 @@ the resolver automatically from `run_forever`; the orchestrator must pass
 the exact resolver output to the owner API. Paper-loop inputs and live-order
 execution remain unchanged.
 
+The reference-data normalizer uses a separate Silver database because
+`normalize_reference_data_batch` rejects a Bronze/Silver database identity
+collision. The configured owner resolves this database as
+`medallion.silver.root_path / "reference_data.duckdb"` (rebased with
+`TRADING_DATA_ROOT` like the other layer roots). The session-freeze ledger
+remains in the unified owner database; reference-data Silver remains separate.
+This avoids mixing the raw reference-data assessment store with the owner’s
+Bronze and immutable session-freeze ledger.
+
 Focused QA (PowerShell):
 
 ```powershell
