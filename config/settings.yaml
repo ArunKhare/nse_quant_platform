@@ -263,6 +263,15 @@ quack:
   threads: 2
   max_age_seconds: 60
 
+native_surface_quack:
+  # Separate authenticated endpoint owned by the Medallion writer process.
+  # Enable with NATIVE_SURFACE_QUACK__ENABLED=true and provide its token via .env.
+  enabled: false
+  port: 8766
+  memory_limit: 512MB
+  threads: 2
+  max_age_seconds: 300
+
 
 medallion:
   enabled: true
