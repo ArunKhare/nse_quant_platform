@@ -94,7 +94,9 @@ implemented in `analytics_warmup_store.py`.
   timeframe), pins selected sessions with SHA-256 source manifests and can
   persist each timeframe checkpoint through the existing audited CAS store.
   It does not add intervals, calculate/publish Gold, or grant decision
-  eligibility.
+  eligibility. The adapter is currently an explicit callable; runtime
+  scheduling and governed policy-registry integration are not part of this
+  tranche.
 
 Focused acceptance:
 `uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py tests/data_platform/test_medallion_har_rv_warmup.py tests/data_platform/test_medallion_multi_timeframe_warmup.py -q`
