@@ -34,7 +34,8 @@ def _canonical(value: object) -> bytes:
 
 
 def _batch_key(
-    *, provider_id: str, dataset: str, subject: str, from_dt: datetime, to_dt: datetime
+    *, provider_id: str, dataset: str, subject: str, from_dt: datetime, to_dt: datetime,
+    acquisition_id: str | None = None,
 ) -> str:
     if (
         from_dt.tzinfo is None
@@ -52,6 +53,10 @@ def _batch_key(
         from_dt.astimezone(UTC).isoformat(),
         to_dt.astimezone(UTC).isoformat(),
     ]
+    if acquisition_id is not None:
+        if not isinstance(acquisition_id, str) or not acquisition_id.strip() or acquisition_id.strip() != acquisition_id:
+            raise ValueError("NATIVE_SURFACE_REFERENCE_ACQUISITION_ID_INVALID")
+        scope.append(acquisition_id)
     return hashlib.sha256(_canonical(scope)).hexdigest()
 
 
@@ -67,6 +72,7 @@ def _acquire_and_normalize(
     normalizer: Any,
     actor_id: str,
     code_revision: str,
+    acquisition_id: str | None = None,
 ) -> dict[str, Any]:
     initialize_reference_data_silver(silver)
     provider_id = provider.provider_id
@@ -76,6 +82,7 @@ def _acquire_and_normalize(
         subject=subject,
         from_dt=from_dt,
         to_dt=to_dt,
+        acquisition_id=acquisition_id,
     )
     store = BronzeEventStore(bronze)
     store.verify_target()
@@ -116,6 +123,7 @@ def _acquire_and_normalize(
             to_dt=to_dt,
             actor_id=actor_id,
             code_revision=code_revision,
+            acquisition_id=acquisition_id,
         )
         if acquisition.get("batch_key") != batch_key:
             raise ValueError("NATIVE_SURFACE_REFERENCE_INGESTION_SCOPE_MISMATCH")
@@ -157,6 +165,7 @@ def acquire_and_normalize_nse_expiry_calendar(
     to_dt: datetime,
     actor_id: str,
     code_revision: str,
+    acquisition_id: str | None = None,
 ) -> dict[str, Any]:
     """Ingest and normalize one exact NSE contract-master expiry snapshot."""
     return _acquire_and_normalize(
@@ -170,6 +179,7 @@ def acquire_and_normalize_nse_expiry_calendar(
         normalizer=NSEExpiryCalendarNormalizer(),
         actor_id=actor_id,
         code_revision=code_revision,
+        acquisition_id=acquisition_id,
     )
 
 
@@ -183,6 +193,7 @@ def acquire_and_normalize_kite_matched_forwards(
     to_dt: datetime,
     actor_id: str,
     code_revision: str,
+    acquisition_id: str | None = None,
 ) -> dict[str, Any]:
     """Ingest and normalize explicitly observed Kite NFO futures forwards."""
     return _acquire_and_normalize(
@@ -196,4 +207,5 @@ def acquire_and_normalize_kite_matched_forwards(
         normalizer=MatchedForwardNormalizer(),
         actor_id=actor_id,
         code_revision=code_revision,
+        acquisition_id=acquisition_id,
     )
