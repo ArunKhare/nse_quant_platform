@@ -13,7 +13,7 @@ import hashlib
 import io
 import json
 import math
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -307,7 +307,7 @@ class NSEExpiryCalendarNormalizer:
         raise ValueError("NSE_CONTRACT_MASTER_REQUIRED_COLUMN_MISSING")
 
     @staticmethod
-    def _expiry(value: str):
+    def _expiry(value: str) -> date:
         for fmt in ("%Y-%m-%d", "%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y"):
             try:
                 return datetime.strptime(value.strip(), fmt).date()
