@@ -267,7 +267,7 @@ class RedisProcessHeartbeatWorker:
             self._consecutive_failures += 1
             attempts = self._consecutive_failures
             self._last_error = type(exc).__name__
-            self._state = "REDIS_UNAVAILABLE" if self._stop.is_set() else "RECONNECTING"
+            self._state = "RECONNECTING"
         logging.getLogger(__name__).warning(
             "Optional Redis heartbeat unavailable for role %s; retry %d (%s)",
             self._role,
