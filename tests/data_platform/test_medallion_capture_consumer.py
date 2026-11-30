@@ -12,12 +12,12 @@ import duckdb
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.bronze import (
     BronzeEvent,
     BronzeEventStore,
     qualified_bronze_name,
 )
+from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.medallion_capture_consumer import (
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
