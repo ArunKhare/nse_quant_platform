@@ -736,3 +736,36 @@ A P1 item is complete only when:
 The user confirmed focused and full QA/tests passed for the unified native surface persistence/replay tranche on branch `feat/md02-native-surface-integration`. This accepts the software integration regression only. The compatibility sidecar remains the operational fallback. No production provider/source authority, continuous owner orchestration, paper-loop provider cutover, decision eligibility, live execution, historical backfill or sidecar retirement is authorized by this QA result.
 
 The next dependency is source readiness: the existing provider-neutral reference Bronze/Silver framework explicitly does not select source authority, and no reviewed dataset-specific expiry-calendar, forward or risk-free-rate normalizer/provider set is established. The owner lifecycle must not synthesize or silently select these inputs. Resolve and implement those governed source contracts before scheduling native surface recording from the continuous owner.
+
+
+### Native surface reference normalizers — implementation; QA pending
+
+Implemented `nse_quant.data_platform.native_surface_reference_normalizers`
+with three versioned dataset-specific contracts:
+
+- expiry calendar snapshot: source/availability clocks, ordered unique expiry
+  instants and India-local expiry dates;
+- risk-free rate: finite expiry-specific annual rate with explicit
+  continuously compounded convention and source availability;
+- matched forward observation: positive forward, exact underlying, source
+  clock and receipt-clock consistency.
+
+Tests exercise each normalizer through provider-neutral Bronze ingestion,
+append-only Silver assessment and exact replay. Invalid calendar, rate and
+forward records are quarantined. The implementation deliberately does not
+choose provider/source authority, create a provider configuration, infer
+forwards from spot, resolve latest Silver rows, build/publish Gold, or schedule
+the recorder in the continuous owner.
+
+Focused QA (PowerShell):
+
+```powershell
+uv run pytest tests/data_platform/test_native_surface_reference_normalizers.py tests/data_platform/test_reference_data_silver.py tests/market_data/test_reference_data_ingestion.py -q
+uv run ruff check src/nse_quant/data_platform/native_surface_reference_normalizers.py tests/data_platform/test_native_surface_reference_normalizers.py
+uv run mypy src/nse_quant/data_platform/native_surface_reference_normalizers.py tests/data_platform/test_native_surface_reference_normalizers.py
+```
+
+Then run the repository-wide quality gates in Section 11. QA is pending; do
+not proceed to owner-loop orchestration or source cutover until the focused
+and full gates pass and the provider/source authority decision is separately
+reviewed. See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`.
