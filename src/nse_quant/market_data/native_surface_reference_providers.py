@@ -8,7 +8,8 @@ Neither provider is registered globally or selected implicitly.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
+import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,6 +38,18 @@ def _aware_utc(value: datetime, code: str) -> datetime:
 
 def _expiry_close(value: date) -> datetime:
     return datetime.combine(value, time(15, 30), tzinfo=IST)
+
+def _parse_expiry(value: object) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not isinstance(value, str):
+        raise ValueError("KITE_FORWARD_EXPIRY_INVALID")
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError as exc:
+        raise ValueError("KITE_FORWARD_EXPIRY_INVALID") from exc
 
 
 class NSEExpiryCalendarProvider:
@@ -88,6 +101,7 @@ class NSEExpiryCalendarProvider:
             or not isinstance(release_id, str)
             or not release_id
             or release_id.strip() != release_id
+            or ":" in release_id
             or len(release_id.encode()) > 48
             or first_seen > received_at
         ):
