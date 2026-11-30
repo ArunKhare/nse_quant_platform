@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from multiprocessing import get_context
@@ -382,7 +383,7 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             received_at,
         )
         assert bytes(row[4]) == payload
-        assert row[5] == __import__("hashlib").sha256(payload).hexdigest()
+        assert row[5] == hashlib.sha256(payload).hexdigest()
         assert row[6] == NATIVE_CODEC_VERSION
         envelope = json.loads(row[7])
         assert envelope["instrument_ref"] == "NIFTY:2026-12-03"
