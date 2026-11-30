@@ -92,6 +92,28 @@ Kite / received artifacts
   -> Exact replay
 ```
 
+## Run the Medallion capture store owner
+
+Run the owner in a separate terminal from `kite_stream`. It is the sole
+writer of `data/medallion/medallion.duckdb`; `kite_stream` writes only its
+durable session journal and never opens this database.
+
+```powershell
+$revision = (git rev-parse HEAD).Trim()
+uv run python scripts/run_medallion_store_owner.py --code-revision $revision
+```
+
+The process polls `medallion.bronze.root_path/journals`, ingests only CLOSED,
+sealed and acknowledged sessions whose capture audit job is SUCCEEDED, and
+holds an exclusive OS-level owner lock for its lifetime. Stop it with Ctrl+C.
+Use `--once` for one discovery/import pass.
+
+Do not start a second Medallion owner. Do not point the transitional
+`drain_capture` utility at `medallion.duckdb`. Active, failed, empty or
+unaudited capture sessions are not ingested. This owner currently performs
+Bronze intake only; it does not imply Silver/Gold readiness, publication,
+decision eligibility or production cutover.
+
 ## Daily operations
 
 1. Confirm kill switch is clear.
