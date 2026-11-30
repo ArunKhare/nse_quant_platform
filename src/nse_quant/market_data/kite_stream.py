@@ -891,6 +891,18 @@ def main() -> int:
                     payload["medallion"] = {
                         "option_stream": medallion_status,
                         "native_option_chain": native_medallion_status,
+                        "capture_intake": (
+                            {
+                                "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
+                                "submitted": capture_intake_worker.submitted_count,
+                                "durable": capture_intake_worker.durable_count,
+                                "pending": capture_intake_worker.pending_count,
+                                "rejected": capture_intake_worker.rejected_count,
+                                "last_error": capture_intake_worker.last_error,
+                            }
+                            if capture_intake_worker is not None
+                            else capture_intake_status
+                        ),
                         "decision_eligibility_asserted": False,
                     }
                     published_path = publish_market_state_snapshot(
