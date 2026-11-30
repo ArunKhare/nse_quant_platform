@@ -194,13 +194,18 @@ is emitted only when every expected source minute is present exactly once;
 affected buckets are omitted and partial final buckets are never emitted.
 The Medallion reader selects latest revisions as of an explicit aware timestamp
 and returns exact source observation/revision/payload pins for downstream
-lineage. The existing UTC wall-clock resampler remains for legacy consumers and
-has not yet been migrated. Holiday closures and special sessions are supplied
-through governed `trading_calendar` settings; the application does not yet
-fetch or certify official NSE calendar updates. Derived bars are not persisted
-to Silver/Gold, and restart cursor recovery, exchange holiday-data governance
-and RV/HAR-RV warmup remain pending. No warmup readiness or decision eligibility
-is granted.
+lineage. A multi-session history adapter now applies the same session contract
+to legacy research evidence inputs, resolving the calendar from the store's
+governed settings and requiring each 1-minute source candle to have completed
+by the explicit as-of clock. The multi-timeframe trend, technical-indicator,
+volume-flow and market-structure evidence plugins now use this adapter instead
+of UTC wall-clock buckets. The older UTC resampler remains available for
+non-migrated legacy consumers, including the offline spot-feature builder.
+Holiday closures and special sessions are supplied through governed
+`trading_calendar` settings; the application does not yet fetch or certify
+official NSE calendar updates. Derived bars are not persisted to Silver/Gold,
+and restart cursor recovery, exchange holiday-data governance and RV/HAR-RV
+warmup remain pending. No warmup readiness or decision eligibility is granted.
 
 ## 6. Sequential implementation order
 
