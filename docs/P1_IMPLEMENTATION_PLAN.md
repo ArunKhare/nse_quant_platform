@@ -342,6 +342,16 @@ Implementation must follow the target contracts in the charter and
 The capture-side implementation does not authorize operational cutover,
 decision eligibility, paper-loop consumer migration or live broker execution.
 
+**Focused QA (PowerShell):**
+
+```powershell
+uv run pytest tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_capture_health_integration.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py -q
+uv run ruff check src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/capture_health.py src/nse_quant/data_platform/bronze_import.py src/nse_quant/data_platform/drain_capture.py src/nse_quant/market_data/kite_stream.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py
+uv run mypy src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/capture_health.py src/nse_quant/data_platform/bronze_import.py src/nse_quant/data_platform/drain_capture.py src/nse_quant/market_data/kite_stream.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_capture_health.py tests/data_platform/test_bronze.py tests/market_data/test_kite_stream_market_state.py
+```
+
+After focused QA, run the repository-wide Ruff, mypy and pytest gates.
+
 ### Silver
 
 - Normalize and validate exact Bronze inputs.
