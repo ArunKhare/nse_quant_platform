@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from nse_quant.core.settings import (
+    MedallionSettings,
     MedallionWarmupInstrumentSettings,
     MedallionWarmupPolicySettings,
     MedallionWarmupSettings,
@@ -120,6 +121,18 @@ def test_policy_registry_rejects_duplicate_family_timeframe_and_policy_id() -> N
     with pytest.raises(ValidationError, match="policy_id values must be unique"):
         MedallionWarmupSettings(policies=[policy, duplicate_id])
 
+
+
+def test_enabled_warmup_requires_medallion_bronze_and_silver() -> None:
+    with pytest.raises(ValidationError, match="requires Medallion, Bronze, and Silver"):
+        MedallionSettings(
+            bronze={"enabled": False},
+            warmup={
+                "enabled": True,
+                "instruments": [{"symbol": "NIFTY", "instrument_token": 256265}],
+                "policies": [_rv_policy()],
+            },
+        )
 
 def test_policy_rejects_duplicate_dependencies() -> None:
     with pytest.raises(ValidationError, match="must not contain duplicates"):
