@@ -301,7 +301,7 @@ def test_unsupported_timeframe_raises_value_error(
 
 
 def test_15m_structure_uses_completed_buckets() -> None:
-    decision_ts = datetime(2024, 1, 2, 4, 15, tzinfo=UTC)
+    decision_ts = datetime(2024, 1, 2, 4, 15, 1, tzinfo=UTC)
 
     rows = [
         candle_row(
@@ -371,7 +371,9 @@ def test_daily_structure_uses_provider_daily_candles() -> None:
         daily_rows=daily_rows,
     )
 
-    result = plugin.build(build_context())
+    result = plugin.build(
+        build_context(decision_ts=datetime(2026, 10, 31, 10, 0, tzinfo=UTC))
+    )
     daily = result["timeframes"]["day"]
 
     assert result["complete"] is True
