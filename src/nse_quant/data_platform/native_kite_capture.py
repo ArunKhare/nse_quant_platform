@@ -121,11 +121,30 @@ class RawFrameJournal:
         )
         self._seals.append(seal_name)
 
-    def append(self, payload: bytes, *, received_at: datetime, payload_format: str) -> str:
+    def append(
+        self,
+        payload: bytes,
+        *,
+        received_at: datetime,
+        payload_format: str,
+        exchange_ts: datetime | None = None,
+        provider_event_id: str | None = None,
+        instrument_ref: str | None = None,
+    ) -> str:
         if not isinstance(payload, bytes) or len(payload) > 1_048_576:
             raise ValueError("Raw payload must be bytes and at most 1 MiB")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("Receipt timestamp must be timezone-aware")
+        if exchange_ts is not None and (
+            not isinstance(exchange_ts, datetime)
+            or exchange_ts.tzinfo is None
+            or exchange_ts.utcoffset() is None
+        ):
+            raise ValueError("Exchange timestamp must be timezone-aware")
+        if provider_event_id is not None and not isinstance(provider_event_id, str):
+            raise ValueError("Provider event identity must be a string")
+        if instrument_ref is not None and not isinstance(instrument_ref, str):
+            raise ValueError("Provider instrument reference must be a string")
         with self._lock:
             if self._closed or self._failed:
                 raise CaptureFailure("Journal is closed or failed")
@@ -141,9 +160,13 @@ class RawFrameJournal:
                         "payload_base64": base64.b64encode(payload).decode("ascii"),
                         "payload_format": payload_format,
                         "origin_kind": "live_provider",
-                        "exchange_ts": None,
-                        "provider_event_id": None,
-                        "instrument_ref": None,
+                        "exchange_ts": (
+                            exchange_ts.astimezone(UTC).isoformat()
+                            if exchange_ts is not None
+                            else None
+                        ),
+                        "provider_event_id": provider_event_id,
+                        "instrument_ref": instrument_ref,
                     }
                 )
                 + b"\n"
@@ -295,7 +318,9 @@ class RawFrameJournalWorker:
             raise ValueError("Capture close timeout must be positive")
         self.journal = journal
         self.audit_job_id = audit_job_id
-        self._queue: queue.Queue[tuple[bytes, datetime, str]] = queue.Queue(
+        self._queue: queue.Queue[
+            tuple[bytes, datetime, str, datetime | None, str | None, str | None]
+        ] = queue.Queue(
             maxsize=queue_capacity
         )
         self._stop = Event()
@@ -348,9 +373,29 @@ class RawFrameJournalWorker:
                 self._rejected += 1
                 return False
             try:
-                self._queue.put_nowait(
-                    (raw, received_at.astimezone(UTC), "kite_decoded_tick_json@1")
+                exchange_ts = tick.get("exchange_timestamp")
+            if exchange_ts is not None and (
+                not isinstance(exchange_ts, datetime)
+                or exchange_ts.tzinfo is None
+                or exchange_ts.utcoffset() is None
+            ):
+                exchange_ts = None
+            instrument_token = tick.get("instrument_token")
+            instrument_ref = (
+                str(instrument_token)
+                if isinstance(instrument_token, (str, int)) and not isinstance(instrument_token, bool)
+                else None
+            )
+            self._queue.put_nowait(
+                (
+                    raw,
+                    received_at.astimezone(UTC),
+                    "kite_decoded_tick_json@1",
+                    exchange_ts,
+                    None,
+                    instrument_ref,
                 )
+            )
             except queue.Full:
                 self._rejected += 1
                 self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
@@ -412,7 +457,14 @@ class RawFrameJournalWorker:
         try:
             while not self._stop.is_set() or not self._queue.empty():
                 try:
-                    payload, received_at, payload_format = self._queue.get(timeout=0.1)
+                    (
+                        payload,
+                        received_at,
+                        payload_format,
+                        exchange_ts,
+                        provider_event_id,
+                        instrument_ref,
+                    ) = self._queue.get(timeout=0.1)
                 except queue.Empty:
                     continue
                 try:
@@ -421,6 +473,9 @@ class RawFrameJournalWorker:
                             payload,
                             received_at=received_at,
                             payload_format=payload_format,
+                            exchange_ts=exchange_ts,
+                            provider_event_id=provider_event_id,
+                            instrument_ref=instrument_ref,
                         )
                         with self._lock:
                             self._durable += 1
