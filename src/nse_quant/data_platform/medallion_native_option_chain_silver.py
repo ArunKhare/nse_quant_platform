@@ -23,8 +23,9 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     replay_snapshot,
 )
 
-VERSION = "medallion-native-option-chain-silver@1"
-COMMAND = "medallion.normalize_native_option_chain@1"
+VERSION = "medallion-native-option-chain-silver@2"
+PREVIOUS_VERSION = "medallion-native-option-chain-silver@1"
+COMMAND = "medallion.normalize_native_option_chain@2"
 MAX_SNAPSHOTS_PER_SESSION = 100_000
 MAX_QUOTES_PER_SESSION = 2_000_000
 
@@ -66,11 +67,12 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
     versions = conn.execute(
         'SELECT version, definition FROM "silver"."native_option_chain_schema_versions"'
     ).fetchall()
-    if versions and versions != [(1, VERSION)]:
+    if versions not in ([], [(1, PREVIOUS_VERSION)], [(2, VERSION)]):
         raise ValueError("NATIVE_OPTION_SILVER_SCHEMA_UNSUPPORTED")
     conn.execute(
         'CREATE TABLE IF NOT EXISTS "silver"."native_option_chain_snapshots" ('
-        "capture_event_id VARCHAR PRIMARY KEY, envelope_hash VARCHAR NOT NULL, "
+        "capture_event_id VARCHAR PRIMARY KEY, source_observation_id VARCHAR NOT NULL, "
+        "revision_id VARCHAR NOT NULL, envelope_hash VARCHAR NOT NULL, "
         "payload_hash VARCHAR NOT NULL, recording_fingerprint VARCHAR NOT NULL, "
         "capture_session_id VARCHAR NOT NULL, source_record_id VARCHAR NOT NULL, "
         "snapshot_id VARCHAR NOT NULL, source_label VARCHAR NOT NULL, "
@@ -100,7 +102,41 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         "publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
         "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
     )
-    if not versions:
+    if versions == [(1, PREVIOUS_VERSION)]:
+        # Migrate legacy snapshots using immutable Bronze identity/content pins.
+        conn.execute(
+            'ALTER TABLE "silver"."native_option_chain_snapshots" '
+            'ADD COLUMN IF NOT EXISTS source_observation_id VARCHAR'
+        )
+        conn.execute(
+            'ALTER TABLE "silver"."native_option_chain_snapshots" '
+            'ADD COLUMN IF NOT EXISTS revision_id VARCHAR'
+        )
+        legacy_rows = conn.execute(
+            'SELECT capture_event_id, envelope_hash, payload_hash '
+            'FROM "silver"."native_option_chain_snapshots" '
+            'WHERE source_observation_id IS NULL OR revision_id IS NULL'
+        ).fetchall()
+        for event_id, envelope_hash, payload_hash in legacy_rows:
+            source_id = _sha(_canonical([VERSION, event_id]))
+            revision_id = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash]))
+            conn.execute(
+                'UPDATE "silver"."native_option_chain_snapshots" '
+                'SET source_observation_id=?, revision_id=? WHERE capture_event_id=?',
+                [source_id, revision_id, event_id],
+            )
+        remaining = conn.execute(
+            'SELECT count(*) FROM "silver"."native_option_chain_snapshots" '
+            'WHERE source_observation_id IS NULL OR revision_id IS NULL'
+        ).fetchone()
+        if remaining is None or remaining[0] != 0:
+            raise ValueError("NATIVE_OPTION_SILVER_SNAPSHOT_ID_MIGRATION_INCOMPLETE")
+        conn.execute(
+            'UPDATE "silver"."native_option_chain_schema_versions" '
+            'SET version=2, definition=? WHERE version=1',
+            [VERSION],
+        )
+    elif not versions:
         existing_rows = conn.execute(
             'SELECT (SELECT count(*) FROM "silver"."native_option_quotes") + '
             '(SELECT count(*) FROM "silver"."native_option_chain_snapshots")'
@@ -108,9 +144,13 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         if existing_rows is None or existing_rows[0] != 0:
             raise ValueError("NATIVE_OPTION_SILVER_PARTIAL_SCHEMA_NOT_ADOPTABLE")
         conn.execute(
-            'INSERT INTO "silver"."native_option_chain_schema_versions" VALUES (1, ?)',
+            'INSERT INTO "silver"."native_option_chain_schema_versions" VALUES (2, ?)',
             [VERSION],
         )
+    conn.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS native_option_chain_snapshot_observation_id '
+        'ON "silver"."native_option_chain_snapshots"(source_observation_id)'
+    )
 
 
 def normalize_native_option_chain_session(
@@ -146,12 +186,15 @@ def normalize_native_option_chain_session(
     ledger.register_contract(
         DatasetContract(
             name="silver.native_option_chain_snapshots",
-            version="1",
+            version="2",
             layer=Layer.SILVER,
             write_policy=WritePolicy.APPEND_REVISIONS,
-            entity_keys=("capture_event_id",),
+            entity_keys=("source_observation_id",),
             required_columns=(
                 "capture_event_id",
+                "source_observation_id",
+                "revision_id",
+                "recorded_at",
                 "envelope_hash",
                 "payload_hash",
                 "recording_fingerprint",
@@ -165,7 +208,7 @@ def normalize_native_option_chain_session(
     ledger.register_contract(
         DatasetContract(
             name="silver.native_option_quotes",
-            version="1",
+            version="2",
             layer=Layer.SILVER,
             write_policy=WritePolicy.APPEND_REVISIONS,
             entity_keys=("source_observation_id",),
@@ -179,6 +222,7 @@ def normalize_native_option_chain_session(
                 "snapshot_id",
                 "source_ordinal",
                 "quote_received_at",
+                "recorded_at",
             ),
             owner="medallion_native_option_chain_silver",
         )
@@ -244,9 +288,15 @@ def normalize_native_option_chain_session(
         capture_clock = _aware(capture_received)
         if snapshot_clock != capture_clock:
             raise ValueError("NATIVE_OPTION_SILVER_CAPTURE_CLOCK_MISMATCH")
+        snapshot_source_observation_id = _sha(_canonical([VERSION, event_id]))
+        snapshot_revision_id = _sha(
+            _canonical([VERSION, event_id, envelope_hash, payload_hash])
+        )
         prepared_snapshots.append(
             (
                 event_id,
+                snapshot_source_observation_id,
+                snapshot_revision_id,
                 envelope_hash,
                 payload_hash,
                 recording_fingerprint,
@@ -336,8 +386,8 @@ def normalize_native_option_chain_session(
             for snapshot_row in prepared_snapshots:
                 existing_snapshot = conn.execute(
                     """
-                    SELECT envelope_hash, payload_hash, recording_fingerprint,
-                           source_label, source_payload
+                    SELECT source_observation_id, revision_id, envelope_hash,
+                           payload_hash, recording_fingerprint, source_label, source_payload
                     FROM silver.native_option_chain_snapshots
                     WHERE capture_event_id=?
                     """,
@@ -347,13 +397,15 @@ def normalize_native_option_chain_session(
                     snapshot_row[1],
                     snapshot_row[2],
                     snapshot_row[3],
-                    snapshot_row[7],
-                    snapshot_row[13],
+                    snapshot_row[4],
+                    snapshot_row[5],
+                    snapshot_row[9],
+                    snapshot_row[15],
                 )
                 if existing_snapshot is not None:
                     if (
-                        existing_snapshot[:4] != expected_snapshot[:4]
-                        or bytes(existing_snapshot[4]) != expected_snapshot[4]
+                        existing_snapshot[:6] != expected_snapshot[:6]
+                        or bytes(existing_snapshot[6]) != expected_snapshot[6]
                     ):
                         raise ValueError("NATIVE_OPTION_SILVER_SNAPSHOT_IMMUTABLE_CONFLICT")
                     exact_snapshot_retries += 1
@@ -361,13 +413,14 @@ def normalize_native_option_chain_session(
                 conn.execute(
                     """
                     INSERT INTO silver.native_option_chain_snapshots (
-                        capture_event_id, envelope_hash, payload_hash,
+                        capture_event_id, source_observation_id, revision_id,
+                        envelope_hash, payload_hash,
                         recording_fingerprint, capture_session_id, source_record_id,
                         snapshot_id, source_label, snapshot_ts, underlying, expiry,
                         spot, is_market_open, source_payload, normalized_at,
                         recorded_at, job_id, publication_asserted,
                         decision_eligibility_asserted
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     [
                         *snapshot_row,
