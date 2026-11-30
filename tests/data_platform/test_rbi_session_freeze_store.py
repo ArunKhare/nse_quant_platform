@@ -168,3 +168,20 @@ def test_owner_freeze_rejects_rate_not_reproducible_from_pinned_ytm(tmp_path: Pa
     metadata["derived_continuous_rate"] = 0.07
     with pytest.raises(ValueError, match="RBI_SESSION_FREEZE_METHODOLOGY_RESULT_MISMATCH"):
         _consumer(tmp_path).persist_rbi_session_rate_freeze(metadata=metadata, rate=rate)
+
+
+
+def test_owner_initializes_reference_silver_in_its_isolated_database(tmp_path: Path):
+    owner = _consumer(tmp_path)
+
+    with owner._open_reference_silver() as silver:
+        tables = silver.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema='silver' ORDER BY table_name"
+        ).fetchall()
+
+    assert ("reference_data_assessments",) in tables
+    assert ("reference_data_records",) in tables
+    assert owner.reference_silver_db.is_file()
+    assert owner.medallion_db.is_file()
+    assert owner.reference_silver_db != owner.medallion_db
