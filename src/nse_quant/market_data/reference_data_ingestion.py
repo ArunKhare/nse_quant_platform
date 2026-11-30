@@ -73,6 +73,7 @@ def ingest_reference_data(
     actor_id: str,
     code_revision: str,
     acquisition_id: str | None = None,
+    max_payload_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Fetch one named reference source and retain its exact payloads in Bronze.
 
@@ -105,6 +106,9 @@ def ingest_reference_data(
         not isinstance(acquisition_id, str) or _ACQUISITION_ID.fullmatch(acquisition_id) is None
     ):
         raise ValueError("REFERENCE_ACQUISITION_ID_INVALID")
+    payload_limit = configured_bronze_max_payload_bytes() if max_payload_bytes is None else max_payload_bytes
+    if isinstance(payload_limit, bool) or not isinstance(payload_limit, int) or not 1 <= payload_limit <= MAX_BATCH_PAYLOAD_BYTES:
+        raise ValueError("REFERENCE_PAYLOAD_LIMIT_INVALID")
 
     scope_document = [
         VERSION,
@@ -157,7 +161,7 @@ def ingest_reference_data(
         if item.source_record_id in seen_ids:
             raise ValueError("REFERENCE_DUPLICATE_SOURCE_RECORD_ID")
         seen_ids.add(item.source_record_id)
-        if len(item.payload) > max_payload_bytes:
+        if len(item.payload) > payload_limit:
             raise ValueError("REFERENCE_PAYLOAD_SIZE_BOUND")
         total_payload_bytes += len(item.payload)
         if total_payload_bytes > MAX_BATCH_PAYLOAD_BYTES:
@@ -231,6 +235,7 @@ def ingest_reference_data(
             batch_key=scope,
             input_artifact=manifest,
             job_id=job,
+            max_payload_bytes=payload_limit,
         )
         if (
             receipt.inserted_variants != len(events)
