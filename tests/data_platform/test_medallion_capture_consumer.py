@@ -34,6 +34,10 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 from nse_quant.data_platform.native_option_chain_snapshot import (
     make_snapshot,
 )
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_option_chain_snapshot_bronze as read_medallion_native_snapshot,
+    read_recording_bytes as read_medallion_native_recording_bytes,
+)
 
 
 def _capture_session(
@@ -397,6 +401,27 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
+        capture_event_id, envelope_hash = conn.execute(
+            "SELECT capture_event_id, envelope_hash FROM bronze.event_variants"
+        ).fetchone()
+        snapshot_id = hashlib.sha256(payload).hexdigest()
+        recording_fingerprint, retained_payload = read_medallion_native_recording_bytes(
+            conn,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+        )
+        replayed_records = read_medallion_native_snapshot(
+            conn,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+            expected_recording_fingerprint=recording_fingerprint,
+        )
+        assert retained_payload == payload
+        assert len(replayed_records) == 1
     finally:
         conn.close()
 
