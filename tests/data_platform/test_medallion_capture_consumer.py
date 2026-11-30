@@ -156,6 +156,10 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = 'silver' AND table_name = 's2_surface_variants'"
         ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'gold' AND table_name = 'research_black76_surface_artifacts'"
+        ).fetchone() == (1,)
         assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
