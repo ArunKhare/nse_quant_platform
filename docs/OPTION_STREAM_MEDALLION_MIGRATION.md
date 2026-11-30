@@ -115,17 +115,54 @@ source timestamp and underlying/expiry reference before the envelope is
 accepted into unified Bronze. The journal's exact payload hash and source
 record identity remain attached to the imported event.
 
-This integration does not yet replace the standalone native-IV30 Bronze
-recording store. That compatibility sidecar remains active until the native
-surface recording/replay path consumes the unified Medallion Bronze recording
-contract. Do not retire it or change the exact IV30 source pins before that
-consumer migration is implemented and replay-tested.
+The standalone native-IV30 Bronze writer remains active in
+`kite_stream` as a transitional duplicate capture path. The Medallion owner's
+S2 surface recording/replay path now consumes the unified Bronze recording
+contract through the exact-pinned owner reader; the owner-side paper transport
+also publishes the verified receipt from this unified path. The sidecar writer
+is not yet retired because its capture/configuration cleanup and operational
+rollback acceptance are separate migration work. Do not remove its writer
+until the remaining consumers and rollback path are explicitly reconciled.
 
 A raw-chain Bronze append does not by itself create a native IV30 surface
 observation or a decision-time input. The reviewed expiry calendar,
 forward/rate evidence, native surface Silver recording, calibration and exact
 observation/hash pin requirements remain in force. No latest-row discovery or
 automatic decision eligibility is introduced by migration.
+
+## Native option-chain Silver source projection
+
+The Medallion store owner now creates `silver.native_option_quotes` from
+committed `native-option-chain-snapshot@1` events in unified Bronze. It runs
+after the session ingestion job and immutable session receipt have succeeded.
+If normalization fails, the owner retries from that committed receipt on a
+later pass; it does not append a second Bronze copy.
+
+The Silver projection uses the exact owner-only Bronze recording reader for
+each source snapshot. It retains and verifies the complete event/envelope and
+payload identity, session receipt, parent/child ingestion audit history,
+segment batch fingerprint and retained segment artifact before writing.
+Each quote row preserves:
+
+- Source snapshot, event, envelope, payload and recording-fingerprint pins.
+- Capture session, source record and quote ordinal.
+- Underlying, expiry, spot, market-open state and full contract identity.
+- Original LTP, bid, ask, volume and open interest.
+- Exchange timestamp, trade timestamp, quote receipt timestamp and capture
+  receipt timestamp.
+- The complete immutable source snapshot bytes.
+
+The dataset is versioned as `medallion-native-option-chain-silver@1`.
+Observation identity and revision identity are deterministic; exact retries
+are idempotent and conflicts fail closed. This is a source-observation layer,
+not a calculated analytics dataset. It does not add IV/Greeks, Gold, decision
+context or eligibility. Both publication and decision-eligibility assertions
+remain false.
+
+The next MD-02 work is to reconcile and migrate the separate enriched
+`option_stream` artifact family without treating its calculated fields as
+raw observations, then design the governed Silver/Gold transformations and
+historical consolidation under the same owner.
 
 ## Enriched option-stream artifact contract
 
@@ -342,9 +379,8 @@ git diff --check
 ## Next step
 
 The next migration work is not to add another standalone Bronze/Silver/Gold
-pipeline. First reconcile the existing raw native-chain capture and enriched
-option-stream artifact contracts, then move the source-observation path and
-its downstream Silver/Gold processing under the single Medallion store owner.
+pipeline. Continue with the enriched `option_stream` source-family migration
+and reconcile its legacy derived fields against the native raw quote contract.
 
 Do **not** derive target Silver directly from the legacy enriched
 `option_stream` table; that would bypass the target Bronze provenance boundary.
