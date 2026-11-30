@@ -1,0 +1,156 @@
+"""Integration tests for the continuous single-writer capture consumer."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.bronze import qualified_bronze_name
+from nse_quant.data_platform.medallion_capture_consumer import (
+    MedallionCaptureConsumer,
+    MedallionOwnerAlreadyRunning,
+)
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
+
+
+def _capture_session(
+    journal_root: Path,
+    name: str,
+    *,
+    audit_success: bool = True,
+    clean: bool = True,
+    records: int = 2,
+) -> Path:
+    session_dir = journal_root / name
+    journal = RawFrameJournal(session_dir, name)
+    audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
+    try:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        job = ledger.plan_job(
+            command_name="capture.kite_decoded_ticks@1",
+            actor_id="kite_stream",
+            scope_ref=name,
+            code_revision="capture-test-revision",
+            config_hash="a" * 64,
+        )
+        ledger.transition(job, JobState.RUNNING)
+        worker = RawFrameJournalWorker(journal, audit_job_id=job)
+        received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+        for token in range(1, records + 1):
+            assert worker.submit_tick(
+                {"instrument_token": 100 + token, "last_price": 200.0 + token},
+                received_at=received_at,
+            )
+        assert worker.close(clean=clean) is clean
+        if audit_success:
+            ledger.transition(job, JobState.SUCCEEDED)
+        else:
+            ledger.transition(job, JobState.FAILED, "CAPTURE_FAILED")
+    finally:
+        audit_conn.close()
+    return session_dir
+
+
+def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
+    root = tmp_path / "medallion"
+    return MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=root / "medallion.duckdb",
+        manifest_root=root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision="consumer-test-revision",
+        poll_seconds=0.01,
+    )
+
+
+def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path):
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    _capture_session(journal_root, "clean-session")
+    _capture_session(journal_root, "failed-session", clean=False, audit_success=False)
+    _capture_session(journal_root, "unaudited-session", audit_success=False)
+
+    active_dir = journal_root / "active-session"
+    active_journal = RawFrameJournal(active_dir, "active-session")
+
+    consumer = _consumer(tmp_path, journal_root)
+    first = consumer.run_once()
+    assert [item["status"] for item in first].count("INGESTED") == 1
+    assert any(item.get("reason") == "CAPTURE_AUDIT_NOT_SUCCEEDED" for item in first)
+    assert any(item.get("reason") == "SESSION_NOT_CLOSED" for item in first)
+
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.jobs "
+            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()
+
+    second = consumer.run_once()
+    assert any(item["status"] == "ALREADY_INGESTED" for item in second)
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.jobs "
+            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()
+    assert (active_dir / "session_start.json").is_file()
+    assert not (active_dir / "session_final.json").exists()
+
+
+def test_consumer_requires_exclusive_process_owner_lock(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    first = _consumer(tmp_path, journal_root)
+    second = _consumer(tmp_path, journal_root)
+    with first._owner_lock():
+        with pytest.raises(MedallionOwnerAlreadyRunning):
+            second.run_once()
+    assert second.run_once() == []
+
+
+def test_consumer_rejects_empty_clean_session_without_creating_ingest_job(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    session_dir = journal_root / "empty-session"
+    journal = RawFrameJournal(session_dir, "empty-session")
+    conn = duckdb.connect(str(session_dir / "audit.duckdb"))
+    try:
+        ledger = AuditLedger(conn)
+        ledger.initialize()
+        job = ledger.plan_job(
+            command_name="capture.kite_decoded_ticks@1",
+            actor_id="kite_stream",
+            scope_ref="empty-session",
+            code_revision="capture-test-revision",
+            config_hash="b" * 64,
+        )
+        with ledger.execution(job):
+            journal.close(clean=True, audit_job_id=job)
+    finally:
+        conn.close()
+
+    outcomes = _consumer(tmp_path, journal_root).run_once()
+    assert outcomes == [{"status": "EMPTY_SESSION", "session": "empty-session"}]
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.jobs "
+            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()
