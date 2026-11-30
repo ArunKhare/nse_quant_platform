@@ -29,6 +29,11 @@ from nse_quant.data_platform.native_kite_capture import (
     VerifiedSegment,
     verify_sealed_session,
 )
+from nse_quant.data_platform.native_option_chain_snapshot import (
+    VERSION as NATIVE_OPTION_CHAIN_CODEC_VERSION,
+    replay_snapshot,
+    sha as native_snapshot_sha256,
+)
 
 _CAPTURE_COMMANDS = {"capture.kite_raw@1", "capture.kite_decoded_ticks@1"}
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
@@ -163,6 +168,27 @@ class MedallionCaptureConsumer:
                 or event.origin_kind != "live_provider"
             ):
                 raise CaptureFailure("Capture segment identity/session mismatch")
+            if event.payload_format == NATIVE_OPTION_CHAIN_CODEC_VERSION:
+                try:
+                    document = replay_snapshot(
+                        event.payload,
+                        expected_snapshot_id=native_snapshot_sha256(event.payload),
+                    )
+                    snapshot = document["snapshot"]
+                    expected_instrument_ref = (
+                        f"{snapshot['underlying']}:{snapshot['expiry']}"
+                    )
+                    source_label = document["source_label"]
+                    source_time = datetime.fromisoformat(snapshot["ts"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise CaptureFailure("Invalid native option-chain source observation") from exc
+                if (
+                    event.instrument_ref != expected_instrument_ref
+                    or not source_label.startswith("kite_live_option_chain:")
+                    or source_time.utcoffset() is None
+                    or source_time.astimezone(UTC) != event.received_at.astimezone(UTC)
+                ):
+                    raise CaptureFailure("Native option-chain source envelope mismatch")
 
     def _register_contract(self, ledger: AuditLedger) -> None:
         ledger.register_contract(
