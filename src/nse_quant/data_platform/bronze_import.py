@@ -28,7 +28,7 @@ def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
         "payload_format",
         "origin_kind",
     }
-    optional = {"exchange_ts", "provider_event_id", "instrument_ref"}
+    optional = {"exchange_ts", "provider_event_id", "instrument_ref", "payload_sha256"}
     for line in raw.decode("utf-8").splitlines():
         if not line.strip():
             continue
@@ -61,6 +61,9 @@ def parse_events(raw: bytes) -> tuple[BronzeEvent, ...]:
         )
         if len(event.payload) > 1_048_576:
             raise ValueError("Payload exceeds 1 MiB")
+        declared_payload_hash = item.get("payload_sha256")
+        if declared_payload_hash is not None and declared_payload_hash != event.payload_hash:
+            raise ValueError("Capture envelope payload checksum mismatch")
         events.append(event)
         if len(events) > 10_000:
             raise ValueError("Input exceeds 10,000 events")
