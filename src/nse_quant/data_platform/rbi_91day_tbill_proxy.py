@@ -55,6 +55,32 @@ def rbi_session_freeze_id(*, session_id: str, underlying: str) -> str:
     return hashlib.sha256(identity).hexdigest()
 
 
+def _unpack_response_bundle(raw: bytes) -> tuple[bytes, bytes]:
+    result_marker = b"RBI91D-RESULT\\x00"
+    notice_marker = b"RBI91D-NOTICE\\x00"
+    if not raw.startswith(result_marker):
+        raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BUNDLE_INVALID")
+    offset = len(result_marker)
+    if len(raw) < offset + 8:
+        raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BUNDLE_INVALID")
+    result_size = int.from_bytes(raw[offset : offset + 8], "big")
+    offset += 8
+    result_end = offset + result_size
+    if result_size <= 0 or result_end + len(notice_marker) + 8 > len(raw):
+        raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BUNDLE_INVALID")
+    result_raw = raw[offset:result_end]
+    offset = result_end
+    if raw[offset : offset + len(notice_marker)] != notice_marker:
+        raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BUNDLE_INVALID")
+    offset += len(notice_marker)
+    notice_size = int.from_bytes(raw[offset : offset + 8], "big")
+    offset += 8
+    notice_end = offset + notice_size
+    if notice_size <= 0 or notice_end != len(raw):
+        raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BUNDLE_INVALID")
+    return result_raw, raw[offset:notice_end]
+
+
 def _canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
@@ -232,6 +258,9 @@ class RBI91DayTBillYieldNormalizer:
                     or hashlib.sha256(source_bytes).hexdigest() != source_hash
                 ):
                     raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_HASH_MISMATCH")
+                _result_bytes, notice_bytes = _unpack_response_bundle(source_bytes)
+                if hashlib.sha256(notice_bytes).hexdigest() != notice_hash:
+                    raise ValueError("RBI_TBILL_PROXY_AUCTION_NOTICE_HASH_MISMATCH")
 
                 normalized = {
                     "auction_date": auction_date.isoformat(),
