@@ -11,9 +11,11 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_option_chain_snapshot_bronze
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze_owner,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
+    read_option_chain_snapshot_bronze,
 )
 
 VERSION = "native-s2-surface-recording@1"
@@ -196,19 +198,10 @@ def persist(
         base.separate(bronze, target)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
-    if same_database:
-        bronze.execute("BEGIN TRANSACTION")
-        try:
-            original = assemble(
-                bronze, snapshots=snapshots, artifacts=artifacts, policy=policy,
-                owner_connection=True,
-            )
-            bronze.execute("COMMIT")
-        except BaseException:
-            bronze.execute("ROLLBACK")
-            raise
-    else:
-        original = assemble(bronze, snapshots=snapshots, artifacts=artifacts, policy=policy)
+    original = assemble(
+        bronze, snapshots=snapshots, artifacts=artifacts, policy=policy,
+        owner_connection=same_database,
+    )
     if bundle.sha256(original) != expected_sha256:
         raise ValueError("REVIEWED_SURFACE_CHANGED")
     table = common.table(target, TABLE)
