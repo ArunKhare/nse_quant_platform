@@ -39,8 +39,8 @@ consumer migration and Quack activation remain separate gates. See
 | 2 | RD-02 | Redis runtime dependency and lifecycle isolation | Background process-owned worker implemented; target-environment QA/tests confirmed 2026-11-29; opt-in real-Redis acceptance remains separate |
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
-| 5 | MD-01 | Durable direct-capture handoff | Capture-side implementation and target-environment QA/tests confirmed 2026-11-30; continuous Medallion owner consumption remains |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Append-only Bronze ingestion into unified `medallion.duckdb`; pending |
+| 5 | MD-01 | Durable direct-capture handoff | Capture-side QA accepted; continuous single-writer journal-to-unified-Medallion consumer implemented; consumer QA pending |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Base append-only journal-segment ingestion now lands in `medallion.duckdb`; broader Bronze source-family contracts, preservation and migration remain pending |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
