@@ -99,6 +99,8 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
     underlying = metadata.get("underlying")
     session_id = metadata.get("session_id")
     freeze_id = metadata.get("session_freeze_id")
+    if not isinstance(underlying, str) or not isinstance(session_id, str):
+        raise ValueError("RBI_SESSION_FREEZE_IDENTITY_REQUIRED")
     if freeze_id != _identity(underlying, session_id):
         raise ValueError("RBI_SESSION_FREEZE_ID_MISMATCH")
     if metadata.get("decision_eligibility_asserted") is not False:
