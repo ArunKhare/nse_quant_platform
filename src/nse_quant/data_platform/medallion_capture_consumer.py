@@ -20,6 +20,7 @@ from pathlib import Path
 import duckdb
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import rbi_session_freeze_store
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy
 from nse_quant.data_platform.analytics_warmup_store import (
     get_analytics_warmup_checkpoint_head_sha256,
@@ -50,7 +51,6 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 from nse_quant.data_platform.native_option_chain_snapshot import (
     sha as native_snapshot_sha256,
 )
-from nse_quant.data_platform import rbi_session_freeze_store
 from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
 
 _CAPTURE_COMMANDS = {
