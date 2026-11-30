@@ -401,7 +401,12 @@ class RawFrameJournalWorker:
                 self._failed.set()
             self._stop.set()
         self._thread.join(timeout=self._close_timeout_seconds)
-        return self._closed.is_set() and not self._thread.is_alive() and not self.failed
+        if self._thread.is_alive():
+            with self._lock:
+                self._last_error = "WORKER_SHUTDOWN_TIMEOUT"
+            self._failed.set()
+            return False
+        return self._closed.is_set() and not self.failed
 
     def _run(self) -> None:
         try:
