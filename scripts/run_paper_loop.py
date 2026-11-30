@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -23,7 +24,10 @@ from zoneinfo import ZoneInfo
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
-from nse_quant.data_platform.native_iv30_store import configured_native_iv30_provider
+from nse_quant.data_platform.native_surface_quack import (
+    QuackNativeSurfaceIV30Provider,
+    connect_native_surface_reader,
+)
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
 from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
@@ -265,10 +269,32 @@ def main() -> int:
                 schema_role=StoreSchemaRole.MARKET_DATA,
             )
         else:
-            surface_iv30_provider = configured_native_iv30_provider(settings)
+            if settings.native_surface_quack.enabled:
+                if not settings.medallion.native_surface.enabled:
+                    raise RuntimeError("Native surface Quack reader requires Medallion native surface recording")
+                native_quack_uri = f"quack:127.0.0.1:{settings.native_surface_quack.port}"
+
+                @contextmanager
+                def native_surface_reader():
+                    session = connect_native_surface_reader(
+                        native_quack_uri,
+                        str(settings.native_surface_quack.token),
+                    )
+                    try:
+                        yield session
+                    finally:
+                        session.close()
+
+                surface_iv30_provider = QuackNativeSurfaceIV30Provider(
+                    reader=native_surface_reader,
+                    max_age_seconds=settings.native_surface_quack.max_age_seconds,
+                )
+            else:
+                surface_iv30_provider = None
             print(
                 "Native Black-76 IV30 provider:",
-                "exact-pinned" if surface_iv30_provider is not None else "unconfigured; VRP gate remains fail-closed",
+                "authenticated owner Quack snapshot" if surface_iv30_provider is not None
+                else "unconfigured; VRP gate remains fail-closed",
             )
             if settings.universe.underlying != settings.market_data.default_symbol:
                 raise ValueError("universe underlying and market-data capture symbol must match")
