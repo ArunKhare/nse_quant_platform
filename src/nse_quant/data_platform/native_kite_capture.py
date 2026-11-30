@@ -1,8 +1,9 @@
 """Source-preserving Kite capture journal and bounded asynchronous intake writer.
 
 RawFrameJournal provides synchronous append/fsync semantics. RawFrameJournalWorker
-keeps disk writes off the existing WebSocket callback using a bounded volatile queue;
-only fsynced records with persisted acknowledgement checkpoints are counted durable.
+keeps tick serialization, disk writes and fsync off the existing WebSocket callback
+using a bounded volatile queue; only fsynced records with persisted acknowledgement
+checkpoints are counted durable.
 Sealed JSONL segments are compatible with the Bronze envelope importer.
 """
 
