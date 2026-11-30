@@ -63,7 +63,7 @@ def test_native_surface_quack_is_disabled_by_default_and_requires_its_own_token(
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        ({"port": 8765}, "port"),
+        ({"port": 80}, "port"),
         ({"threads": 0}, "threads"),
         ({"memory_limit": "unlimited"}, "native_surface_quack_memory_limit"),
         ({"token": "short"}, "native_surface_quack_token"),
