@@ -301,7 +301,7 @@ def evaluate_medallion_multi_timeframe_warmup(
             evaluated_at=evaluated,
         )
         persistence = None
-        if actor_id is not None and code_revision is not None:
+        if actor_id is not None and code_revision is not None and pins:
             persistence = record_analytics_warmup_checkpoint(
                 conn,
                 checkpoint=warmup.checkpoint,
