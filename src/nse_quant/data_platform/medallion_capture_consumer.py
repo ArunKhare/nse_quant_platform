@@ -794,17 +794,12 @@ class MedallionCaptureConsumer:
         """Run one bounded discovery/import pass; useful for operations and tests."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            silver: duckdb.DuckDBPyConnection | None = None
             try:
-                silver = self._open_reference_silver()
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                 outcomes.extend(self._run_warmup_cycle(conn))
-                outcomes.append(self._run_rbi_reference_data_cycle(conn, silver))
                 return outcomes
             finally:
-                if silver is not None:
-                    silver.close()
                 conn.close()
 
     def run_forever(self) -> None:
