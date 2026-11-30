@@ -495,7 +495,10 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=120)
     parser.add_argument("--warmup-from", default=None)
     parser.add_argument("--warmup-to", default=None)
+    parser.add_argument("--candle-poll-seconds", type=int, default=60)
     args = parser.parse_args()
+    if args.candle_poll_seconds < 30:
+        raise ValueError("--candle-poll-seconds must be at least 30")
     settings = get_settings()
 
     process_lock = OperationalProcessLock(
@@ -642,6 +645,33 @@ def main() -> int:
                 type(exc).__name__,
             )
 
+    historical_candle_capture: ProviderCandleCaptureSession | None = None
+    historical_candle_capture_status: dict[str, Any] = {
+        "status": "DISABLED" if not medallion_capture_enabled else "UNAVAILABLE",
+        "decision_eligibility_asserted": False,
+    }
+    last_provider_candle_ts: datetime | None = None
+    if medallion_capture_enabled and medallion_code_revision is not None:
+        try:
+            historical_candle_capture = ProviderCandleCaptureSession(
+                journal_root=settings.medallion.bronze.root_path / "journals",
+                session_id=f"{run_id}-historical-1m",
+                actor_id="kite_stream",
+                code_revision=medallion_code_revision,
+            )
+            historical_candle_capture_status = {
+                "status": "RUNNING",
+                "session_id": historical_candle_capture.session_id,
+                "decision_eligibility_asserted": False,
+            }
+        except Exception as exc:  # noqa: BLE001
+            historical_candle_capture_status = {
+                "status": "UNAVAILABLE",
+                "reason": type(exc).__name__,
+                "decision_eligibility_asserted": False,
+            }
+            print("Provider 1m candle capture unavailable:", type(exc).__name__)
+
     pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
     native_journaled_count = 0
@@ -689,6 +719,23 @@ def main() -> int:
                     to_dt=warmup_to,
                 )
                 if candles:
+                    if interval == "1m" and historical_candle_capture is not None:
+                        submitted = historical_candle_capture.submit_candles(
+                            candles,
+                            symbol=provider.underlying,
+                            instrument_token=spot_token,
+                        )
+                        timestamps = [
+                            normalize_kite_rest_timestamp(item.get("date"), field="date")
+                            for item in candles
+                        ]
+                        valid_timestamps = [item for item in timestamps if item is not None]
+                        if valid_timestamps:
+                            last_provider_candle_ts = max(valid_timestamps)
+                        historical_candle_capture_status["submitted"] = (
+                            historical_candle_capture.submitted_count
+                        )
+                        print(f"Journaled provider 1m candles: {submitted}")
                     persisted = store.write_spot_candles(
                         candles=candles,
                         symbol=provider.underlying,
@@ -740,6 +787,7 @@ def main() -> int:
 
         end = time.monotonic() + args.seconds
         next_publication = 0.0
+        next_historical_candle_poll = 0.0
         while time.monotonic() < end:
             time.sleep(1)
             heartbeat = _publish_optional_redis_heartbeat(heartbeat, "running")
@@ -783,6 +831,57 @@ def main() -> int:
             )
 
             monotonic_now = time.monotonic()
+            if (
+                historical_candle_capture is not None
+                and monotonic_now >= next_historical_candle_poll
+            ):
+                poll_end = datetime.now(IST).replace(second=0, microsecond=0) - timedelta(minutes=1)
+                poll_start = (
+                    last_provider_candle_ts.astimezone(IST) - timedelta(minutes=5)
+                    if last_provider_candle_ts is not None
+                    else poll_end - timedelta(minutes=5)
+                )
+                if poll_end > poll_start:
+                    try:
+                        fetched = historical_provider.get_historical_candles(
+                            symbol=provider.underlying,
+                            interval="1m",
+                            from_dt=poll_start,
+                            to_dt=poll_end,
+                        )
+                        unseen: dict[datetime, dict[str, Any]] = {}
+                        for candle in fetched:
+                            candle_ts = normalize_kite_rest_timestamp(candle.get("date"), field="date")
+                            if candle_ts is None or candle_ts > poll_end.astimezone(UTC):
+                                continue
+                            if last_provider_candle_ts is None or candle_ts > last_provider_candle_ts:
+                                unseen[candle_ts] = candle
+                        ordered = [unseen[key] for key in sorted(unseen)]
+                        if ordered:
+                            submitted = historical_candle_capture.submit_candles(
+                                ordered,
+                                symbol=provider.underlying,
+                                instrument_token=spot_token,
+                            )
+                            last_provider_candle_ts = max(unseen)
+                            historical_candle_capture_status["submitted"] = (
+                                historical_candle_capture.submitted_count
+                            )
+                            historical_candle_capture_status["last_candle_ts"] = (
+                                last_provider_candle_ts.isoformat()
+                            )
+                            print(f"Journaled provider 1m candles: {submitted}")
+                    except Exception as exc:  # noqa: BLE001
+                        historical_candle_capture_status = {
+                            "status": "FAILED",
+                            "reason": type(exc).__name__,
+                            "submitted": historical_candle_capture.submitted_count,
+                            "decision_eligibility_asserted": False,
+                        }
+                        print("Provider 1m candle polling failed:", type(exc).__name__)
+                        historical_candle_capture.close(clean=False)
+                        historical_candle_capture = None
+                next_historical_candle_poll = monotonic_now + args.candle_poll_seconds
             if (
                 medallion_capture_enabled
                 and medallion_code_revision is not None
@@ -1025,7 +1124,25 @@ def main() -> int:
                 ws.close()
         finally:
             try:
-                if capture_intake_worker is not None:
+                if historical_candle_capture is not None:
+                    try:
+                        candle_capture_clean = historical_candle_capture.close(
+                            clean=stream_final_status == "stopped"
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        candle_capture_clean = False
+                        print("Historical candle capture shutdown failed:", type(exc).__name__)
+                    historical_candle_capture_status = {
+                        "status": "CLOSED" if candle_capture_clean else "FAILED",
+                        "session_id": historical_candle_capture.session_id,
+                        "submitted": historical_candle_capture.submitted_count,
+                        "durable": historical_candle_capture.durable_count,
+                        "last_error": historical_candle_capture.last_error,
+                        "decision_eligibility_asserted": False,
+                    }
+            finally:
+                try:
+                    if capture_intake_worker is not None:
                     try:
                         intake_clean = capture_intake_worker.close(clean=stream_final_status == "stopped")
                     except Exception as exc:  # noqa: BLE001
