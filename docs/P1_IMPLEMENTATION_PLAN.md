@@ -331,7 +331,7 @@ Implementation must follow the target contracts in the charter and
 - [x] Queue overflow and persistence failures produce an explicitly failed
       session; already accepted records are drained when possible.
 - [x] Status exposes submitted/durable/pending/rejected counts and failure state.
-- [ ] Focused Windows tests and full Ruff, mypy and pytest gates pass.
+- [x] Focused Windows tests and full Ruff, mypy and pytest gates pass (user-confirmed 2026-11-30; capture-side acceptance only).
 - [ ] Sustained-volume, disk-full, process-crash and Windows restart/recovery
       acceptance pass.
 - [ ] A single Medallion store owner continuously consumes acknowledged
