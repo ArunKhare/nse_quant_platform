@@ -308,7 +308,7 @@ medallion:
     multi_leg_strategies_enabled: false
   # Explicitly opt in after confirming a valid Kite access token is available.
   native_surface:
-    enabled: false
+    enabled: true
     underlyings: [NIFTY]
     max_forward_quote_age_seconds: 300
 

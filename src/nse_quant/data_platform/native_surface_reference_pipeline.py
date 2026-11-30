@@ -35,7 +35,12 @@ def _canonical(value: object) -> bytes:
 
 
 def _batch_key(
-    *, provider_id: str, dataset: str, subject: str, from_dt: datetime, to_dt: datetime,
+    *,
+    provider_id: str,
+    dataset: str,
+    subject: str,
+    from_dt: datetime,
+    to_dt: datetime,
     acquisition_id: str | None = None,
 ) -> str:
     if (
@@ -55,7 +60,11 @@ def _batch_key(
         to_dt.astimezone(UTC).isoformat(),
     ]
     if acquisition_id is not None:
-        if not isinstance(acquisition_id, str) or not acquisition_id.strip() or acquisition_id.strip() != acquisition_id:
+        if (
+            not isinstance(acquisition_id, str)
+            or not acquisition_id.strip()
+            or acquisition_id.strip() != acquisition_id
+        ):
             raise ValueError("NATIVE_SURFACE_REFERENCE_ACQUISITION_ID_INVALID")
         scope.append(acquisition_id)
     return hashlib.sha256(_canonical(scope)).hexdigest()
@@ -97,9 +106,7 @@ def _acquire_and_normalize(
 
     if existing:
         manifest_sha256 = str(existing[0][0])
-        source = read_reference_data_batch(
-            bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha256
-        )
+        source = read_reference_data_batch(bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha256)
         if (
             source["provider_id"] != provider_id
             or source["dataset"] != dataset

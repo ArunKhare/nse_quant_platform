@@ -8,8 +8,9 @@ eligibility.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any, Callable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from nse_quant.data_platform.native_surface_reference_normalizers import (
@@ -53,11 +54,7 @@ def _accepted(assessment: dict[str, Any], *, dataset: str, subject: str) -> list
     source_rows = assessment.get("records")
     if not isinstance(source_rows, (list, tuple)) or not source_rows:
         raise ValueError("NATIVE_SURFACE_OWNER_NO_SOURCE_RECORDS")
-    rows = [
-        row
-        for row in source_rows
-        if row.get("status") == "ACCEPTED" and row.get("reason_code") is None
-    ]
+    rows = [row for row in source_rows if row.get("status") == "ACCEPTED" and row.get("reason_code") is None]
     if not rows:
         raise ValueError("NATIVE_SURFACE_OWNER_NO_ACCEPTED_SOURCE_RECORDS")
     if len(rows) != len(source_rows):
@@ -160,16 +157,12 @@ def acquire_resolve_and_freeze_native_surface_references(
         normalizer=RBI91DayTBillYieldNormalizer(),
     )
 
-    calendar_rows = _accepted(
-        calendar_assessment, dataset="expiry_calendar", subject=underlying
-    )
+    calendar_rows = _accepted(calendar_assessment, dataset="expiry_calendar", subject=underlying)
     if len(calendar_rows) != 1:
         raise ValueError("NATIVE_SURFACE_OWNER_CALENDAR_SOURCE_AMBIGUOUS")
     calendar_source_record_id = calendar_rows[0]["source_record_id"]
 
-    forward_rows = _accepted(
-        forward_assessment, dataset="forward_observation", subject=underlying
-    )
+    forward_rows = _accepted(forward_assessment, dataset="forward_observation", subject=underlying)
     forward_source_record_ids: dict[str, str] = {}
     forward_receipt_clocks: list[datetime] = []
     for row in forward_rows:
