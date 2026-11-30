@@ -96,9 +96,9 @@ branch status must be read from the implementation evidence above:
   reference normalizers (expiry calendar, risk-free rate, matched forward),
   exact Bronze-to-Silver replay/quarantine regressions, and shared Silver
   catalog-qualification/source-observation-lineage fixes are implemented.
-  The reader now checks stored ordinal/hash before JSON parsing so tampered
-  bytes surface as the stable integrity mismatch; QA for this tranche remains
-  pending. Provider authority, pinned Silver artifact
+  The reader now checks ordinal/hash in a separate pass before JSON parsing
+  and maps malformed persisted-record JSON/identity to the stable integrity
+  mismatch; QA for this tranche remains pending. Provider authority, pinned Silver artifact
   resolution, owner-loop orchestration and sidecar cutover remain open.
 - MD-03 and all downstream evidence, decision-context, dashboard and
   market_data.duckdb retirement work remain gated on MD-02 source contracts
