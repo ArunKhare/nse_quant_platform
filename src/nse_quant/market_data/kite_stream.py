@@ -530,7 +530,12 @@ def main() -> int:
     capture_audit_job_id: str | None = None
     capture_intake_session_dir: Path | None = None
     capture_intake_status: dict[str, Any] = {
-        "status": "DISABLED" if not medallion_capture_enabled else "PENDING",
+        "status": (
+            "DISABLED"
+            if not medallion_capture_enabled
+            else ("PENDING" if medallion_code_revision is not None else "UNAVAILABLE")
+        ),
+        "reason": medallion_status.get("reason"),
         "decision_eligibility_asserted": False,
     }
     if medallion_capture_enabled and medallion_code_revision is not None:
