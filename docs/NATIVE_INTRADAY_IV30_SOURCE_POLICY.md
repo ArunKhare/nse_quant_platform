@@ -178,7 +178,10 @@ writer is introduced.
 - `decision_eligibility_asserted` must remain false.
 
 This implements persistence and recovery APIs, not automatic acquisition or
-continuous resolver scheduling. The owner lifecycle must explicitly invoke
-the resolver and then call the owner persistence API before the frozen rate
-can be consumed by native surface recording. The paper loop and live
-execution remain unchanged.
+continuous resolver scheduling. On every owner store open, all retained freezes
+are replay-verified before the owner processes work. The active owner loop must
+explicitly invoke the resolver and call the connection-scoped owner persistence
+method on its already-owned connection before native surface recording consumes
+the frozen rate. The public one-shot owner API is for controlled operations and
+tests; it cannot acquire the owner lock while a separate long-running owner
+process already holds it. The paper loop and live execution remain unchanged.
