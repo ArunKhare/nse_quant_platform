@@ -230,6 +230,12 @@ def test_parse_preserves_exact_payload_and_missing_exchange_time():
     events = parse_events(raw)
     assert events[0].payload == b'{"price":100}' and events[0].exchange_ts is None
 
+def test_parse_rejects_mismatched_capture_payload_hash():
+    value = encoded_event()
+    value["payload_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="payload checksum"):
+        parse_events(json.dumps(value).encode())
+
 
 @pytest.mark.parametrize(
     "change",
