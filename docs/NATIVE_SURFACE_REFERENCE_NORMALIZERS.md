@@ -1,6 +1,6 @@
 # Native surface reference normalizers
 
-**Status:** Three deterministic Silver normalizers implemented; focused and full QA pending. Provider selection, source authority and owner-loop consumption remain unconfigured.
+**Status:** Three deterministic Silver normalizers and the exact-pinned native-surface reference resolver are implemented. Normalizer/Silver QA was user-confirmed passed on 2026-11-30; resolver QA is pending. Provider selection, source authority and owner-loop consumption remain unconfigured.
 
 ## Scope and ownership
 
@@ -80,12 +80,58 @@ Accepted and quarantined outputs both preserve one-to-one source-record coverage
 
 All outputs retain `decision_eligibility_asserted=false`.
 
+## Exact-pinned surface reference resolver — implementation; QA pending
+
+Module: `nse_quant.data_platform.native_surface_reference_resolver`.
+
+The resolver accepts three exact `SilverAssessmentPin` values (revision ID
+and context SHA-256): calendar, matched-forward and risk-free-rate. It invokes
+the existing `read_reference_data_silver` replay path for each assessment,
+therefore rechecking the exact Bronze batch, normalizer version, record hashes,
+audit lineage and active supersession state before using any normalized row.
+
+The caller must explicitly select the calendar source-record ID and provide
+expiry-close-to-source-record-ID mappings for both forwards and rates. Forward
+and rate expiry selections must match and each expiry must be present in the
+pinned calendar. This deliberately avoids selecting a latest row, inferring
+source precedence, or resolving competing providers. Quarantined/unselected
+records cannot be promoted. All source clocks must be at or before the explicit
+aware `as_of` cutoff; forward source/receipt ordering and underlying identity
+are checked again at the artifact boundary.
+
+The output is the three canonical artifact tuples consumed by
+`native_surface_recording.assemble`: calendar, forward list and per-expiry
+rate map. Rate entries contain only `annual_rate`, `convention`, `source`
+and `available_at`. Artifact bytes and SHA-256 are returned together.
+The resolver is read-only, does not initialize or write any database, does not
+schedule owner work, and returns no decision eligibility.
+
+Focused tests:
+- exact assessment revision/context pins are passed to the existing replay API;
+- surface-compatible canonical artifact shapes and hashes;
+- mismatched expiry selections rejected before assessment reads;
+- quarantined selected observations rejected;
+- observations published after the explicit as-of cutoff rejected;
+- malformed assessment pins rejected.
+
+**Focused QA (PowerShell):**
+
+```powershell
+uv run pytest tests/data_platform/test_native_surface_reference_resolver.py tests/data_platform/test_native_surface_reference_normalizers.py tests/data_platform/test_reference_data_silver.py tests/data_platform/test_native_surface_recording.py -q
+uv run ruff check src/nse_quant/data_platform/native_surface_reference_resolver.py tests/data_platform/test_native_surface_reference_resolver.py
+uv run mypy src/nse_quant/data_platform/native_surface_reference_resolver.py tests/data_platform/test_native_surface_reference_resolver.py
+```
+
+Then run the repository-wide quality gates in the implementation plan.
+Provider/source authority review, same-database owner persistence/replay,
+continuous owner scheduling, paper-loop cutover and sidecar retirement remain
+separate gates.
+
 ## Next gates
 
 1. Review provider licensing, source authority, precedence, coverage, revision behavior and source-clock semantics independently for each dataset.
 2. Implement an explicit, reviewed adapter for each approved provider; keep registry configuration disabled until approval.
-3. Add a governed resolver that accepts only exact active Silver assessment revision/context pins and constructs the three native-surface artifact bytes without latest-row discovery.
-4. Prove same-database owner-only persistence/replay from those pinned assessments.
-5. Only then consider scheduling the resolver/recorder in the continuous Medallion owner. Keep the sidecar as fallback until cutover review and operational acceptance.
+3. Prove same-database owner-only persistence/replay from the exact-pinned resolved assessment artifacts.
+4. Only then consider scheduling the resolver/recorder in the continuous Medallion owner. Keep the sidecar as fallback until cutover review and operational acceptance.
 
 The normalizers alone do not authorize any provider cutover, Gold publication, paper-loop wiring, decision eligibility, live execution, historical backfill or sidecar retirement.
