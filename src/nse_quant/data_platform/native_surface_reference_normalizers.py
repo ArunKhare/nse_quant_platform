@@ -208,7 +208,6 @@ class RiskFreeRateNormalizer:
                     "convention": RATE_CONVENTION,
                     "source": source,
                     "available_at": available.isoformat(),
-                    "subject": subject,
                 }
                 output.append(
                     _source_record(
