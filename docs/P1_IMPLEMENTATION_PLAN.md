@@ -292,9 +292,9 @@ Implementation must follow the target contracts in the charter and
 
 - The existing `kite_stream` WebSocket remains the sole live capture owner;
   no second Kite subscription or independent raw-capture process is started.
-- Its existing decoded `on_ticks` callback submits each provider tick to a
-  process-local bounded queue. It does not perform journal file writes or
-  `fsync` on the callback thread.
+- Its existing decoded `on_ticks` callback enqueues each provider tick object to a
+  process-local bounded queue. Serialization, journal file writes and `fsync`
+  all run on the worker thread, not on the callback thread.
 - A dedicated journal worker batches up to 256 queued observations per write.
   It appends ordered JSONL envelopes and fsyncs the touched segment before
   writing an acknowledgement checkpoint.
