@@ -115,9 +115,20 @@ provider instrument and candle timestamp; exact revisions are idempotent.
 The REST response is a decoded SDK record, so the journal stores its
 canonicalized JSON representation rather than claiming raw HTTP bytes. The
 poller keeps its high-water timestamp and recent revision fingerprints in
-process memory; restart cursor recovery, session-aware resampling, candle
-completeness policy and RV/HAR-RV warmup integration remain open. No publication
-or decision eligibility is granted by this tranche.
+process memory; restart cursor recovery remains open. Session-aware validation
+and resampling are implemented in
+`market_data/session_candle_resampler.py`. The Medallion adapter selects exact
+latest-as-of Silver revisions and returns their observation/revision/payload
+pins. It validates the NSE session minute grid, reports gaps/duplicates/
+conflicting revisions/out-of-session bars, excludes affected higher-timeframe
+buckets and never emits a truncated final bucket. Configured special sessions
+now resolve to their declared bounds; multiple special sessions on one date
+require explicit selection. No derived candle persistence, warmup readiness,
+publication or decision eligibility is granted by this tranche.
+
+Focused acceptance:
+`uv run pytest tests/market_data/test_session_candle_resampler.py tests/core/test_trading_calendar.py -q`
+plus Ruff, mypy and full pytest.
 
 ## 4. Sequential implementation order
 
