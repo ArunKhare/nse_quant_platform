@@ -170,13 +170,14 @@ class MedallionCaptureConsumer:
         session_id: str,
         first_sequence: int,
         expected_source: str = "kite_websocket",
+        expected_origin: str = "live_provider",
     ) -> None:
         for offset, event in enumerate(events):
             if (
                 event.capture_session_id != session_id
                 or event.source_record_id != f"frame-{first_sequence + offset:012d}"
                 or event.source != expected_source
-                or event.origin_kind != "live_provider"
+                or event.origin_kind != expected_origin
             ):
                 raise CaptureFailure("Capture segment identity/session mismatch")
             if event.payload_format == NATIVE_OPTION_CHAIN_CODEC_VERSION:
@@ -259,6 +260,7 @@ class MedallionCaptureConsumer:
         start = json.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
         session_id = final["capture_session_id"]
         session_source = start.get("source", "kite_websocket")
+        session_origin = start.get("origin_kind", "live_provider")
         acknowledgement_refs = self._preserve_acknowledgements(session_dir, manifests)
         plan = {
             "command": "medallion.ingest_kite_session@1",
@@ -297,6 +299,7 @@ class MedallionCaptureConsumer:
                     session_id=session_id,
                     first_sequence=first_sequence,
                     expected_source=session_source,
+                    expected_origin=session_origin,
                 )
                 first_sequence += len(events)
                 segment_plan = {
