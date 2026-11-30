@@ -91,6 +91,22 @@ def test_health_observer_preserves_terminal_process_states() -> None:
     assert by_role == {"kite_stream": "FAILED", "paper_loop": "STOPPED"}
 
 
+def test_health_observer_rejects_invalid_identity_field_types() -> None:
+    now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
+    key, payload = heartbeat()
+    original = json.loads(payload)
+    for field in ("role", "run_id", "owner_id", "hostname"):
+        for invalid_value in (None, 123, ""):
+            decoded = dict(original)
+            decoded[field] = invalid_value
+            report = inspect_redis_process_health(
+                FakeRedis({key: (json.dumps(decoded), 70)}), now=now
+            )
+            assert report.health == "DEGRADED"
+            assert report.processes == ()
+            assert report.error == "1_invalid_heartbeat_records"
+
+
 def test_health_observer_rejects_key_payload_identity_mismatch() -> None:
     now = datetime(2026, 11, 29, 10, 0, 10, tzinfo=UTC)
     key, payload = heartbeat()
