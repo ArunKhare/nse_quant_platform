@@ -8,12 +8,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import math
 from typing import Any
 
 from nse_quant.core.trading_calendar import TradingSession
 from nse_quant.market_data.candle_resampler import ResampledCandle
 
 SESSION_RESAMPLER_VERSION = "nse_session_anchored_1m_resampler@1"
+
+
+def _number(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("SESSION_CANDLE_NUMERIC_FIELD_INVALID")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("SESSION_CANDLE_NUMERIC_FIELD_INVALID")
+    return number
 
 
 @dataclass(frozen=True)
@@ -131,10 +141,8 @@ def resample_session_candles(
         rows = [indexed[timestamp] for timestamp in bucket_expected]
         prices: list[tuple[float, float, float, float, float]] = []
         for row in rows:
-            values = tuple(row.get(field) for field in ("open", "high", "low", "close", "volume"))
-            if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in values):
-                raise ValueError("SESSION_CANDLE_NUMERIC_FIELD_INVALID")
-            opened, high, low, close, volume = (float(value) for value in values)
+            values = tuple(_number(row.get(field)) for field in ("open", "high", "low", "close", "volume"))
+            opened, high, low, close, volume = values
             prices.append((opened, high, low, close, volume))
         if any(
             high < max(opened, close, low) or low > min(opened, close, high) or volume < 0
