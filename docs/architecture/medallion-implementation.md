@@ -42,7 +42,7 @@ Queue overflow, serialization/persistence failure or shutdown timeout makes the
 session non-clean and ineligible for automatic Bronze drain. Already accepted
 records are drained when possible; failure state and submitted/durable/pending/
 rejected counts are exposed in the existing stream status and published
-operational snapshot. Disk writes and fsync do not run on the WebSocket callback.
+operational snapshot. Tick JSON serialization, disk writes and fsync do not run on the WebSocket callback.
 The existing operational market-data writer remains separate and continues its
 transitional role. `kite_stream` does not open `medallion.duckdb`.
 
