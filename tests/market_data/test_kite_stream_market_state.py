@@ -4,6 +4,7 @@ from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, Option
 from nse_quant.market_data.kite_stream import (
     _market_state_payload,
     _persist_option_feature_snapshot,
+    _submit_capture_intake_ticks,
 )
 from nse_quant.persistence.store_factory import open_market_data_store
 
@@ -279,3 +280,30 @@ def test_market_state_payload_rejects_old_candle_even_when_feature_refresh_is_re
         assert payload["completeness"]["spot"]["complete"] is False
     finally:
         store.close()
+
+
+def test_kite_tick_callback_handoff_submits_each_decoded_tick_without_waiting():
+    class Intake:
+        def __init__(self):
+            self.items = []
+
+        def submit_tick(self, tick, *, received_at):
+            self.items.append((tick, received_at))
+            return True
+
+    intake = Intake()
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    ticks = [
+        {"instrument_token": 101, "last_price": 100.0},
+        {"instrument_token": 102, "last_price": 200.0},
+    ]
+    _submit_capture_intake_ticks(intake, ticks, received_at=received_at)
+    assert intake.items == [(ticks[0], received_at), (ticks[1], received_at)]
+
+
+def test_kite_tick_callback_handoff_is_optional():
+    _submit_capture_intake_ticks(
+        None,
+        [{"instrument_token": 101}],
+        received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+    )
