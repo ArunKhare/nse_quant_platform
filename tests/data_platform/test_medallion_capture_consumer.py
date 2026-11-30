@@ -27,6 +27,9 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    latest_snapshot_cohort_pins_owner,
+)
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze as read_medallion_native_snapshot,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
@@ -457,6 +460,22 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             expected_recording_fingerprint=recording_fingerprint,
         )
         assert owner_records == replayed_records
+        cohort = latest_snapshot_cohort_pins_owner(
+            owner_conn,
+            underlying="NIFTY",
+            session_day=date(2026, 11, 30),
+        )
+        assert cohort is not None
+        assert cohort["as_of"] == received_at.isoformat()
+        assert cohort["pins"] == [
+            {
+                "source_label": source_label,
+                "snapshot_id": snapshot_id,
+                "capture_event_id": capture_event_id,
+                "envelope_hash": envelope_hash,
+                "expected_recording_fingerprint": recording_fingerprint,
+            }
+        ]
     finally:
         owner_conn.close()
 
