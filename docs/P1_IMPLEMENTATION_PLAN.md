@@ -536,13 +536,17 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
   proven against unified Medallion Bronze.
 - The enriched option_stream snapshot path and operational market_data.duckdb
   writer are not migrated by this tranche.
-- The unified Bronze reader now reconstructs and verifies an exact
-  native recording fingerprint, but `native_surface_recording.py` and
-  `native_surface_iv30_provider.py` still depend on the sidecar reader and
-  separate Bronze/Silver database connections. Same-database Silver
-  persistence and read-only exact replay are a distinct next design/implementation
-  step; do not weaken `legacy_silver_common.separate()` globally.
-- Silver/Gold normalization and publication remain open.
+- The unified Bronze reader reconstructs and verifies an exact
+  native recording fingerprint, including session receipt, parent/child audit
+  lineage, segment batch fingerprint and retained input artifact.
+- The S2 native surface recorder now reads exact unified Bronze pins and
+  persists/replays through the unified Medallion owner connection. The
+  standalone native-IV30 Bronze writer remains a transitional duplicate
+  capture path; it is not the source used by the owner-side S2/Quack route.
+- Native quote Silver normalization is implemented in
+  `medallion_native_option_chain_silver.py` (see the implementation subsection
+  below). Enriched option-stream Silver/Gold migration and governed Gold
+  publication remain open; do not normalize legacy enriched rows as raw quotes.
 
 **Focused tests added (execution pending):**
 
@@ -572,6 +576,45 @@ surface replay, broader MD-02 source-family migration or operational acceptance.
 
 This is a bounded first MD-02 integration step, not completion of MD-02 or
 approval to retire the transitional stores.
+
+
+### Native option-chain Silver projection — implementation; QA pending
+
+The Medallion owner now projects `native-option-chain-snapshot@1` observations
+from committed capture sessions into the versioned
+`silver.native_option_quotes` dataset in the same unified `medallion.duckdb`.
+The projection runs only after the parent Bronze ingestion job and immutable
+capture-session receipt have committed. A failed Silver projection is retried
+from the existing receipt on a later owner pass; it does not re-ingest or
+rewrite Bronze.
+
+Before writing any Silver rows, each native snapshot is replayed through the
+owner-only exact Bronze reader. That reader verifies the event/envelope and
+payload hashes, capture-session receipt, parent/child audit history, segment
+batch fingerprint and retained segment artifact. Silver retains the full
+source payload, snapshot/event/envelope/payload pins, recording fingerprint,
+source record and session identity, quote ordinal, contract identity, spot,
+market-open flag, source quote marks, volume/OI and exchange/trade/receipt
+clocks. Revisions are immutable and deterministic; exact retries are
+idempotent, while conflicting identities fail closed.
+
+This is a source-observation projection only. It does not calculate IV/Greeks,
+build Gold, publish a decision context or assert decision eligibility.
+`publication_asserted` and `decision_eligibility_asserted` remain false.
+The legacy enriched `option_stream` pipeline and native-IV30 compatibility
+sidecar are not retired by this tranche.
+
+**Focused QA (PowerShell):**
+
+```powershell
+uv run pytest tests/data_platform/test_medallion_native_option_chain_silver.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_bronze.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_native_option_chain_bronze.py src/nse_quant/data_platform/medallion_native_option_chain_silver.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_silver.py
+uv run mypy src/nse_quant/data_platform/medallion_native_option_chain_bronze.py src/nse_quant/data_platform/medallion_native_option_chain_silver.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_silver.py
+```
+
+After focused QA, run the repository-wide gates in Section 11. This tranche
+does not grant Gold publication, paper-loop eligibility or live execution
+authority.
 
 The capture-side implementation does not authorize operational cutover,
 decision eligibility, paper-loop consumer migration or live broker execution.
