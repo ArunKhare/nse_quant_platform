@@ -841,7 +841,10 @@ class MedallionCaptureConsumer:
             if str(exc) != "RBI_SESSION_FREEZE_MISSING_OR_CONFLICTED":
                 raise
         else:
-            metadata = replayed["metadata"]
+            metadata_value = replayed.get("metadata")
+            if not isinstance(metadata_value, dict):
+                raise ValueError("RBI_SESSION_FREEZE_METADATA_INVALID")
+            metadata = cast(dict[str, object], metadata_value)
             return {
                 "status": "SESSION_RATE_REPLAYED",
                 "underlying": underlying,
