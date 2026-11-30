@@ -779,6 +779,7 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
                 "rate_methodology_id": "rbi-91d-tbill-flat-proxy@1",
                 "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
                 "source_record_id": "rbi-91d-record",
+                "source_release_id": "rbi-release-1",
             },
             "session_freeze_id": "b" * 64,
             "record_sha256": "c" * 64,
@@ -858,6 +859,7 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
         "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
         "session_frozen_at": "2026-11-30T09:30:00+00:00",
         "rbi_source_record_id": "rbi-91d-record",
+        "rbi_source_release_id": "rbi-release-1",
         "decision_eligibility_asserted": False,
     }
     assert persist_calls[0]["session_freeze"] == assemble_calls[0]["session_freeze"]
