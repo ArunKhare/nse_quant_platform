@@ -161,7 +161,15 @@ def normalize_native_option_chain_session(
     prepared: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str, int]] = []
     for event in events:
-        event_id, envelope_hash, payload_value, payload_hash, source_record_id, capture_received, stored_session = event
+        (
+            event_id,
+            envelope_hash,
+            payload_value,
+            payload_hash,
+            source_record_id,
+            capture_received,
+            stored_session,
+        ) = event
         if (
             stored_session != capture_session_id
             or not isinstance(payload_value, (bytes, bytearray))
@@ -218,9 +226,11 @@ def normalize_native_option_chain_session(
                     capture_session_id,
                     source_record_id,
                     payload_hash,
+                    source_label,
                     ordinal,
                     fields["underlying"],
                     date.fromisoformat(fields["expiry"]),
+                    snapshot_clock,
                     float(fields["spot"]),
                     bool(fields["is_market_open"]),
                     instrument["tradingsymbol"],
@@ -267,7 +277,7 @@ def normalize_native_option_chain_session(
                     """,
                     [row[0]],
                 ).fetchone()
-                expected = (row[1], row[3], row[4], row[5], row[28])
+                expected = (row[1], row[3], row[4], row[5], row[30])
                 if existing is not None:
                     if (
                         existing[:4] != expected[:4]
@@ -282,14 +292,15 @@ def normalize_native_option_chain_session(
                         source_observation_id, revision_id, capture_event_id,
                         envelope_hash, payload_hash, recording_fingerprint,
                         capture_session_id, source_record_id, snapshot_id,
-                        source_ordinal, underlying, expiry, spot, is_market_open,
+                        source_label, source_ordinal, underlying, expiry, snapshot_ts,
+                        spot, is_market_open,
                         tradingsymbol, instrument_token, strike, option_type,
                         lot_size, ltp, bid, ask, volume, oi, exchange_ts, trade_ts,
                         quote_received_at, capture_received_at, source_payload,
                         normalized_at, recorded_at, job_id, publication_asserted,
                         decision_eligibility_asserted
                     ) VALUES (
-                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                        ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
                     )
                     """,
                     [
