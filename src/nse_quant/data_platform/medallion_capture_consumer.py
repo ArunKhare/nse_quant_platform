@@ -1059,6 +1059,8 @@ class MedallionCaptureConsumer:
             policy=policy,
             session_freeze=session_freeze_provenance,
         )
+        if receipt.get("conflicted") is not False:
+            raise ValueError("NATIVE_SURFACE_RECORDING_CONFLICTED")
         document = json.loads(expected)
         surface_result = document["bundle"]["result"]
         if surface_result.get("decision_eligibility_asserted") is not False:
