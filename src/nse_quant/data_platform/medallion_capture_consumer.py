@@ -35,7 +35,11 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     sha as native_snapshot_sha256,
 )
 
-_CAPTURE_COMMANDS = {"capture.kite_raw@1", "capture.kite_decoded_ticks@1"}
+_CAPTURE_COMMANDS = {
+    "capture.kite_raw@1",
+    "capture.kite_decoded_ticks@1",
+    "capture.kite_source_observations@1",
+}
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
 
 
