@@ -14,13 +14,16 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+
+from nse_quant.core.constants import IST
 from pathlib import Path
 
 import duckdb
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import rbi_session_freeze_store
+from nse_quant.data_platform import rbi_reference_pipeline
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy
 from nse_quant.data_platform.analytics_warmup_store import (
     get_analytics_warmup_checkpoint_head_sha256,
@@ -745,31 +748,90 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+    def _open_reference_silver(self) -> duckdb.DuckDBPyConnection:
+        """Open and initialize the separate reference-data Silver database."""
+        self.reference_silver_db.parent.mkdir(parents=True, exist_ok=True)
+        if self.reference_silver_db.is_symlink():
+            raise ValueError("Reference-data Silver database must not be a symlink")
+        silver = duckdb.connect(str(self.reference_silver_db))
+        try:
+            rbi_reference_pipeline.initialize_rbi_reference_silver(silver)
+            return silver
+        except BaseException:
+            silver.close()
+            raise
+
+    def _run_rbi_reference_data_cycle(
+        self,
+        bronze: duckdb.DuckDBPyConnection,
+        silver: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, object]:
+        """Acquire and normalize the RBI reference observation for one NSE date."""
+        captured_at = now or datetime.now(IST)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("RBI_REFERENCE_OWNER_CLOCK_MUST_BE_AWARE")
+        session_day = captured_at.astimezone(IST).date()
+        try:
+            return rbi_reference_pipeline.acquire_and_normalize_rbi_reference(
+                bronze,
+                silver,
+                session_day=session_day,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+            )
+        except Exception as exc:
+            return {
+                "status": "FAILED",
+                "provider_id": rbi_reference_pipeline.PROVIDER_ID,
+                "dataset": rbi_reference_pipeline.DATASET,
+                "session_day": session_day.isoformat(),
+                "error_type": type(exc).__name__,
+                "reason": str(exc),
+                "decision_eligibility_asserted": False,
+            }
+
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
+            silver = self._open_reference_silver()
             try:
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                 outcomes.extend(self._run_warmup_cycle(conn))
+                outcomes.append(self._run_rbi_reference_data_cycle(conn, silver))
                 return outcomes
             finally:
+                silver.close()
                 conn.close()
 
     def run_forever(self) -> None:
-        """Hold the exclusive owner lock and writer connection for the process lifetime."""
+        """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
+            silver = self._open_reference_silver()
             try:
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
+                last_reference_attempt_day: date | None = None
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
+                    current_day = datetime.now(IST).date()
+                    if last_reference_attempt_day != current_day:
+                        outcomes.append(self._run_rbi_reference_data_cycle(conn, silver))
+                        last_reference_attempt_day = current_day
                     for outcome in outcomes:
                         identity = str(
-                            outcome.get("session_id", outcome.get("session", outcome.get("instrument", "unknown")))
+                            outcome.get(
+                                "session_id",
+                                outcome.get(
+                                    "session",
+                                    outcome.get("instrument", outcome.get("dataset", "unknown")),
+                                ),
+                            )
                         )
                         rendered = json.dumps(outcome, sort_keys=True)
                         if reported.get(identity) != rendered:
@@ -777,6 +839,7 @@ class MedallionCaptureConsumer:
                             reported[identity] = rendered
                     time.sleep(self.poll_seconds)
             finally:
+                silver.close()
                 conn.close()
 
 
