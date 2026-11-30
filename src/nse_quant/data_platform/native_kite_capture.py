@@ -389,7 +389,7 @@ class RawFrameJournalWorker:
             raise ValueError("Capture close timeout must be positive")
         self.journal = journal
         self.audit_job_id = audit_job_id
-        self._queue: queue.Queue[tuple[dict[str, Any], datetime]] = queue.Queue(
+        self._queue: queue.Queue[tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]] = queue.Queue(
             maxsize=queue_capacity
         )
         self._stop = Event()
@@ -467,7 +467,60 @@ class RawFrameJournalWorker:
                     self._failed.set()
                 return False
             try:
-                self._queue.put_nowait((tick, received_at.astimezone(UTC)))
+                self._queue.put_nowait((tick, received_at.astimezone(UTC), None, None, None))
+            except queue.Full:
+                self._rejected += 1
+                self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
+                self._failed.set()
+                self._accepting = False
+                self._stop.set()
+                return False
+            self._submitted += 1
+            return True
+
+    def submit_observation(
+        self,
+        payload: bytes,
+        *,
+        payload_format: str,
+        received_at: datetime,
+        exchange_ts: datetime | None = None,
+        instrument_ref: str | None = None,
+    ) -> bool:
+        """Enqueue an already encoded source observation without journal I/O.
+
+        Payload bytes are retained unchanged. Segment writes and fsync remain
+        owned by the background journal worker.
+        """
+        if not isinstance(payload, bytes) or not 0 < len(payload) <= 1_048_576:
+            raise ValueError("Source observation must be 1 byte to 1 MiB")
+        if not isinstance(payload_format, str) or not payload_format.strip():
+            raise ValueError("Source observation payload format is required")
+        if received_at.tzinfo is None or received_at.utcoffset() is None:
+            raise ValueError("Receipt timestamp must be timezone-aware")
+        if exchange_ts is not None and (
+            exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
+        ):
+            raise ValueError("Exchange timestamp must be timezone-aware")
+        if instrument_ref is not None and not isinstance(instrument_ref, str):
+            raise ValueError("Instrument reference must be a string")
+        with self._lock:
+            if not self._accepting or self._failed.is_set():
+                self._rejected += 1
+                if not self._closed.is_set():
+                    self._last_error = self._last_error or "INTAKE_NOT_ACCEPTING"
+                    self._failed.set()
+                return False
+            try:
+                self._queue.put_nowait(
+                    (
+                        payload,
+                        received_at.astimezone(UTC),
+                        payload_format,
+                        exchange_ts.astimezone(UTC) if exchange_ts is not None else None,
+                        instrument_ref,
+                    )
+                )
             except queue.Full:
                 self._rejected += 1
                 self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
@@ -538,9 +591,25 @@ class RawFrameJournalWorker:
                         break
                 try:
                     encoded_batch = []
-                    for tick, received_at in batch:
+                    for observation, received_at, payload_format, exchange_ts, instrument_ref in batch:
                         try:
-                            encoded_batch.append(self._encode_tick(tick, received_at))
+                            if payload_format is None:
+                                if not isinstance(observation, dict):
+                                    raise TypeError("Decoded tick mapping required")
+                                encoded_batch.append(self._encode_tick(observation, received_at))
+                            else:
+                                if not isinstance(observation, bytes):
+                                    raise TypeError("Source observation bytes required")
+                                encoded_batch.append(
+                                    (
+                                        observation,
+                                        received_at,
+                                        payload_format,
+                                        exchange_ts,
+                                        None,
+                                        instrument_ref,
+                                    )
+                                )
                         except (TypeError, ValueError) as exc:
                             with self._lock:
                                 self._rejected += 1
