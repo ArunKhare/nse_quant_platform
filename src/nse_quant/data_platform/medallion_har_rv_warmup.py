@@ -232,7 +232,7 @@ def evaluate_medallion_har_rv_warmup(
         maximum_gap = max(
             (
                 (right.first_minute_ts - left.last_minute_ts).total_seconds()
-                for left, right in zip(selected_observations, selected_observations[1:])
+                for left, right in zip(selected_observations, selected_observations[1:], strict=False)
             ),
             default=0,
         )
