@@ -675,7 +675,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 or len(hashes) != record_count
                 or not isinstance(ack_segments, list)
                 or not ack_segments
-                or any(name not in declared for name in ack_segments)
+                or any(not isinstance(name, str) or name not in declared for name in ack_segments)
                 or any(
                     not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
                     for value in hashes
