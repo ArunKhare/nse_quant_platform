@@ -664,6 +664,90 @@ class MedallionExpansionSettings(BaseModel):
     multi_leg_strategies_enabled: bool = False
 
 
+class MedallionWarmupInstrumentSettings(BaseModel):
+    """Explicit NSE instrument scope for Medallion analytics warmup."""
+
+    symbol: str
+    instrument_token: int = Field(gt=0, strict=True)
+
+    @field_validator("symbol")
+    @classmethod
+    def validate_symbol(cls, value: str) -> str:
+        if not value or value != value.strip() or any(char.isspace() for char in value):
+            raise ValueError("medallion.warmup instrument symbols must be non-empty and contain no whitespace")
+        if value != value.upper():
+            raise ValueError("medallion.warmup instrument symbols must be uppercase canonical symbols")
+        return value
+
+
+class MedallionWarmupPolicySettings(BaseModel):
+    """Immutable, explicitly versioned requirements for one analytics family/timeframe."""
+
+    policy_id: str
+    policy_version: str
+    analytics_family: str
+    timeframe: str
+    minimum_observations: int = Field(ge=1, strict=True)
+    minimum_window_seconds: int = Field(ge=0, strict=True)
+    maximum_age_seconds: int = Field(ge=1, strict=True)
+    maximum_gap_seconds: int = Field(ge=0, strict=True)
+    required_dependencies: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_family_scope(self) -> Self:
+        if any(not value or value != value.strip() for value in (self.policy_id, self.policy_version)):
+            raise ValueError("medallion.warmup policy identity must be non-empty and trimmed")
+        if self.analytics_family == "realized_volatility":
+            if self.timeframe != "1d" or self.minimum_observations < 274:
+                raise ValueError(
+                    "realized_volatility warmup requires timeframe=1d and minimum_observations>=274"
+                )
+        elif self.analytics_family == "multi_timeframe_trend":
+            required = {"1m": 60, "15m": 16, "60m": 61}
+            if self.timeframe not in required:
+                raise ValueError("multi_timeframe_trend warmup timeframe must be one of 1m, 15m, or 60m")
+            if self.minimum_observations < required[self.timeframe]:
+                raise ValueError(
+                    f"multi_timeframe_trend {self.timeframe} warmup requires "
+                    f"minimum_observations>={required[self.timeframe]}"
+                )
+        else:
+            raise ValueError("medallion.warmup analytics_family is unsupported")
+        if any(not item or item != item.strip() for item in self.required_dependencies):
+            raise ValueError("medallion.warmup required_dependencies must be non-empty and trimmed")
+        if len(self.required_dependencies) != len(set(self.required_dependencies)):
+            raise ValueError("medallion.warmup required_dependencies must not contain duplicates")
+        return self
+
+
+class MedallionWarmupSettings(BaseModel):
+    """Governed warmup registry and explicit instrument scope; execution is opt-in."""
+
+    enabled: bool = False
+    evaluation_interval_seconds: int = Field(default=60, ge=1, strict=True)
+    max_instruments_per_cycle: int = Field(default=5, ge=1, strict=True)
+    instruments: list[MedallionWarmupInstrumentSettings] = Field(default_factory=list)
+    policies: list[MedallionWarmupPolicySettings] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_registry(self) -> Self:
+        symbols = [item.symbol for item in self.instruments]
+        tokens = [item.instrument_token for item in self.instruments]
+        if len(symbols) != len(set(symbols)):
+            raise ValueError("medallion.warmup instruments must not contain duplicate symbols")
+        if len(tokens) != len(set(tokens)):
+            raise ValueError("medallion.warmup instruments must not contain duplicate instrument tokens")
+        policy_ids = [item.policy_id for item in self.policies]
+        policy_scopes = [(item.analytics_family, item.timeframe) for item in self.policies]
+        if len(policy_ids) != len(set(policy_ids)):
+            raise ValueError("medallion.warmup policy_id values must be unique")
+        if len(policy_scopes) != len(set(policy_scopes)):
+            raise ValueError("medallion.warmup family/timeframe policy scopes must be unique")
+        if self.enabled and (not self.instruments or not self.policies):
+            raise ValueError("enabled medallion.warmup requires explicit instruments and policies")
+        return self
+
+
 class MedallionSettings(BaseModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
@@ -675,6 +759,7 @@ class MedallionSettings(BaseModel):
     governance: MedallionGovernanceSettings = Field(default_factory=MedallionGovernanceSettings)
     execution: MedallionExecutionSettings = Field(default_factory=MedallionExecutionSettings)
     expansion: MedallionExpansionSettings = Field(default_factory=MedallionExpansionSettings)
+    warmup: MedallionWarmupSettings = Field(default_factory=MedallionWarmupSettings)
 
     @model_validator(mode="after")
     def validate_medallion_safety(self) -> MedallionSettings:
