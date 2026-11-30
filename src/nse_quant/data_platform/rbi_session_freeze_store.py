@@ -262,7 +262,7 @@ def replay(
 ) -> dict[str, Any]:
     """Recover the exact frozen rate and provenance after process restart."""
     freeze_id = _identity(underlying, session_id)
-    table = f'"{conn.execute("SELECT current_database()").fetchone()[0]}"."silver"."rbi_session_rate_freezes"'
+    table = "silver.rbi_session_rate_freezes"
     rows = conn.execute(
         f"SELECT session_freeze_id,record_sha256,record_bytes,audit_job_id "
         f"FROM {table} WHERE underlying=? AND session_id=? LIMIT 2",
