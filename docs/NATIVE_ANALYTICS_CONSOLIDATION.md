@@ -229,8 +229,8 @@ Holiday closures and special sessions are supplied through governed
 `trading_calendar` settings; the application does not yet fetch or certify
 official NSE calendar updates. Derived bars are not persisted to Silver/Gold,
 and restart cursor recovery and exchange holiday-data governance remain
-pending. RV/HAR-RV warmup QA is user-accepted; multi-timeframe warmup QA is
-pending. Both adapters compute source-backed warmup state and can persist
+pending. RV/HAR-RV and multi-timeframe warmup QA are user-accepted as of
+2026-11-30. Both adapters compute source-backed warmup state and can persist
 audited checkpoints; neither publishes Gold or grants decision eligibility.
 
 ## 6. Sequential implementation order
