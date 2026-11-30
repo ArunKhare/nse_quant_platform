@@ -20,7 +20,10 @@ from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.constants import IST
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.historical_candle_capture import ProviderCandleCaptureSession
+from nse_quant.data_platform.historical_candle_capture import (
+    ProviderCandleCaptureSession,
+    encode_historical_candle,
+)
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
@@ -651,6 +654,7 @@ def main() -> int:
         "decision_eligibility_asserted": False,
     }
     last_provider_candle_ts: datetime | None = None
+    provider_candle_payload_hashes: dict[datetime, str] = {}
     if medallion_capture_enabled and medallion_code_revision is not None:
         try:
             historical_candle_capture = ProviderCandleCaptureSession(
@@ -720,22 +724,32 @@ def main() -> int:
                 )
                 if candles:
                     if interval == "1m" and historical_candle_capture is not None:
-                        submitted = historical_candle_capture.submit_candles(
-                            candles,
-                            symbol=provider.underlying,
-                            instrument_token=spot_token,
-                        )
-                        timestamps = [
-                            normalize_kite_rest_timestamp(item.get("date"), field="date")
-                            for item in candles
-                        ]
-                        valid_timestamps = [item for item in timestamps if item is not None]
-                        if valid_timestamps:
-                            last_provider_candle_ts = max(valid_timestamps)
-                        historical_candle_capture_status["submitted"] = (
-                            historical_candle_capture.submitted_count
-                        )
-                        print(f"Journaled provider 1m candles: {submitted}")
+                        completed_cutoff = (
+                            datetime.now(IST).replace(second=0, microsecond=0) - timedelta(minutes=1)
+                        ).astimezone(UTC)
+                        completed_candles: list[dict[str, Any]] = []
+                        for item in candles:
+                            candle_ts = normalize_kite_rest_timestamp(item.get("date"), field="date")
+                            if candle_ts is None or candle_ts > completed_cutoff:
+                                continue
+                            payload, _, _ = encode_historical_candle(
+                                item,
+                                expected_symbol=provider.underlying,
+                                expected_instrument_token=spot_token,
+                            )
+                            provider_candle_payload_hashes[candle_ts] = hashlib.sha256(payload).hexdigest()
+                            completed_candles.append(item)
+                        if completed_candles:
+                            submitted = historical_candle_capture.submit_candles(
+                                completed_candles,
+                                symbol=provider.underlying,
+                                instrument_token=spot_token,
+                            )
+                            last_provider_candle_ts = max(provider_candle_payload_hashes)
+                            historical_candle_capture_status["submitted"] = (
+                                historical_candle_capture.submitted_count
+                            )
+                            print(f"Journaled completed provider 1m candles: {submitted}")
                     persisted = store.write_spot_candles(
                         candles=candles,
                         symbol=provider.underlying,
@@ -836,11 +850,12 @@ def main() -> int:
                 and monotonic_now >= next_historical_candle_poll
             ):
                 poll_end = datetime.now(IST).replace(second=0, microsecond=0) - timedelta(minutes=1)
-                poll_start = (
-                    last_provider_candle_ts.astimezone(IST) - timedelta(minutes=5)
-                    if last_provider_candle_ts is not None
-                    else poll_end - timedelta(minutes=5)
-                )
+                poll_start = poll_end - timedelta(minutes=5)
+                if last_provider_candle_ts is not None:
+                    poll_start = max(
+                        poll_start,
+                        last_provider_candle_ts.astimezone(IST) - timedelta(minutes=5),
+                    )
                 if poll_end > poll_start:
                     try:
                         fetched = historical_provider.get_historical_candles(
@@ -860,12 +875,20 @@ def main() -> int:
                     else:
                         try:
                             unseen: dict[datetime, dict[str, Any]] = {}
+                            unseen_hashes: dict[datetime, str] = {}
                             for candle in fetched:
                                 candle_ts = normalize_kite_rest_timestamp(candle.get("date"), field="date")
                                 if candle_ts is None or candle_ts > poll_end.astimezone(UTC):
                                     continue
-                                if last_provider_candle_ts is None or candle_ts > last_provider_candle_ts:
+                                payload, _, _ = encode_historical_candle(
+                                    candle,
+                                    expected_symbol=provider.underlying,
+                                    expected_instrument_token=spot_token,
+                                )
+                                payload_hash = hashlib.sha256(payload).hexdigest()
+                                if provider_candle_payload_hashes.get(candle_ts) != payload_hash:
                                     unseen[candle_ts] = candle
+                                    unseen_hashes[candle_ts] = payload_hash
                             ordered = [unseen[key] for key in sorted(unseen)]
                             if ordered:
                                 submitted = historical_candle_capture.submit_candles(
@@ -873,7 +896,13 @@ def main() -> int:
                                     symbol=provider.underlying,
                                     instrument_token=spot_token,
                                 )
-                                last_provider_candle_ts = max(unseen)
+                                provider_candle_payload_hashes.update(unseen_hashes)
+                                latest_polled = max(unseen)
+                                last_provider_candle_ts = (
+                                    latest_polled
+                                    if last_provider_candle_ts is None
+                                    else max(last_provider_candle_ts, latest_polled)
+                                )
                                 historical_candle_capture_status = {
                                     "status": "RUNNING",
                                     "submitted": historical_candle_capture.submitted_count,
