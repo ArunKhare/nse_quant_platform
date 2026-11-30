@@ -600,10 +600,8 @@ def main() -> int:
                 scope_ref="sha256:" + hashlib.sha256(run_id.encode()).hexdigest(),
                 code_revision=medallion_code_revision,
                 config_hash=hashlib.sha256(
-                    (
-                        b"capture.kite_source_observations@1;decoded_tick_json@1;"
-                        b"native-option-chain-snapshot@1;bounded_queue=8192"
-                    )
+                    b"capture.kite_source_observations@1;decoded_tick_json@1;"
+                    b"native-option-chain-snapshot@1;bounded_queue=8192"
                 ).hexdigest(),
             )
             capture_audit_ledger.transition(capture_audit_job_id, JobState.RUNNING)
@@ -635,8 +633,7 @@ def main() -> int:
                     capture_audit_conn.close()
                 capture_audit_conn = None
             print(
-                "Durable Medallion capture intake unavailable; "
-                "operational capture remains separate:",
+                "Durable Medallion capture intake unavailable; operational capture remains separate:",
                 type(exc).__name__,
             )
 
@@ -1025,9 +1022,7 @@ def main() -> int:
             try:
                 if capture_intake_worker is not None:
                     try:
-                        intake_clean = capture_intake_worker.close(
-                            clean=stream_final_status == "stopped"
-                        )
+                        intake_clean = capture_intake_worker.close(clean=stream_final_status == "stopped")
                     except Exception as exc:  # noqa: BLE001
                         intake_clean = False
                         print("Capture intake shutdown failed:", type(exc).__name__)

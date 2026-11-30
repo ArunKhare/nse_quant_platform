@@ -31,7 +31,11 @@ from nse_quant.data_platform.native_kite_capture import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as NATIVE_OPTION_CHAIN_CODEC_VERSION,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
     replay_snapshot,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
     sha as native_snapshot_sha256,
 )
 
@@ -179,14 +183,9 @@ class MedallionCaptureConsumer:
                         expected_snapshot_id=native_snapshot_sha256(event.payload),
                     )
                     snapshot = document["snapshot"]
-                    expected_instrument_ref = (
-                        f"{snapshot['underlying']}:{snapshot['expiry']}"
-                    )
+                    expected_instrument_ref = f"{snapshot['underlying']}:{snapshot['expiry']}"
                     source_label = document["source_label"]
-                    expected_source_label = (
-                        f"kite_live_option_chain:{session_id}:"
-                        f"{snapshot['ts']}:{snapshot['expiry']}"
-                    )
+                    expected_source_label = f"kite_live_option_chain:{session_id}:{snapshot['ts']}:{snapshot['expiry']}"
                     source_time = datetime.fromisoformat(snapshot["ts"])
                 except (KeyError, TypeError, ValueError) as exc:
                     raise CaptureFailure("Invalid native option-chain source observation") from exc

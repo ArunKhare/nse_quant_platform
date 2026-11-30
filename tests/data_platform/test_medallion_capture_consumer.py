@@ -28,6 +28,8 @@ from nse_quant.data_platform.native_kite_capture import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as NATIVE_CODEC_VERSION,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
     make_snapshot,
 )
 
@@ -106,8 +108,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
         variants = qualified_bronze_name(conn, "event_variants")
         assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
         receipt = conn.execute(
             "SELECT manifest_sha256 FROM medallion_audit.capture_session_receipts "
@@ -117,30 +118,22 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     finally:
         conn.close()
 
-    manifest_root = (
-        tmp_path / "medallion" / "manifests" / "capture_ingestion"
-    )
+    manifest_root = tmp_path / "medallion" / "manifests" / "capture_ingestion"
     plan_bytes = (manifest_root / f"{receipt[0]}.json").read_bytes()
     plan = json.loads(plan_bytes)
     assert plan["acknowledgements"]
     for acknowledgement in plan["acknowledgements"]:
-        preserved_ack = (
-            manifest_root / f"{acknowledgement['manifest_sha256']}.json"
-        ).read_bytes()
+        preserved_ack = (manifest_root / f"{acknowledgement['manifest_sha256']}.json").read_bytes()
         source_ack = (clean_session / acknowledgement["file"]).read_bytes()
         assert preserved_ack == source_ack
-        assert (
-            json.loads(preserved_ack)["data_durable_at"]
-            == acknowledgement["data_durable_at"]
-        )
+        assert json.loads(preserved_ack)["data_durable_at"] == acknowledgement["data_durable_at"]
 
     second = consumer.run_once()
     assert not any(item["status"] == "INGESTED" for item in second)
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
     finally:
         conn.close()
@@ -264,11 +257,11 @@ def test_consumer_rejects_empty_clean_session_without_creating_ingest_job(tmp_pa
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (0,)
     finally:
         conn.close()
+
 
 def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
     received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
@@ -336,4 +329,3 @@ def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
             session_id="native-session",
             first_sequence=1,
         )
-
