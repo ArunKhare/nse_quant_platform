@@ -103,6 +103,22 @@ candle dataset, session-aware resampling, or RV/HAR-RV warmup. Those remain the
 next sequential steps. Tick-aggregated live bars remain transitional and must
 not be relabelled as provider-captured canonical candles.
 
+### 3.2.2 TF-01 — provider 1-minute Bronze/Silver path
+
+The `kite_stream` owner now polls Kite REST for completed 1-minute candles and
+writes provider-returned candle records through a dedicated source-aware,
+audited capture journal. Historical payloads use `historical_import` provenance
+and are ingested by the existing Medallion store owner. The consumer normalizes
+validated records into immutable `silver.market_candles_1m` revisions keyed by
+provider instrument and candle timestamp; exact revisions are idempotent.
+
+The REST response is a decoded SDK record, so the journal stores its
+canonicalized JSON representation rather than claiming raw HTTP bytes. The
+poller currently keeps its high-water timestamp in process memory; restart
+cursor recovery, session-aware resampling, candle completeness policy and
+RV/HAR-RV warmup integration remain open. No publication or decision eligibility
+is granted by this tranche.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
