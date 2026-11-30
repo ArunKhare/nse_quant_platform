@@ -57,7 +57,9 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
 
 
 
-def _session_freeze(value: object, *, rate_data: object, rate_sha256: str) -> dict[str, Any]:
+def _session_freeze(
+    value: object, *, rate_data: object, rate_sha256: str
+) -> dict[str, Any]:
     required = {
         "session_freeze_id",
         "record_sha256",
@@ -241,11 +243,13 @@ def _verified(conn: Any, row: tuple[Any, ...], scope: str) -> bytes:
 
 
 def _inputs(doc: dict[str, Any]) -> dict[str, Any]:
-    inputs = dict(
-        snapshots=doc["snapshots"],
-        policy=doc["policy"],
-        artifacts={k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()},
-    )
+    inputs: dict[str, Any] = {
+        "snapshots": doc["snapshots"],
+        "policy": doc["policy"],
+        "artifacts": {
+            k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()
+        },
+    }
     if "session_freeze" in doc:
         inputs["session_freeze"] = doc["session_freeze"]
     return inputs
