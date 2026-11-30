@@ -68,6 +68,7 @@ def _session_freeze(
         "quality_status",
         "session_frozen_at",
         "rbi_source_record_id",
+        "rbi_source_release_id",
         "decision_eligibility_asserted",
     }
     if not isinstance(value, dict) or set(value) != required:
@@ -107,6 +108,11 @@ def _session_freeze(
         or not value["session_id"].strip()
         or not isinstance(value["rbi_source_record_id"], str)
         or not value["rbi_source_record_id"].strip()
+        or not isinstance(value["rbi_source_release_id"], str)
+        or not value["rbi_source_release_id"].strip()
+        or rate_sources != {
+            f"RBI_91D_TBILL_PRIMARY_AUCTION:{value['rbi_source_release_id']}"
+        }
         or value["decision_eligibility_asserted"] is not False
     ):
         raise ValueError("SESSION_FREEZE_PROVENANCE_MISMATCH")
