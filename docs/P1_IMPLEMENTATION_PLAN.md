@@ -776,7 +776,7 @@ Then run the repository-wide quality gates in Section 11. The user
 confirmed focused and full QA passed on 2026-11-30. Provider/source authority
 remains a separate review gate. See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`.
 
-### Exact-pinned native surface reference artifact resolver — implementation; QA pending
+### Exact-pinned native surface reference artifact resolver — implementation; QA accepted 2026-11-30
 
 Implemented `nse_quant.data_platform.native_surface_reference_resolver`.
 The resolver requires exact Silver revision/context SHA-256 pins for calendar,
@@ -796,7 +796,25 @@ surface recorder's artifact contract. Rate-map values contain only
 The resolver is read-only and does not select providers, choose latest rows,
 write Gold, schedule owner work or assert decision eligibility. Focused tests
 cover exact pin propagation, output shape/hash, mismatched expiry maps,
-quarantine rejection, as-of rejection and invalid pins. Focused/full QA is
-pending. Owner-loop orchestration and sidecar cutover remain prohibited until
-this tranche is QA-accepted and provider/source authority is separately
+quarantine rejection, as-of rejection and invalid pins. The user confirmed
+focused and full QA passed on 2026-11-30. Owner-loop orchestration and sidecar
+cutover remain prohibited until provider/source authority is separately
 reviewed. See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`.
+
+### Resolver-backed same-database owner persistence/replay — implementation; QA pending
+
+Extended the unified native surface integration regression. The test now
+creates actual provider-neutral Bronze batches for calendar, matched-forward
+and risk-free-rate observations, normalizes them into immutable Silver
+assessment revisions, and calls the production resolver with exact revision,
+context and source-record pins. It passes those resolver-produced artifact
+bytes to the existing sidecar comparison and Medallion owner persistence path.
+
+Acceptance assertions cover analytical result equivalence (apart from the
+separately pinned transport-derived batch ID), owner-connection immutable
+persistence/retry, read-only unified replay and provider envelope equality.
+The test does not change the single-writer owner lifecycle, add a writer, or
+assert decision eligibility. Focused and full QA are pending. Owner scheduling,
+source-authority approval, paper-loop cutover and sidecar retirement remain
+separate gates.
+
