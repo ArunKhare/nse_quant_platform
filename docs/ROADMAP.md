@@ -93,9 +93,10 @@ branch status must be read from the implementation evidence above:
   accepted on 2026-11-30. Same-database native surface persistence, exact
   read-only replay, provider replay, immutable retry, and sidecar result
   equivalence are also user-QA-accepted. Three dataset-specific native surface
-  reference normalizers (expiry calendar, risk-free rate, matched forward) and
-  exact Bronze-to-Silver replay/quarantine regressions are implemented; QA for
-  this tranche is pending. Provider authority, pinned Silver artifact
+  reference normalizers (expiry calendar, risk-free rate, matched forward),
+  exact Bronze-to-Silver replay/quarantine regressions, and shared Silver
+  catalog-qualification/source-observation-lineage fixes are implemented; QA
+  for this tranche is pending. Provider authority, pinned Silver artifact
   resolution, owner-loop orchestration and sidecar cutover remain open.
 - MD-03 and all downstream evidence, decision-context, dashboard and
   market_data.duckdb retirement work remain gated on MD-02 source contracts
