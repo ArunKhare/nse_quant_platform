@@ -334,15 +334,13 @@ calendar days so a weekly auction result remains discoverable at the next
 session start. The Bronze writer must remain the designated owner; do not run
 this as a competing process against the unified Medallion database.
 
-**Operational boundary:** this tranche implements the provider, normalizer
-and pure exact-pinned resolver only. It does not yet persist/lock the
-`session_freeze_id` in the Medallion owner database, schedule reference-data
-ingestion in the continuous owner, or wire the result into the paper loop.
-The stable key is not itself a persistence lock. Until owner-side immutable
-freeze persistence and restart/replay tests are implemented, do not treat the
-resolver as a production session-freeze service. No paper-loop input,
-decision eligibility, live execution, existing daily IV30 path or
-`bootstrap_nse_eod_iv.py` behavior is changed.
+**Operational boundary (current status):** the provider, normalizer and
+exact-pinned resolver are now called by the opt-in continuous Medallion owner.
+The owner persists and replays the immutable session freeze in its existing
+database. This does not yet publish a native surface from live option-chain
+snapshots or wire the result into paper-loop decisions. No decision eligibility,
+live execution, existing daily IV30 path or `bootstrap_nse_eod_iv.py` behavior
+is changed.
 
 Focused QA:
 
@@ -369,13 +367,13 @@ current normalizer assessment. The generic Silver service retains immutable
 assessment, normalizer-version and audit lineage. Every output continues to
 carry `decision_eligibility_asserted=false`.
 
-This is acquisition and Silver normalization only. The continuous owner does
-not yet invoke the combined resolver or persist a session freeze automatically:
-calendar and matched-forward exact pins are still required. The paper loop,
-decision eligibility and live execution remain unchanged.
+The continuous owner now invokes the combined resolver with exact calendar,
+matched-forward and RBI Silver pins and persists the immutable session rate
+freeze. The paper loop, decision eligibility and live execution remain
+unchanged.
 
 
-## NSE calendar and Kite matched-forward adapters — implemented; owner wiring pending
+## NSE calendar and Kite matched-forward adapters — owner-integrated
 
 The feature branch now contains explicit reference-data adapters in
 `nse_quant.market_data.native_surface_reference_providers`:
