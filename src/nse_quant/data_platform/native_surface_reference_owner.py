@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -89,12 +90,15 @@ def acquire_resolve_and_freeze_native_surface_references(
     freeze_writer: Callable[..., dict[str, Any]],
     actor_id: str,
     code_revision: str,
+    cycle_id: str | None = None,
+    session_freeze_at: datetime | None = None,
+    include_artifacts: bool = False,
 ) -> dict[str, Any]:
-    """Acquire exact NSE/Kite sources, resolve them with RBI and freeze once.
+    """Acquire exact NSE/Kite sources, resolve them with the frozen RBI rate.
 
-    The forward batch has a deterministic session-scoped acquisition identity.
-    Its immutable receipt clocks define the replay-stable freeze instant,
-    including after a process restart between Bronze and the freeze-ledger write.
+    Calendar and RBI inputs remain session-pinned. A supplied cycle_id gives
+    each surface evaluation a distinct immutable matched-forward acquisition,
+    so a prior quote is never silently reused after its freshness window.
     """
     if (
         not isinstance(underlying, str)
@@ -109,7 +113,21 @@ def acquire_resolve_and_freeze_native_surface_references(
 
     request_start = datetime.combine(session_date, time.min, tzinfo=IST).astimezone(UTC)
     horizon_end = request_start + timedelta(days=MAX_CALENDAR_LOOKAHEAD_DAYS)
+    if cycle_id is not None and (
+        not isinstance(cycle_id, str)
+        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", cycle_id) is None
+    ):
+        raise ValueError("NATIVE_SURFACE_OWNER_CYCLE_ID_INVALID")
+    if session_freeze_at is not None and (
+        not isinstance(session_freeze_at, datetime)
+        or session_freeze_at.tzinfo is None
+        or session_freeze_at.utcoffset() is None
+    ):
+        raise ValueError("NATIVE_SURFACE_OWNER_SESSION_FREEZE_CLOCK_INVALID")
     session_freeze_scope_id = f"KITE:{underlying}:{session_id}"
+    forward_acquisition_id = (
+        session_freeze_scope_id if cycle_id is None else f"{session_freeze_scope_id}:{cycle_id}"
+    )
     calendar_result = acquire_and_normalize_nse_expiry_calendar(
         bronze,
         silver,
@@ -130,7 +148,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         to_dt=horizon_end,
         actor_id=actor_id,
         code_revision=code_revision,
-        acquisition_id=session_freeze_scope_id,
+        acquisition_id=forward_acquisition_id,
     )
 
     calendar_pin = _pin(calendar_result)
@@ -187,7 +205,14 @@ def acquire_resolve_and_freeze_native_surface_references(
         forward_source_record_ids[expiry_close] = row["source_record_id"]
     if not forward_source_record_ids:
         raise ValueError("NATIVE_SURFACE_OWNER_NO_ACCEPTED_MATCHED_FORWARDS")
-    freeze_at = max(forward_receipt_clocks)
+    as_of = max(forward_receipt_clocks)
+    freeze_at = (
+        max(forward_receipt_clocks)
+        if session_freeze_at is None
+        else session_freeze_at.astimezone(UTC)
+    )
+    if freeze_at > as_of:
+        raise ValueError("NATIVE_SURFACE_OWNER_SESSION_FREEZE_AFTER_AS_OF")
 
     rbi_rows = _accepted(rbi_assessment, dataset="risk_free_rate_proxy", subject="INR")
     if len(rbi_rows) != 1:
@@ -199,7 +224,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         silver,
         underlying=underlying,
         calendar_subject=underlying,
-        as_of=freeze_at,
+        as_of=as_of,
         session_start=freeze_at,
         session_id=session_id,
         calendar_pin=calendar_pin,
@@ -221,6 +246,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         "underlying": underlying,
         "session_id": session_id,
         "session_freeze_at": freeze_at.isoformat(),
+        "as_of": as_of.isoformat(),
         "calendar_assessment_pin": calendar_result["assessment_pin"],
         "forward_assessment_pin": forward_result["assessment_pin"],
         "rbi_assessment_pin": {
@@ -236,4 +262,5 @@ def acquire_resolve_and_freeze_native_surface_references(
         "forward_artifact_sha256": resolved["artifacts"]["forward"][1],
         "rate_artifact_sha256": resolved["artifacts"]["rate"][1],
         "decision_eligibility_asserted": False,
+        **({"artifacts": resolved["artifacts"]} if include_artifacts else {}),
     }
