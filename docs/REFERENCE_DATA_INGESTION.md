@@ -1,7 +1,9 @@
 # Provider reference-data Bronze ingestion
 
 Status: provider-neutral raw Bronze ingestion and exact-pinned Bronze verification
-implemented; no provider or source authority selected.
+implemented. Initial NSE/Kite/RBI source policy is approved for provisional
+intraday IV30 research; provider-specific reference adapters and the RBI proxy
+Silver normalizer/resolver path remain unimplemented.
 
 ## Contract
 
@@ -134,3 +136,19 @@ normalization alone.
 Raw payload contracts, clock consistency rules, output semantics and the
 remaining source-authority/resolver gates are specified in
 [`NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`](NATIVE_SURFACE_REFERENCE_NORMALIZERS.md).
+
+
+## Approved initial IV30 reference source policy
+
+The approved initial source policy is documented in
+`docs/NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`. It selects NSE for expiry-rule
+authority and the latest RBI-published 91-day T-bill primary auction cut-off
+YTM as a session-frozen provisional flat proxy. The raw RBI observation must
+be ingested through a distinct proxy-observation dataset/normalizer; it is not
+an expiry-specific `risk_free_rate` record. The exact-pinned resolver applies
+the versioned conversion and materializes the per-expiry rate map. The
+existing direct expiry-specific rate normalizer remains unchanged.
+
+The policy approval does not mean an RBI adapter is registered or operational.
+No source adapter, publication scheduler, Gold eligibility or decision
+eligibility is enabled by this documentation update.
