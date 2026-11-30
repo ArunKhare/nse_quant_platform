@@ -152,3 +152,10 @@ def test_owner_freeze_rejects_decision_eligibility_assertion(tmp_path: Path):
     metadata["decision_eligibility_asserted"] = True
     with pytest.raises(ValueError, match="RBI_SESSION_FREEZE_ELIGIBILITY_MUST_REMAIN_FALSE"):
         _consumer(tmp_path).persist_rbi_session_rate_freeze(metadata=metadata, rate=rate)
+
+
+def test_owner_freeze_rejects_rate_not_reproducible_from_pinned_ytm(tmp_path: Path):
+    metadata, rate = _freeze()
+    metadata["derived_continuous_rate"] = 0.07
+    with pytest.raises(ValueError, match="RBI_SESSION_FREEZE_METHODOLOGY_RESULT_MISMATCH"):
+        _consumer(tmp_path).persist_rbi_session_rate_freeze(metadata=metadata, rate=rate)
