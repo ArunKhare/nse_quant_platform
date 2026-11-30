@@ -57,6 +57,8 @@ from ..persistence.store_paths import market_data_store_path
 class _CaptureIntakeSubmitter(Protocol):
     def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool: ...
 
+
+class _CaptureObservationSubmitter(Protocol):
     def submit_observation(
         self,
         payload: bytes,
@@ -82,7 +84,7 @@ def _submit_capture_intake_ticks(
 
 
 def _submit_capture_intake_native_option_chain(
-    worker: _CaptureIntakeSubmitter | None,
+    worker: _CaptureObservationSubmitter | None,
     *,
     snapshots: list[Any],
     run_id: str,
