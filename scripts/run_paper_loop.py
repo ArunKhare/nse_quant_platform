@@ -294,11 +294,12 @@ def main() -> int:
                 )
             else:
                 surface_iv30_provider = None
-            print(
-                "Native Black-76 IV30 provider:",
-                "authenticated owner Quack snapshot" if surface_iv30_provider is not None
-                else "unconfigured; VRP gate remains fail-closed",
+            native_iv30_provider_status = (
+                "authenticated owner Quack snapshot"
+                if surface_iv30_provider is not None
+                else "unconfigured; VRP gate remains fail-closed"
             )
+            print("Native Black-76 IV30 provider:", native_iv30_provider_status)
             if settings.universe.underlying != settings.market_data.default_symbol:
                 raise ValueError("universe underlying and market-data capture symbol must match")
             published_provider = PublishedMarketStateProvider(
