@@ -238,6 +238,14 @@ def inspect_capture(
             issues.append("FINAL_IDENTITY_OR_VERSION")
         if wanted_job is None:
             issues.append("FINAL_AUDIT_ID_UNAVAILABLE")
+
+    if final and final.get("status") == "CLOSED":
+        try:
+            from nse_quant.data_platform.native_kite_capture import verify_sealed_session
+
+            verify_sealed_session(source)
+        except Exception:
+            issues.append("SEALED_SESSION_OR_ACKNOWLEDGEMENT_INVALID")
     results = []
     total_bytes = 0
     expected_record = 1
