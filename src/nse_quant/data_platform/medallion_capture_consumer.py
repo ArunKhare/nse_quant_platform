@@ -816,14 +816,22 @@ class MedallionCaptureConsumer:
                 silver = self._open_reference_silver()
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
-                last_reference_attempt_day: date | None = None
+                last_reference_success_day: date | None = None
+                next_reference_retry_at = 0.0
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
                     current_day = datetime.now(IST).date()
-                    if last_reference_attempt_day != current_day:
-                        outcomes.append(self._run_rbi_reference_data_cycle(conn, silver))
-                        last_reference_attempt_day = current_day
+                    if (
+                        last_reference_success_day != current_day
+                        and time.monotonic() >= next_reference_retry_at
+                    ):
+                        reference_outcome = self._run_rbi_reference_data_cycle(conn, silver)
+                        outcomes.append(reference_outcome)
+                        if reference_outcome.get("status") == "NORMALIZED":
+                            last_reference_success_day = current_day
+                        else:
+                            next_reference_retry_at = time.monotonic() + 900.0
                     for outcome in outcomes:
                         identity = str(
                             outcome.get(
