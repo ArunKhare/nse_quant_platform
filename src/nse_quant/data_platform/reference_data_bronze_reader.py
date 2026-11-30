@@ -160,7 +160,7 @@ def read_reference_data_batch(
         }:
             raise ValueError("REFERENCE_MANIFEST_FIELDS_MISMATCH")
         acquisition_id = manifest.get("acquisition_id")
-        if acquisition_id is not None and (
+        if "acquisition_id" in manifest and (
             not isinstance(acquisition_id, str) or _ACQUISITION_ID.fullmatch(acquisition_id) is None
         ):
             raise ValueError("REFERENCE_MANIFEST_ACQUISITION_ID_INVALID")
