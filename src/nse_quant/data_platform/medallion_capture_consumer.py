@@ -36,6 +36,7 @@ from nse_quant.data_platform.medallion_market_silver import normalize_kite_sessi
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
+from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     VerifiedSegment,
@@ -635,6 +636,9 @@ class MedallionCaptureConsumer:
             store.verify_target()
             ledger = AuditLedger(conn)
             ledger.initialize()
+            initialize_native_surface(
+                conn, actor_id=self.actor, code_revision=self.code_revision
+            )
             initialize_analytics_warmup_store(conn)
             conn.execute(
                 """
