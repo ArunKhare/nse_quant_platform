@@ -582,6 +582,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
     if final["capture_session_id"] != start["capture_session_id"]:
         raise CaptureFailure("Session identities disagree")
     paths = []
+    observed_payload_hashes: list[str] = []
     total = 0
     expected = 1
     for seal_name in final["seals"]:
@@ -617,7 +618,11 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                     or envelope["origin_kind"] != "live_provider"
                 ):
                     raise CaptureFailure("Envelope identity/order mismatch")
-                base64.b64decode(envelope["payload_base64"], validate=True)
+                payload = base64.b64decode(envelope["payload_base64"], validate=True)
+                payload_hash = hashlib.sha256(payload).hexdigest()
+                if envelope.get("payload_sha256") not in (None, payload_hash):
+                    raise CaptureFailure("Envelope payload checksum mismatch")
+                observed_payload_hashes.append(payload_hash)
         if records != seal["records"] or not 1 <= records <= 1000:
             raise CaptureFailure("Segment record count mismatch")
         total += records
@@ -629,4 +634,53 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
     actual = {path.name for path in session_dir.glob("segment-*.jsonl")}
     if actual != declared:
         raise CaptureFailure("Unsealed or unlisted segment remains")
+
+    if start.get("acknowledgement_version") == 1:
+        ack_files = sorted(session_dir.glob("ack-*.json"))
+        ack_count = final.get("acknowledgement_count")
+        if type(ack_count) is not int or len(ack_files) != ack_count:
+            raise CaptureFailure("Capture acknowledgement count mismatch")
+        acknowledged_hashes: list[str] = []
+        next_record = 1
+        for sequence, ack_path in enumerate(ack_files, start=1):
+            if ack_path.is_symlink() or ack_path.name != f"ack-{sequence:012d}.json":
+                raise CaptureFailure("Missing, reordered or symlinked acknowledgement")
+            ack = json.loads(ack_path.read_text(encoding="utf-8"))
+            record_count = ack.get("record_count")
+            hashes = ack.get("payload_sha256")
+            first_record = f"frame-{next_record:012d}"
+            last_record = f"frame-{next_record + record_count - 1:012d}" if type(record_count) is int and record_count > 0 else None
+            durable_at = ack.get("data_durable_at")
+            try:
+                parsed_durable_at = datetime.fromisoformat(durable_at)
+            except (TypeError, ValueError):
+                raise CaptureFailure("Invalid acknowledgement durability clock") from None
+            if (
+                ack.get("journal_version") != 1
+                or ack.get("acknowledgement_version") != 1
+                or ack.get("capture_session_id") != final["capture_session_id"]
+                or ack.get("ack_sequence") != sequence
+                or ack.get("first_record_id") != first_record
+                or ack.get("last_record_id") != last_record
+                or type(record_count) is not int
+                or not 1 <= record_count <= 256
+                or not isinstance(hashes, list)
+                or len(hashes) != record_count
+                or any(
+                    not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
+                    for value in hashes
+                )
+                or parsed_durable_at.tzinfo is None
+                or parsed_durable_at.utcoffset() is None
+            ):
+                raise CaptureFailure("Capture acknowledgement contract mismatch")
+            acknowledged_hashes.extend(hashes)
+            next_record += record_count
+        if next_record - 1 != total or acknowledged_hashes != observed_payload_hashes:
+            raise CaptureFailure("Capture acknowledgement does not cover durable observations")
+        actual_ack_files = {path.name for path in session_dir.glob("ack-*.json")}
+        declared_ack_files = {path.name for path in ack_files}
+        if actual_ack_files != declared_ack_files:
+            raise CaptureFailure("Unexpected acknowledgement file")
+
     return tuple(paths)
