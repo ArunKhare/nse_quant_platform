@@ -481,15 +481,14 @@ def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path,
         journal_store,
         audit_job_id="capture-job",
     )
-    submitter = threading.Thread(
-        target=lambda: (
-            worker.submit_tick(
-                {"instrument_token": 123},
-                received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
-            ),
-            submitted.set(),
+    def submit() -> None:
+        assert worker.submit_tick(
+            {"instrument_token": 123},
+            received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
         )
-    )
+        submitted.set()
+
+    submitter = threading.Thread(target=submit)
     submitter.start()
     assert submitted.wait(timeout=0.2)
     assert encoding_started.wait(timeout=1)
