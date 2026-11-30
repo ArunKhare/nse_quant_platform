@@ -145,7 +145,7 @@ def _source_fixture(tmp_path: Path) -> tuple[Path, list[dict[str, str]], dict[st
         close: dict(
             annual_rate=0.05,
             convention="annual_continuously_compounded",
-            source="synthetic-rate-source",
+            source="RBI_91D_TBILL_PRIMARY_AUCTION:synthetic-release",
             available_at=AS_OF.isoformat(),
         )
         for close in closes
