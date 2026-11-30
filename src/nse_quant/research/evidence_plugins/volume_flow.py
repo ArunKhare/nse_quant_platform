@@ -84,15 +84,14 @@ class VolumeFlowPlugin(EvidencePlugin):
             interval_minutes = self._interval_minutes(timeframe)
             required_bars = self._settings.baseline_periods + 1
 
-            completed = list(
-                latest_completed_session_candles(
-                    candles,
-                    interval_minutes=interval_minutes,
-                    limit=required_bars,
-                    as_of=as_of,
-                    calendar=self._calendar,
-                ).candles
+            session_result = latest_completed_session_candles(
+                candles,
+                interval_minutes=interval_minutes,
+                limit=required_bars,
+                as_of=as_of,
+                calendar=self._calendar,
             )
+            completed = list(session_result.candles)
 
             volumes = [candle.volume for candle in completed]
 
@@ -123,6 +122,7 @@ class VolumeFlowPlugin(EvidencePlugin):
                 "complete": rvol is not None,
                 "required_bars": required_bars,
                 "available_bars": len(completed),
+                "source_quality": session_result.quality_summary,
             }
 
         complete = any(result["complete"] for result in timeframe_results.values())
