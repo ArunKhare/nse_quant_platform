@@ -6,6 +6,7 @@ unified Medallion DuckDB for writes and imports only clean, audited, sealed sess
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -95,6 +96,14 @@ class MedallionCaptureConsumer:
 
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as exc:
+                lock_conflict_errnos = {
+                    errno.EACCES,
+                    errno.EAGAIN,
+                    errno.EDEADLK,
+                    getattr(errno, "EDEADLOCK", errno.EDEADLK),
+                }
+                if exc.errno not in lock_conflict_errnos:
+                    raise
                 raise MedallionOwnerAlreadyRunning(
                     "Another Medallion store owner holds the database lock"
                 ) from exc
