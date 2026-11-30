@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
+from typing import Any
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from nse_quant.data_platform.historical_candle_capture import (
 from nse_quant.data_platform.native_kite_capture import verify_sealed_session
 
 
-def _candle() -> dict[str, object]:
+def _candle() -> dict[str, Any]:
     return {
         "date": datetime(2026, 11, 30, 10, 0),
         "open": 100.0,
