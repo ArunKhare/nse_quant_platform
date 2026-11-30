@@ -88,11 +88,11 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         variants = qualified_bronze_name(conn, "event_variants")
-        assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone()[0] == 2
+        assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name = 'medallion.ingest_kite_session@1'"
-        ).fetchone()[0] == 1
+        ).fetchone() == (1,)
     finally:
         conn.close()
 
@@ -150,6 +150,6 @@ def test_consumer_rejects_empty_clean_session_without_creating_ingest_job(tmp_pa
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name = 'medallion.ingest_kite_session@1'"
-        ).fetchone()[0] == 0
+        ).fetchone() == (0,)
     finally:
         conn.close()
