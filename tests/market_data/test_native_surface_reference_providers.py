@@ -3,7 +3,6 @@ from __future__ import annotations
 import csv
 import io
 from datetime import UTC, date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -16,7 +15,6 @@ from nse_quant.market_data.native_surface_reference_providers import (
     NSEExpiryCalendarProvider,
 )
 
-IST = ZoneInfo("Asia/Kolkata")
 
 
 def _nse_contract_file() -> bytes:
@@ -180,3 +178,24 @@ def test_kite_matched_forward_rejects_stale_future_quote():
             datetime(2026, 11, 30, tzinfo=UTC),
             datetime(2026, 12, 2, tzinfo=UTC),
         )
+
+
+def test_nse_provider_accepts_current_udiff_contract_master_column_names():
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=["TckrSymb", "FinInstrmTp", "XpryDt"])
+    writer.writeheader()
+    writer.writerow({"TckrSymb": "NIFTY", "FinInstrmTp": "IDO", "XpryDt": "2026-12-01"})
+    writer.writerow({"TckrSymb": "NIFTY", "FinInstrmTp": "IDF", "XpryDt": "2026-12-31"})
+    first_seen = datetime(2026, 11, 30, 8, tzinfo=UTC)
+    provider = NSEExpiryCalendarProvider(
+        lambda: (stream.getvalue().encode(), "udiff-contract-master", first_seen),
+        clock=lambda: first_seen + timedelta(minutes=1),
+    )
+    result = provider.fetch_reference_data(
+        "expiry_calendar",
+        "NIFTY",
+        datetime(2026, 11, 30, tzinfo=UTC),
+        datetime(2027, 1, 1, tzinfo=UTC),
+    )
+    assert len(result) == 1
+    assert b"2026-12-01T15:30:00+05:30" in result[0].payload
