@@ -188,7 +188,7 @@ def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins
             )
         first = expected_session_minute_timestamps(session)[0]
         conn.execute(
-            'INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
             [
                 "observation-0",
                 "revision-0-corrected",
@@ -196,6 +196,10 @@ def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins
                 "NIFTY",
                 256265,
                 "1m",
+                "kite_rest_historical",
+                "historical_import",
+                False,
+                False,
                 first,
                 100.0,
                 103.0,
