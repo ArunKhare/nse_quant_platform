@@ -143,16 +143,13 @@ an identical retry is idempotent and a conflicting revision fails closed.
 The schema explicitly records `publication_asserted=false` and
 `decision_eligibility_asserted=false`.
 
-This is the first Medallion-native Silver source-observation layer. It is not
-yet a canonical candle/bar dataset and does not claim complete session or
-timeframe coverage. It must not be used directly as RV/HAR-RV readiness,
-Gold publication, or paper-loop decision context. The next stage must derive
-session-aware 1-minute bars from these observations using the governed candle
-policy, with explicit late-tick, duplicate, missing-minute, market-session and
-watermark handling. Higher intervals must be derived from completed 1-minute
-bars. The provider 1m Silver path now supports coverage-backed RV/HAR-RV warmup via
-`medallion_har_rv_warmup.py`. Tick Silver remains excluded. Multi-timeframe
-warmup and derived-candle persistence remain separate pending work.
+This is the tick-observation Silver layer only. It is not a canonical
+candle/bar dataset and must not be used directly as RV/HAR-RV readiness,
+Gold publication or paper-loop decision context. The canonical provider 1m
+candle path is implemented separately in section 5.3. The RV/HAR-RV warmup
+adapter reads only that provider-captured 1m candle Silver dataset; tick Silver
+remains excluded. Multi-timeframe warmup and derived-candle persistence remain
+separate pending work.
 
 ### 5.2 Source-aware provider candle intake — journal foundation
 
