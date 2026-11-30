@@ -65,7 +65,11 @@ schemas are rejected. Each segment is appended using a deterministic key pinned
 to session ID, segment filename and SHA-256. The Bronze batch receipt is the
 durable restart checkpoint: already committed segments exact-retry without
 duplicate observations, while remaining segments resume. Parent/child audit jobs
-and content-addressed manifests record the ingestion. Conflicts remain preserved
+and content-addressed manifests record the ingestion. Exact acknowledgement
+checkpoint bytes are also preserved as immutable manifests, with record ranges,
+segment references and `data_durable_at` retained in the session plan. A durable
+session receipt prevents historical sessions from being repeatedly reprocessed.
+Conflicts remain preserved
 and are reported; they do not grant Silver or decision eligibility.
 
 The long-running owner holds its lock and writable DuckDB connection for its
