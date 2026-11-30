@@ -9,6 +9,7 @@ import pytest
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
 from nse_quant.market_data import reference_data_ingestion as reference_ingestion
 from nse_quant.market_data.provider_registry import (
     MarketDataProviderRegistry,
@@ -295,6 +296,12 @@ def test_reference_ingestion_allows_distinct_explicit_acquisition_scopes(tmp_pat
         assert first["batch_key"] != second["batch_key"]
         assert first["acquisition_id"] == "NIFTY:2026-01-01"
         assert second["acquisition_id"] == "NIFTY:2026-01-02"
+        replay = read_reference_data_batch(
+            bronze,
+            batch_key=first["batch_key"],
+            expected_manifest_sha256=first["manifest_sha256"],
+        )
+        assert replay["acquisition_id"] == "NIFTY:2026-01-01"
         assert len(provider.calls) == 2
         table = BronzeEventStore(bronze).object_name("event_variants")
         assert bronze.execute(f"SELECT count(*) FROM {table}").fetchone() == (4,)
