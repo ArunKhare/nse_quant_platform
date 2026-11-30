@@ -837,11 +837,11 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
                     expected_sha256=unified_sha,
                     available_at=AS_OF + timedelta(seconds=5),
                 )
-                quack_receipt = json.loads(
-                    quack_conn.execute(
-                        native_surface_quack.NATIVE_SURFACE_IV30_READ_SQL
-                    ).fetchone()[0]
-                )
+                quack_row = quack_conn.execute(
+                    native_surface_quack.NATIVE_SURFACE_IV30_READ_SQL
+                ).fetchone()
+                assert quack_row is not None
+                quack_receipt = json.loads(quack_row[0])
                 assert quack_receipt["observation_id"] == observation_id
                 assert quack_receipt["surface_sha256"] == unified_sha
                 assert quack_receipt["result"] == owner_result
