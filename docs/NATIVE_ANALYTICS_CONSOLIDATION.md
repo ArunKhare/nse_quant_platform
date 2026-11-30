@@ -163,6 +163,34 @@ by this tranche. The next implementation must add the provider poller, stable
 instrument/time identity, immutable Silver revisions and exact Bronze lineage
 before any warmup adapter can consume the data.
 
+### 5.3 Provider-captured 1-minute candles — first end-to-end tranche
+
+`kite_stream` now owns a separate, audited `kite_rest_historical` capture session
+for provider-returned 1-minute candles. It journals a deterministic JSON
+representation of each decoded Kite REST candle (not raw HTTP response bytes),
+with the provider candle timestamp, NSE symbol/token/interval reference, and
+`historical_import` origin. A bounded asynchronous journal worker applies
+backpressure for larger historical warm-up ranges. The owner polls the Kite
+historical 1-minute endpoint for completed candles and submits only timestamps
+newer than its in-process high-water mark; overlapping REST reads are used to
+cover provider publication delay.
+
+The Medallion consumer validates source/origin, envelope and payload hashes,
+provider instrument identity, 1-minute interval, candle/exchange clock
+agreement, OHLC consistency and volume/OI before writing
+`silver.market_candles_1m`. Silver identity is stable across capture sessions
+(`source_observation_id` from provider instrument and candle timestamp), while
+`revision_id` preserves distinct provider payload revisions. Exact duplicate
+revisions are idempotent. Publication and decision-eligibility flags remain
+false. Tick-derived `silver.market_observations` remain a separate dataset and
+are not used as canonical candle input.
+
+This tranche does not yet implement the shared session-aware higher-timeframe
+resampler, historical restart cursor recovery, candle completeness/holiday
+quality policy, or RV/HAR-RV warmup adapter. In-process polling high-water state
+is not a durable recovery checkpoint. The 1-minute Silver dataset is therefore
+not yet a READY warmup source or decision context.
+
 ## 6. Sequential implementation order
 
 No parallel implementation. Complete and validate each stage before advancing:
