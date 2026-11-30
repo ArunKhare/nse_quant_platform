@@ -544,3 +544,26 @@ def latest_snapshot_cohort_pins_owner(
         "pins": [pins[key] for key in sorted(pins)],
         "decision_eligibility_asserted": False,
     }
+
+
+
+def read_recording_owner(
+    conn: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+) -> tuple[str, bytes]:
+    """Verify and return an exact native recording using the owner connection.
+
+    The returned fingerprint is computed from the complete Bronze/session/
+    segment/audit lineage; callers must retain it with their Silver lineage.
+    """
+    return _read_recording_bytes_unchecked(
+        conn,
+        source_label=source_label,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
