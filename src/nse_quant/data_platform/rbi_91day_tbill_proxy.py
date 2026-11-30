@@ -40,8 +40,8 @@ _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _RELEASE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 
 
-def rbi_session_freeze_observation_id(*, session_id: str, underlying: str) -> str:
-    """Return the immutable surface-record scope for one underlying/session."""
+def rbi_session_freeze_id(*, session_id: str, underlying: str) -> str:
+    """Return a stable, underlying-scoped key for one methodology/session freeze."""
     if (
         not isinstance(session_id, str)
         or not session_id.strip()
@@ -389,7 +389,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         "decision_eligibility_asserted": False,
         "session_id": session_id,
         "session_frozen_at": freeze_at.isoformat(),
-        "surface_observation_id": rbi_session_freeze_observation_id(session_id=session_id, underlying=underlying),
+        "session_freeze_id": rbi_session_freeze_id(session_id=session_id, underlying=underlying),
         "auction_date": auction_date.isoformat(),
         "published_date": published_date.isoformat(),
         "first_seen_at": first_seen_at.isoformat(),
