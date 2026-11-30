@@ -581,7 +581,7 @@ class MedallionCaptureConsumer:
                         instrument_token=instrument.instrument_token,
                         as_of=now,
                         evaluated_at=now,
-                        calendar=self.trading_calendar,
+                        calendar=calendar,
                         policies=timeframe_policies,
                         actor_id=self.actor,
                         code_revision=self.code_revision,
@@ -673,7 +673,7 @@ class MedallionCaptureConsumer:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
                     for outcome in outcomes:
-                        identity = str(outcome.get("session_id", outcome.get("session", "unknown")))
+                        identity = str(outcome.get("session_id", outcome.get("session", outcome.get("instrument", "unknown"))))
                         rendered = json.dumps(outcome, sort_keys=True)
                         if reported.get(identity) != rendered:
                             print(rendered, flush=True)
@@ -687,7 +687,8 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
     """Build the owner from the canonical Medallion settings roots."""
     from nse_quant.core.settings import get_settings
 
-    settings = get_settings().medallion
+    configured = get_settings()
+    settings = configured.medallion
     if not settings.enabled or not settings.bronze.enabled:
         raise RuntimeError("Medallion and Bronze must be enabled for the store owner")
     return MedallionCaptureConsumer(
@@ -698,5 +699,5 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         code_revision=code_revision,
         poll_seconds=poll_seconds,
         warmup_settings=settings.warmup,
-        trading_calendar=NSETradingCalendar.from_settings(get_settings().trading_calendar),
+        trading_calendar=NSETradingCalendar.from_settings(configured.trading_calendar),
     )
