@@ -51,6 +51,7 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     sha as native_snapshot_sha256,
 )
 from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
+from nse_quant.data_platform import rbi_session_freeze_store
 
 _CAPTURE_COMMANDS = {
     "capture.kite_raw@1",
@@ -643,6 +644,7 @@ class MedallionCaptureConsumer:
                 medallion_owner=True,
             )
             initialize_analytics_warmup_store(conn)
+            rbi_session_freeze_store.initialize(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
@@ -660,6 +662,45 @@ class MedallionCaptureConsumer:
         except BaseException:
             conn.close()
             raise
+
+
+    def persist_rbi_session_rate_freeze(
+        self,
+        *,
+        metadata: dict[str, object],
+        rate: tuple[bytes, str],
+    ) -> dict[str, object]:
+        """Persist one immutable RBI rate freeze through the Medallion owner."""
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                return rbi_session_freeze_store.persist(
+                    conn,
+                    metadata=metadata,
+                    rate=rate,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+            finally:
+                conn.close()
+
+    def replay_rbi_session_rate_freeze(
+        self,
+        *,
+        underlying: str,
+        session_id: str,
+    ) -> dict[str, object]:
+        """Recover the immutable session rate freeze through the Medallion owner."""
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                return rbi_session_freeze_store.replay(
+                    conn,
+                    underlying=underlying,
+                    session_id=session_id,
+                )
+            finally:
+                conn.close()
 
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
