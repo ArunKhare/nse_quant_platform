@@ -1023,6 +1023,7 @@ class MedallionCaptureConsumer:
             "quality_status": str(frozen_metadata["quality_status"]),
             "session_frozen_at": str(frozen_metadata["session_frozen_at"]),
             "rbi_source_record_id": str(frozen_metadata["source_record_id"]),
+            "rbi_source_release_id": str(frozen_metadata["source_release_id"]),
             "decision_eligibility_asserted": False,
         }
         snapshots = cast(list[dict[str, str]], cohort["pins"])
