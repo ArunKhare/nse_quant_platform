@@ -2,6 +2,7 @@ from datetime import date, datetime, time
 
 import pytest
 
+from nse_quant.core.settings import SpecialSessionSettings, TradingCalendarSettings
 from nse_quant.core.trading_calendar import (
     IST,
     NSETradingCalendar,
@@ -91,3 +92,29 @@ def test_naive_timestamp_is_rejected() -> None:
 
     with pytest.raises(ValueError):
         calendar.is_market_open(datetime(2026, 10, 19, 10, 0))
+
+
+
+def test_calendar_from_governed_settings_resolves_holiday_and_special_session() -> None:
+    holiday = date(2026, 11, 30)
+    special_day = date(2026, 11, 29)
+    calendar = NSETradingCalendar.from_settings(
+        TradingCalendarSettings(
+            closed_dates=[holiday],
+            special_sessions=[
+                SpecialSessionSettings(
+                    session_date=special_day,
+                    open_time=time(9, 0),
+                    close_time=time(10, 0),
+                    session_type="MUHURAT",
+                )
+            ],
+        )
+    )
+    assert calendar.session_for_date(holiday) is None
+    assert calendar.session_for_date(special_day) is None
+    special = calendar.session_for_date(special_day, include_special=True)
+    assert special is not None
+    assert special.open_time == time(9, 0)
+    assert special.close_time == time(10, 0)
+    assert special.session_type == "MUHURAT"
