@@ -362,12 +362,13 @@ def test_async_intake_worker_rejects_non_json_tick_without_raising(tmp_path):
         journal_store,
         audit_job_id="capture-job",
     )
-    assert not worker.submit_tick(
+    assert worker.submit_tick(
         {"instrument_token": 123, "invalid": object()},
         received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
     )
-    assert worker.failed
     assert not worker.close(clean=True)
+    assert worker.failed
+    assert worker.rejected_count == 1
     final = json.loads((journal_store.directory / "session_final.json").read_text())
     assert final["status"] == "FAILED"
 
