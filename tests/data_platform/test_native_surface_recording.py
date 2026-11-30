@@ -317,3 +317,194 @@ def test_native_surface_iv30_provider_rejects_underlying_mismatch(surface_case):
 
     with pytest.raises(ValueError, match="SURFACE_REPLAY_UNDERLYING_MISMATCH"):
         provider("BANKNIFTY", AS_OF + timedelta(seconds=10))
+
+
+def _unified_surface_case(tmp_path: Path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    medallion_root = tmp_path / "medallion"
+    medallion_path = medallion_root / "medallion.duckdb"
+    sidecar_path = tmp_path / "sidecar_option_bronze.duckdb"
+    sidecar_pins: list[dict[str, str]] = []
+    expiry_closes: list[datetime] = []
+    source_at = AS_OF.astimezone(UTC)
+    source_time = source_at.isoformat()
+
+    with duckdb.connect(str(sidecar_path)) as sidecar:
+        AuditLedger(sidecar).initialize()
+        BronzeEventStore(sidecar).initialize()
+        for days in (25, 40, 80, 100):
+            expiry_date = AS_OF.date() + timedelta(days=days)
+            expiry_close = datetime.combine(expiry_date, time(15, 30), IST)
+            expiry_closes.append(expiry_close)
+            session_id = f"native-surface-{days}"
+            source_label = f"kite_live_option_chain:{session_id}:{source_time}:{expiry_date.isoformat()}"
+            quotes: list[dict[str, Any]] = []
+            for option_type in ("CE", "PE"):
+                for strike in (22000.0, 23500.0, 25000.0, 26500.0, 28000.0):
+                    premium = cm.black76_price(
+                        25000.0,
+                        strike,
+                        (expiry_close.astimezone(UTC) - source_at).total_seconds() / cm.YEAR_SECONDS,
+                        0.05,
+                        0.25,
+                        option_type,
+                    )
+                    token = len(quotes) + 1 + (days * 10)
+                    quotes.append(
+                        dict(
+                            instrument=dict(
+                                tradingsymbol=f"NIFTY-{days}-{option_type}-{strike:g}",
+                                instrument_token=token,
+                                underlying="NIFTY",
+                                expiry=expiry_date.isoformat(),
+                                strike=strike,
+                                option_type=option_type,
+                                lot_size=75,
+                            ),
+                            ltp=float(premium),
+                            bid=float(premium),
+                            ask=float(premium),
+                            volume=1000,
+                            oi=500,
+                            exchange_ts=source_time,
+                            trade_ts=source_time,
+                            received_at=source_time,
+                        )
+                    )
+            payload = codec.make_snapshot(
+                source_label,
+                dict(
+                    ts=source_time,
+                    underlying="NIFTY",
+                    spot=25000.0,
+                    expiry=expiry_date.isoformat(),
+                    is_market_open=True,
+                    quotes=quotes,
+                ),
+            )
+            sidecar_receipt = bronze_api.preserve_option_chain_snapshot(
+                sidecar,
+                source_label=source_label,
+                payload=payload,
+                expected_snapshot_id=codec.snapshot_id(payload),
+                imported_at=source_at,
+                actor_id="surface-test",
+                code_revision=REVISION,
+                origin_kind="live_provider",
+            )
+            sidecar_pins.append(
+                dict(
+                    source_label=sidecar_receipt["source_label"],
+                    snapshot_id=sidecar_receipt["snapshot_id"],
+                    capture_event_id=sidecar_receipt["capture_event_id"],
+                    envelope_hash=sidecar_receipt["envelope_hash"],
+                    expected_recording_fingerprint=sidecar_receipt["recording_fingerprint"],
+                )
+            )
+
+            session_dir = journal_root / session_id
+            journal = RawFrameJournal(session_dir, session_id)
+            audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
+            try:
+                ledger = AuditLedger(audit_conn)
+                ledger.initialize()
+                capture_job = ledger.plan_job(
+                    command_name="capture.kite_source_observations@1",
+                    actor_id="kite_stream",
+                    scope_ref=session_id,
+                    code_revision=REVISION,
+                    config_hash="c" * 64,
+                )
+                ledger.transition(capture_job, JobState.RUNNING)
+                worker = RawFrameJournalWorker(journal, audit_job_id=capture_job)
+                assert worker.submit_observation(
+                    payload,
+                    payload_format=codec.VERSION,
+                    received_at=source_at,
+                    instrument_ref=f"NIFTY:{expiry_date.isoformat()}",
+                )
+                assert worker.close(clean=True)
+                ledger.transition(capture_job, JobState.SUCCEEDED)
+            finally:
+                audit_conn.close()
+
+    consumer = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=medallion_path,
+        manifest_root=medallion_root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision=REVISION,
+        poll_seconds=0.01,
+    )
+    outcomes = consumer.run_once()
+    assert len(outcomes) == 4
+    assert all(item["status"] == "INGESTED" for item in outcomes)
+
+    unified_pins: list[dict[str, str]] = []
+    with duckdb.connect(str(medallion_path), read_only=True) as reader:
+        for sidecar_pin in sidecar_pins:
+            payload_hash = sidecar_pin["snapshot_id"]
+            rows = reader.execute(
+                "SELECT capture_event_id, envelope_hash, payload FROM bronze.event_variants "
+                "WHERE payload_hash = ?",
+                [payload_hash],
+            ).fetchall()
+            assert len(rows) == 1
+            capture_event_id, envelope_hash, retained_payload = rows[0]
+            assert hashlib.sha256(bytes(retained_payload)).hexdigest() == payload_hash
+            fingerprint, replayed_payload = read_medallion_recording_bytes(
+                reader,
+                source_label=sidecar_pin["source_label"],
+                snapshot_id=payload_hash,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+            )
+            assert replayed_payload == bytes(retained_payload)
+            unified_pins.append(
+                dict(
+                    source_label=sidecar_pin["source_label"],
+                    snapshot_id=payload_hash,
+                    capture_event_id=capture_event_id,
+                    envelope_hash=envelope_hash,
+                    expected_recording_fingerprint=fingerprint,
+                )
+            )
+
+    closes = [value.isoformat() for value in expiry_closes]
+    calendar = dict(source="synthetic-reviewed-calendar", available_at=AS_OF.isoformat(), closes=closes)
+    forwards = [
+        dict(
+            expiry_close=close,
+            kind="matched_forward_observation",
+            evidence=dict(
+                underlying="NIFTY",
+                forward=25000.0,
+                source="synthetic-forward-source",
+                source_time=AS_OF.isoformat(),
+                received_at=AS_OF.isoformat(),
+            ),
+        )
+        for close in closes
+    ]
+    rates = {
+        close: dict(
+            annual_rate=0.05,
+            convention="annual_continuously_compounded",
+            source="synthetic-rate-source",
+            available_at=AS_OF.isoformat(),
+        )
+        for close in closes
+    }
+    artifacts = {}
+    for kind, data in (("calendar", calendar), ("forward", forwards), ("rate", rates)):
+        raw = common.canonical(dict(kind=kind, data=data))
+        artifacts[kind] = (raw, surface.bundle.sha256(raw))
+    policy = dict(
+        as_of=AS_OF.isoformat(),
+        max_age_seconds=300,
+        max_source_gap_seconds=30,
+        kernel=cm.VERSION,
+        delta=cm.DELTA_CONVENTION,
+    )
+    return medallion_path, sidecar_path, consumer, sidecar_pins, unified_pins, artifacts, policy
