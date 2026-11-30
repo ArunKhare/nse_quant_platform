@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from nse_quant.research.candle_resampler import (
-    latest_completed_candles,
+from nse_quant.market_data.session_candle_resampler import (
+    latest_completed_session_candles,
+    trading_calendar_for_store,
 )
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
@@ -23,6 +24,7 @@ class VolumeFlowPlugin(EvidencePlugin):
         settings: Any,
     ) -> None:
         self._store = store
+        self._calendar = trading_calendar_for_store(store)
         self._settings = settings
 
     def build(self, context: DecisionContext) -> dict[str, Any]:
@@ -82,10 +84,14 @@ class VolumeFlowPlugin(EvidencePlugin):
             interval_minutes = self._interval_minutes(timeframe)
             required_bars = self._settings.baseline_periods + 1
 
-            completed = latest_completed_candles(
-                candles,
-                interval_minutes=interval_minutes,
-                limit=required_bars,
+            completed = list(
+                latest_completed_session_candles(
+                    candles,
+                    interval_minutes=interval_minutes,
+                    limit=required_bars,
+                    as_of=as_of,
+                    calendar=self._calendar,
+                ).candles
             )
 
             volumes = [candle.volume for candle in completed]
