@@ -27,6 +27,7 @@ from nse_quant.market_data.reference_data_ingestion import ingest_reference_data
 
 CALENDAR_DATASET = "expiry_calendar"
 FORWARD_DATASET = "forward_observation"
+NSE_CONTRACT_MASTER_MAX_BYTES = 16_000_000
 
 
 def _canonical(value: object) -> bytes:
@@ -73,6 +74,7 @@ def _acquire_and_normalize(
     actor_id: str,
     code_revision: str,
     acquisition_id: str | None = None,
+    max_payload_bytes: int | None = None,
 ) -> dict[str, Any]:
     initialize_reference_data_silver(silver)
     provider_id = provider.provider_id
@@ -102,12 +104,14 @@ def _acquire_and_normalize(
             source["provider_id"] != provider_id
             or source["dataset"] != dataset
             or source["subject"] != subject
+            or source.get("acquisition_id") != acquisition_id
         ):
             raise ValueError("NATIVE_SURFACE_REFERENCE_EXISTING_BATCH_SCOPE_MISMATCH")
         acquisition = {
             "batch_key": batch_key,
             "manifest_sha256": manifest_sha256,
             "record_count": len(source["records"]),
+            "acquisition_id": acquisition_id,
             "recovered_existing_bronze_batch": True,
         }
     else:
@@ -124,6 +128,7 @@ def _acquire_and_normalize(
             actor_id=actor_id,
             code_revision=code_revision,
             acquisition_id=acquisition_id,
+            max_payload_bytes=max_payload_bytes,
         )
         if acquisition.get("batch_key") != batch_key:
             raise ValueError("NATIVE_SURFACE_REFERENCE_INGESTION_SCOPE_MISMATCH")
@@ -180,6 +185,7 @@ def acquire_and_normalize_nse_expiry_calendar(
         actor_id=actor_id,
         code_revision=code_revision,
         acquisition_id=acquisition_id,
+        max_payload_bytes=NSE_CONTRACT_MASTER_MAX_BYTES,
     )
 
 
