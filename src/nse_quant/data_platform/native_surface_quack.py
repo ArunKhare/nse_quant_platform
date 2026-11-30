@@ -15,7 +15,7 @@ import re
 import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nse_quant.data_platform import native_surface_recording as recording
@@ -122,7 +122,7 @@ def validate_native_surface_receipt(receipt: object) -> tuple[dict[str, Any], by
         raise ValueError("NATIVE_SURFACE_QUACK_CLOCK_ORDER_INVALID")
     lower = _clock(iv30.get("lower_expiry"), "LOWER_EXPIRY")
     upper = _clock(iv30.get("upper_expiry"), "UPPER_EXPIRY")
-    if not as_of < lower <= as_of.replace() + __import__("datetime").timedelta(days=30) <= upper:
+    if not as_of < lower <= as_of + timedelta(days=30) <= upper:
         raise ValueError("NATIVE_SURFACE_QUACK_EXPIRY_BRACKET_INVALID")
     raw = _canonical(receipt)
     if len(raw) > MAX_RECEIPT_BYTES:
@@ -175,9 +175,12 @@ class NativeSurfaceSnapshotPublisher:
         retained_result = retained.get("result") if isinstance(retained, dict) else None
         if retained_result != result:
             raise ValueError("NATIVE_SURFACE_QUACK_REPLAY_RESULT_MISMATCH")
+        publication_clock = available_at or datetime.now(UTC)
+        if publication_clock.tzinfo is None or publication_clock.utcoffset() is None:
+            raise ValueError("NATIVE_SURFACE_QUACK_AVAILABLE_AT_MUST_BE_AWARE")
         receipt = {
             "status": "AVAILABLE",
-            "available_at": (available_at or datetime.now(UTC)).astimezone(UTC).isoformat(),
+            "available_at": publication_clock.astimezone(UTC).isoformat(),
             "result": result,
             "observation_id": observation_id,
             "surface_sha256": expected_sha256,
