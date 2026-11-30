@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import duckdb
 
@@ -861,6 +862,7 @@ class MedallionCaptureConsumer:
             raise ValueError("NATIVE_SURFACE_OWNER_KITE_PROVIDER_UNAVAILABLE")
         if not isinstance(pin_value, dict):
             raise ValueError("NATIVE_SURFACE_OWNER_RBI_ASSESSMENT_PIN_MISSING")
+        pin_value = cast(dict[str, object], pin_value)
         result = native_surface_reference_owner.acquire_resolve_and_freeze_native_surface_references(
             bronze,
             silver,
@@ -968,7 +970,7 @@ class MedallionCaptureConsumer:
                                 else:
                                     next_native_retry_at = time.monotonic() + 900.0
                     for outcome in outcomes:
-                        identity = str(
+                        outcome_identity = str(
                             outcome.get(
                                 "session_id",
                                 outcome.get(
@@ -978,9 +980,9 @@ class MedallionCaptureConsumer:
                             )
                         )
                         rendered = json.dumps(outcome, sort_keys=True)
-                        if reported.get(identity) != rendered:
+                        if reported.get(outcome_identity) != rendered:
                             print(rendered, flush=True)
-                            reported[identity] = rendered
+                            reported[outcome_identity] = rendered
                     time.sleep(self.poll_seconds)
             finally:
                 if silver is not None:
