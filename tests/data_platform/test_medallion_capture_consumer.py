@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from multiprocessing import get_context
 from pathlib import Path
 
 import duckdb
@@ -110,14 +111,43 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     assert not (active_dir / "session_final.json").exists()
 
 
+def _competing_owner_attempt(
+    journal_root: Path,
+    medallion_root: Path,
+    result_queue: object,
+) -> None:
+    consumer = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=medallion_root / "medallion.duckdb",
+        manifest_root=medallion_root / "manifests",
+        actor="second-owner",
+        code_revision="test-revision",
+    )
+    try:
+        consumer.run_once()
+    except MedallionOwnerAlreadyRunning:
+        result_queue.put("LOCKED")
+    else:
+        result_queue.put("ACQUIRED")
+
+
 def test_consumer_requires_exclusive_process_owner_lock(tmp_path):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
     first = _consumer(tmp_path, journal_root)
     second = _consumer(tmp_path, journal_root)
+    context = get_context("spawn")
+    result_queue = context.Queue()
     with first._owner_lock():
-        with pytest.raises(MedallionOwnerAlreadyRunning):
-            second.run_once()
+        process = context.Process(
+            target=_competing_owner_attempt,
+            args=(journal_root, tmp_path / "medallion", result_queue),
+        )
+        process.start()
+        process.join(timeout=10)
+        assert not process.is_alive()
+        assert process.exitcode == 0
+        assert result_queue.get(timeout=2) == "LOCKED"
     assert second.run_once() == []
 
 
