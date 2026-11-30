@@ -10,12 +10,13 @@ import base64
 import hashlib
 import json
 import os
+import queue
 import re
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from typing import Any, BinaryIO
 
 
@@ -267,6 +268,167 @@ class KiteRawCallbacks:
         self.connected.clear()
         if not self.stopping.is_set():
             self._fail(client, "UNEXPECTED_DISCONNECT")
+
+
+class RawFrameJournalWorker:
+    """Bounded asynchronous writer for decoded ticks from the existing capture owner.
+
+    The WebSocket callback only serializes and enqueues. File writes and fsync
+    run on this worker thread. Queue overflow or a persistence error is visible
+    as an incomplete capture session; observations are never silently accepted
+    as durable.
+    """
+
+    def __init__(
+        self,
+        journal: RawFrameJournal,
+        *,
+        audit_job_id: str,
+        queue_capacity: int = 8192,
+        close_timeout_seconds: float = 10.0,
+    ) -> None:
+        if not audit_job_id.strip():
+            raise ValueError("Capture audit job identity is required")
+        if queue_capacity < 1:
+            raise ValueError("Capture queue capacity must be positive")
+        if close_timeout_seconds <= 0:
+            raise ValueError("Capture close timeout must be positive")
+        self.journal = journal
+        self.audit_job_id = audit_job_id
+        self._queue: queue.Queue[tuple[bytes, datetime, str]] = queue.Queue(
+            maxsize=queue_capacity
+        )
+        self._stop = Event()
+        self._failed = Event()
+        self._closed = Event()
+        self._lock = Lock()
+        self._accepting = True
+        self._submitted = 0
+        self._durable = 0
+        self._rejected = 0
+        self._last_error: str | None = None
+        self._close_timeout_seconds = close_timeout_seconds
+        self._thread = Thread(
+            target=self._run,
+            name=f"kite-capture-journal-{journal.session_id}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    @staticmethod
+    def _json_default(value: object) -> str:
+        if isinstance(value, (datetime, date)):
+            return value.isoformat()
+        raise TypeError(f"Unsupported decoded tick value: {type(value).__name__}")
+
+    def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool:
+        """Enqueue the earliest decoded provider tick without disk I/O or waiting."""
+        if not isinstance(tick, dict):
+            raise TypeError("Decoded provider tick must be a mapping")
+        if received_at.tzinfo is None or received_at.utcoffset() is None:
+            raise ValueError("Receipt timestamp must be timezone-aware")
+        raw = json.dumps(
+            tick,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+            default=self._json_default,
+        ).encode("utf-8")
+        with self._lock:
+            if not self._accepting or self._failed.is_set():
+                self._rejected += 1
+                return False
+            try:
+                self._queue.put_nowait(
+                    (raw, received_at.astimezone(UTC), "kite_decoded_tick_json@1")
+                )
+            except queue.Full:
+                self._rejected += 1
+                self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
+                self._failed.set()
+                self._accepting = False
+                self._stop.set()
+                return False
+            self._submitted += 1
+            return True
+
+    @property
+    def failed(self) -> bool:
+        return self._failed.is_set()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
+    @property
+    def submitted_count(self) -> int:
+        with self._lock:
+            return self._submitted
+
+    @property
+    def durable_count(self) -> int:
+        with self._lock:
+            return self._durable
+
+    @property
+    def rejected_count(self) -> int:
+        with self._lock:
+            return self._rejected
+
+    @property
+    def pending_count(self) -> int:
+        return self._queue.qsize()
+
+    @property
+    def last_error(self) -> str | None:
+        with self._lock:
+            return self._last_error
+
+    def close(self, *, clean: bool) -> bool:
+        """Drain queued observations and close the session within a fixed bound."""
+        with self._lock:
+            self._accepting = False
+            if not clean:
+                self._failed.set()
+            self._stop.set()
+        self._thread.join(timeout=self._close_timeout_seconds)
+        return self._closed.is_set() and not self._thread.is_alive() and not self.failed
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set() or not self._queue.empty():
+                try:
+                    payload, received_at, payload_format = self._queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                try:
+                    if not self._failed.is_set():
+                        self.journal.append(
+                            payload,
+                            received_at=received_at,
+                            payload_format=payload_format,
+                        )
+                        with self._lock:
+                            self._durable += 1
+                except Exception as exc:  # noqa: BLE001
+                    with self._lock:
+                        self._last_error = type(exc).__name__
+                        self._accepting = False
+                    self._failed.set()
+                    self._stop.set()
+                finally:
+                    self._queue.task_done()
+            self.journal.close(
+                clean=not self._failed.is_set(),
+                audit_job_id=self.audit_job_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._last_error = type(exc).__name__
+                self._accepting = False
+            self._failed.set()
+        finally:
+            self._closed.set()
 
 
 @dataclass(frozen=True)
