@@ -63,3 +63,12 @@ paper_execution:
   fill_slippage_pct: 0.0
   allow_partial_fills: false
 
+
+# Separate authenticated native IV30 snapshot endpoint (disabled by default).
+native_surface_quack:
+  enabled: false
+  port: 8766
+  memory_limit: 512MB
+  threads: 2
+  max_age_seconds: 300
+  # Set NATIVE_SURFACE_QUACK__TOKEN in .env; never commit the token.
