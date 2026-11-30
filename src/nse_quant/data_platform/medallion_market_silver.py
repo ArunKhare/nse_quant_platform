@@ -113,7 +113,7 @@ def normalize_kite_session(
                 "payload_hash",
                 "source_revision",
                 "received_at",
-                "recorded_at",
+                "normalized_at",
             ),
             owner="medallion_market_silver",
         )
