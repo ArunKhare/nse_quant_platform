@@ -118,8 +118,8 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
             'WHERE source_observation_id IS NULL OR revision_id IS NULL'
         ).fetchall()
         for event_id, envelope_hash, payload_hash in legacy_rows:
-            source_id = _sha(_canonical([VERSION, event_id]))
-            revision_id = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash]))
+            source_id = _sha(_canonical([PREVIOUS_VERSION, event_id]))
+            revision_id = _sha(_canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash]))
             conn.execute(
                 'UPDATE "silver"."native_option_chain_snapshots" '
                 'SET source_observation_id=?, revision_id=? WHERE capture_event_id=?',
@@ -288,9 +288,9 @@ def normalize_native_option_chain_session(
         capture_clock = _aware(capture_received)
         if snapshot_clock != capture_clock:
             raise ValueError("NATIVE_OPTION_SILVER_CAPTURE_CLOCK_MISMATCH")
-        snapshot_source_observation_id = _sha(_canonical([VERSION, event_id]))
+        snapshot_source_observation_id = _sha(_canonical([PREVIOUS_VERSION, event_id]))
         snapshot_revision_id = _sha(
-            _canonical([VERSION, event_id, envelope_hash, payload_hash])
+            _canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash])
         )
         prepared_snapshots.append(
             (
@@ -326,9 +326,9 @@ def normalize_native_option_chain_session(
             quote = fields["quote"]
             instrument = quote["instrument"]
             ordinal = record["source_ordinal"]
-            source_observation_id = _sha(_canonical([VERSION, event_id, ordinal]))
+            source_observation_id = _sha(_canonical([PREVIOUS_VERSION, event_id, ordinal]))
             revision_id = _sha(
-                _canonical([VERSION, event_id, envelope_hash, payload_hash, ordinal])
+                _canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash, ordinal])
             )
             prepared.append(
                 (
