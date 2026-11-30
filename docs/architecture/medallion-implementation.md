@@ -24,8 +24,32 @@
 > take precedence. This notice does not itself authorize migration or cutover.
 
 
-Status: proposed rollout with Patch A1 foundation implemented in this bundle.
-No production tables, capture hooks, backfill scripts or trading settings are changed.
+Status: Medallion foundation and MD-01 capture-side intake integration implemented;
+target-environment QA is pending. This work does not change the transitional
+operational market-data schema or authorize production cutover, consumer migration
+or live broker execution.
+
+MD-01 integrates the existing `kite_stream` WebSocket callback with
+`RawFrameJournalWorker`. The callback serializes and submits decoded provider
+ticks to a bounded queue; a dedicated worker batches up to 256 events, writes
+append-only JSONL segments and fsyncs them before writing per-batch durable
+acknowledgement checkpoints. The queue capacity is 8,192. Each envelope retains
+the local capture sequence, receipt clock, optional exchange clock, provider
+instrument token, decoded tick JSON and payload SHA-256. The payload format is
+explicitly `kite_decoded_tick_json@1`, not a byte-exact raw WebSocket frame.
+
+Queue overflow, serialization/persistence failure or shutdown timeout makes the
+session non-clean and ineligible for automatic Bronze drain. Already accepted
+records are drained when possible; failure state and submitted/durable/pending/
+rejected counts are exposed in the existing stream status and published
+operational snapshot. Disk writes and fsync do not run on the WebSocket callback.
+The existing operational market-data writer remains separate and continues its
+transitional role. `kite_stream` does not open `medallion.duckdb`.
+
+The current `drain_capture` command remains operator-driven and targets the
+transitional dedicated Bronze store. A continuous Medallion store-owner consumer
+and unified `medallion.duckdb` Bronze ingestion remain outstanding; this
+capture-side integration does not complete MD-01 end-to-end or authorize cutover.
 
 ## 1. First patch: implemented boundaries
 
