@@ -32,13 +32,14 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 
 ### 3.1 Native IV30
 
-- `native_iv30_store.py` resolves separate native Bronze and Silver database files and provides separate reader/writer factories.
-- `native_surface_recording.py` uses the dedicated native Bronze recording contract and writes the immutable Silver recording to `silver.s2_surface_variants`.
-- `native_surface_recording.replay` requires distinct Bronze and Silver connections; its separation check is an explicit invariant.
-- `NativeSurfaceIV30Provider` reads the exact observation ID and expected SHA-256, verifies the Silver audit, reassembles from exact Bronze snapshot pins and returns the replayed result with its audit job ID.
-- `docs/NATIVE_INTERNAL_CM_IV30_DECISION_INTEGRATION.md` requires both pins, reviewed calendar/forward/rate evidence, causal timestamps and fail-closed behavior. It explicitly defers data migration and live operational acceptance.
+- `native_iv30_store.py` retains the transitional dedicated Bronze/Silver owner and also exposes `configured_medallion_native_iv30_provider` for exact-pin read-only access to unified `medallion.duckdb`.
+- `medallion_native_option_chain_bronze.py` verifies journal-imported native observations against the session receipt, segment batch, immutable input artifact, parent/child audit jobs, event/envelope hashes, codec and source-label pins.
+- `native_surface_recording.py` supports both the legacy separate-store mode and the Medallion-owner shared-connection mode (`persist_medallion`, `replay_medallion`). The latter writes the immutable audited surface to `silver.s2_surface_variants` without opening a competing writer.
+- `MedallionCaptureConsumer` selects exact source snapshot cohorts, resolves the governed calendar, matched forward and frozen RBI rate, records the surface under its existing owner connection, and can publish a validated receipt through the optional native-surface Quack boundary.
+- The paper-loop runner consumes the owner-published surface through authenticated Quack when enabled. The exact-pin DuckDB provider remains a read-only factory and must not be used to bypass the active writer lock.
+- `docs/NATIVE_INTERNAL_CM_IV30_DECISION_INTEGRATION.md` retains the exact-pin, causal timestamp, 300-second freshness and fail-closed contract. No live-order authority is introduced.
 
-**Consequence:** Changing only the configured paths to point both stores at `medallion.duckdb` is not a valid migration. The native replay and audit contract must be adapted to a single database connection and the journal-imported Bronze event lineage must be mapped into the native snapshot recording contract without losing original capture/session/segment/acknowledgement pins. The existing native reader must remain operational until this is replay-tested.
+**Remaining MD-02 work:** The unified live path is implemented, but historical sidecar consolidation and cutover are not complete. Keep the dedicated stores unchanged for rollback. Before disabling their writers, inventory their rows and audit records, stage a versioned import, rebuild the unified Silver recording from journal-imported Bronze, and prove complete old/new replay parity (including RBI freeze, calendar and forward pins). Do not redirect paths or delete source stores as part of this code slice.
 
 ### 3.2 Option-stream analytics
 
@@ -51,11 +52,11 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 
 ### 3.3 Research Black-76
 
-- `research_gold_black76.py` consumes source-linked research observations plus pinned calendar, forward and rate artifacts.
-- It builds a canonical `research-gold-black76-surface@1` document and validates it through `replay_research_gold_black76_bundle`.
-- The inspected module has no DuckDB persistence API. A built/replayable document is not proof of Gold persistence or publication.
+- `research_gold_black76.py` consumes source-linked research observations plus exact calendar, forward and rate artifacts and builds the canonical `research-gold-black76-surface@1` document using the existing Black-76 kernel.
+- `research_gold_black76_store.py` already provides immutable audited publication and exact as-of retrieval; it validates the candidate by replay and preserves `decision_eligibility_asserted=false`.
+- The Medallion owner now initializes this existing store in the unified `gold` schema on its single writer connection. This is the first MD-03 owner-integration slice; it does not yet schedule builds or claim continuous Gold publication.
 
-**Consequence:** Add a separate audited Gold persistence adapter; do not mix this research artifact with the decision-time native IV30 recording or grant eligibility by storing it in Gold.
+**Next MD-03 work:** Connect the existing Research Gold source retrieval, canonical builder and audited writer into a bounded owner-owned build cycle. Preserve exact Silver revision and reference-evidence pins, use the owner connection for Gold writes, and keep publication/retrieval separate from decision eligibility. Do not introduce another pricing kernel or another writer.
 
 ## 4. Required unified Gold artifact contract
 
