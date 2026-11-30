@@ -197,19 +197,19 @@ retaining the unified Medallion database as the Bronze writer and owner of the
 immutable session-freeze ledger.
 
 The owner runs the acquisition cycle once at process startup and once per
-NSE-local date in `run_forever`; an explicit `run_once` also executes one
-cycle. The daily request scope is deterministic and covers the prior ten
-calendar days through the NSE-local date. Existing Bronze batches are exact-
-verified and replayed rather than re-fetched. Older committed RBI batches
-without an assessment are normalized before the current day's request.
-Normalization remains append-only and idempotent.
+NSE-local date in `run_forever`. The bounded `run_once` method remains
+limited to capture-session consumption and warmup. The daily request scope
+is deterministic and covers the prior ten calendar days through the
+NSE-local date. Existing Bronze batches are exact-verified and replayed
+rather than re-fetched. Older committed RBI batches without an assessment
+are normalized before the current day's request. Normalization remains
+append-only and idempotent.
 
-The continuous owner does not yet schedule
-`resolve_native_surface_reference_artifacts_with_rbi_proxy` because calendar
-and matched-forward provider pins are not yet supplied by this workflow. It
-therefore does not automatically create a session freeze or route this proxy
-into surface decisions. The provisional quality label and false eligibility
-assertion remain mandatory.
+The continuous owner now schedules
+`resolve_native_surface_reference_artifacts_with_rbi_proxy` through the
+opt-in native-surface cycle described below. The provisional quality label
+and false eligibility assertion remain mandatory; no paper-loop decision
+eligibility is granted.
 
 
 ## Native surface reference provider adapters — implemented on feature branch
@@ -256,10 +256,11 @@ normalizer-compatible payloads and stale quote rejection.
 
 NSE publishes the daily F&O-MII contract master on its derivatives reports
 page; its circular describes the daily website dissemination and file
-nomenclature. Kite documents its daily generated instrument master and full
-quote endpoint. Those facts ground the adapter interfaces, but the platform
-still requires an operationally configured NSE transport and authenticated
-Kite client before owner scheduling can be enabled.
+nomenclature. The owner transport requests the exact session-date file from
+the official archive and refuses previous-date fallback. Kite access is
+configured through a pre-authenticated access token; owner scheduling
+remains disabled by default until `medallion.native_surface.enabled=true`
+is set.
 
 
 The explicit acquisition/normalization entry points are
