@@ -179,6 +179,24 @@ class SessionHistoryResult:
     quality: tuple[SessionCandleQuality, ...]
     as_of: datetime
 
+    @property
+    def quality_summary(self) -> dict[str, object]:
+        """Expose source-grid quality without conflating it with indicator readiness."""
+        return {
+            "resampler_version": self.version,
+            "sessions_evaluated": len(self.quality),
+            "complete_sessions": sum(item.complete for item in self.quality),
+            "incomplete_sessions": sum(not item.complete for item in self.quality),
+            "missing_minutes": sum(len(item.missing_timestamps) for item in self.quality),
+            "duplicate_minutes": sum(len(item.duplicate_timestamps) for item in self.quality),
+            "out_of_session_minutes": sum(
+                len(item.out_of_session_timestamps) for item in self.quality
+            ),
+            "conflicting_minutes": sum(
+                len(item.conflicting_timestamps) for item in self.quality
+            ),
+        }
+
 
 def trading_calendar_for_store(store: Any) -> Any:
     """Resolve the store's governed trading calendar, with a test-safe default."""
