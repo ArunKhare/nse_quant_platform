@@ -131,75 +131,104 @@ class RawFrameJournal:
         provider_event_id: str | None = None,
         instrument_ref: str | None = None,
     ) -> str:
-        if not isinstance(payload, bytes) or len(payload) > 1_048_576:
-            raise ValueError("Raw payload must be bytes and at most 1 MiB")
-        if received_at.tzinfo is None or received_at.utcoffset() is None:
-            raise ValueError("Receipt timestamp must be timezone-aware")
-        if exchange_ts is not None and (
-            not isinstance(exchange_ts, datetime)
-            or exchange_ts.tzinfo is None
-            or exchange_ts.utcoffset() is None
-        ):
-            raise ValueError("Exchange timestamp must be timezone-aware")
-        if provider_event_id is not None and not isinstance(provider_event_id, str):
-            raise ValueError("Provider event identity must be a string")
-        if instrument_ref is not None and not isinstance(instrument_ref, str):
-            raise ValueError("Provider instrument reference must be a string")
+        """Append one observation using the same durable batch contract."""
+        return self.append_batch(
+            (
+                (
+                    payload,
+                    received_at,
+                    payload_format,
+                    exchange_ts,
+                    provider_event_id,
+                    instrument_ref,
+                ),
+            )
+        )[0]
+
+    def append_batch(
+        self,
+        records: tuple[
+            tuple[bytes, datetime, str, datetime | None, str | None, str | None], ...
+        ],
+    ) -> tuple[str, ...]:
+        """Append a bounded ordered batch and fsync each touched segment."""
+        if not isinstance(records, tuple) or not records or len(records) > 256:
+            raise ValueError("Use a nonempty capture batch of at most 256 records")
+        prepared: list[bytes] = []
+        for payload, received_at, payload_format, exchange_ts, provider_event_id, instrument_ref in records:
+            if not isinstance(payload, bytes) or len(payload) > 1_048_576:
+                raise ValueError("Raw payload must be bytes and at most 1 MiB")
+            if received_at.tzinfo is None or received_at.utcoffset() is None:
+                raise ValueError("Receipt timestamp must be timezone-aware")
+            if exchange_ts is not None and (
+                not isinstance(exchange_ts, datetime)
+                or exchange_ts.tzinfo is None
+                or exchange_ts.utcoffset() is None
+            ):
+                raise ValueError("Exchange timestamp must be timezone-aware")
+            if provider_event_id is not None and not isinstance(provider_event_id, str):
+                raise ValueError("Provider event identity must be a string")
+            if instrument_ref is not None and not isinstance(instrument_ref, str):
+                raise ValueError("Provider instrument reference must be a string")
+            if not isinstance(payload_format, str) or not payload_format.strip():
+                raise ValueError("Payload format is required")
         with self._lock:
             if self._closed or self._failed:
                 raise CaptureFailure("Journal is closed or failed")
-            record_id = f"frame-{self._total_records + 1:012d}"
-            line = (
-                _json_bytes(
-                    {
-                        "envelope_version": 1,
-                        "source": "kite_websocket",
-                        "capture_session_id": self.session_id,
-                        "source_record_id": record_id,
-                        "received_at": received_at.astimezone(UTC).isoformat(),
-                        "payload_base64": base64.b64encode(payload).decode("ascii"),
-                        "payload_format": payload_format,
-                        "origin_kind": "live_provider",
-                        "exchange_ts": (
-                            exchange_ts.astimezone(UTC).isoformat()
-                            if exchange_ts is not None
-                            else None
-                        ),
-                        "provider_event_id": provider_event_id,
-                        "instrument_ref": instrument_ref,
-                    }
-                )
-                + b"\n"
-            )
-            if self._total_bytes + len(line) > self.max_session_bytes:
-                self._failed = True
-                raise CaptureFailure("Session byte budget exhausted")
-            if len(line) > self.max_segment_bytes:
-                self._failed = True
-                raise CaptureFailure("Frame envelope exceeds segment capacity")
+            record_ids: list[str] = []
             try:
-                if self._handle is not None and (
-                    self._segment_bytes + len(line) > self.max_segment_bytes
-                    or self._segment_records >= self.max_segment_records
-                ):
-                    self._seal_segment()
-                if self._handle is None:
-                    self._open_segment()
-                if self._handle is None:
-                    raise CaptureFailure("Journal handle unavailable")
-                pending = memoryview(line)
-                while pending:
-                    written = self._handle.write(pending)
-                    if written is None or written <= 0:
-                        raise OSError("Short journal write")
-                    pending = pending[written:]
-                self._handle.flush()
-                os.fsync(self._handle.fileno())
-                self._segment_records += 1
-                self._segment_bytes += len(line)
-                self._total_records += 1
-                self._total_bytes += len(line)
-                return record_id
+                for payload, received_at, payload_format, exchange_ts, provider_event_id, instrument_ref in records:
+                    record_id = f"frame-{self._total_records + 1:012d}"
+                    line = (
+                        _json_bytes(
+                            {
+                                "envelope_version": 1,
+                                "source": "kite_websocket",
+                                "capture_session_id": self.session_id,
+                                "source_record_id": record_id,
+                                "received_at": received_at.astimezone(UTC).isoformat(),
+                                "payload_base64": base64.b64encode(payload).decode("ascii"),
+                                "payload_format": payload_format,
+                                "origin_kind": "live_provider",
+                                "exchange_ts": (
+                                    exchange_ts.astimezone(UTC).isoformat()
+                                    if exchange_ts is not None
+                                    else None
+                                ),
+                                "provider_event_id": provider_event_id,
+                                "instrument_ref": instrument_ref,
+                            }
+                        )
+                        + b"\\n"
+                    )
+                    if self._total_bytes + len(line) > self.max_session_bytes:
+                        raise CaptureFailure("Session byte budget exhausted")
+                    if len(line) > self.max_segment_bytes:
+                        raise CaptureFailure("Frame envelope exceeds segment capacity")
+                    if self._handle is not None and (
+                        self._segment_bytes + len(line) > self.max_segment_bytes
+                        or self._segment_records >= self.max_segment_records
+                    ):
+                        self._seal_segment()
+                    if self._handle is None:
+                        self._open_segment()
+                    if self._handle is None:
+                        raise CaptureFailure("Journal handle unavailable")
+                    pending = memoryview(line)
+                    while pending:
+                        written = self._handle.write(pending)
+                        if written is None or written <= 0:
+                            raise OSError("Short journal write")
+                        pending = pending[written:]
+                    self._segment_records += 1
+                    self._segment_bytes += len(line)
+                    self._total_records += 1
+                    self._total_bytes += len(line)
+                    record_ids.append(record_id)
+                if self._handle is not None:
+                    self._handle.flush()
+                    os.fsync(self._handle.fileno())
+                return tuple(record_ids)
             except BaseException:
                 self._failed = True
                 raise
