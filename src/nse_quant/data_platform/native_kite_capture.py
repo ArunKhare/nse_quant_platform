@@ -406,6 +406,7 @@ class RawFrameJournalWorker:
                 return False
             self._submitted += 1
             return True
+
     @property
     def failed(self) -> bool:
         return self._failed.is_set()
