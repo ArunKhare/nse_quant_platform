@@ -527,11 +527,13 @@ exact retries idempotent; conflicting immutable rows fail closed. Normalization
 is audit-child-linked to the session ingestion job. Publication and decision
 eligibility flags remain false.
 
-**Not yet complete:** this table is source-observation Silver, not a canonical
-candle dataset. It does not establish complete 1-minute sessions or higher
-timeframe bars and must not be treated as RV/HAR-RV warmup evidence. The next
-tranche is the governed session-aware 1-minute bar projection, then RV/HAR-RV
-and multi-timeframe warmup adapters over exact bar revisions.
+**Boundary:** this table remains source-observation Silver and is not a
+canonical candle dataset. Tick observations are intentionally not aggregated
+into canonical 1-minute candles. TF-01 canonical intraday bars are captured
+from the provider's historical 1-minute endpoint into the separate
+`silver.market_candles_1m` dataset, then validated and resampled against
+governed NSE sessions. RV/HAR-RV and family-specific warmup adapters over exact
+bar revisions remain pending.
 
 ### Silver
 
@@ -573,9 +575,16 @@ inheritance/override behavior.
 - Provider-captured 1-minute candles are the canonical intraday source.
 - Daily candles remain a separate canonical provider EOD series.
 - Higher intraday intervals are derived from completed 1-minute bars using
-  the shared versioned resampler.
+  the session-open-anchored, versioned NSE resampler.
+- The multi-timeframe trend, technical-indicator, volume-flow and
+  market-structure evidence plugins consume the session-aware multi-session
+  adapter and the store's governed trading-calendar settings.
+- Each source minute must have completed by the explicit as-of clock;
+  incomplete higher-timeframe buckets are omitted.
 - Live and historical/rebuild paths must use the same contract.
 - Partial bars, session boundaries, missing bars and warm-up must be explicit.
+- The offline legacy spot-feature builder still uses the UTC wall-clock
+  resampler and remains a migration item.
 - No independently acquired higher interval may silently replace the
   canonical derived series.
 
