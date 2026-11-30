@@ -198,7 +198,7 @@ class RawFrameJournal:
                                 "instrument_ref": instrument_ref,
                             }
                         )
-                        + b"\\n"
+                        + b"\n"
                     )
                     if self._total_bytes + len(line) > self.max_session_bytes:
                         raise CaptureFailure("Session byte budget exhausted")
