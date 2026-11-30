@@ -1,0 +1,374 @@
+"""Single-writer continuous consumer for acknowledged Kite capture sessions.
+
+The capture process owns the append-only journal. This process alone opens the
+unified Medallion DuckDB for writes and imports only clean, audited, sealed sessions.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import time
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import Iterator
+
+import duckdb
+
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_name
+from nse_quant.data_platform.bronze_import import parse_events
+from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform.native_kite_capture import (
+    CaptureFailure,
+    VerifiedSegment,
+    verify_sealed_session,
+)
+
+
+_CAPTURE_COMMANDS = {"capture.kite_raw@1", "capture.kite_decoded_ticks@1"}
+_INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
+
+
+class MedallionOwnerAlreadyRunning(RuntimeError):
+    """Another process currently owns the Medallion write lock."""
+
+
+class MedallionCaptureConsumer:
+    """Consume completed capture sessions into one unified Medallion database."""
+
+    def __init__(
+        self,
+        *,
+        journal_root: Path,
+        medallion_db: Path,
+        manifest_root: Path,
+        actor: str,
+        code_revision: str,
+        poll_seconds: float = 1.0,
+    ) -> None:
+        if not actor.strip() or not code_revision.strip():
+            raise ValueError("Medallion owner actor and code revision are required")
+        if poll_seconds <= 0:
+            raise ValueError("Polling interval must be positive")
+        self.journal_root = journal_root.resolve()
+        self.medallion_db = medallion_db.resolve()
+        self.manifest_root = manifest_root.resolve()
+        self.actor = actor
+        self.code_revision = code_revision
+        self.poll_seconds = poll_seconds
+        if self.journal_root == self.medallion_db.parent or self.journal_root in self.medallion_db.parents:
+            raise ValueError("Medallion database must be outside the capture journal root")
+        if self.journal_root == self.manifest_root or self.journal_root in self.manifest_root.parents:
+            raise ValueError("Ingestion manifests must be outside capture session directories")
+        self._lock_path = self.medallion_db.parent / ".locks" / "medallion-store-owner.lock"
+
+    @contextmanager
+    def _owner_lock(self) -> Iterator[None]:
+        """Hold an OS-released advisory lock for the lifetime of the owner process."""
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = self._lock_path.open("a+b")
+        try:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (OSError, BlockingIOError) as exc:
+                raise MedallionOwnerAlreadyRunning(
+                    "Another Medallion store owner holds the database lock"
+                ) from exc
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+    @staticmethod
+    def _capture_audit_succeeded(session_dir: Path, audit_job_id: str) -> bool:
+        audit_path = session_dir / "audit.duckdb"
+        if audit_path.is_symlink() or not audit_path.is_file():
+            return False
+        conn = duckdb.connect(str(audit_path), read_only=True)
+        try:
+            row = conn.execute(
+                """
+                SELECT j.command_name, e.state
+                FROM medallion_audit.jobs AS j
+                JOIN medallion_audit.job_events AS e ON e.job_id = j.job_id
+                WHERE j.job_id = ?
+                ORDER BY e.event_index DESC
+                LIMIT 1
+                """,
+                [audit_job_id],
+            ).fetchone()
+            return row is not None and row[0] in _CAPTURE_COMMANDS and row[1] == "SUCCEEDED"
+        except duckdb.Error:
+            return False
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _validate_segment_events(
+        events: tuple[object, ...],
+        *,
+        session_id: str,
+        first_sequence: int,
+    ) -> None:
+        for offset, event in enumerate(events):
+            if (
+                event.capture_session_id != session_id
+                or event.source_record_id != f"frame-{first_sequence + offset:012d}"
+                or event.source != "kite_websocket"
+                or event.origin_kind != "live_provider"
+            ):
+                raise CaptureFailure("Capture segment identity/session mismatch")
+
+    def _register_contract(self, ledger: AuditLedger) -> None:
+        ledger.register_contract(
+            DatasetContract(
+                name="bronze.event_variants",
+                version="1",
+                layer=Layer.BRONZE,
+                write_policy=WritePolicy.APPEND_OBSERVATIONS,
+                entity_keys=("capture_event_id", "envelope_hash"),
+                required_columns=(
+                    "capture_event_id",
+                    "envelope_hash",
+                    "received_at",
+                    "recorded_at",
+                    "source",
+                    "payload_hash",
+                ),
+                owner="capture",
+            )
+        )
+
+    def _ingest_session(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        store: BronzeEventStore,
+        ledger: AuditLedger,
+        manifests: ManifestStore,
+        session_dir: Path,
+        segments: tuple[VerifiedSegment, ...],
+    ) -> dict[str, object]:
+        final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
+        session_id = final["capture_session_id"]
+        plan = {
+            "command": "medallion.ingest_kite_session@1",
+            "session_id": session_id,
+            "segments": [
+                {"file": item.path.name, "sha256": item.sha256, "records": item.records}
+                for item in segments
+            ],
+            "target_db": str(self.medallion_db),
+            "actor": self.actor,
+            "code_revision": self.code_revision,
+        }
+        plan_bytes = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+        plan_hash = hashlib.sha256(plan_bytes).hexdigest()
+        manifests.put(plan_bytes)
+        parent = ledger.plan_job(
+            command_name="medallion.ingest_kite_session@1",
+            actor_id=self.actor,
+            scope_ref="sha256:" + plan_hash,
+            code_revision=self.code_revision,
+            config_hash=_INGEST_CONFIG_HASH,
+        )
+        receipts: list[dict[str, object]] = []
+        with ledger.execution(parent):
+            first_sequence = 1
+            for segment in segments:
+                with segment.path.open("rb") as handle:
+                    raw = handle.read(8_388_609)
+                if len(raw) > 8_388_608 or hashlib.sha256(raw).hexdigest() != segment.sha256:
+                    raise CaptureFailure("Capture segment changed after verification")
+                events = parse_events(raw)
+                if len(events) != segment.records:
+                    raise CaptureFailure("Capture segment record count changed")
+                self._validate_segment_events(
+                    events,
+                    session_id=session_id,
+                    first_sequence=first_sequence,
+                )
+                first_sequence += len(events)
+                segment_plan = {
+                    "session_id": session_id,
+                    "segment": segment.path.name,
+                    "sha256": segment.sha256,
+                }
+                segment_bytes = json.dumps(
+                    segment_plan, sort_keys=True, separators=(",", ":")
+                ).encode()
+                manifests.put(segment_bytes)
+                child = ledger.plan_job(
+                    command_name="medallion.ingest_kite_segment@1",
+                    actor_id=self.actor,
+                    scope_ref="sha256:" + hashlib.sha256(segment_bytes).hexdigest(),
+                    code_revision=self.code_revision,
+                    parent_job_id=parent,
+                    config_hash=_INGEST_CONFIG_HASH,
+                )
+                with ledger.execution(child):
+                    batch_key = (
+                        f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+                    )
+                    receipt = store.append_batch(
+                        events,
+                        batch_key=batch_key,
+                        input_artifact=raw,
+                        job_id=child,
+                    )
+                    item: dict[str, object] = {
+                        "child_job_id": child,
+                        "segment": segment.path.name,
+                        "receipt": asdict(receipt),
+                    }
+                    receipts.append(item)
+                    manifests.put(
+                        json.dumps(item, sort_keys=True, separators=(",", ":")).encode()
+                    )
+            table = qualified_bronze_name(conn, "event_variants")
+            conflicts = conn.execute(
+                f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
+                "WHERE source = 'kite_websocket' AND capture_session_id = ? "
+                "GROUP BY capture_event_id HAVING count(*) > 1)",
+                [session_id],
+            ).fetchone()
+            if conflicts is None:
+                raise RuntimeError("Capture conflict reconciliation returned no result")
+            status = "COMMITTED_WITH_CONFLICTS" if conflicts[0] else "INGESTED"
+            result: dict[str, object] = {
+                "status": status,
+                "session_id": session_id,
+                "job_id": parent,
+                "record_count": sum(item.records for item in segments),
+                "conflicting_capture_id_count": conflicts[0],
+                "receipts": receipts,
+            }
+            manifests.put(
+                json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+            )
+        return result
+
+    def _consume_ready_sessions(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        store: BronzeEventStore,
+        ledger: AuditLedger,
+        manifests: ManifestStore,
+    ) -> list[dict[str, object]]:
+        outcomes: list[dict[str, object]] = []
+        if not self.journal_root.exists():
+            return outcomes
+        if self.journal_root.is_symlink():
+            raise CaptureFailure("Capture journal root must not be a symlink")
+        for session_dir in sorted(self.journal_root.iterdir()):
+            if session_dir.is_symlink() or not session_dir.is_dir():
+                continue
+            final_path = session_dir / "session_final.json"
+            if final_path.is_symlink() or not final_path.is_file():
+                # Active/incomplete sessions are intentionally left untouched.
+                continue
+            try:
+                final = json.loads(final_path.read_text(encoding="utf-8"))
+                if final.get("status") != "CLOSED":
+                    outcomes.append(
+                        {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "SESSION_NOT_CLOSED"}
+                    )
+                    continue
+                segments = verify_sealed_session(session_dir)
+                audit_job_id = final.get("audit_job_id")
+                if not isinstance(audit_job_id, str) or not self._capture_audit_succeeded(
+                    session_dir, audit_job_id
+                ):
+                    outcomes.append(
+                        {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
+                    )
+                    continue
+            except (CaptureFailure, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+                outcomes.append(
+                    {
+                        "status": "REJECTED",
+                        "session": session_dir.name,
+                        "reason": type(exc).__name__,
+                    }
+                )
+                continue
+            outcomes.append(
+                self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
+            )
+        return outcomes
+
+    def _open_store(self) -> tuple[duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger]:
+        self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
+        conn = duckdb.connect(str(self.medallion_db))
+        store = BronzeEventStore(conn)
+        store.initialize()
+        store.verify_target()
+        ledger = AuditLedger(conn)
+        ledger.initialize()
+        self._register_contract(ledger)
+        return conn, store, ledger
+
+    def run_once(self) -> list[dict[str, object]]:
+        """Run one bounded discovery/import pass; useful for operations and tests."""
+        with self._owner_lock():
+            conn, store, ledger = self._open_store()
+            try:
+                manifests = ManifestStore(self.manifest_root)
+                return self._consume_ready_sessions(conn, store, ledger, manifests)
+            finally:
+                conn.close()
+
+    def run_forever(self) -> None:
+        """Hold the exclusive owner lock and writer connection for the process lifetime."""
+        with self._owner_lock():
+            conn, store, ledger = self._open_store()
+            try:
+                manifests = ManifestStore(self.manifest_root)
+                while True:
+                    outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                    for outcome in outcomes:
+                        print(json.dumps(outcome, sort_keys=True), flush=True)
+                    time.sleep(self.poll_seconds)
+            finally:
+                conn.close()
+
+
+def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) -> MedallionCaptureConsumer:
+    """Build the owner from the canonical Medallion settings roots."""
+    from nse_quant.core.settings import get_settings
+
+    settings = get_settings().medallion
+    return MedallionCaptureConsumer(
+        journal_root=settings.bronze.root_path / "journals",
+        medallion_db=settings.root_path / "medallion.duckdb",
+        manifest_root=settings.root_path / "manifests" / "capture_ingestion",
+        actor=actor,
+        code_revision=code_revision,
+        poll_seconds=poll_seconds,
+    )
