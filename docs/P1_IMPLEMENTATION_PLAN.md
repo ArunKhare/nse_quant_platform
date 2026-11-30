@@ -716,3 +716,13 @@ A P1 item is complete only when:
 - Failure/recovery behavior is validated where applicable.
 - No existing ownership, eligibility, replay or paper-only safety invariant
   has been weakened.
+
+
+## Native IV30 same-database owner boundary (implementation; QA pending)
+
+- The owner-only unified Bronze verifier validates exact event/session/segment/batch/artifact/audit lineage without managing transaction boundaries.
+- native_surface_recording.persist_medallion writes immutable native surface variants and audit lineage through the existing owner's one writable connection. The sidecar persist API and global separate-database invariant remain unchanged.
+- native_surface_recording.replay_medallion replays from one read-only connection; exact observation ID and SHA-256 remain mandatory.
+- configured_medallion_native_iv30_provider is a read-only provider factory for medallion.duckdb. It does not initialize the database, select a latest row, or grant decision eligibility.
+- The existing Medallion owner initializes silver.s2_surface_variants. No second writer or owner is introduced.
+- Focused tests, sidecar-vs-unified byte/result equivalence, Ruff, mypy and full pytest remain required before cutover. The sidecar remains the operational fallback; no provider switch or deletion is authorized by this tranche.
