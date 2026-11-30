@@ -1,5 +1,5 @@
-from datetime import UTC, datetime
 import json
+from datetime import UTC, datetime
 
 import duckdb
 import pytest
@@ -85,7 +85,7 @@ def _insert(conn, event: BronzeEvent) -> None:
     )
 
 
-def _parent(ledger: AuditLedger, conn) -> str:
+def _parent(ledger: AuditLedger) -> str:
     job = ledger.plan_job(
         command_name="medallion.ingest_kite_session@1",
         actor_id="test",
@@ -99,7 +99,7 @@ def _parent(ledger: AuditLedger, conn) -> str:
 def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
     event = _event()
     _insert(connection, event)
-    parent = _parent(AuditLedger(connection), connection)
+    parent = _parent(AuditLedger(connection))
 
     with AuditLedger(connection).execution(parent):
         result = normalize_kite_session(
@@ -163,7 +163,7 @@ def test_exact_retry_does_not_duplicate_source_observation(connection) -> None:
     event = _event()
     _insert(connection, event)
     ledger = AuditLedger(connection)
-    parent = _parent(ledger, connection)
+    parent = _parent(ledger)
     with ledger.execution(parent):
         normalize_kite_session(
             connection,
