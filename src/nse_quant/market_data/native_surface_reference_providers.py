@@ -11,9 +11,9 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
-from urllib.request import Request, urlopen
-from urllib.parse import urlparse
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
@@ -42,6 +42,7 @@ def _aware_utc(value: datetime, code: str) -> datetime:
 
 def _expiry_close(value: date) -> datetime:
     return datetime.combine(value, time(15, 30), tzinfo=IST)
+
 
 def _parse_expiry(value: object) -> date:
     if isinstance(value, datetime):
