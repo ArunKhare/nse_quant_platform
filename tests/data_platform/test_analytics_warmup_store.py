@@ -1,5 +1,3 @@
-from datetime import UTC, datetime
-
 import duckdb
 import pytest
 
@@ -61,7 +59,7 @@ def test_checkpoint_round_trip_is_durable_and_audited(connection) -> None:
     assert restored == item
 
     # Reopen the same file to exercise process-restart reconstruction.
-    path = connection.execute("SELECT current_database()").fetchone()[0]
+    path = connection.execute("PRAGMA database_list").fetchone()[2]
     connection.close()
     reopened = duckdb.connect(path)
     try:
