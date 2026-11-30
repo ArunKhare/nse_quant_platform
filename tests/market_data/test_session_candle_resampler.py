@@ -319,3 +319,23 @@ def test_multi_session_history_adapter_preserves_validated_one_minute_bars() -> 
     assert len(result.candles) == 10
     assert all(item.candle_count == 1 for item in result.candles)
     assert result.candles[-1].bucket_start == datetime(2026, 11, 30, 9, 59)
+
+
+def test_multi_session_history_adapter_keeps_prior_sessions_complete() -> None:
+    calendar = NSETradingCalendar()
+    prior_session = _session()
+    current_session = calendar.session_for_date(date(2026, 12, 1))
+    assert current_session is not None
+    rows = _candles(prior_session) + _candles(current_session)
+    result = latest_completed_session_candles(
+        rows,
+        interval_minutes=15,
+        limit=100,
+        as_of=datetime(2026, 12, 1, 4, 0, tzinfo=UTC),
+        calendar=calendar,
+    )
+    assert len(result.candles) == 26
+    assert result.quality[0].expected_count == 375
+    assert result.quality[0].complete is True
+    assert result.quality[1].expected_count == 15
+    assert result.quality[1].complete is True
