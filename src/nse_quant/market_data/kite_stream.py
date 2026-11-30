@@ -589,12 +589,12 @@ def main() -> int:
             capture_audit_ledger = AuditLedger(capture_audit_conn)
             capture_audit_ledger.initialize()
             capture_audit_job_id = capture_audit_ledger.plan_job(
-                command_name="capture.kite_decoded_ticks@1",
+                command_name="capture.kite_source_observations@1",
                 actor_id="kite_stream",
                 scope_ref="sha256:" + hashlib.sha256(run_id.encode()).hexdigest(),
                 code_revision=medallion_code_revision,
                 config_hash=hashlib.sha256(
-                    b"capture.kite_decoded_ticks@1;decoded_tick_json@1;bounded_queue=8192"
+                    b"capture.kite_source_observations@1;decoded_tick_json@1;native-option-chain-snapshot@1;bounded_queue=8192"
                 ).hexdigest(),
             )
             capture_audit_ledger.transition(capture_audit_job_id, JobState.RUNNING)
