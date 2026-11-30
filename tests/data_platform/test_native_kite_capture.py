@@ -290,6 +290,8 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
         "frame-000000000002",
     ]
     assert all(item["payload_format"] == "kite_decoded_tick_json@1" for item in events)
+    assert events[0]["exchange_ts"] == received_at.isoformat()
+    assert events[0]["instrument_ref"] == "123"
     decoded = [json.loads(base64.b64decode(item["payload_base64"])) for item in events]
     assert decoded[0]["instrument_token"] == 123
     assert decoded[0]["exchange_timestamp"] == received_at.isoformat()
