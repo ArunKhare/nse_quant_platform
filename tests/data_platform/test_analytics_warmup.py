@@ -149,10 +149,12 @@ def test_checkpoint_is_bound_to_policy_and_exact_source_pins() -> None:
         )
 
 
-def test_future_source_window_is_rejected() -> None:
-    with pytest.raises(WarmupRejected, match="SOURCE_WINDOW_CLOCK_INVALID"):
-        evaluate_analytics_warmup(
-            policy=policy(),
-            evidence=evidence(window_end=NOW + timedelta(seconds=1)),
-            evaluated_at=NOW,
-        )
+def test_future_source_window_is_degraded() -> None:
+    result = evaluate_analytics_warmup(
+        policy=policy(),
+        evidence=evidence(window_end=NOW + timedelta(seconds=1)),
+        evaluated_at=NOW,
+    )
+
+    assert result.state is WarmupState.DEGRADED
+    assert "SOURCE_WINDOW_CLOCK_INVALID" in result.reasons
