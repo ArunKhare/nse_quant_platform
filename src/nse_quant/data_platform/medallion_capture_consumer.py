@@ -15,15 +15,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
-
-from nse_quant.core.constants import IST
 from pathlib import Path
 
 import duckdb
 
+from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform import rbi_session_freeze_store
-from nse_quant.data_platform import rbi_reference_pipeline
+from nse_quant.data_platform import rbi_reference_pipeline, rbi_session_freeze_store
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy
 from nse_quant.data_platform.analytics_warmup_store import (
     get_analytics_warmup_checkpoint_head_sha256,
@@ -796,23 +794,26 @@ class MedallionCaptureConsumer:
         """Run one bounded discovery/import pass; useful for operations and tests."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            silver = self._open_reference_silver()
+            silver: duckdb.DuckDBPyConnection | None = None
             try:
+                silver = self._open_reference_silver()
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                 outcomes.extend(self._run_warmup_cycle(conn))
                 outcomes.append(self._run_rbi_reference_data_cycle(conn, silver))
                 return outcomes
             finally:
-                silver.close()
+                if silver is not None:
+                    silver.close()
                 conn.close()
 
     def run_forever(self) -> None:
         """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            silver = self._open_reference_silver()
+            silver: duckdb.DuckDBPyConnection | None = None
             try:
+                silver = self._open_reference_silver()
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
                 last_reference_attempt_day: date | None = None
@@ -839,7 +840,8 @@ class MedallionCaptureConsumer:
                             reported[identity] = rendered
                     time.sleep(self.poll_seconds)
             finally:
-                silver.close()
+                if silver is not None:
+                    silver.close()
                 conn.close()
 
 
@@ -849,8 +851,8 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
 
     configured = get_settings()
     settings = configured.medallion
-    if not settings.enabled or not settings.bronze.enabled:
-        raise RuntimeError("Medallion and Bronze must be enabled for the store owner")
+    if not settings.enabled or not settings.bronze.enabled or not settings.silver.enabled:
+        raise RuntimeError("Medallion, Bronze, and Silver must be enabled for the store owner")
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
