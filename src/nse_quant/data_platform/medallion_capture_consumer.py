@@ -645,6 +645,7 @@ class MedallionCaptureConsumer:
             )
             initialize_analytics_warmup_store(conn)
             rbi_session_freeze_store.initialize(conn)
+            rbi_session_freeze_store.verify_all(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
