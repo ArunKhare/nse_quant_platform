@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import duckdb
 import pytest
@@ -46,8 +46,8 @@ def test_request_window_and_batch_identity_are_deterministic():
     assert end == datetime(2026, 11, 30, 23, 59, 59, 999999, tzinfo=UTC)
     key = pipeline.rbi_reference_batch_key(from_dt=start, to_dt=end)
     assert key == pipeline.rbi_reference_batch_key(
-        from_dt=start + timedelta(hours=5, minutes=30),
-        to_dt=end + timedelta(hours=5, minutes=30),
+        from_dt=start.astimezone(timezone(timedelta(hours=5, minutes=30))),
+        to_dt=end.astimezone(timezone(timedelta(hours=5, minutes=30))),
     )
     next_start, next_end = pipeline.rbi_reference_request_window(date(2026, 12, 1))
     assert key != pipeline.rbi_reference_batch_key(from_dt=next_start, to_dt=next_end)
