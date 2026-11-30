@@ -161,12 +161,12 @@ class NativeSurfaceSnapshotPublisher:
     ) -> str:
         """Replay exact unified Medallion evidence before making a receipt servable."""
         self._owned()
-        document, job_id = recording.read_recording_metadata(
+        document, job_id = recording.read_recording_metadata_owner(
             medallion,
             observation_id=observation_id,
             expected_sha256=expected_sha256,
         )
-        result = recording.replay_medallion(
+        result = recording.replay_medallion_owner(
             medallion,
             observation_id=observation_id,
             expected_sha256=expected_sha256,
