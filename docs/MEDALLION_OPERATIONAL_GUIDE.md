@@ -95,8 +95,9 @@ Kite / received artifacts
 ## Run the Medallion capture store owner
 
 Run the owner in a separate terminal from `kite_stream`. It is the sole
-writer of `data/medallion/medallion.duckdb`; `kite_stream` writes only its
-durable session journal and never opens this database.
+writer of `medallion.root_path/medallion.duckdb` (default:
+`data/medallion/medallion.duckdb`). For this unified handoff, `kite_stream`
+writes its durable session journal and never opens the target database.
 
 ```powershell
 $revision = (git rev-parse HEAD).Trim()
