@@ -16,8 +16,8 @@ from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
-from nse_quant.data_platform import native_surface_recording as surface
 from nse_quant.data_platform import native_surface_quack
+from nse_quant.data_platform import native_surface_recording as surface
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
@@ -212,7 +212,6 @@ def test_native_surface_recording_and_readonly_replay(surface_case):
     assert result["iv90"]["iv"] == pytest.approx(0.25)
     assert result["rr25"] == pytest.approx(0.0)
     assert result["decision_eligibility_asserted"] is False
-
 
 
 def test_native_surface_recording_pins_provisional_rbi_session_freeze(surface_case):
@@ -426,9 +425,7 @@ def test_native_surface_iv30_provider_rejects_underlying_mismatch(surface_case):
         provider("BANKNIFTY", AS_OF + timedelta(seconds=10))
 
 
-def _resolved_reference_artifacts(
-    tmp_path: Path, expiry_closes: list[datetime]
-) -> dict[str, tuple[bytes, str]]:
+def _resolved_reference_artifacts(tmp_path: Path, expiry_closes: list[datetime]) -> dict[str, tuple[bytes, str]]:
     """Build real, replay-verified Silver assessments and resolve their exact pins."""
     bronze_path = tmp_path / "native_reference_bronze.duckdb"
     silver_path = tmp_path / "native_reference_silver.duckdb"
@@ -439,9 +436,7 @@ def _resolved_reference_artifacts(
     class ReferenceProvider:
         def __init__(self, dataset: str, records: tuple[ProviderPayload, ...]) -> None:
             self.provider_id = f"test_{dataset}"
-            self.capabilities = (
-                ProviderCapability(("reference",), (dataset,), ("reference",)),
-            )
+            self.capabilities = (ProviderCapability(("reference",), (dataset,), ("reference",)),)
             self.dataset = dataset
             self.records = records
 
@@ -544,9 +539,7 @@ def _resolved_reference_artifacts(
                 code_revision=REVISION,
                 initialize=True,
             )
-            resolved_pins[dataset] = SilverAssessmentPin(
-                result["revision_id"], result["context_sha256"]
-            )
+            resolved_pins[dataset] = SilverAssessmentPin(result["revision_id"], result["context_sha256"])
 
     forward_ids = {close: f"forward-{index}" for index, close in enumerate(closes, start=1)}
     rate_ids = {close: f"rate-{index}" for index, close in enumerate(closes, start=1)}
@@ -837,9 +830,7 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
                     expected_sha256=unified_sha,
                     available_at=AS_OF + timedelta(seconds=5),
                 )
-                quack_row = quack_conn.execute(
-                    native_surface_quack.NATIVE_SURFACE_IV30_READ_SQL
-                ).fetchone()
+                quack_row = quack_conn.execute(native_surface_quack.NATIVE_SURFACE_IV30_READ_SQL).fetchone()
                 assert quack_row is not None
                 quack_receipt = json.loads(quack_row[0])
                 assert quack_receipt["observation_id"] == observation_id
