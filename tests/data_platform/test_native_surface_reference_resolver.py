@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Any
@@ -156,8 +157,6 @@ def test_resolver_builds_surface_compatible_artifacts_from_exact_assessment_pins
         for kind, (raw, digest) in artifacts.items()
     }
     for raw, digest in artifacts.values():
-        import hashlib
-
         assert hashlib.sha256(raw).hexdigest() == digest
     assert decoded["calendar"] == {
         "kind": "calendar",
