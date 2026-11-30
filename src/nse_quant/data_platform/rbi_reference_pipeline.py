@@ -15,10 +15,13 @@ from typing import Any
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.rbi_91day_tbill_proxy import (
     DATASET,
+    NORMALIZER_ID,
+    NORMALIZER_VERSION,
     RBI91DayTBillYieldNormalizer,
 )
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
 from nse_quant.data_platform.reference_data_silver import (
+    ASSESSMENTS,
     initialize_reference_data_silver,
     normalize_reference_data_batch,
 )
@@ -74,6 +77,74 @@ def rbi_reference_batch_key(
     return _sha(_canonical(scope))
 
 
+def _recover_unassessed_rbi_batches(
+    bronze: Any,
+    silver: Any,
+    *,
+    actor_id: str,
+    code_revision: str,
+    exclude_batch_key: str,
+) -> list[dict[str, Any]]:
+    """Resume committed RBI Bronze batches whose Silver assessment is absent."""
+    store = BronzeEventStore(bronze)
+    batches = store.object_name("ingest_batches")
+    variants = store.object_name("event_variants")
+    pending = bronze.execute(
+        f"SELECT b.batch_key,b.input_file_hash FROM {batches} AS b "
+        f"WHERE b.batch_key<>? AND EXISTS ("
+        f"SELECT 1 FROM {variants} AS e WHERE e.first_batch_key=b.batch_key "
+        "AND e.source=?) ORDER BY b.committed_at,b.batch_key",
+        [exclude_batch_key, f"reference_data:{PROVIDER_ID}"],
+    ).fetchall()
+    assessed = {
+        str(row[0])
+        for row in silver.execute(
+            f"SELECT batch_key FROM silver.{ASSESSMENTS} "
+            "WHERE normalizer_id=? AND normalizer_version=?",
+            [NORMALIZER_ID, NORMALIZER_VERSION],
+        ).fetchall()
+    }
+    recovered: list[dict[str, Any]] = []
+    for batch_key_value, manifest_value in pending:
+        batch_key = str(batch_key_value)
+        if batch_key in assessed:
+            continue
+        manifest_sha256 = str(manifest_value)
+        source = read_reference_data_batch(
+            bronze,
+            batch_key=batch_key,
+            expected_manifest_sha256=manifest_sha256,
+        )
+        if (
+            source["provider_id"] != PROVIDER_ID
+            or source["dataset"] != DATASET
+            or source["subject"] != SUBJECT
+        ):
+            raise ValueError("RBI_REFERENCE_PENDING_BATCH_SCOPE_MISMATCH")
+        result = normalize_reference_data_batch(
+            bronze,
+            silver,
+            batch_key=batch_key,
+            manifest_sha256=manifest_sha256,
+            normalizer=RBI91DayTBillYieldNormalizer(),
+            actor_id=actor_id,
+            code_revision=code_revision,
+            initialize=False,
+        )
+        if result.get("decision_eligibility_asserted") is not False:
+            raise ValueError("RBI_REFERENCE_SILVER_ELIGIBILITY_MUST_REMAIN_FALSE")
+        recovered.append(
+            {
+                "batch_key": batch_key,
+                "manifest_sha256": manifest_sha256,
+                "silver_revision_id": result["revision_id"],
+                "record_count": result["record_count"],
+                "decision_eligibility_asserted": False,
+            }
+        )
+    return recovered
+
+
 def acquire_and_normalize_rbi_reference(
     bronze: Any,
     silver: Any,
@@ -89,6 +160,13 @@ def acquire_and_normalize_rbi_reference(
     """
     from_dt, to_dt = rbi_reference_request_window(session_day)
     batch_key = rbi_reference_batch_key(from_dt=from_dt, to_dt=to_dt)
+    recovered_prior_batches = _recover_unassessed_rbi_batches(
+        bronze,
+        silver,
+        actor_id=actor_id,
+        code_revision=code_revision,
+        exclude_batch_key=batch_key,
+    )
     store = BronzeEventStore(bronze)
     store.verify_target()
     batch_table = store.object_name("ingest_batches")
@@ -162,6 +240,7 @@ def acquire_and_normalize_rbi_reference(
         "request_to": to_dt.isoformat(),
         "acquisition": acquisition,
         "silver": silver_result,
+        "recovered_prior_batches": recovered_prior_batches,
         "decision_eligibility_asserted": False,
     }
 
