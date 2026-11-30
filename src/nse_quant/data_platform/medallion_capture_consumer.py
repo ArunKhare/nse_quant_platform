@@ -673,7 +673,9 @@ class MedallionCaptureConsumer:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
                     for outcome in outcomes:
-                        identity = str(outcome.get("session_id", outcome.get("session", outcome.get("instrument", "unknown"))))
+                        identity = str(
+                            outcome.get("session_id", outcome.get("session", outcome.get("instrument", "unknown")))
+                        )
                         rendered = json.dumps(outcome, sort_keys=True)
                         if reported.get(identity) != rendered:
                             print(rendered, flush=True)
