@@ -8,9 +8,9 @@ eligibility.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
-import re
 from typing import Any
 from zoneinfo import ZoneInfo
 
