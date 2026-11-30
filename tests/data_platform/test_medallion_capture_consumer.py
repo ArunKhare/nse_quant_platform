@@ -403,6 +403,11 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
         capture_event_id, envelope_hash = conn.execute(
             "SELECT capture_event_id, envelope_hash FROM bronze.event_variants"
         ).fetchone()
+        session_receipt = conn.execute(
+            "SELECT * FROM medallion_audit.capture_session_receipts WHERE capture_session_id = ?",
+            [session_id],
+        ).fetchone()
+        batch_key = conn.execute("SELECT batch_key FROM bronze.ingest_batches").fetchone()[0]
         snapshot_id = hashlib.sha256(payload).hexdigest()
         recording_fingerprint, retained_payload = read_medallion_native_recording_bytes(
             conn,
@@ -451,6 +456,54 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
     reader = duckdb.connect(str(db_path), read_only=True)
     try:
         with pytest.raises(NativeBronzeRejected, match="PAYLOAD_HASH_MISMATCH"):
+            read_medallion_native_recording_bytes(
+                reader,
+                source_label=source_label,
+                snapshot_id=snapshot_id,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+            )
+    finally:
+        reader.close()
+
+    # Session and segment receipts are independent mandatory replay pins.
+    writer = duckdb.connect(str(db_path))
+    try:
+        writer.execute(
+            "UPDATE bronze.event_variants SET payload = ? WHERE capture_event_id = ?",
+            [payload, capture_event_id],
+        )
+        writer.execute(
+            "DELETE FROM medallion_audit.capture_session_receipts WHERE capture_session_id = ?",
+            [session_id],
+        )
+    finally:
+        writer.close()
+    reader = duckdb.connect(str(db_path), read_only=True)
+    try:
+        with pytest.raises(NativeBronzeRejected, match="SESSION_RECEIPT_MISSING"):
+            read_medallion_native_recording_bytes(
+                reader,
+                source_label=source_label,
+                snapshot_id=snapshot_id,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+            )
+    finally:
+        reader.close()
+
+    writer = duckdb.connect(str(db_path))
+    try:
+        writer.execute(
+            "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, ?, ?, ?)",
+            list(session_receipt),
+        )
+        writer.execute("DELETE FROM bronze.ingest_batches WHERE batch_key = ?", [batch_key])
+    finally:
+        writer.close()
+    reader = duckdb.connect(str(db_path), read_only=True)
+    try:
+        with pytest.raises(NativeBronzeRejected, match="BATCH_RECEIPT_MISSING"):
             read_medallion_native_recording_bytes(
                 reader,
                 source_label=source_label,
