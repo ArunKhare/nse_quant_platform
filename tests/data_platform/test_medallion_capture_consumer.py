@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from multiprocessing import get_context
 from pathlib import Path
@@ -74,7 +75,7 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
 def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path):
     journal_root = tmp_path / "bronze" / "journals"
     journal_root.mkdir(parents=True)
-    _capture_session(journal_root, "clean-session")
+    clean_session = _capture_session(journal_root, "clean-session")
     _capture_session(journal_root, "failed-session", clean=False, audit_success=False)
     _capture_session(journal_root, "unaudited-session", audit_success=False)
 
@@ -96,8 +97,27 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
+        receipt = conn.execute(
+            "SELECT manifest_sha256 FROM medallion_audit.capture_session_receipts "
+            "WHERE capture_session_id = 'clean-session'"
+        ).fetchone()
+        assert receipt is not None
     finally:
         conn.close()
+
+    manifest_root = (
+        tmp_path / "medallion" / "manifests" / "capture_ingestion"
+    )
+    plan_bytes = (manifest_root / f"{receipt[0]}.json").read_bytes()
+    plan = json.loads(plan_bytes)
+    assert len(plan["acknowledgements"]) == 1
+    acknowledgement = plan["acknowledgements"][0]
+    preserved_ack = (
+        manifest_root / f"{acknowledgement['manifest_sha256']}.json"
+    ).read_bytes()
+    source_ack = (clean_session / "ack-000000000001.json").read_bytes()
+    assert preserved_ack == source_ack
+    assert json.loads(preserved_ack)["data_durable_at"] == acknowledgement["data_durable_at"]
 
     second = consumer.run_once()
     assert second == []
