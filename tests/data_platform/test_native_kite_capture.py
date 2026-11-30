@@ -576,3 +576,49 @@ def test_mark_failed_closes_intake_and_prevents_clean_session(tmp_path):
         "NATIVE_OPTION_CHAIN_ENCODE_FAILED:"
     )
 
+
+
+def test_source_specific_journal_preserves_provider_identity(tmp_path):
+    store = module.RawFrameJournal(
+        tmp_path / "historical-session",
+        "historical-session",
+        source="kite_rest_historical",
+    )
+    worker = module.RawFrameJournalWorker(
+        store,
+        audit_job_id="capture-job",
+        queue_capacity=2,
+    )
+    received_at = datetime(2026, 10, 30, 10, 1, tzinfo=UTC)
+    payload = b'{"date":"2026-10-30T10:00:00+05:30","open":100}'
+    assert worker.submit_observation(
+        payload,
+        payload_format="kite_historical_candle_json@1",
+        received_at=received_at,
+        exchange_ts=received_at,
+        instrument_ref="NSE:NIFTY:256265",
+    )
+    assert worker.close(clean=True)
+    start = json.loads((store.directory / "session_start.json").read_text())
+    event = read_envelopes(module.verify_sealed_session(store.directory))[0]
+    assert start["source"] == "kite_rest_historical"
+    assert start["origin_kind"] == "live_provider"
+    assert event["source"] == "kite_rest_historical"
+    assert event["payload_format"] == "kite_historical_candle_json@1"
+    assert base64.b64decode(event["payload_base64"]) == payload
+    assert event["instrument_ref"] == "NSE:NIFTY:256265"
+
+
+def test_websocket_tick_submission_rejects_non_websocket_journal(tmp_path):
+    store = module.RawFrameJournal(
+        tmp_path / "historical-session",
+        "historical-session",
+        source="kite_rest_historical",
+    )
+    worker = module.RawFrameJournalWorker(store, audit_job_id="capture-job")
+    with pytest.raises(module.CaptureFailure, match="kite_websocket journal"):
+        worker.submit_tick(
+            {"instrument_token": 123},
+            received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+        )
+    assert not worker.close(clean=True)
