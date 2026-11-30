@@ -394,7 +394,7 @@ def _resolved_reference_artifacts(
             f"rate-{index}",
             common.canonical(
                 {
-                    "expiry_close": close,
+                    "expiry_close": close.isoformat(),
                     "annual_rate": 0.05,
                     "convention": "annual_continuously_compounded",
                     "source": "synthetic-rate-source",
