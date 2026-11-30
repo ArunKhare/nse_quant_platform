@@ -243,7 +243,8 @@ def record_analytics_warmup_checkpoint(
 
     checkpoint_sha256 = _validate_checkpoint(checkpoint)
     if expected_previous_checkpoint_sha256 is not None and (
-        len(expected_previous_checkpoint_sha256) != 64
+        not isinstance(expected_previous_checkpoint_sha256, str)
+        or len(expected_previous_checkpoint_sha256) != 64
         or any(c not in "0123456789abcdef" for c in expected_previous_checkpoint_sha256)
     ):
         raise WarmupRejected("WARMUP_EXPECTED_PREVIOUS_HASH_INVALID")
