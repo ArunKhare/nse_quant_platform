@@ -1,0 +1,130 @@
+"""Medallion-owner integration tests for bounded analytics warmup execution."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+
+from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.core.settings import (
+    MedallionWarmupInstrumentSettings,
+    MedallionWarmupPolicySettings,
+    MedallionWarmupSettings,
+)
+from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
+from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
+
+
+def _capture_one_candle(journal_root: Path) -> None:
+    capture_provider_candles(
+        journal_root=journal_root,
+        session_id="warmup-source-session",
+        candles=[
+            {
+                "date": datetime(2026, 11, 30, 10, 0),
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 1250,
+                "oi": 0,
+                "symbol": "NIFTY",
+                "interval": "1m",
+                "instrument_token": 256265,
+            }
+        ],
+        symbol="NIFTY",
+        instrument_token=256265,
+        actor_id="kite_stream",
+        code_revision="warmup-test-capture",
+    )
+
+
+def _warmup_settings(*, enabled: bool = True) -> MedallionWarmupSettings:
+    return MedallionWarmupSettings(
+        enabled=enabled,
+        evaluation_interval_seconds=3600,
+        max_instruments_per_cycle=1,
+        instruments=[MedallionWarmupInstrumentSettings(symbol="NIFTY", instrument_token=256265)],
+        policies=[
+            MedallionWarmupPolicySettings(
+                policy_id="har-rv-nifty-test",
+                policy_version="1.0.0",
+                analytics_family="realized_volatility",
+                timeframe="1d",
+                minimum_observations=274,
+                minimum_window_seconds=20_000_000,
+                maximum_age_seconds=86_400,
+                maximum_gap_seconds=172_800,
+            )
+        ],
+    )
+
+
+def _consumer(
+    root: Path,
+    journal_root: Path,
+    *,
+    warmup_settings: MedallionWarmupSettings,
+) -> MedallionCaptureConsumer:
+    return MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=root / "medallion.duckdb",
+        manifest_root=root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision="warmup-test-owner",
+        poll_seconds=0.01,
+        warmup_settings=warmup_settings,
+        trading_calendar=NSETradingCalendar(),
+    )
+
+
+def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    _capture_one_candle(journal_root)
+    root = tmp_path / "medallion"
+
+    first = _consumer(root, journal_root, warmup_settings=_warmup_settings()).run_once()
+    warmup = [item for item in first if item.get("instrument") == "NIFTY"]
+    assert len(warmup) == 1
+    assert warmup[0]["status"] == "WARMUP_EVALUATED"
+    assert warmup[0]["decision_eligible"] is False
+    assert warmup[0]["families"]["realized_volatility"]["state"] in {"COLD", "DEGRADED"}
+
+    conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
+    try:
+        assert conn.execute(
+            'SELECT last_status FROM "analytics_warmup"."runtime_schedule" '
+            "WHERE instrument_symbol = 'NIFTY'"
+        ).fetchone() == ("WARMUP_EVALUATED",)
+        assert conn.execute(
+            'SELECT count(*) FROM "analytics_warmup"."checkpoints"'
+        ).fetchone() == (0,)
+    finally:
+        conn.close()
+
+    # A fresh owner instance reads the persisted cadence and does not repeat
+    # the same instrument immediately after a process restart.
+    second = _consumer(root, journal_root, warmup_settings=_warmup_settings()).run_once()
+    assert not any(item.get("instrument") == "NIFTY" for item in second)
+
+
+def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    _capture_one_candle(journal_root)
+    root = tmp_path / "medallion"
+
+    outcomes = _consumer(root, journal_root, warmup_settings=_warmup_settings(enabled=False)).run_once()
+    assert not any(item.get("instrument") == "NIFTY" for item in outcomes)
+
+    conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
+    try:
+        assert conn.execute(
+            'SELECT count(*) FROM "analytics_warmup"."runtime_schedule"'
+        ).fetchone() == (0,)
+    finally:
+        conn.close()
