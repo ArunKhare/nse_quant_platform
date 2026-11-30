@@ -107,10 +107,18 @@ The initial deterministic contract is implemented in
   hash and successful audit lineage, and requires the caller to supply the
   expected policy hash and exact source pins. Missing heads return no checkpoint;
   dangling, tampered, unaudited or mismatched records fail closed.
-- The store API is not yet called by a family-specific Silver evidence adapter.
-  The current tranche provides durable storage/recovery primitives only.
-- Decision eligibility remains false in every warmup state. Gold publication
-  and point-in-time decision-context admission remain separate gates.
+- The RV/HAR-RV family adapter is implemented in
+  `src/nse_quant/data_platform/medallion_har_rv_warmup.py`. It reads the
+  point-in-time canonical provider 1m Silver revisions, requires 275 complete
+  regular NSE sessions to produce 274 daily realized-variance observations,
+  and binds each complete session to a SHA-256 manifest of its exact source
+  observation/revision/payload identities. It evaluates the generic warmup
+  policy and optionally persists its checkpoint through the existing audited
+  compare-and-swap store. Focused QA is pending.
+- The HAR-RV forecast output remains diagnostic-only. Multi-timeframe family
+  warmup is still pending. Decision eligibility remains false in every warmup
+  state; Gold publication and point-in-time decision-context admission remain
+  separate gates.
 
 The evaluator deliberately does not read or write Gold and does not calculate
 family-specific indicators. Family-specific adapters must derive its evidence
@@ -142,8 +150,9 @@ Gold publication, or paper-loop decision context. The next stage must derive
 session-aware 1-minute bars from these observations using the governed candle
 policy, with explicit late-tick, duplicate, missing-minute, market-session and
 watermark handling. Higher intervals must be derived from completed 1-minute
-bars. Only then can the RV/HAR-RV and multi-timeframe warmup adapters compute
-coverage-backed evidence and persist exact Silver revision pins.
+bars. The provider 1m Silver path now supports coverage-backed RV/HAR-RV warmup via
+`medallion_har_rv_warmup.py`. Tick Silver remains excluded. Multi-timeframe
+warmup and derived-candle persistence remain separate pending work.
 
 ### 5.2 Source-aware provider candle intake — journal foundation
 
@@ -213,8 +222,9 @@ non-migrated legacy consumers, including the offline spot-feature builder.
 Holiday closures and special sessions are supplied through governed
 `trading_calendar` settings; the application does not yet fetch or certify
 official NSE calendar updates. Derived bars are not persisted to Silver/Gold,
-and restart cursor recovery, exchange holiday-data governance and RV/HAR-RV
-warmup remain pending. No warmup readiness or decision eligibility is granted.
+and restart cursor recovery, exchange holiday-data governance and RV/HAR-RV adapter QA remain pending. The adapter computes source-backed
+warmup state and can persist its audited checkpoint; it does not publish Gold
+or grant decision eligibility.
 
 ## 6. Sequential implementation order
 
