@@ -29,7 +29,9 @@ def connection(tmp_path):
             exchange_ts TIMESTAMPTZ,
             payload_format VARCHAR,
             source VARCHAR,
-            ingest_sequence BIGINT
+            ingest_sequence BIGINT,
+            envelope_json VARCHAR,
+            origin_kind VARCHAR
         )
         """
     )
@@ -64,7 +66,7 @@ def _event(*, token: int = 738561, price: float = 125.5) -> BronzeEvent:
 
 def _insert(conn, event: BronzeEvent) -> None:
     conn.execute(
-        "INSERT INTO bronze.event_variants VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO bronze.event_variants VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [
             event.capture_event_id,
             event.envelope_hash,
@@ -77,6 +79,8 @@ def _insert(conn, event: BronzeEvent) -> None:
             event.payload_format,
             event.source,
             1,
+            event.envelope_json,
+            event.origin_kind,
         ],
     )
 
