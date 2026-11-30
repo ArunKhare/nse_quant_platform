@@ -45,6 +45,7 @@ def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset,
                 subject=kwargs["subject"],
                 from_dt=kwargs["from_dt"],
                 to_dt=kwargs["to_dt"],
+                acquisition_id=kwargs.get("acquisition_id"),
             ),
             "manifest_sha256": "d" * 64,
             "record_count": 1,
@@ -67,12 +68,14 @@ def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset,
         to_dt=end,
         actor_id=ACTOR,
         code_revision=REVISION,
+        acquisition_id=f"{provider.provider_id}:session-2026-11-30",
     )
     assert len(calls) == 2
     registry, request = calls[0]
     assert registry.get(provider.provider_id) is provider
     assert request["dataset"] == dataset
     assert request["subject"] == subject
+    assert request["acquisition_id"] == f"{provider.provider_id}:session-2026-11-30"
     assert calls[1]["normalizer"].version in {"nse-expiry-calendar@1", "native-matched-forward@1"}
     assert result["assessment_pin"] == {"revision_id": "b" * 64, "context_sha256": "c" * 64}
     assert result["decision_eligibility_asserted"] is False
@@ -124,3 +127,25 @@ def test_kite_matched_forward_provider_uses_governed_bronze_silver_pipeline(tmp_
     finally:
         silver.close()
         bronze.close()
+
+
+def test_native_reference_batch_key_is_session_scoped_when_requested():
+    start = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
+    end = start + timedelta(days=550)
+    first = pipeline._batch_key(
+        provider_id="kite_matched_futures_forward",
+        dataset="forward_observation",
+        subject="NIFTY",
+        from_dt=start,
+        to_dt=end,
+        acquisition_id="NIFTY:2026-11-30",
+    )
+    second = pipeline._batch_key(
+        provider_id="kite_matched_futures_forward",
+        dataset="forward_observation",
+        subject="NIFTY",
+        from_dt=start,
+        to_dt=end,
+        acquisition_id="NIFTY:2026-12-01",
+    )
+    assert first != second
