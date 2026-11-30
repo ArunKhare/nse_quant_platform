@@ -254,7 +254,7 @@ uv run mypy src/nse_quant/data_platform/rbi_reference_pipeline.py src/nse_quant/
 ```
 
 
-## NSE calendar and Kite matched-forward adapters — implemented; owner wiring pending
+## NSE calendar and Kite matched-forward adapters — owner-integrated
 
 The feature branch now contains explicit reference-data adapters in
 `nse_quant.market_data.native_surface_reference_providers`:
@@ -274,8 +274,8 @@ The feature branch now contains explicit reference-data adapters in
   compatible with the current provider-neutral Bronze ingestion and Silver
   normalizers. They are not globally registered.
 
-These are provider implementations, not owner scheduling. NSE transport
-configuration, authenticated Kite client lifecycle, explicit provider
-registration, exact Silver assessment pin selection, and continuous owner
-resolver/freeze orchestration remain outstanding. No automatic source
-precedence, fallback, or decision eligibility is introduced.
+The continuous owner explicitly constructs and selects these providers when
+the native-surface setting is enabled, verifies the exact Silver assessment
+pins, invokes the combined resolver and writes the immutable session freeze.
+No automatic source precedence, fallback, or decision eligibility is
+introduced.
