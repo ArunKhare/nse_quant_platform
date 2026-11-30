@@ -35,12 +35,12 @@ from nse_quant.integrations.kite_auth import get_authenticated_kite
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
 from ..market_data.kite_provider import KiteMarketDataProvider
+from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
 from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,
     publish_market_state_snapshot,
 )
-from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
 from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 from ..market_data.normalizer import normalize_tick
 from ..market_data.provider_registry import (
