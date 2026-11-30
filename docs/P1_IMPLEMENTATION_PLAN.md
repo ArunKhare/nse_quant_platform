@@ -738,7 +738,7 @@ The user confirmed focused and full QA/tests passed for the unified native surfa
 The next dependency is source readiness: dataset-specific expiry-calendar, forward and risk-free-rate normalizers are now implemented, but they do not select source authority. Provider licensing, precedence, coverage, revision semantics and point-in-time availability still require explicit review. The owner lifecycle must not synthesize or silently select these inputs. Resolve the provider/source policy and exact-pinned Silver artifact resolver before scheduling native surface recording from the continuous owner.
 
 
-### Native surface reference normalizers — implementation; QA pending
+### Native surface reference normalizers — implementation; QA accepted 2026-11-30
 
 Implemented `nse_quant.data_platform.native_surface_reference_normalizers`
 with three versioned dataset-specific contracts:
@@ -758,7 +758,7 @@ lineage metadata. Regression coverage rejects both a tampered observation ID and
 tampered normalized bytes. The Silver reader verifies ordinal and SHA-256 in a separate pass
 before parsing stored JSON. Persisted-record JSON/identity validation failures
 are also normalized to `REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH`,
-rather than exposing a lower-level JSON parse error for corrupted stored bytes. Focused and full QA remain pending.
+rather than exposing a lower-level JSON parse error for corrupted stored bytes. The user confirmed focused and full QA passed on 2026-11-30.
 Invalid calendar, rate and forward records are quarantined. The implementation deliberately does not
 choose provider/source authority, create a provider configuration, infer
 forwards from spot, resolve latest Silver rows, build/publish Gold, or schedule
@@ -772,7 +772,31 @@ uv run ruff check src/nse_quant/data_platform/native_surface_reference_normalize
 uv run mypy src/nse_quant/data_platform/native_surface_reference_normalizers.py tests/data_platform/test_native_surface_reference_normalizers.py
 ```
 
-Then run the repository-wide quality gates in Section 11. QA is pending; do
-not proceed to owner-loop orchestration or source cutover until the focused
-and full gates pass and the provider/source authority decision is separately
+Then run the repository-wide quality gates in Section 11. The user
+confirmed focused and full QA passed on 2026-11-30. Provider/source authority
+remains a separate review gate. See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`.
+
+### Exact-pinned native surface reference artifact resolver — implementation; QA pending
+
+Implemented `nse_quant.data_platform.native_surface_reference_resolver`.
+The resolver requires exact Silver revision/context SHA-256 pins for calendar,
+matched-forward and risk-free-rate assessments. It delegates each assessment
+to `read_reference_data_silver`, which verifies the exact Bronze batch,
+normalizer version, audit lineage, record hashes and active supersession state.
+
+The caller explicitly supplies the calendar source-record ID and expiry-close
+to source-record-ID maps for forward and rate observations. The expiry maps
+must match; selected expiries must exist in the pinned calendar. The resolver
+rejects quarantined records, subject/expiry mismatches and evidence later than
+the explicit aware `as_of` cutoff. It returns canonical `(artifact_bytes,
+sha256)` pairs for calendar, forward and rate, matching the existing native
+surface recorder's artifact contract. Rate-map values contain only
+`annual_rate`, `convention`, `source` and `available_at`.
+
+The resolver is read-only and does not select providers, choose latest rows,
+write Gold, schedule owner work or assert decision eligibility. Focused tests
+cover exact pin propagation, output shape/hash, mismatched expiry maps,
+quarantine rejection, as-of rejection and invalid pins. Focused/full QA is
+pending. Owner-loop orchestration and sidecar cutover remain prohibited until
+this tranche is QA-accepted and provider/source authority is separately
 reviewed. See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`.
