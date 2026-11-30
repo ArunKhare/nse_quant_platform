@@ -561,9 +561,12 @@ def read_reference_data_silver(
             raise ValueError("REFERENCE_SILVER_RECORD_COVERAGE_MISMATCH")
         record_bytes = tuple(bytes(row[2]) for row in rows if row[2] is not None)
         if len(record_bytes) != len(rows) or any(
-            row[0] != index
-            or row[3] != _sha(record_bytes[index])
-            or row[1] != _strict_json(record_bytes[index])["source_record_id"]
+            row[0] != index or row[3] != _sha(record_bytes[index])
+            for index, row in enumerate(rows)
+        ):
+            raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
+        if any(
+            row[1] != _strict_json(record_bytes[index])["source_record_id"]
             for index, row in enumerate(rows)
         ):
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
