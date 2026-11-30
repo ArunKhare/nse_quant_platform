@@ -113,24 +113,28 @@ owner process, using its already-open `medallion.duckdb` connection while the
 existing exclusive owner lock is held. It introduces no second writer,
 scheduler process, database, or cross-store side effect.
 
-The runtime must evaluate only configured instruments and policy scopes,
-persist checkpoints through the existing audited compare-and-swap warmup store,
-and apply bounded work per owner cycle. It must not run once per captured tick.
+The runtime evaluates only configured instruments and policy scopes, persists
+source-backed checkpoints through the existing audited compare-and-swap store,
+and applies bounded work per owner cycle. It does not run once per captured tick.
 
 Warmup state is an analytics-initialization signal only. It does not publish
 Gold, create a point-in-time decision context, or grant decision eligibility.
 All warmup results retain `decision_eligible=false`.
 
-## Acceptance gates for runtime integration
+## Remaining acceptance gates and operational validation
 
 1. Disabled configuration performs no warmup evaluation or checkpoint writes.
 2. Enabled configuration evaluates only explicitly listed symbol/token pairs.
 3. Only configured family/timeframe policies are evaluated; no timeframe is
    inferred or added.
-4. A policy change changes its canonical policy hash and invalidates reuse of
-   prior checkpoints under the changed policy.
-5. Evaluation is bounded by configured instrument limits and cadence.
-6. Restart recovery uses the existing checkpoint head and exact source pins.
-7. Audit lineage, CAS conflict handling, idempotent retry, and fail-closed
+4. A policy change changes its canonical policy hash; checkpoint restore rejects
+   a prior checkpoint under a different policy hash.
+5. Evaluation remains bounded by configured instrument limits and cadence,
+   including fair service across restarts.
+6. Checkpoint heads, hashes, scope identity, and successful audit lineage are
+   verified before advancing the CAS head.
+7. Exact source pins, CAS conflict handling, idempotent retry, and fail-closed
    behavior remain intact.
 8. Warmup never asserts publication or decision eligibility.
+9. Operational acceptance covers sustained multi-instrument runtime, restart,
+   disk-full, process termination, and Medallion database restoration.
