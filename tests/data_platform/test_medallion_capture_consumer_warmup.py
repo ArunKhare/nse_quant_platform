@@ -59,8 +59,7 @@ def _warmup_settings(*, enabled: bool = True) -> MedallionWarmupSettings:
                 minimum_window_seconds=20_000_000,
                 maximum_age_seconds=86_400,
                 maximum_gap_seconds=172_800,
-            )
-,
+            ),
             MedallionWarmupPolicySettings(
                 policy_id="mtf-60m-nifty-test",
                 policy_version="1.0.0",
@@ -106,7 +105,9 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     assert warmup[0]["decision_eligible"] is False
     families = cast(dict[str, object], warmup[0]["families"])
     rv_result = cast(dict[str, object], families["realized_volatility"])
+    mtf_result = cast(dict[str, object], families["multi_timeframe_trend"])
     assert rv_result["state"] in {"COLD", "DEGRADED"}
+    assert "60m" in mtf_result
 
     conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
     try:
