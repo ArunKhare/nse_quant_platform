@@ -360,3 +360,26 @@ def read_option_chain_snapshot_bronze(
         capture_event_id=capture_event_id,
         envelope_hash=envelope_hash,
     )
+
+
+def read_option_chain_snapshot_bronze_owner(
+    conn: Any, *, source_label: str, snapshot_id: str, capture_event_id: str,
+    envelope_hash: str, expected_recording_fingerprint: str,
+) -> tuple[bytes, ...]:
+    """Verify exact native Bronze pins inside the sole owner's transaction."""
+    if (
+        not isinstance(expected_recording_fingerprint, str)
+        or len(expected_recording_fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in expected_recording_fingerprint)
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_REQUIRED")
+    fingerprint, payload = _read_recording_bytes_unchecked(
+        conn, source_label=source_label, snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id, envelope_hash=envelope_hash,
+    )
+    if fingerprint != expected_recording_fingerprint:
+        raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_MISMATCH")
+    return derive_records(
+        payload, snapshot_id=snapshot_id, capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
