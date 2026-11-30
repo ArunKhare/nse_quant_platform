@@ -138,9 +138,19 @@ def assemble(
     return raw
 
 
-def initialize(target: Any, *, actor_id: str, code_revision: str) -> None:
+def initialize(
+    target: Any, *, actor_id: str, code_revision: str, medallion_owner: bool = False
+) -> None:
     common.execution(actor_id, code_revision)
-    common.silver_target(target)
+    if medallion_owner:
+        bronze_tables = target.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='bronze' AND table_name='event_variants'"
+        ).fetchone()
+        if bronze_tables != (1,):
+            raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
+    else:
+        common.silver_target(target)
     AuditLedger(target).initialize()
     target.execute("CREATE SCHEMA IF NOT EXISTS silver")
     table = common.table(target, TABLE)
@@ -190,7 +200,15 @@ def persist(
     """Retain immutable variants; same_database is reserved for the Medallion owner."""
 
     common.execution(actor_id, code_revision)
-    common.silver_target(target)
+    if same_database:
+        bronze_tables = target.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='bronze' AND table_name='event_variants'"
+        ).fetchone()
+        if bronze_tables != (1,):
+            raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
+    else:
+        common.silver_target(target)
     if same_database:
         if bronze is not target:
             raise ValueError("MEDALLION_OWNER_CONNECTION_MUST_BE_SHARED")
