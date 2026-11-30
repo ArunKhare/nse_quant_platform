@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -77,7 +76,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     _capture_session(journal_root, "unaudited-session", audit_success=False)
 
     active_dir = journal_root / "active-session"
-    active_journal = RawFrameJournal(active_dir, "active-session")
+    RawFrameJournal(active_dir, "active-session")
 
     consumer = _consumer(tmp_path, journal_root)
     first = consumer.run_once()
