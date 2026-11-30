@@ -180,6 +180,16 @@ class SessionHistoryResult:
     as_of: datetime
 
 
+def trading_calendar_for_store(store: Any) -> Any:
+    """Resolve the store's governed trading calendar, with a test-safe default."""
+    from nse_quant.core.trading_calendar import NSETradingCalendar
+
+    settings = getattr(getattr(store, "settings", None), "trading_calendar", None)
+    if settings is None:
+        return NSETradingCalendar()
+    return NSETradingCalendar.from_settings(settings)
+
+
 def latest_completed_session_candles(
     candles: list[dict[str, object]],
     *,
