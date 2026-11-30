@@ -120,8 +120,11 @@ The initial deterministic contract is implemented in
   only explicitly requested 1m/15m/60m scopes from exact as-of Silver revisions
   using the existing NSE-session-anchored resampler. It enforces 60/16/61
   completed buckets respectively, validates source-minute quality and
-  selected-session coverage, pins source manifests, and optionally persists
-  one audited checkpoint per timeframe. Its focused QA is pending.
+  every exchange session spanned by the selected history, pins each validated
+  session manifest, and optionally persists one audited checkpoint per
+  timeframe. Maximum-gap policy is measured within each NSE session; overnight,
+  weekend and configured market-closure intervals are not treated as missing
+  intraday observations. Its focused QA is pending.
 - HAR-RV forecasts remain diagnostic-only. Both adapters leave decision
   eligibility false; Gold publication and point-in-time decision-context
   admission remain separate gates.
