@@ -154,7 +154,14 @@ class RawFrameJournal:
         """Append a bounded ordered batch and fsync each touched segment."""
         if not isinstance(records, tuple) or not records or len(records) > 256:
             raise ValueError("Use a nonempty capture batch of at most 256 records")
-        for payload, received_at, payload_format, exchange_ts, provider_event_id, instrument_ref in records:
+        for (
+            payload,
+            received_at,
+            payload_format,
+            exchange_ts,
+            provider_event_id,
+            instrument_ref,
+        ) in records:
             if not isinstance(payload, bytes) or len(payload) > 1_048_576:
                 raise ValueError("Raw payload must be bytes and at most 1 MiB")
             if received_at.tzinfo is None or received_at.utcoffset() is None:
@@ -176,7 +183,14 @@ class RawFrameJournal:
                 raise CaptureFailure("Journal is closed or failed")
             record_ids: list[str] = []
             try:
-                for payload, received_at, payload_format, exchange_ts, provider_event_id, instrument_ref in records:
+                for (
+                    payload,
+                    received_at,
+                    payload_format,
+                    exchange_ts,
+                    provider_event_id,
+                    instrument_ref,
+                ) in records:
                     record_id = f"frame-{self._total_records + 1:012d}"
                     line = (
                         _json_bytes(
