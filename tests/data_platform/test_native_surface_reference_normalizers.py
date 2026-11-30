@@ -164,7 +164,7 @@ def test_risk_free_rate_normalizer_emits_surface_compatible_rate_evidence(tmp_pa
         "source": "rate-feed-test",
         "available_at": AVAILABLE.isoformat(),
     }
-    # The native surface bundle consumes this exact rate-evidence shape.
+    # The downstream resolver projects these rate fields into the per-expiry map.
     assert set(normalized) == {"expiry_close", "annual_rate", "convention", "source", "available_at"}
     assert result["decision_eligibility_asserted"] is False
 
