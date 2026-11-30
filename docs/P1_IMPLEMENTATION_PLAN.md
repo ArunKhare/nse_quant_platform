@@ -755,10 +755,10 @@ append-only Silver assessment and exact replay. The shared Silver service now
 fully qualifies catalog/schema/table references (including databases named
 `silver`) and persists/verifies `source_observation_id` as required Silver
 lineage metadata. Regression coverage rejects both a tampered observation ID and
-tampered normalized bytes. The Silver reader verifies ordinal and SHA-256
-before parsing stored JSON, so malformed tampered bytes are reported as
-`REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH` rather than masking the
-integrity failure as a JSON parse error. Focused and full QA remain pending.
+tampered normalized bytes. The Silver reader verifies ordinal and SHA-256 in a separate pass
+before parsing stored JSON. Persisted-record JSON/identity validation failures
+are also normalized to `REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH`,
+rather than exposing a lower-level JSON parse error for corrupted stored bytes. Focused and full QA remain pending.
 Invalid calendar, rate and forward records are quarantined. The implementation deliberately does not
 choose provider/source authority, create a provider configuration, infer
 forwards from spot, resolve latest Silver rows, build/publish Gold, or schedule
