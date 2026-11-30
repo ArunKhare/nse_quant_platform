@@ -12,6 +12,9 @@ from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_option_chain_snapshot_bronze
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_option_chain_snapshot_bronze_owner,
+)
 
 VERSION = "native-s2-surface-recording@1"
 COMMAND = "persist.native_s2_surface@1"
@@ -46,10 +49,12 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
 
 
 def assemble(
-    bronze: Any, *, snapshots: list[dict[str, str]], artifacts: dict[str, tuple[bytes, str]], policy: dict[str, Any]
+    bronze: Any, *, snapshots: list[dict[str, str]], artifacts: dict[str, tuple[bytes, str]], policy: dict[str, Any],
+    owner_connection: bool = False,
 ) -> bytes:
     """Project reviewed native records; never use caller-supplied premium rows."""
-    base.readonly(bronze)
+    if not owner_connection:
+        base.readonly(bronze)
     if not 1 <= len(snapshots) <= 16 or set(artifacts) != {"calendar", "forward", "rate"}:
         raise ValueError("EXACT_SURFACE_SOURCE_SET_REQUIRED")
     parts = {kind: _artifact(raw, pin, kind) for kind, (raw, pin) in artifacts.items()}
@@ -77,7 +82,8 @@ def assemble(
     for pins in ordered:
         if set(pins) != PIN_FIELDS:
             raise ValueError("EXACT_NATIVE_SNAPSHOT_PINS_REQUIRED")
-        for raw in read_option_chain_snapshot_bronze(bronze, **pins):
+        reader = read_option_chain_snapshot_bronze_owner if owner_connection else read_option_chain_snapshot_bronze
+        for raw in reader(bronze, **pins):
             row = json.loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]
@@ -177,14 +183,32 @@ def persist(
     snapshots: list[dict[str, str]],
     artifacts: dict[str, tuple[bytes, str]],
     policy: dict[str, Any],
+    same_database: bool = False,
 ) -> dict[str, Any]:
-    """Retain competing valid observations, quarantine the identity, never overwrite."""
+    """Retain immutable variants; same_database is reserved for the Medallion owner."""
+
     common.execution(actor_id, code_revision)
     common.silver_target(target)
-    base.separate(bronze, target)
+    if same_database:
+        if bronze is not target:
+            raise ValueError("MEDALLION_OWNER_CONNECTION_MUST_BE_SHARED")
+    else:
+        base.separate(bronze, target)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
-    original = assemble(bronze, snapshots=snapshots, artifacts=artifacts, policy=policy)
+    if same_database:
+        bronze.execute("BEGIN TRANSACTION")
+        try:
+            original = assemble(
+                bronze, snapshots=snapshots, artifacts=artifacts, policy=policy,
+                owner_connection=True,
+            )
+            bronze.execute("COMMIT")
+        except BaseException:
+            bronze.execute("ROLLBACK")
+            raise
+    else:
+        original = assemble(bronze, snapshots=snapshots, artifacts=artifacts, policy=policy)
     if bundle.sha256(original) != expected_sha256:
         raise ValueError("REVIEWED_SURFACE_CHANGED")
     table = common.table(target, TABLE)
@@ -209,7 +233,9 @@ def persist(
             config_hash=expected_sha256,
         )
         with ledger.execution(job):
-            if assemble(bronze, **_inputs(_object(original))) != original:
+            if assemble(
+                bronze, **_inputs(_object(original)), owner_connection=same_database
+            ) != original:
                 raise ValueError("SURFACE_SOURCE_DRIFT")
             target.execute(f"INSERT INTO {table} VALUES (?,?,?,?)", [observation_id, expected_sha256, original, job])
     return dict(
@@ -219,8 +245,15 @@ def persist(
     )
 
 
-def replay(bronze: Any, reader: Any, *, observation_id: str, expected_sha256: str) -> dict[str, Any]:
-    base.separate(bronze, reader)
+def replay(
+    bronze: Any, reader: Any, *, observation_id: str, expected_sha256: str,
+    same_database: bool = False,
+) -> dict[str, Any]:
+    if same_database:
+        if bronze is not reader:
+            raise ValueError("MEDALLION_REPLAY_CONNECTION_MUST_BE_SHARED")
+    else:
+        base.separate(bronze, reader)
     base.readonly(reader)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
