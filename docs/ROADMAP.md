@@ -229,6 +229,23 @@ competing writer.
 The current legacy live feature and daily-regime artifacts are not promoted
 to canonical Gold status by configuration alignment alone.
 
+
+## Native IV30 surface on unified Medallion — owner path implemented, QA pending
+
+The native surface recorder now supports the single Medallion owner connection.
+It verifies exact journal-imported Bronze event, session receipt, segment
+receipt, retained artifact and audit pins through the unified Bronze verifier,
+then persists immutable silver.s2_surface_variants and its audit job in the
+same medallion.duckdb connection. The owner-only Bronze verifier does not
+manage transaction boundaries.
+
+The Medallion consumer initializes the native surface Silver table during its
+existing single-writer startup. The read-only provider can use one read-only
+Medallion connection for exact Bronze replay and Silver recording verification.
+The dedicated sidecar provider remains available for rollback. No configured
+provider cutover, historical backfill, surface rebuild, or sidecar retirement
+is implied. Exact unified replay equivalence and operational QA remain open.
+
 ## Provider-neutral reference-data Medallion path — Foundation implemented
 
 The reference-data foundation now includes explicit provider capability
