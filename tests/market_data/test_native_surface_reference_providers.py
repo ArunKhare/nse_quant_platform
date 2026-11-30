@@ -16,7 +16,6 @@ from nse_quant.market_data.native_surface_reference_providers import (
 )
 
 
-
 def _nse_contract_file() -> bytes:
     stream = io.StringIO()
     writer = csv.DictWriter(stream, fieldnames=["SYMBOL", "INSTRUMENT", "EXPIRY_DT"])
