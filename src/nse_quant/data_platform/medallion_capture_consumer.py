@@ -26,6 +26,7 @@ from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
+from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     VerifiedSegment,
@@ -345,6 +346,14 @@ class MedallionCaptureConsumer:
             silver_result: dict[str, object] | None = None
             if conflicts[0] == 0 and session_source == "kite_websocket":
                 silver_result = normalize_kite_session(
+                    conn,
+                    capture_session_id=session_id,
+                    parent_job_id=parent,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+            elif conflicts[0] == 0 and session_source == "kite_rest_historical":
+                silver_result = normalize_historical_candle_session(
                     conn,
                     capture_session_id=session_id,
                     parent_job_id=parent,
