@@ -232,6 +232,7 @@ def normalize_kite_session(
                     '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                     [
                         *row,
+                        datetime.now(UTC),
                         row[0],
                         row[16],
                         datetime.now(UTC),
