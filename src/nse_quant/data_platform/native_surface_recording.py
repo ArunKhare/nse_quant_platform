@@ -61,6 +61,8 @@ def _session_freeze(
     required = {
         "session_freeze_id",
         "record_sha256",
+        "underlying",
+        "session_id",
         "rate_artifact_sha256",
         "rate_methodology_id",
         "quality_status",
@@ -99,6 +101,10 @@ def _session_freeze(
         or value["rate_artifact_sha256"] != rate_sha256
         or value["rate_methodology_id"] != RBI_PROXY_METHODOLOGY_ID
         or value["quality_status"] != RBI_PROXY_QUALITY_STATUS
+        or not isinstance(value["underlying"], str)
+        or not value["underlying"].strip()
+        or not isinstance(value["session_id"], str)
+        or not value["session_id"].strip()
         or not isinstance(value["rbi_source_record_id"], str)
         or not value["rbi_source_record_id"].strip()
         or value["decision_eligibility_asserted"] is not False
