@@ -372,8 +372,7 @@ class RawFrameJournalWorker:
             if not self._accepting or self._failed.is_set():
                 self._rejected += 1
                 return False
-            try:
-                exchange_ts = tick.get("exchange_timestamp")
+            exchange_ts = tick.get("exchange_timestamp")
             if exchange_ts is not None and (
                 not isinstance(exchange_ts, datetime)
                 or exchange_ts.tzinfo is None
@@ -383,19 +382,21 @@ class RawFrameJournalWorker:
             instrument_token = tick.get("instrument_token")
             instrument_ref = (
                 str(instrument_token)
-                if isinstance(instrument_token, (str, int)) and not isinstance(instrument_token, bool)
+                if isinstance(instrument_token, (str, int))
+                and not isinstance(instrument_token, bool)
                 else None
             )
-            self._queue.put_nowait(
-                (
-                    raw,
-                    received_at.astimezone(UTC),
-                    "kite_decoded_tick_json@1",
-                    exchange_ts,
-                    None,
-                    instrument_ref,
+            try:
+                self._queue.put_nowait(
+                    (
+                        raw,
+                        received_at.astimezone(UTC),
+                        "kite_decoded_tick_json@1",
+                        exchange_ts,
+                        None,
+                        instrument_ref,
+                    )
                 )
-            )
             except queue.Full:
                 self._rejected += 1
                 self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
@@ -405,7 +406,6 @@ class RawFrameJournalWorker:
                 return False
             self._submitted += 1
             return True
-
     @property
     def failed(self) -> bool:
         return self._failed.is_set()
