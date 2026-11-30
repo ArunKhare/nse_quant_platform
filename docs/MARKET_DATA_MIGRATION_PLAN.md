@@ -79,7 +79,7 @@ decisions.duckdb   paper_orders.duckdb
 ```
 
 The first MD-01 capture-side integration now runs inside the existing `kite_stream`
-owner. Its decoded `on_ticks` callback submits provider tick JSON to a bounded
+owner. Its decoded `on_ticks` callback enqueues provider tick objects to a bounded
 asynchronous journal worker; no second Kite subscriber is introduced. The worker
 writes ordered JSONL batches (maximum 256 events) to the configured Bronze journal
 root, fsyncs each touched segment, and writes a durable acknowledgement checkpoint
@@ -92,8 +92,8 @@ representation, not a byte-exact WebSocket frame.
 A queue overflow, serialization/persistence failure or bounded shutdown timeout
 marks the session non-clean and prevents automatic Bronze ingestion. Previously
 accepted records are drained when possible. Submitted/durable/pending/rejected
-counts and failure state are exposed in operational status. Disk writes and fsync
-run only on the journal worker, not on the WebSocket callback.
+counts and failure state are exposed in operational status. Tick JSON serialization,
+disk writes and fsync run only on the journal worker, not on the WebSocket callback.
 
 The continuous Medallion store owner and unified `medallion.duckdb` Bronze
 consumer are not yet implemented. The existing operator-driven `drain_capture`
