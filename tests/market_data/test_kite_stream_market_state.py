@@ -294,7 +294,7 @@ def test_kite_tick_callback_handoff_submits_each_decoded_tick_without_waiting():
 
     intake = Intake()
     received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
-    ticks = [
+    ticks: list[dict[str, Any]] = [
         {"instrument_token": 101, "last_price": 100.0},
         {"instrument_token": 102, "last_price": 200.0},
     ]
