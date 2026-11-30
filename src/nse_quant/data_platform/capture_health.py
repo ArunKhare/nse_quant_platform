@@ -184,7 +184,7 @@ def _valid_envelope(
         raise ValueError("Payload checksum")
     if payload_format == "kite_decoded_tick_json@1":
         decoded = json.loads(payload)
-        if not isinstance(decoded, dict) or not isinstance(decoded.get("instrument_token"), int):
+        if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
             raise ValueError("Decoded tick identity")
     exchange_ts = value.get("exchange_ts")
     if exchange_ts is not None:
