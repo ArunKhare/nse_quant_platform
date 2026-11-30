@@ -383,3 +383,13 @@ def replay(
         "record_sha256": digest,
         "decision_eligibility_asserted": False,
     }
+
+
+def verify_all(conn: duckdb.DuckDBPyConnection) -> int:
+    """Verify every retained freeze before the owner starts consuming work."""
+    rows = conn.execute(
+        "SELECT underlying,session_id FROM silver.rbi_session_rate_freezes ORDER BY underlying,session_id"
+    ).fetchall()
+    for underlying, session_id in rows:
+        replay(conn, underlying=underlying, session_id=session_id)
+    return len(rows)
