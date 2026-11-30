@@ -328,7 +328,9 @@ def evaluate_medallion_multi_timeframe_warmup(
                 "complete_sessions": sum(item.complete for item in selected_quality),
                 "incomplete_sessions": sum(not item.complete for item in selected_quality),
                 "missing_minutes": sum(len(item.missing_timestamps) for item in selected_quality),
-                "duplicate_minutes": sum(len(item.duplicate_timestamps) for item in selected_quality),
+                "duplicate_minutes": sum(
+                    len(item.duplicate_timestamps) for item in selected_quality
+                ),
                 "out_of_session_minutes": sum(
                     len(item.out_of_session_timestamps) for item in selected_quality
                 ),
