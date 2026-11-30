@@ -242,9 +242,12 @@ def initialize_reference_data_silver(target: Any) -> None:
         raise ValueError("REFERENCE_SILVER_DEDICATED_DATABASE_REQUIRED")
     ledger = AuditLedger(target)
     ledger.initialize()
-    target.execute("CREATE SCHEMA IF NOT EXISTS silver")
+    assessments = _qualified(target, "silver", ASSESSMENTS)
+    records = _qualified(target, "silver", RECORDS)
+    catalog = assessments.split(".", 1)[0]
+    target.execute(f"CREATE SCHEMA IF NOT EXISTS {catalog}.silver")
     target.execute(
-        f"""CREATE TABLE IF NOT EXISTS silver.{ASSESSMENTS} (
+        f"""CREATE TABLE IF NOT EXISTS {assessments} (
             revision_id VARCHAR PRIMARY KEY,
             input_revision_id VARCHAR NOT NULL,
             normalizer_id VARCHAR NOT NULL,
@@ -259,14 +262,19 @@ def initialize_reference_data_silver(target: Any) -> None:
         )"""
     )
     target.execute(
-        f"""CREATE TABLE IF NOT EXISTS silver.{RECORDS} (
+        f"""CREATE TABLE IF NOT EXISTS {records} (
             revision_id VARCHAR NOT NULL,
             ordinal BIGINT NOT NULL,
+            source_observation_id VARCHAR NOT NULL,
             record_bytes BLOB NOT NULL,
             record_sha256 VARCHAR NOT NULL,
             recorded_at TIMESTAMPTZ NOT NULL,
             PRIMARY KEY(revision_id, ordinal)
         )"""
+    )
+    target.execute(
+        f"ALTER TABLE {records} ADD COLUMN IF NOT EXISTS "
+        "source_observation_id VARCHAR"
     )
 
 
@@ -274,7 +282,8 @@ def _read_header(reader: Any, revision_id: str, expected_sha256: str) -> tuple[A
     rows = reader.execute(
         f"SELECT input_revision_id,normalizer_id,normalizer_version,batch_key,manifest_sha256,"
         f"CASE WHEN octet_length(context)<=? THEN context END,context_sha256,supersedes_json,"
-        f"first_job_id,recorded_at FROM silver.{ASSESSMENTS} WHERE revision_id=? LIMIT 2",
+        f"first_job_id,recorded_at FROM {_qualified(reader, 'silver', ASSESSMENTS)} "
+        "WHERE revision_id=? LIMIT 2",
         [MAX_CONTEXT_BYTES, revision_id],
     ).fetchall()
     if len(rows) != 1 or rows[0][5] is None:
@@ -299,7 +308,8 @@ def _verify_audit(reader: Any, job_id: str, revision_id: str, context_sha: str) 
         [job_id],
     ).fetchall()
     input_revision = reader.execute(
-        f"SELECT input_revision_id FROM silver.{ASSESSMENTS} WHERE revision_id=?",
+        f"SELECT input_revision_id FROM {_qualified(reader, 'silver', ASSESSMENTS)} "
+        "WHERE revision_id=?",
         [revision_id],
     ).fetchone()
     if input_revision is None or len(job) != 1 or job[0][:3] != (
@@ -320,8 +330,9 @@ def _verify_audit(reader: Any, job_id: str, revision_id: str, context_sha: str) 
     ]:
         raise ValueError("REFERENCE_SILVER_AUDIT_NOT_SUCCEEDED")
     timestamps = reader.execute(
-        f"SELECT recorded_at FROM silver.{ASSESSMENTS} WHERE revision_id=? "
-        f"UNION ALL SELECT recorded_at FROM silver.{RECORDS} WHERE revision_id=?",
+        f"SELECT recorded_at FROM {_qualified(reader, 'silver', ASSESSMENTS)} "
+        "WHERE revision_id=? UNION ALL SELECT recorded_at FROM "
+        f"{_qualified(reader, 'silver', RECORDS)} WHERE revision_id=?",
         [revision_id, revision_id],
     ).fetchall()
     clocks = [job[0][3], *(row[3] for row in states), *(row[0] for row in timestamps)]
@@ -397,7 +408,13 @@ def normalize_reference_data_batch(
             layer=Layer.SILVER,
             write_policy=WritePolicy.APPEND_REVISIONS,
             entity_keys=("revision_id", "ordinal"),
-            required_columns=("revision_id", "ordinal", "record_bytes"),
+            required_columns=(
+                "revision_id",
+                "ordinal",
+                "source_observation_id",
+                "record_bytes",
+                "recorded_at",
+            ),
             owner="provider_reference_data",
         )
     )
@@ -409,7 +426,8 @@ def normalize_reference_data_batch(
         if bytes(existing[0]) != context or existing[1] != context_sha:
             raise ValueError("REFERENCE_SILVER_REVISION_CONTENT_MISMATCH")
         stored = target.execute(
-            f"SELECT ordinal,record_bytes,record_sha256 FROM silver.{RECORDS} "
+            f"SELECT ordinal,record_bytes,record_sha256 FROM "
+            f"{_qualified(target, 'silver', RECORDS)} "
             "WHERE revision_id=? ORDER BY ordinal",
             [revision_id],
         ).fetchall()
@@ -449,8 +467,17 @@ def normalize_reference_data_batch(
                 )
                 for ordinal, row in enumerate(rows):
                     target.execute(
-                        f"INSERT INTO silver.{RECORDS} VALUES (?,?,?,?,?)",
-                        [revision_id, ordinal, row, _sha(row), datetime.now(UTC)],
+                        f"INSERT INTO {_qualified(target, 'silver', RECORDS)} "
+                        "(revision_id,ordinal,source_observation_id,record_bytes,"
+                        "record_sha256,recorded_at) VALUES (?,?,?,?,?,?)",
+                        [
+                            revision_id,
+                            ordinal,
+                            _strict_json(row)["source_record_id"],
+                            row,
+                            _sha(row),
+                            datetime.now(UTC),
+                        ],
                     )
                 target.execute("COMMIT")
             except BaseException:
@@ -495,8 +522,8 @@ def read_reference_data_silver(
         context = bytes(header[5])
         coverage = reader.execute(
             f"SELECT count(*),coalesce(sum(octet_length(record_bytes)),0),"
-            f"coalesce(max(octet_length(record_bytes)),0) FROM silver.{RECORDS} "
-            "WHERE revision_id=?",
+            f"coalesce(max(octet_length(record_bytes)),0) FROM "
+            f"{_qualified(reader, 'silver', RECORDS)} WHERE revision_id=?",
             [revision_id],
         ).fetchone()
         if (
@@ -510,7 +537,8 @@ def read_reference_data_silver(
         ):
             raise ValueError("REFERENCE_SILVER_RECORD_RESOURCE_BOUND")
         rows = reader.execute(
-            f"SELECT ordinal,record_bytes,record_sha256 FROM silver.{RECORDS} "
+            f"SELECT ordinal,record_bytes,record_sha256 FROM "
+            f"{_qualified(reader, 'silver', RECORDS)} "
             "WHERE revision_id=? ORDER BY ordinal LIMIT ?",
             [revision_id, MAX_RECORDS + 1],
         ).fetchall()
@@ -524,7 +552,8 @@ def read_reference_data_silver(
             raise ValueError("REFERENCE_SILVER_RECORD_HASH_OR_ORDER_MISMATCH")
         _verify_audit(reader, header[8], revision_id, expected_context_sha256)
         history_rows = reader.execute(
-            f"SELECT revision_id,input_revision_id,supersedes_json FROM silver.{ASSESSMENTS} "
+            f"SELECT revision_id,input_revision_id,supersedes_json FROM "
+            f"{_qualified(reader, 'silver', ASSESSMENTS)} "
             "WHERE input_revision_id=? ORDER BY revision_id LIMIT ?",
             [input_revision, MAX_HISTORY + 1],
         ).fetchall()
