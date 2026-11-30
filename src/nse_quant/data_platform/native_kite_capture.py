@@ -389,9 +389,9 @@ class RawFrameJournalWorker:
             raise ValueError("Capture close timeout must be positive")
         self.journal = journal
         self.audit_job_id = audit_job_id
-        self._queue: queue.Queue[tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]] = queue.Queue(
-            maxsize=queue_capacity
-        )
+        self._queue: queue.Queue[
+            tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]
+        ] = queue.Queue(maxsize=queue_capacity)
         self._stop = Event()
         self._failed = Event()
         self._writer_failed = Event()
