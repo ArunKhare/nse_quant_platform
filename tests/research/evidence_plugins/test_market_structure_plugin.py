@@ -305,7 +305,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
 
     rows = [
         candle_row(
-            ts=decision_ts.replace(minute=15) + timedelta(minutes=index),
+            ts=decision_ts.replace(hour=3, minute=45) + timedelta(minutes=index),
             high=110,
             low=90,
             close=100,
@@ -321,7 +321,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
     baseline_plugin, _ = build_plugin(rows, settings=settings)
     baseline = baseline_plugin.build(build_context(decision_ts=decision_ts))
 
-    # The completed 09:30-09:45 bucket is available at the 09:45 decision cutoff.
+    # The completed 09:30-09:45 IST bucket is available at the 09:45 decision cutoff.
     assert baseline["timeframes"]["15m"]["available_bars"] == 2
 
     rows.append(
@@ -337,7 +337,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
     result = plugin.build(build_context(decision_ts=decision_ts))
     timeframe = result["timeframes"]["15m"]
 
-    # The 09:45 1m bar is not complete at the 09:45 decision cutoff.
+    # The 09:45 IST 1m bar is not complete at the 09:45 decision cutoff.
     assert result["bars_used"] == 30
     assert timeframe["available_bars"] == 2
     assert timeframe["opening_range"] is not None
