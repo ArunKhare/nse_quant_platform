@@ -921,6 +921,31 @@ def main() -> int:
                 ws.close()
         finally:
             try:
+                if capture_intake_worker is not None:
+                    intake_clean = capture_intake_worker.close(
+                        clean=stream_final_status == "stopped"
+                    )
+                    capture_intake_status = {
+                        "status": "CLOSED" if intake_clean else "FAILED",
+                        "session_id": run_id,
+                        "session_dir": str(capture_intake_session_dir),
+                        "submitted": capture_intake_worker.submitted_count,
+                        "durable": capture_intake_worker.durable_count,
+                        "pending": capture_intake_worker.pending_count,
+                        "rejected": capture_intake_worker.rejected_count,
+                        "last_error": capture_intake_worker.last_error,
+                        "decision_eligibility_asserted": False,
+                    }
+                    if capture_audit_ledger is not None and capture_audit_job_id is not None:
+                        capture_audit_ledger.transition(
+                            capture_audit_job_id,
+                            JobState.SUCCEEDED if intake_clean else JobState.FAILED,
+                            None if intake_clean else "CAPTURE_INTAKE_FAILED",
+                        )
+            finally:
+                if capture_audit_conn is not None:
+                    capture_audit_conn.close()
+            try:
                 if quack_uri is not None:
                     try:
                         store.conn.execute("CALL quack_stop(?)", [quack_uri])
