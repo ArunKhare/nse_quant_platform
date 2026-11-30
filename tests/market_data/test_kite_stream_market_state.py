@@ -5,6 +5,7 @@ from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, Option
 from nse_quant.market_data.kite_stream import (
     _market_state_payload,
     _persist_option_feature_snapshot,
+    _submit_capture_intake_native_option_chain,
     _submit_capture_intake_ticks,
 )
 from nse_quant.persistence.store_factory import open_market_data_store
@@ -308,3 +309,51 @@ def test_kite_tick_callback_handoff_is_optional():
         [{"instrument_token": 101}],
         received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
     )
+
+def test_native_option_chain_capture_is_submitted_per_expiry_to_journal_intake():
+    class Intake:
+        def __init__(self) -> None:
+            self.items: list[dict[str, Any]] = []
+
+        def submit_observation(self, payload: bytes, **kwargs: Any) -> bool:
+            self.items.append({"payload": payload, **kwargs})
+            return True
+
+    source_ts = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    snapshots = [
+        _snapshot(date(2026, 12, 3), 101, source_ts),
+        _snapshot(date(2026, 12, 10), 102, source_ts),
+    ]
+    for snapshot in snapshots:
+        snapshot.quotes[0].received_at = source_ts
+        snapshot.quotes[0].exchange_ts = source_ts
+        snapshot.quotes[0].trade_ts = source_ts
+
+    intake = Intake()
+    submitted = _submit_capture_intake_native_option_chain(
+        intake,
+        snapshots=snapshots,
+        run_id="capture-run",
+        ticks={},
+    )
+
+    assert submitted == 2
+    assert [item["payload_format"] for item in intake.items] == [
+        "native-option-chain-snapshot@1",
+        "native-option-chain-snapshot@1",
+    ]
+    assert [item["instrument_ref"] for item in intake.items] == [
+        "NIFTY:2026-12-03",
+        "NIFTY:2026-12-10",
+    ]
+    assert all(item["received_at"] == source_ts for item in intake.items)
+
+
+def test_native_option_chain_capture_handoff_is_optional():
+    assert _submit_capture_intake_native_option_chain(
+        None,
+        snapshots=[],
+        run_id="capture-run",
+        ticks={},
+    ) == 0
+
