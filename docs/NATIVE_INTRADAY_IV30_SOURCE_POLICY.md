@@ -151,18 +151,13 @@ successfully captures the result and corresponding auction notice. This is
 the point-in-time availability clock used by the resolver. It is not a claim
 about the exact time RBI published the page.
 
-The RBI provider acquisition and Silver normalization are now scheduled by
-the continuous Medallion owner. The owner uses a deterministic daily request
-window, verifies and replays an already committed Bronze batch instead of
-re-fetching it, and resumes older committed batches that have no Silver
-assessment. The immutable owner-side session-freeze ledger is also implemented.
-The NSE expiry-calendar and Kite matched-futures provider adapters now exist,
-but are not yet configured or scheduled by the owner. The continuous owner
-does not yet invoke the combined calendar/forward/RBI resolver or create
-session freezes automatically; exact accepted Silver pins must be supplied by
-the governed provider ingestion workflows.
-Decision eligibility remains false, the paper loop is unchanged, and live
-order execution remains out of scope.
+The continuous Medallion owner now schedules the RBI acquisition and Silver
+normalization, obtains exact NSE calendar and Kite matched-forward assessments,
+calls the combined resolver and persists the immutable session freeze. The
+session freeze timestamp is the receipt time of the matched-forward snapshot;
+the RBI source must have been available by that timestamp. The integration
+remains opt-in, provisional and not decision eligible. The paper loop is
+unchanged, and live order execution remains out of scope.
 
 
 ## Owner-side immutable session freeze — implementation status
@@ -224,11 +219,11 @@ Recovery behavior:
   Provider/normalization errors are surfaced as a failed owner-cycle outcome;
   the owner does not claim a successful assessment.
 
-The collector's `first_seen_at` remains the availability clock. If the owner
-starts after the NSE session opens, that newly captured observation cannot be
-used for that session's freeze. A subsequent pre-open acquisition may be
-eligible for the next session, subject to the existing ten-calendar-day
-freshness and exact resolver checks.
+The collector's `first_seen_at` remains the availability clock. The owner
+uses the matched-forward receipt time as the session-freeze timestamp; the
+RBI observation must have been first seen and received no later than that
+timestamp and must satisfy the ten-calendar-day auction-age limit. This does
+not assert that RBI published the page at the collector's first-seen time.
 
 The continuous Medallion owner now invokes the exact-pinned
 calendar/forward/RBI resolver and persists the returned immutable session rate
