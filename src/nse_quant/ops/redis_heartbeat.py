@@ -147,6 +147,7 @@ class RedisProcessHeartbeatWorker:
         self._state = "CONNECTING"
         self._last_error: str | None = None
         self._reconnect_attempts = 0
+        self._consecutive_failures = 0
         self._thread = threading.Thread(
             target=self._run,
             name=f"redis-heartbeat-{role}",
@@ -263,7 +264,8 @@ class RedisProcessHeartbeatWorker:
     def _record_failure(self, exc: Exception) -> int:
         with self._lock:
             self._reconnect_attempts += 1
-            attempts = self._reconnect_attempts
+            self._consecutive_failures += 1
+            attempts = self._consecutive_failures
             self._last_error = type(exc).__name__
             self._state = "REDIS_UNAVAILABLE" if self._stop.is_set() else "RECONNECTING"
         logging.getLogger(__name__).warning(
@@ -303,6 +305,8 @@ class RedisProcessHeartbeatWorker:
                         heartbeat.publish(latest_status)
                         recovered = self.reconnect_attempts > 0
                         self._set_state("CONNECTED")
+                        with self._lock:
+                            self._consecutive_failures = 0
                         if recovered:
                             logging.getLogger(__name__).info(
                                 "Optional Redis heartbeat recovered for role %s",
