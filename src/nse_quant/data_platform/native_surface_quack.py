@@ -147,9 +147,15 @@ class NativeSurfaceSnapshotPublisher:
     def initialize(self) -> None:
         self._owned()
         self._connection.execute(
-            "CREATE TABLE native_surface_iv30_slot "
+            "CREATE TABLE IF NOT EXISTS native_surface_iv30_slot "
             "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
         )
+        schema = self._connection.execute(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            "WHERE table_name = 'native_surface_iv30_slot' ORDER BY ordinal_position"
+        ).fetchall()
+        if schema != [("slot", "INTEGER"), ("payload", "VARCHAR")]:
+            raise ValueError("NATIVE_SURFACE_QUACK_SLOT_SCHEMA_MISMATCH")
 
     def publish_medallion(
         self,
