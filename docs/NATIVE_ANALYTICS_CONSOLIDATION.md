@@ -145,6 +145,24 @@ watermark handling. Higher intervals must be derived from completed 1-minute
 bars. Only then can the RV/HAR-RV and multi-timeframe warmup adapters compute
 coverage-backed evidence and persist exact Silver revision pins.
 
+### 5.2 Source-aware provider candle intake — journal foundation
+
+The durable Kite journal now records the source identity at the session and
+event-envelope levels. Existing `kite_websocket` sessions retain their original
+default identity. A dedicated `kite_rest_historical` session can preserve exact
+provider-candle payload bytes through the same bounded worker, fsynced segment,
+acknowledgement, sealed-session verification and Medallion Bronze ingestion
+contracts. The consumer reconciles conflicts within the session's declared
+source and does not run the WebSocket tick normalizer against historical-candle
+payloads.
+
+This is plumbing only: `kite_stream` does not yet poll Kite's historical 1-minute
+candle endpoint, and no `silver.market_candles_1m` dataset or candle normalizer
+has been implemented. No historical candle is currently promoted into Silver
+by this tranche. The next implementation must add the provider poller, stable
+instrument/time identity, immutable Silver revisions and exact Bronze lineage
+before any warmup adapter can consume the data.
+
 ## 6. Sequential implementation order
 
 No parallel implementation. Complete and validate each stage before advancing:
