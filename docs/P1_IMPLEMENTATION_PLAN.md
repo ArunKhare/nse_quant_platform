@@ -473,6 +473,24 @@ uv run mypy src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/dat
 
 After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 
+### Medallion-native live market Silver — initial tranche
+
+Implemented `medallion_market_silver.py` and wired it into the existing
+single-writer capture consumer after successful Bronze segment ingestion.
+Clean, conflict-free capture sessions normalize decoded Kite tick payloads
+into `silver.market_observations` in the unified Medallion database. Each row
+retains exact Bronze event/envelope/payload identity, source clocks, decoded
+market fields and original payload bytes. Deterministic source revisions make
+exact retries idempotent; conflicting immutable rows fail closed. Normalization
+is audit-child-linked to the session ingestion job. Publication and decision
+eligibility flags remain false.
+
+**Not yet complete:** this table is source-observation Silver, not a canonical
+candle dataset. It does not establish complete 1-minute sessions or higher
+timeframe bars and must not be treated as RV/HAR-RV warmup evidence. The next
+tranche is the governed session-aware 1-minute bar projection, then RV/HAR-RV
+and multi-timeframe warmup adapters over exact bar revisions.
+
 ### Silver
 
 - Normalize and validate exact Bronze inputs.
