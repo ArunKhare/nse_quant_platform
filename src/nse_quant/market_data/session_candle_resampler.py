@@ -6,11 +6,10 @@ bucket; incomplete final session buckets are never emitted.
 """
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from nse_quant.core.trading_calendar import IST, TradingSession
+from nse_quant.core.trading_calendar import TradingSession
 from nse_quant.market_data.candle_resampler import ResampledCandle
 
 SESSION_RESAMPLER_VERSION = "nse_session_anchored_1m_resampler@1"
