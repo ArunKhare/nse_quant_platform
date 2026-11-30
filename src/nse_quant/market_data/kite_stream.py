@@ -19,7 +19,6 @@ from kiteconnect import KiteTicker
 from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     preserve_live_native_option_chain_snapshots,
 )
@@ -27,6 +26,7 @@ from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshots,
     resolve_code_revision,
 )
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
 from ..core.settings import get_settings
@@ -563,7 +563,8 @@ def main() -> int:
                     capture_audit_conn.close()
                 capture_audit_conn = None
             print(
-                "Durable Medallion capture intake unavailable; operational capture remains separate:",
+                "Durable Medallion capture intake unavailable; "
+                "operational capture remains separate:",
                 type(exc).__name__,
             )
 
