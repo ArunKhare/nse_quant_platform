@@ -301,7 +301,7 @@ def test_unsupported_timeframe_raises_value_error(
 
 
 def test_15m_structure_uses_completed_buckets() -> None:
-    decision_ts = datetime(2024, 1, 2, 9, 45, tzinfo=UTC)
+    decision_ts = datetime(2024, 1, 2, 4, 15, tzinfo=UTC)
 
     rows = [
         candle_row(
