@@ -384,6 +384,18 @@ def normalize_native_option_chain_session(
         parent_job_id=parent_job_id,
         config_hash=lineage_hash,
     )
+    existing_receipt = conn.execute(
+        """
+        SELECT parent_job_id, lineage_sha256, source_snapshots, source_observations
+        FROM silver.native_option_chain_session_receipts
+        WHERE capture_session_id=?
+        """,
+        [capture_session_id],
+    ).fetchone()
+    expected_receipt = (parent_job_id, lineage_hash, len(events), len(prepared))
+    if existing_receipt is not None and existing_receipt != expected_receipt:
+        raise ValueError("NATIVE_OPTION_SILVER_SESSION_RECEIPT_CONFLICT")
+
     normalized_at = datetime.now(UTC)
     inserted = 0
     exact_retries = 0
