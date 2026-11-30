@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, cast
@@ -674,3 +674,36 @@ def test_identical_provider_candle_replay_across_sessions_is_idempotent(tmp_path
         ).fetchone() == (1, 1)
     finally:
         conn.close()
+
+
+
+def test_native_session_freeze_replay_outcome_is_json_serializable(monkeypatch: pytest.MonkeyPatch) -> None:
+    consumer = object.__new__(MedallionCaptureConsumer)
+    metadata = {
+        "rate_artifact_sha256": "a" * 64,
+        "rate_methodology_id": "rbi-91d-tbill-flat-proxy@1",
+        "session_frozen_at": "2026-11-30T09:20:00+00:00",
+    }
+    monkeypatch.setattr(
+        consumer,
+        "_replay_rbi_session_rate_freeze_on_owner_connection",
+        lambda *_args, **_kwargs: {
+            "metadata": metadata,
+            "rate": (b"binary-rate-artifact", "a" * 64),
+            "session_freeze_id": "b" * 64,
+            "record_sha256": "c" * 64,
+            "decision_eligibility_asserted": False,
+        },
+        raising=False,
+    )
+    outcome = consumer._run_native_surface_reference_cycle(
+        object(),
+        object(),
+        underlying="NIFTY",
+        session_day=date(2026, 11, 30),
+        rbi_outcome={},
+    )
+    assert outcome["status"] == "SESSION_RATE_REPLAYED"
+    assert outcome["session_freeze"]["rate_artifact_sha256"] == "a" * 64
+    assert outcome["decision_eligibility_asserted"] is False
+    json.dumps(outcome, sort_keys=True)
