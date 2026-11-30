@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, exact-pinned reference Bronze verification, RBI 91-day auction provider/normalizer/resolver, immutable owner session-freeze storage, and daily Medallion-owner RBI acquisition/Silver normalization are implemented on the feature branch. Owner-side resolver scheduling still requires exact calendar and matched-forward assessment pins.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, exact-pinned reference Bronze verification, RBI 91-day auction provider/normalizer/resolver, immutable owner session-freeze storage, daily Medallion-owner RBI acquisition/Silver normalization, exact NSE/Kite reference resolution, and owner-side audited native S2 surface recording are implemented on the feature branch. Paper-loop cutover and decision eligibility remain separate, unapproved gates.
 
 ## Purpose and boundary
 
@@ -274,3 +274,29 @@ explicit `SilverAssessmentPin`. For NSE calendar replay, callers must pass
 `NSEExpiryCalendarNormalizer()` as `calendar_normalizer` to the combined
 RBI resolver; the generic calendar normalizer remains the default for other
 already-supported JSON calendar sources.
+
+
+## Native S2 surface recording — Medallion owner integration
+
+The Kite stream's existing native option-chain capture is retained as-is:
+snapshots are written to the bounded capture journal and imported into unified
+Bronze only after the session is closed and its audit succeeds. The Medallion
+owner selects the newest same-timestamp cohort for the configured underlying
+and verifies every snapshot's session, segment, event, payload and audit pins.
+
+For each new cohort, the owner:
+- creates a cycle-specific matched-forward acquisition identity so each
+  evaluation uses fresh Kite NFO futures observations;
+- resolves calendar, fresh forward and RBI reference evidence from exact
+  Silver assessment pins;
+- replays the immutable session-frozen RBI rate and rejects a changed rate
+  artifact or expiry coverage;
+- assembles and persists the S2 surface through
+  native_surface_recording.persist_medallion in the existing unified
+  Medallion database, with an audited immutable observation ID.
+
+The owner retries for new cohorts on a 30-second cadence during the governed
+NSE session. Since only closed and audited capture sessions are imported, the
+actual surface latency includes the Kite capture-session lifetime and Medallion
+ingestion. This is not a sub-second feed and does not change the operational
+market-data writer, paper loop, decision eligibility or live execution policy.
