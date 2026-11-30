@@ -236,6 +236,42 @@ document so the recorded surface retains the source, Silver and methodology
 pins. The returned `session_freeze_id` is a deterministic key scoped by
 methodology, underlying and session.
 
+**Owner-side call sequence (illustrative; execute inside the configured Bronze/Silver owner):**
+
+```python
+registry = MarketDataProviderRegistry()
+registry.register(RBI91DayTBillAuctionProvider())
+
+bronze_receipt = ingest_reference_data(
+    registry,
+    bronze_writer,
+    provider_id="rbi_tbill_auction",
+    dataset="risk_free_rate_proxy",
+    subject="INR",
+    from_dt=session_start - timedelta(days=10),
+    to_dt=session_start,
+    actor_id=actor_id,
+    code_revision=code_revision,
+)
+silver_receipt = normalize_reference_data_batch(
+    bronze_reader,
+    silver_writer,
+    batch_key=bronze_receipt["batch_key"],
+    manifest_sha256=bronze_receipt["manifest_sha256"],
+    normalizer=RBI91DayTBillYieldNormalizer(),
+    actor_id=actor_id,
+    code_revision=code_revision,
+    initialize=True,
+)
+```
+
+Use `SilverAssessmentPin(silver_receipt["revision_id"],
+silver_receipt["context_sha256"])` with the combined resolver and the exact
+calendar/forward pins. The ingestion window deliberately reaches back ten
+calendar days so a weekly auction result remains discoverable at the next
+session start. The Bronze writer must remain the designated owner; do not run
+this as a competing process against the unified Medallion database.
+
 **Operational boundary:** this tranche implements the provider, normalizer
 and pure exact-pinned resolver only. It does not yet persist/lock the
 `session_freeze_id` in the Medallion owner database, schedule reference-data
