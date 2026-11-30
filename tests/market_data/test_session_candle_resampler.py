@@ -9,6 +9,7 @@ from nse_quant.core.trading_calendar import NSETradingCalendar, SpecialSession, 
 from nse_quant.market_data.session_candle_resampler import (
     SESSION_RESAMPLER_VERSION,
     expected_session_minute_timestamps,
+    latest_completed_session_candles,
     resample_medallion_session,
     resample_session_candles,
     validate_session_candles,
@@ -250,3 +251,67 @@ def test_invalid_ohlc_rejects_session_resampling() -> None:
     rows[0]["high"] = 1.0
     with pytest.raises(ValueError, match="OHLCV_INVALID"):
         resample_session_candles(rows, session=session, interval_minutes=15)
+
+
+
+def test_multi_session_history_adapter_uses_session_open_and_as_of_clock() -> None:
+    session = _session()
+    rows = _candles(session)
+    result = latest_completed_session_candles(
+        rows,
+        interval_minutes=15,
+        limit=100,
+        as_of=session.closes_at,
+        calendar=NSETradingCalendar(),
+    )
+    assert len(result.candles) == 25
+    assert result.candles[0].bucket_start == datetime(2026, 11, 30, 3, 45)
+    assert result.quality[0].complete is True
+
+    partial = latest_completed_session_candles(
+        rows,
+        interval_minutes=15,
+        limit=100,
+        as_of=datetime(2026, 11, 30, 4, 0, tzinfo=UTC),
+        calendar=NSETradingCalendar(),
+    )
+    assert len(partial.candles) == 1
+
+    before_bucket_close = latest_completed_session_candles(
+        rows,
+        interval_minutes=15,
+        limit=100,
+        as_of=datetime(2026, 11, 30, 3, 59, tzinfo=UTC),
+        calendar=NSETradingCalendar(),
+    )
+    assert before_bucket_close.candles == ()
+
+
+def test_multi_session_history_adapter_omits_bucket_with_missing_source_minute() -> None:
+    session = _session()
+    rows = _candles(session)
+    rows.pop(7)
+    result = latest_completed_session_candles(
+        rows,
+        interval_minutes=15,
+        limit=100,
+        as_of=session.closes_at,
+        calendar=NSETradingCalendar(),
+    )
+    assert len(result.candles) == 24
+    assert result.quality[0].complete is False
+    assert len(result.quality[0].missing_timestamps) == 1
+
+
+def test_multi_session_history_adapter_preserves_validated_one_minute_bars() -> None:
+    session = _session()
+    result = latest_completed_session_candles(
+        _candles(session),
+        interval_minutes=1,
+        limit=10,
+        as_of=session.closes_at,
+        calendar=NSETradingCalendar(),
+    )
+    assert len(result.candles) == 10
+    assert all(item.candle_count == 1 for item in result.candles)
+    assert result.candles[-1].bucket_start == datetime(2026, 11, 30, 9, 59)
