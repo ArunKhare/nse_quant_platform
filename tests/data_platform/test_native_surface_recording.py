@@ -17,6 +17,7 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
 from nse_quant.data_platform import native_surface_recording as surface
+from nse_quant.data_platform import native_surface_quack
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
@@ -813,6 +814,41 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
                 exact_retry=True,
                 decision_eligibility_asserted=False,
             )
+            owner_document, owner_job = surface.read_recording_metadata_owner(
+                owner_conn,
+                observation_id=observation_id,
+                expected_sha256=unified_sha,
+            )
+            owner_result = surface.replay_medallion_owner(
+                owner_conn,
+                observation_id=observation_id,
+                expected_sha256=unified_sha,
+            )
+            assert owner_document["bundle"]["result"] == owner_result
+            assert owner_job
+
+            quack_conn = duckdb.connect(":memory:")
+            try:
+                publisher = native_surface_quack.NativeSurfaceSnapshotPublisher(quack_conn)
+                publisher.initialize()
+                publisher.publish_medallion(
+                    owner_conn,
+                    observation_id=observation_id,
+                    expected_sha256=unified_sha,
+                    available_at=AS_OF + timedelta(seconds=5),
+                )
+                quack_receipt = json.loads(
+                    quack_conn.execute(
+                        native_surface_quack.NATIVE_SURFACE_IV30_READ_SQL
+                    ).fetchone()[0]
+                )
+                assert quack_receipt["observation_id"] == observation_id
+                assert quack_receipt["surface_sha256"] == unified_sha
+                assert quack_receipt["result"] == owner_result
+                assert quack_receipt["replayed"] is True
+                assert quack_receipt["decision_eligibility_asserted"] is False
+            finally:
+                quack_conn.close()
         finally:
             owner_conn.close()
 
