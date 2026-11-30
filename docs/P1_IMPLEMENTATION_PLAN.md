@@ -114,10 +114,10 @@ provider instrument and candle timestamp; exact revisions are idempotent.
 
 The REST response is a decoded SDK record, so the journal stores its
 canonicalized JSON representation rather than claiming raw HTTP bytes. The
-poller currently keeps its high-water timestamp in process memory; restart
-cursor recovery, session-aware resampling, candle completeness policy and
-RV/HAR-RV warmup integration remain open. No publication or decision eligibility
-is granted by this tranche.
+poller keeps its high-water timestamp and recent revision fingerprints in
+process memory; restart cursor recovery, session-aware resampling, candle
+completeness policy and RV/HAR-RV warmup integration remain open. No publication
+or decision eligibility is granted by this tranche.
 
 ## 4. Sequential implementation order
 
