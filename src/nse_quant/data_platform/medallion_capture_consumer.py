@@ -827,11 +827,18 @@ class MedallionCaptureConsumer:
             if str(exc) != "RBI_SESSION_FREEZE_MISSING_OR_CONFLICTED":
                 raise
         else:
+            metadata = replayed["metadata"]
             return {
                 "status": "SESSION_RATE_REPLAYED",
                 "underlying": underlying,
                 "session_id": session_id,
-                "session_freeze": replayed,
+                "session_freeze": {
+                    "session_freeze_id": replayed["session_freeze_id"],
+                    "record_sha256": replayed["record_sha256"],
+                    "rate_artifact_sha256": metadata["rate_artifact_sha256"],
+                    "methodology_id": metadata["rate_methodology_id"],
+                    "session_frozen_at": metadata["session_frozen_at"],
+                },
                 "decision_eligibility_asserted": False,
             }
 
