@@ -26,6 +26,7 @@ from nse_quant.data_platform.medallion_capture_consumer import (
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
     read_option_chain_snapshot_bronze as read_medallion_native_snapshot,
+    read_option_chain_snapshot_bronze_owner as read_medallion_native_snapshot_owner,
     read_recording_bytes as read_medallion_native_recording_bytes,
 )
 from nse_quant.data_platform.native_kite_capture import (
@@ -431,8 +432,28 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
         )
         assert retained_payload == payload
         assert len(replayed_records) == 1
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'silver' AND table_name = 's2_surface_variants'"
+        ).fetchone() == (1,)
     finally:
         conn.close()
+
+    # The owner-only verifier reuses the same exact lineage checks without
+    # opening a read-only side connection or managing the owner's transaction.
+    owner_conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"))
+    try:
+        owner_records = read_medallion_native_snapshot_owner(
+            owner_conn,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+            expected_recording_fingerprint=recording_fingerprint,
+        )
+        assert owner_records == replayed_records
+    finally:
+        owner_conn.close()
 
     restarted_consumer = _consumer(tmp_path, journal_root)
     assert restarted_consumer.run_once() == []
