@@ -191,6 +191,10 @@ def resample_medallion_session(
         WHERE symbol = ?
           AND instrument_token = ?
           AND "interval" = '1m'
+          AND source = 'kite_rest_historical'
+          AND origin_kind = 'historical_import'
+          AND publication_asserted = FALSE
+          AND decision_eligibility_asserted = FALSE
           AND candle_ts >= ?
           AND candle_ts < ?
           AND recorded_at <= ?
