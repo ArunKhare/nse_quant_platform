@@ -795,10 +795,15 @@ Implementation order is sequential:
    and heartbeat I/O in a process-owned background worker so capture and
    decision loops submit bounded non-blocking status updates. RD-02 target
    environment QA/tests were user-confirmed on 2026-11-29; opt-in real-Redis
-   acceptance remains a separate environment-level check. RD-03 now has a
+   acceptance remains a separate environment-level check. RD-03 has a
    bounded read-only heartbeat observer and operator CLI implemented; target-
-   environment QA remains pending. RD-04 remains subject to separate focused
-   source/config/test inspection before its exact changes are selected.
+   environment QA/tests were user-confirmed on 2026-11-30. RD-04 adds only
+   background-worker recovery for optional Redis telemetry: bounded,
+   interruptible exponential reconnect backoff, latest-status republishing,
+   worker state/error diagnostics and recovery logs. Redis failure must never
+   block market capture, decision/risk evaluation or broker order handling.
+   It does not restart application processes, repair orders, alter process
+   locks or grant trading authority; target-environment QA remains pending.
 2. MD-01 through MD-03 in dependency order: durable direct-capture handoff,
    Bronze preservation, Silver normalization/quality, continuous Gold
    computation, publication and exact retrieval.
