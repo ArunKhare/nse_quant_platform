@@ -154,7 +154,7 @@ def read_reference_data_batch(
             "to",
             "records",
         }
-        if not isinstance(manifest, dict) or set(manifest) not in {
+        if not isinstance(manifest, dict) or frozenset(manifest) not in {
             frozenset(required_manifest),
             frozenset(required_manifest | {"acquisition_id"}),
         }:
