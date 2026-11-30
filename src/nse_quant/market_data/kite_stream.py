@@ -877,6 +877,11 @@ def main() -> int:
                         }
                         print("Provider 1m candle poll will retry:", type(exc).__name__)
                     else:
+                        historical_candle_capture_status = {
+                            "status": "RUNNING",
+                            "submitted": historical_candle_capture.submitted_count,
+                            "decision_eligibility_asserted": False,
+                        }
                         try:
                             unseen: dict[datetime, dict[str, Any]] = {}
                             unseen_hashes: dict[datetime, str] = {}
