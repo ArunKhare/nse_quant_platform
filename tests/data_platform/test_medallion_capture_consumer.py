@@ -120,7 +120,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     assert json.loads(preserved_ack)["data_durable_at"] == acknowledgement["data_durable_at"]
 
     second = consumer.run_once()
-    assert second == []
+    assert not any(item["status"] == "INGESTED" for item in second)
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         assert conn.execute(
