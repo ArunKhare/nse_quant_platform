@@ -458,3 +458,42 @@ def test_batched_journal_append_creates_one_ack_for_ordered_records(tmp_path):
     ] == 1
     events = read_envelopes(module.verify_sealed_session(store.directory))
     assert [item["instrument_ref"] for item in events] == ["123", "456"]
+
+
+def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path, monkeypatch):
+    journal_store = journal(tmp_path)
+    encoding_started = threading.Event()
+    release_encoding = threading.Event()
+    submitted = threading.Event()
+    original_encode = module.RawFrameJournalWorker._encode_tick
+
+    def blocked_encode(cls, tick, received_at):
+        encoding_started.set()
+        assert release_encoding.wait(timeout=2)
+        return original_encode(tick, received_at)
+
+    monkeypatch.setattr(
+        module.RawFrameJournalWorker,
+        "_encode_tick",
+        classmethod(blocked_encode),
+    )
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    submitter = threading.Thread(
+        target=lambda: (
+            worker.submit_tick(
+                {"instrument_token": 123},
+                received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+            ),
+            submitted.set(),
+        )
+    )
+    submitter.start()
+    assert submitted.wait(timeout=0.2)
+    assert encoding_started.wait(timeout=1)
+    release_encoding.set()
+    submitter.join(timeout=1)
+    assert not submitter.is_alive()
+    assert worker.close(clean=True)
