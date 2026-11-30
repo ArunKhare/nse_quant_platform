@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Generic append-only journal ingestion implemented; native option-chain owner-ingestion, exact-byte/hash, audit-receipt and restart-idempotency integration test passed (user-confirmed QA 2026-11-30); broader source-family preservation, native replay integration and migration remain pending |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion is user-QA-accepted; exact-pinned unified Medallion Bronze reader and replay/tamper regression are implemented, focused QA pending; same-database surface replay, broader source-family preservation and migration remain open |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -88,9 +88,13 @@ branch status must be read from the implementation evidence above:
   unimplemented code tranche.
 - MD-01 durable direct-capture handoff and the continuous single-writer
   consumer are implemented; sustained operational acceptance remains pending.
-- MD-02 is in progress. Native option-chain exact-envelope validation exists,
-  and an end-to-end journal-to-owner-to-Bronze integration test has been added.
-  That test is not QA-accepted until focused and full repository gates pass.
+- MD-02 is in progress. The journal-to-owner-to-unified-Bronze native
+  option-chain ingestion test was user-QA-accepted on 2026-11-30. A separate
+  exact-pinned reader now validates unified Bronze payload/envelope identity,
+  session receipt, segment batch, and parent/child audit lineage; its replay
+  and tamper regression has been added but is awaiting focused and full QA.
+  Native surface persistence/provider replay still uses the transitional
+  sidecar and separate Bronze/Silver connections.
 - MD-03 and all downstream evidence, decision-context, dashboard and
   market_data.duckdb retirement work remain gated on MD-02 source contracts
   and Silver/Gold publication.
