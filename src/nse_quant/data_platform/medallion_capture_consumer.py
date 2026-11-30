@@ -22,6 +22,7 @@ import duckdb
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.core.constants import IST
+from nse_quant.core.settings import NativeSurfaceQuackSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_native_option_chain_bronze,
@@ -98,7 +99,7 @@ class MedallionCaptureConsumer:
         trading_calendar: NSETradingCalendar | None = None,
         native_surface_underlyings: tuple[str, ...] = (),
         kite_forward_provider: KiteMatchedFuturesForwardProvider | None = None,
-        native_surface_quack_settings: object | None = None,
+        native_surface_quack_settings: NativeSurfaceQuackSettings | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -1112,18 +1113,18 @@ class MedallionCaptureConsumer:
             silver: duckdb.DuckDBPyConnection | None = None
             quack_publisher: NativeSurfaceSnapshotPublisher | None = None
             try:
-                if bool(getattr(self.native_surface_quack_settings, "enabled", False)):
-                    quack_settings = self.native_surface_quack_settings
-                    token = getattr(quack_settings, "token", None)
-                    if not isinstance(token, str) or not token:
+                quack_settings = self.native_surface_quack_settings
+                if quack_settings is not None and quack_settings.enabled:
+                    token = quack_settings.token
+                    if not token:
                         raise RuntimeError("NATIVE_SURFACE_QUACK_TOKEN_REQUIRED")
                     quack_publisher = NativeSurfaceSnapshotPublisher(conn)
                     quack_publisher.initialize()
                     serve_native_surface_snapshot(
                         conn,
-                        port=int(getattr(quack_settings, "port")),
-                        memory_limit=str(getattr(quack_settings, "memory_limit")),
-                        threads=int(getattr(quack_settings, "threads")),
+                        port=quack_settings.port,
+                        memory_limit=quack_settings.memory_limit,
+                        threads=quack_settings.threads,
                         token=token,
                     )
                 silver = self._open_reference_silver()
