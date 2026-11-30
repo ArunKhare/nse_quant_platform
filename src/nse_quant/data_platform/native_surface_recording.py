@@ -55,8 +55,6 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
     return doc["data"]
 
 
-
-
 def _session_freeze(
     value: object, *, rate_data: object, rate_sha256: str
 ) -> dict[str, Any]:
