@@ -213,6 +213,76 @@ def test_native_surface_recording_and_readonly_replay(surface_case):
     assert result["decision_eligibility_asserted"] is False
 
 
+
+def test_native_surface_recording_pins_provisional_rbi_session_freeze(surface_case):
+    bronze_path, target_path, pins, artifacts, policy = surface_case
+    freeze = {
+        "session_freeze_id": "c" * 64,
+        "record_sha256": "d" * 64,
+        "rate_artifact_sha256": artifacts["rate"][1],
+        "rate_methodology_id": "rbi-91d-tbill-flat-proxy@1",
+        "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
+        "session_frozen_at": AS_OF.isoformat(),
+        "rbi_source_record_id": "rbi-91d-auction-record",
+        "decision_eligibility_asserted": False,
+    }
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze,
+        duckdb.connect(str(target_path)) as target,
+    ):
+        expected = surface.assemble(
+            bronze,
+            snapshots=pins,
+            artifacts=artifacts,
+            policy=policy,
+            session_freeze=freeze,
+        )
+        receipt = surface.persist(
+            bronze,
+            target,
+            observation_id="e" * 64,
+            expected_sha256=surface.bundle.sha256(expected),
+            actor_id="surface-test",
+            code_revision=REVISION,
+            snapshots=pins,
+            artifacts=artifacts,
+            policy=policy,
+            session_freeze=freeze,
+        )
+        assert receipt["conflicted"] is False
+
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze,
+        duckdb.connect(str(target_path), read_only=True) as reader,
+    ):
+        document, _job_id = surface.read_recording_metadata(
+            reader,
+            observation_id="e" * 64,
+            expected_sha256=surface.bundle.sha256(expected),
+        )
+        assert document["session_freeze"] == freeze
+        result = surface.replay(
+            bronze,
+            reader,
+            observation_id="e" * 64,
+            expected_sha256=surface.bundle.sha256(expected),
+        )
+        assert result["decision_eligibility_asserted"] is False
+
+    changed_freeze = dict(freeze, rate_artifact_sha256="f" * 64)
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze,
+        pytest.raises(ValueError, match="SESSION_FREEZE_PROVENANCE_MISMATCH"),
+    ):
+        surface.assemble(
+            bronze,
+            snapshots=pins,
+            artifacts=artifacts,
+            policy=policy,
+            session_freeze=changed_freeze,
+        )
+
+
 def test_native_surface_exact_retry_is_idempotent(surface_case):
     bronze_path, target_path, pins, artifacts, policy = surface_case
     first, expected = _record(bronze_path, target_path, pins, artifacts, policy)
