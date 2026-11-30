@@ -7,6 +7,7 @@ import json
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -467,7 +468,11 @@ def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path,
     submitted = threading.Event()
     original_encode = module.RawFrameJournalWorker._encode_tick
 
-    def blocked_encode(cls, tick, received_at):
+    def blocked_encode(
+        cls: type[module.RawFrameJournalWorker],
+        tick: dict[str, Any],
+        received_at: datetime,
+    ) -> tuple[bytes, datetime, str, datetime | None, str | None, str | None]:
         encoding_started.set()
         assert release_encoding.wait(timeout=2)
         return original_encode(tick, received_at)
