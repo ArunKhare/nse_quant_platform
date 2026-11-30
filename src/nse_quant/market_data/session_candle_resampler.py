@@ -115,11 +115,11 @@ def resample_session_candles(
     expected = expected_session_minute_timestamps(session)
     indexed, quality = validate_session_candles(candles, session=session)
     buckets: list[ResampledCandle] = []
+    rejected_timestamps = set(quality.duplicate_timestamps) | set(quality.conflicting_timestamps)
     for offset in range(0, len(expected), interval_minutes):
         bucket_expected = expected[offset : offset + interval_minutes]
         if len(bucket_expected) != interval_minutes:
             continue  # Never emit a truncated final session bucket.
-        rejected_timestamps = set(quality.duplicate_timestamps) | set(quality.conflicting_timestamps)
         if any(
             timestamp not in indexed or timestamp in rejected_timestamps
             for timestamp in bucket_expected
