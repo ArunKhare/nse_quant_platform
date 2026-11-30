@@ -386,6 +386,52 @@ uv run mypy src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_qu
 
 After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 
+### 6.2 MD-02 — native option-chain source handoff (partial)
+
+**Implemented in this tranche:**
+
+- kite_stream builds one immutable native-option-chain-snapshot@1 payload
+  per expiry from its in-memory provider snapshot and same-cycle WebSocket
+  quote marks. The canonical codec bytes are not reshaped into the enriched
+  option-stream format.
+- Native payloads are submitted to the existing bounded capture worker using
+  submit_observation. Journal segment writes, fsync and acknowledgement remain
+  on the background worker.
+- The common journal envelope retains exact native payload bytes, codec
+  version, source session/record sequence, receipt clock, payload SHA-256 and
+  an underlying/expiry instrument reference.
+- The Medallion consumer validates the native codec, source label, aware source
+  timestamp and underlying/expiry reference before importing the event into
+  unified Bronze. No IV/Greeks, Silver projection, Gold publication or
+  decision eligibility is created by this step.
+- Queue pressure or persistence failure retains failed-session semantics. A
+  partially submitted expiry set is therefore not eligible for ingestion.
+
+**Still transitional / not yet accepted:**
+
+- The standalone native-IV30 Bronze recording path remains active as a
+  compatibility sidecar so the exact-pinned native surface reader is not
+  disconnected before its Bronze reader/store migration. It is not the target
+  persistence path and must be retired only after native surface replay is
+  proven against unified Medallion Bronze.
+- The enriched option_stream snapshot path and operational market_data.duckdb
+  writer are not migrated by this tranche.
+- Unified Bronze events are not yet promoted into the native snapshot
+  recording metadata contract consumed by native surface replay. That
+  consolidation, plus Silver/Gold normalization and publication, remains open.
+
+**Focused tests added (execution pending):**
+
+- [ ] Exact-byte native observation enqueue and journal persistence.
+- [ ] Rejection of invalid native observation payloads.
+- [ ] Native snapshot codec/source-clock/underlying-expiry validation in the
+      Medallion consumer.
+- [ ] Native snapshot builder produces the canonical payload without database
+      I/O.
+
+This is a bounded first MD-02 integration step, not completion of MD-02 or
+approval to retire the transitional stores.
+
 The capture-side implementation does not authorize operational cutover,
 decision eligibility, paper-loop consumer migration or live broker execution.
 
