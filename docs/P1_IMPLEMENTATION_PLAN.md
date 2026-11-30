@@ -352,8 +352,8 @@ Implementation must follow the target contracts in the charter and
       artifacts; manifest references retain each acknowledgement's record range,
       segment list and `data_durable_at` clock. A session receipt avoids repeated
       historical reprocessing during continuous polling.
-- [ ] Focused Windows QA for the new continuous owner, full Ruff, mypy and
-      pytest gates (pending user confirmation).
+- [x] Focused Windows QA for the new continuous owner, full Ruff, mypy and
+      pytest gates (user-confirmed 2026-11-30).
 - [ ] Sustained-volume, disk-full, forced process termination, actual Windows
       restart and operational recovery acceptance pass.
 - [ ] Multi-day owner/capture operation and filesystem/backup restoration are
