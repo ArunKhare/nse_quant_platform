@@ -150,6 +150,8 @@ def test_sufficient_history_computes_core_indicators() -> None:
 
     assert timeframe["ema_alignment"] == "BULLISH"
     assert timeframe["atr_normalized_momentum"] > 0
+    assert timeframe["source_quality"]["resampler_version"] == "nse_session_anchored_1m_resampler@1"
+    assert timeframe["source_quality"]["incomplete_sessions"] == 1
 
 
 def test_future_candles_are_excluded() -> None:
