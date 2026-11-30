@@ -81,6 +81,15 @@ def _freeze():
     return metadata, (rate_bytes, rate_sha)
 
 
+def test_owner_uses_separate_reference_silver_database_path(tmp_path: Path):
+    owner = _consumer(tmp_path)
+
+    assert owner.reference_silver_db == (
+        tmp_path / "medallion" / "silver" / "reference_data.duckdb"
+    )
+    assert owner.reference_silver_db != owner.medallion_db
+
+
 def test_owner_persists_freeze_once_and_recovers_it_after_restart(tmp_path: Path):
     metadata, rate = _freeze()
     first_owner = _consumer(tmp_path)
