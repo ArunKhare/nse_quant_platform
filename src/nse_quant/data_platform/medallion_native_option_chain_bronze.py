@@ -469,6 +469,7 @@ def latest_snapshot_cohort_pins_owner(
         [SOURCE, PAYLOAD_FORMAT, start, end],
     ).fetchall()
     cohorts: dict[str, dict[str, dict[str, str]]] = {}
+    cohort_market_open: dict[str, bool] = {}
     for capture_event_id, envelope_hash, payload_value in rows:
         if not isinstance(payload_value, (bytes, bytearray)):
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_PAYLOAD_INVALID")
@@ -494,7 +495,12 @@ def latest_snapshot_cohort_pins_owner(
             continue
         expiry = snapshot.get("expiry")
         source_label = document.get("source_label")
-        if not isinstance(expiry, str) or not isinstance(source_label, str):
+        market_open = snapshot.get("is_market_open")
+        if (
+            not isinstance(expiry, str)
+            or not isinstance(source_label, str)
+            or type(market_open) is not bool
+        ):
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SOURCE_IDENTITY_INVALID")
         fingerprint, retained = _read_recording_bytes_unchecked(
             conn,
@@ -505,7 +511,11 @@ def latest_snapshot_cohort_pins_owner(
         )
         if retained != payload:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_RETAINED_BYTES_MISMATCH")
-        cohort = cohorts.setdefault(snapshot_at.isoformat(), {})
+        cohort_key = snapshot_at.isoformat()
+        cohort = cohorts.setdefault(cohort_key, {})
+        previous_market_open = cohort_market_open.setdefault(cohort_key, market_open)
+        if previous_market_open is not market_open:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SESSION_FLAG_MISMATCH")
         if expiry in cohort:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_DUPLICATE_EXPIRY")
         cohort[expiry] = {
@@ -525,6 +535,7 @@ def latest_snapshot_cohort_pins_owner(
     return {
         "underlying": underlying,
         "as_of": latest_at.isoformat(),
+        "is_market_open": cohort_market_open[latest_key],
         "pins": [pins[key] for key in sorted(pins)],
         "decision_eligibility_asserted": False,
     }
