@@ -116,16 +116,18 @@ class MarketStructurePlugin(EvidencePlugin):
                 completed = daily_candles[-max(required_bars, 20):]
                 source_interval = "day"
             else:
-                completed = list(
-                    latest_completed_session_candles(
-                        candles,
-                        interval_minutes=interval_minutes,
-                        limit=max(required_bars, 20),
-                        as_of=as_of,
-                        calendar=self._calendar,
-                    ).candles
+                session_result = latest_completed_session_candles(
+                    candles,
+                    interval_minutes=interval_minutes,
+                    limit=max(required_bars, 20),
+                    as_of=as_of,
+                    calendar=self._calendar,
                 )
+                completed = list(session_result.candles)
+                source_quality = session_result.quality_summary
                 source_interval = "1m_resampled"
+            if timeframe == "day":
+                source_quality = None
 
             swing_highs = self._swing_highs(
                 completed,
@@ -148,6 +150,7 @@ class MarketStructurePlugin(EvidencePlugin):
 
             timeframe_results[timeframe] = {
                 "source_interval": source_interval,
+                "source_quality": source_quality,
                 "swing_highs": swing_highs,
                 "swing_lows": swing_lows,
                 "market_structure": structure,
