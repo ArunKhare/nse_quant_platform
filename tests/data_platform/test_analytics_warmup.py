@@ -11,7 +11,6 @@ from nse_quant.data_platform.analytics_warmup import (
     validate_warmup_checkpoint,
 )
 
-
 NOW = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
 
 
@@ -44,7 +43,7 @@ def evidence(**overrides: object) -> WarmupEvidence:
         "invalidated": False,
     }
     values.update(overrides)
-    return WarmupEvidence(**values)  # type: ignore[arg-type]
+    return WarmupEvidence(**values)
 
 
 def test_warmup_ready_without_any_gold_reference() -> None:
@@ -99,9 +98,7 @@ def test_cold_and_insufficient_history_states() -> None:
         ({"source_pins": ()}, "EXACT_SOURCE_PINS_REQUIRED"),
     ],
 )
-def test_quality_freshness_coverage_and_pins_fail_closed(
-    overrides: dict[str, object], reason: str
-) -> None:
+def test_quality_freshness_coverage_and_pins_fail_closed(overrides: dict[str, object], reason: str) -> None:
     result = evaluate_analytics_warmup(
         policy=policy(),
         evidence=evidence(**overrides),

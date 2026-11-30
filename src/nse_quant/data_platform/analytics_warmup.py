@@ -10,10 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Mapping
 
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 _MAX_SCOPE_LENGTH = 256
@@ -144,11 +144,7 @@ def _sha256(value: str) -> str:
 
 
 def _aware(value: datetime | None, field: str) -> datetime:
-    if (
-        not isinstance(value, datetime)
-        or value.tzinfo is None
-        or value.utcoffset() is None
-    ):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise WarmupRejected(f"WARMUP_{field}_MUST_BE_TIMEZONE_AWARE")
     return value.astimezone(UTC)
 
@@ -254,9 +250,7 @@ def evaluate_analytics_warmup(
         "window_start": evidence.window_start.isoformat() if evidence.window_start else None,
         "window_end": evidence.window_end.isoformat() if evidence.window_end else None,
         "latest_observation_at": (
-            evidence.latest_observation_at.isoformat()
-            if evidence.latest_observation_at
-            else None
+            evidence.latest_observation_at.isoformat() if evidence.latest_observation_at else None
         ),
         "maximum_observed_gap_seconds": evidence.maximum_observed_gap_seconds,
         "source_pins": list(pins),
