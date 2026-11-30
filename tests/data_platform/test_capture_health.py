@@ -255,3 +255,35 @@ def test_missing_directory_does_not_create_it(tmp_path):
     with pytest.raises(ValueError):
         module.inspect_capture(missing)
     assert not missing.exists()
+
+
+def test_decoded_tick_envelope_is_validated_with_payload_hash():
+    payload = json.dumps(
+        {"instrument_token": 123, "last_price": 245.5}
+    ).encode()
+    value = {
+        "envelope_version": 1,
+        "source": "kite_websocket",
+        "capture_session_id": "session-1",
+        "source_record_id": "frame-000000000001",
+        "received_at": "2026-10-30T09:15:00+00:00",
+        "origin_kind": "live_provider",
+        "payload_format": "kite_decoded_tick_json@1",
+        "payload_base64": base64.b64encode(payload).decode(),
+        "payload_sha256": hashlib.sha256(payload).hexdigest(),
+        "exchange_ts": "2026-10-30T09:14:59+00:00",
+        "provider_event_id": None,
+        "instrument_ref": "123",
+    }
+    module._valid_envelope(
+        json.dumps(value).encode(),
+        "session-1",
+        1,
+    )
+    value["payload_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="checksum"):
+        module._valid_envelope(
+            json.dumps(value).encode(),
+            "session-1",
+            1,
+        )
