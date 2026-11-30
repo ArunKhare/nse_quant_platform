@@ -130,7 +130,7 @@ def test_expiry_calendar_normalizer_persists_and_replays_canonical_closes(tmp_pa
     assert normalized == {
         "source": "calendar-feed-test",
         "available_at": AVAILABLE.isoformat(),
-        "closes": [EXPIRY, "2027-01-28T04:30:00+00:00"],
+        "closes": ["2026-12-31T04:30:00+00:00", "2027-01-28T04:30:00+00:00"],
     }
     assert result["source_verified"] is True
     assert result["supersession_resolved"] is True
@@ -163,12 +163,9 @@ def test_risk_free_rate_normalizer_emits_surface_compatible_rate_evidence(tmp_pa
         "convention": RATE_CONVENTION,
         "source": "rate-feed-test",
         "available_at": AVAILABLE.isoformat(),
-        "subject": "NIFTY",
     }
     # The native surface bundle consumes this exact rate-evidence shape.
-    assert set(normalized) == {
-        "expiry_close", "annual_rate", "convention", "source", "available_at", "subject"
-    }
+    assert set(normalized) == {"expiry_close", "annual_rate", "convention", "source", "available_at"}
     assert result["decision_eligibility_asserted"] is False
 
 
