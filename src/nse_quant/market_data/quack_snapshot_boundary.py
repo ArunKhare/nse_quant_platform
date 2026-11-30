@@ -16,6 +16,7 @@ from nse_quant.market_data.market_snapshot_service import MAX_BYTES, READ_SQL, r
 GOLD_FEATURE_READ_SQL = "SELECT payload FROM gold_feature_snapshot_slot WHERE slot = 1"
 RESEARCH_GOLD_READ_SQL = "SELECT payload FROM research_gold_option_chain_slot WHERE slot = 1"
 RESEARCH_BLACK76_READ_SQL = "SELECT payload FROM research_black76_surface_slot WHERE slot = 1"
+NATIVE_SURFACE_IV30_READ_SQL = "SELECT payload FROM native_surface_iv30_slot WHERE slot = 1"
 MARKET_STATE_READ_SQL = "SELECT payload FROM market_state_snapshot_slot WHERE slot = 1"
 
 
@@ -79,7 +80,7 @@ def serve(
     token: str | None = None,
     service: Literal[
         "market_snapshot", "gold_feature_snapshot", "research_gold_option_chain",
-        "research_black76_surface", "market_state_snapshot"
+        "research_black76_surface", "native_surface_iv30", "market_state_snapshot"
     ] = "market_snapshot",
 ) -> tuple[str, str]:
     """Serve one allowlisted in-memory snapshot slot over loopback Quack."""
@@ -88,6 +89,7 @@ def serve(
         "gold_feature_snapshot",
         "research_gold_option_chain",
         "research_black76_surface",
+        "native_surface_iv30",
         "market_state_snapshot",
     }:
         raise ValueError("unsupported_quack_service")
@@ -109,6 +111,7 @@ def serve(
         "gold_feature_snapshot": GOLD_FEATURE_READ_SQL,
         "research_gold_option_chain": RESEARCH_GOLD_READ_SQL,
         "research_black76_surface": RESEARCH_BLACK76_READ_SQL,
+        "native_surface_iv30": NATIVE_SURFACE_IV30_READ_SQL,
         "market_state_snapshot": MARKET_STATE_READ_SQL,
     }[service]
     query = authorized_sql.replace("'", "''")
