@@ -230,9 +230,9 @@ def evaluate_analytics_warmup(
         elif (end - start).total_seconds() < policy.minimum_window_seconds:
             reasons.append("INSUFFICIENT_HISTORY_WINDOW")
         elif (now - latest).total_seconds() > policy.maximum_age_seconds:
-            reasons.append("SOURCE_EVIDENCE_STALE")
+            state, reasons = WarmupState.DEGRADED, ["SOURCE_EVIDENCE_STALE"]
         elif evidence.maximum_observed_gap_seconds > policy.maximum_gap_seconds:
-            reasons.append("SOURCE_COVERAGE_GAP_EXCEEDS_POLICY")
+            state, reasons = WarmupState.DEGRADED, ["SOURCE_COVERAGE_GAP_EXCEEDS_POLICY"]
         else:
             state = WarmupState.READY_OBSERVATION
             missing = [
