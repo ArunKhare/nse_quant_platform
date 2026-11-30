@@ -142,7 +142,13 @@ def _audit(source: Path, wanted_job: str | None) -> tuple[str, str | None]:
         return "BUSY_OR_UNREADABLE", None
 
 
-def _valid_envelope(raw: bytes, session_id: str | None, expected_record: int) -> None:
+def _valid_envelope(
+    raw: bytes,
+    session_id: str | None,
+    expected_record: int,
+    *,
+    require_payload_hash: bool = False,
+) -> None:
     value = json.loads(raw)
     if not isinstance(value, dict) or type(value.get("envelope_version")) is not int:
         raise ValueError("Envelope type/version")
@@ -171,7 +177,10 @@ def _valid_envelope(raw: bytes, session_id: str | None, expected_record: int) ->
     if len(payload) > 1_048_576:
         raise ValueError("Payload limit")
     payload_hash = hashlib.sha256(payload).hexdigest()
-    if value.get("payload_sha256") not in (None, payload_hash):
+    declared_payload_hash = value.get("payload_sha256")
+    if require_payload_hash and declared_payload_hash != payload_hash:
+        raise ValueError("Payload checksum missing")
+    if declared_payload_hash not in (None, payload_hash):
         raise ValueError("Payload checksum")
     if payload_format == "kite_decoded_tick_json@1":
         decoded = json.loads(payload)
@@ -294,7 +303,12 @@ def inspect_capture(
                     segment_issues.append("TRUNCATED_OR_UNTERMINATED_TAIL")
                     break
                 try:
-                    _valid_envelope(line, session_id, expected_record)
+                    _valid_envelope(
+                        line,
+                        session_id,
+                        expected_record,
+                        require_payload_hash=start.get("acknowledgement_version") == 1,
+                    )
                 except (ValueError, TypeError, KeyError):
                     invalid = prefix
                     segment_issues.append("INVALID_ENVELOPE_OR_SEQUENCE")
