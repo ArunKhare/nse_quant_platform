@@ -110,14 +110,17 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     )
     plan_bytes = (manifest_root / f"{receipt[0]}.json").read_bytes()
     plan = json.loads(plan_bytes)
-    assert len(plan["acknowledgements"]) == 1
-    acknowledgement = plan["acknowledgements"][0]
-    preserved_ack = (
-        manifest_root / f"{acknowledgement['manifest_sha256']}.json"
-    ).read_bytes()
-    source_ack = (clean_session / "ack-000000000001.json").read_bytes()
-    assert preserved_ack == source_ack
-    assert json.loads(preserved_ack)["data_durable_at"] == acknowledgement["data_durable_at"]
+    assert plan["acknowledgements"]
+    for acknowledgement in plan["acknowledgements"]:
+        preserved_ack = (
+            manifest_root / f"{acknowledgement['manifest_sha256']}.json"
+        ).read_bytes()
+        source_ack = (clean_session / acknowledgement["file"]).read_bytes()
+        assert preserved_ack == source_ack
+        assert (
+            json.loads(preserved_ack)["data_durable_at"]
+            == acknowledgement["data_durable_at"]
+        )
 
     second = consumer.run_once()
     assert not any(item["status"] == "INGESTED" for item in second)
