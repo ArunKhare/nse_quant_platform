@@ -25,15 +25,19 @@ Two existing artifact families must remain distinct:
 
 ## Current implementation — transitional
 
-The current implementation has two live capture paths:
+The current implementation has three relevant transitional paths:
 
-1. `kite_stream` writes the operational `market_data.duckdb.option_stream`
-   and periodically records an enriched option-stream snapshot into a
-   standalone option-stream Bronze database.
-2. In the same capture cycle, `kite_stream` records native option-chain
-   snapshots directly from its in-memory source snapshot/tick data into the
-   standalone native-IV30 Bronze database. This native path does not require
-   reading the enriched `option_stream` table.
+1. kite_stream writes the operational market_data.duckdb.option_stream and
+   periodically records an enriched option-stream snapshot into a standalone
+   option-stream Bronze database.
+2. Native option-chain snapshots are now also encoded as exact
+   native-option-chain-snapshot@1 payloads and submitted to the existing
+   bounded capture intake journal, one observation per expiry. The continuous
+   Medallion owner validates and imports these envelopes into unified Bronze.
+3. For compatibility with the existing exact-pinned native surface reader,
+   kite_stream still writes the same native snapshot family to the standalone
+   native-IV30 Bronze store. This sidecar is transitional and must not be
+   mistaken for the target persistence path.
 
 The current independent worker reads the option-stream Bronze events and writes
 separate Silver and Gold databases. These standalone stores are transitional
@@ -86,6 +90,21 @@ quote marks, contract identity and quote source clocks required by the
 exact-pinned native surface/IV30 workflow. It does not store calculated
 IV/Greeks. Its original event identity, payload/envelope hashes, audit
 references and source clocks must be preserved during consolidation.
+
+### Durable intake integration — initial MD-02 tranche
+
+The live Kite owner now submits one canonical native snapshot payload per
+expiry to the capture journal using the native-option-chain-snapshot@1
+payload format. The Medallion consumer validates the codec, source label,
+source timestamp and underlying/expiry reference before the envelope is
+accepted into unified Bronze. The journal's exact payload hash and source
+record identity remain attached to the imported event.
+
+This integration does not yet replace the standalone native-IV30 Bronze
+recording store. That compatibility sidecar remains active until the native
+surface recording/replay path consumes the unified Medallion Bronze recording
+contract. Do not retire it or change the exact IV30 source pins before that
+consumer migration is implemented and replay-tested.
 
 A raw-chain Bronze append does not by itself create a native IV30 surface
 observation or a decision-time input. The reviewed expiry calendar,
