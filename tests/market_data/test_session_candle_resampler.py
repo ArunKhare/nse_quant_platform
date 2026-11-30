@@ -220,3 +220,20 @@ def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins
         assert len(after_correction.source_pins) == 375
     finally:
         conn.close()
+
+
+def test_duplicate_timestamp_invalidates_its_higher_timeframe_bucket() -> None:
+    session = _session()
+    rows = _candles(session)
+    rows.append(dict(rows[0]))
+    result = resample_session_candles(rows, session=session, interval_minutes=15)
+    assert len(result.candles) == 24
+    assert result.quality.duplicate_timestamps == (expected_session_minute_timestamps(session)[0],)
+
+
+def test_invalid_ohlc_rejects_session_resampling() -> None:
+    session = _session()
+    rows = _candles(session)
+    rows[0]["high"] = 1.0
+    with pytest.raises(ValueError, match="OHLCV_INVALID"):
+        resample_session_candles(rows, session=session, interval_minutes=15)
