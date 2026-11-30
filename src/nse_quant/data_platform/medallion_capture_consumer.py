@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import socket
 import time
 from contextlib import contextmanager
 from dataclasses import asdict
