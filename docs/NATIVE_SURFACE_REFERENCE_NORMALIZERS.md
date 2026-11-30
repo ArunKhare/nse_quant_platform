@@ -351,3 +351,25 @@ uv run pytest tests/market_data/test_rbi_tbill_auction_provider.py tests/data_pl
 uv run ruff check src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py src/nse_quant/data_platform/native_surface_reference_resolver.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_rbi_proxy_resolver.py
 uv run mypy src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py src/nse_quant/data_platform/native_surface_reference_resolver.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_rbi_proxy_resolver.py
 ```
+
+
+## Daily RBI provider acquisition and Silver normalization — implementation on feature branch
+
+The configured Medallion owner explicitly registers the RBI 91-day auction
+adapter and runs its reference-data ingestion cycle at startup and once per
+NSE-local date. It writes the exact provider response into the existing
+unified Medallion Bronze store and normalizes into the separate
+`medallion.silver.root_path / "reference_data.duckdb"` database.
+
+The request scope is deterministic for each NSE-local date. If the Bronze
+batch already exists, the owner verifies its exact manifest and event lineage
+and resumes normalization without re-fetching. Before acquiring the current
+date's batch, it also recovers earlier committed RBI batches that lack the
+current normalizer assessment. The generic Silver service retains immutable
+assessment, normalizer-version and audit lineage. Every output continues to
+carry `decision_eligibility_asserted=false`.
+
+This is acquisition and Silver normalization only. The continuous owner does
+not yet invoke the combined resolver or persist a session freeze automatically:
+calendar and matched-forward exact pins are still required. The paper loop,
+decision eligibility and live execution remain unchanged.
