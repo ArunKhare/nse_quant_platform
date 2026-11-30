@@ -487,21 +487,19 @@ class MedallionCaptureConsumer:
             raise RuntimeError("MEDALLION_WARMUP_GOVERNED_CALENDAR_UNAVAILABLE")
 
         now = datetime.now(UTC)
-        interval_seconds = int(getattr(settings, "evaluation_interval_seconds"))
-        max_instruments = int(getattr(settings, "max_instruments_per_cycle"))
-        configured = list(getattr(settings, "instruments"))
+        interval_seconds = int(getattr(settings, "evaluation_interval_seconds"))  # noqa: B009
+        max_instruments = int(getattr(settings, "max_instruments_per_cycle"))  # noqa: B009
+        configured = list(getattr(settings, "instruments"))  # noqa: B009
         scheduled = {
             str(row[0]): row[1]
             for row in conn.execute(
-                'SELECT instrument_symbol, last_evaluated_at '
-                'FROM "analytics_warmup"."runtime_schedule"'
+                'SELECT instrument_symbol, last_evaluated_at FROM "analytics_warmup"."runtime_schedule"'
             ).fetchall()
         }
         due = [
             item
             for item in configured
-            if scheduled.get(item.symbol) is None
-            or (now - scheduled[item.symbol]).total_seconds() >= interval_seconds
+            if scheduled.get(item.symbol) is None or (now - scheduled[item.symbol]).total_seconds() >= interval_seconds
         ]
         due.sort(
             key=lambda item: (
@@ -603,6 +601,7 @@ class MedallionCaptureConsumer:
                     }
                 instrument_outcome["families"] = family_results
             except Exception as exc:
+                print(f"{type(exc).__name__}:{str(exc)[:240]}")
                 instrument_outcome["status"] = "WARMUP_FAILED"
                 instrument_outcome["reason"] = f"{type(exc).__name__}:{str(exc)[:240]}"
 

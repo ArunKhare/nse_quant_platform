@@ -103,6 +103,7 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
 
     first = _consumer(root, journal_root, warmup_settings=_warmup_settings()).run_once()
     warmup = [item for item in first if item.get("instrument") == "NIFTY"]
+
     assert len(warmup) == 1
     assert warmup[0]["status"] == "WARMUP_EVALUATED"
     assert warmup[0]["decision_eligible"] is False
@@ -115,12 +116,9 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
     try:
         assert conn.execute(
-            'SELECT last_status FROM "analytics_warmup"."runtime_schedule" '
-            "WHERE instrument_symbol = 'NIFTY'"
+            'SELECT last_status FROM "analytics_warmup"."runtime_schedule" WHERE instrument_symbol = \'NIFTY\''
         ).fetchone() == ("WARMUP_EVALUATED",)
-        assert conn.execute(
-            'SELECT count(*) FROM "analytics_warmup"."checkpoints"'
-        ).fetchone() == (0,)
+        assert conn.execute('SELECT count(*) FROM "analytics_warmup"."checkpoints"').fetchone() == (0,)
     finally:
         conn.close()
 
@@ -142,8 +140,6 @@ def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
 
     conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
     try:
-        assert conn.execute(
-            'SELECT count(*) FROM "analytics_warmup"."runtime_schedule"'
-        ).fetchone() == (0,)
+        assert conn.execute('SELECT count(*) FROM "analytics_warmup"."runtime_schedule"').fetchone() == (0,)
     finally:
         conn.close()
