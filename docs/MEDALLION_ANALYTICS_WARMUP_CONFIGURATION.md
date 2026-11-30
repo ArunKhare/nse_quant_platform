@@ -11,16 +11,36 @@ The instrument scope is an explicit list of canonical NSE symbols and Kite
 instrument tokens. No index list, strategy underlying list, or discovered
 market-data symbol is implicitly promoted into this scope.
 
-## Current implementation boundary
+## Runtime implementation status
 
-The typed settings model and validation are implemented under
-`medallion.warmup`. Runtime scheduling and adapter invocation are not yet
-connected to the Medallion owner. The setting is therefore disabled by default
-and remains configuration-only in this tranche.
+The typed settings model, validation, and owner integration are implemented.
+The existing `MedallionCaptureConsumer` invokes warmup after each capture
+ingestion pass, using the same open `medallion.duckdb` connection and the
+existing exclusive owner lock. No second writer, scheduler process, or
+database is introduced.
 
-Do not enable warmup until the runtime integration tranche is implemented and
-accepted. Enabling requires both a non-empty explicit instrument list and a
-non-empty versioned policy registry.
+Execution remains disabled by default. Enabling requires both a non-empty
+explicit instrument list and a non-empty versioned policy registry. The
+production YAML intentionally leaves both lists empty and `enabled: false`.
+
+When enabled:
+
+- Only explicitly configured instruments and family/timeframe policies run.
+- At most `max_instruments_per_cycle` instruments are evaluated per owner
+  cycle; due instruments are ordered by oldest evaluation time so a larger
+  universe is serviced fairly.
+- Per-instrument cadence is persisted in
+  `analytics_warmup.runtime_schedule`, surviving owner restarts.
+- The current checkpoint head is hash-, scope-, and audit-verified before it
+  is used as the expected CAS predecessor.
+- New source-backed checkpoints use the existing immutable audited checkpoint
+  store. Empty-source results are reported but are not persisted as checkpoints,
+  because the store requires exact non-empty source lineage.
+- The adapters currently recompute their bounded history windows on each due
+  evaluation. The checkpoint is used for lineage and CAS continuity; it is
+  not yet an incremental calculation cache.
+- A warmup exception is isolated to that instrument for the cycle and recorded
+  as a failed schedule attempt; the owner continues with other due instruments.
 
 ## Configuration shape
 
@@ -88,11 +108,10 @@ The setting remains `enabled: false`.
 
 ## Runtime ownership and safety
 
-The next integration step must run inside the existing
-`MedallionCaptureConsumer` owner process, using its already-open
-`medallion.duckdb` connection while the existing exclusive owner lock is held.
-It must not introduce a second writer, scheduler process, database, or
-cross-store side effect.
+Runtime execution runs inside the existing `MedallionCaptureConsumer`
+owner process, using its already-open `medallion.duckdb` connection while the
+existing exclusive owner lock is held. It introduces no second writer,
+scheduler process, database, or cross-store side effect.
 
 The runtime must evaluate only configured instruments and policy scopes,
 persist checkpoints through the existing audited compare-and-swap warmup store,
