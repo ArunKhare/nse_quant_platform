@@ -633,6 +633,7 @@ def main() -> int:
 
     pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
+    native_journaled_count = 0
     next_bronze_capture = 0.0
     next_bronze_retry = 0.0
     next_native_capture = 0.0
@@ -803,7 +804,7 @@ def main() -> int:
                     [snapshot.model_copy(deep=True) for snapshot in snapshots],
                     {token: dict(tick) for token, tick in current.items()},
                 )
-                journaled_count = _submit_capture_intake_native_option_chain(
+                native_journaled_count = _submit_capture_intake_native_option_chain(
                     capture_intake_worker,
                     snapshots=pending_native_capture[1],
                     run_id=run_id,
@@ -813,8 +814,8 @@ def main() -> int:
                     "status": "PENDING",
                     "source_ts": capture_ts.isoformat(),
                     "expiry_count": len(snapshots),
-                    "journal_submitted_expiry_count": journaled_count,
-                    "journal_submission_complete": journaled_count == len(snapshots),
+                    "journal_submitted_expiry_count": native_journaled_count,
+                    "journal_submission_complete": native_journaled_count == len(snapshots),
                     "decision_eligibility_asserted": False,
                 }
             if pending_native_capture is not None and monotonic_now >= next_native_retry:
@@ -832,6 +833,8 @@ def main() -> int:
                         "status": "RECORDED",
                         "source_ts": pending_ts.isoformat(),
                         "recordings": native_receipts,
+                        "journal_submitted_expiry_count": native_journaled_count,
+                        "journal_submission_complete": native_journaled_count == len(pending_snapshots),
                         "decision_eligibility_asserted": False,
                     }
                     pending_native_capture = None
@@ -842,6 +845,8 @@ def main() -> int:
                         "status": "RETRY_PENDING",
                         "source_ts": pending_ts.isoformat(),
                         "reason": f"{type(exc).__name__}: {exc}",
+                        "journal_submitted_expiry_count": native_journaled_count,
+                        "journal_submission_complete": native_journaled_count == len(pending_snapshots),
                         "decision_eligibility_asserted": False,
                     }
                     next_native_retry = monotonic_now + 1.0
@@ -856,6 +861,8 @@ def main() -> int:
                         "status": "REJECTED",
                         "source_ts": pending_ts.isoformat(),
                         "reason": f"{type(exc).__name__}: {exc}",
+                        "journal_submitted_expiry_count": native_journaled_count,
+                        "journal_submission_complete": native_journaled_count == len(pending_snapshots),
                         "decision_eligibility_asserted": False,
                     }
                     print(
