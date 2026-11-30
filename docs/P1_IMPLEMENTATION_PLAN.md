@@ -718,7 +718,7 @@ A P1 item is complete only when:
   has been weakened.
 
 
-## Native IV30 same-database owner boundary (implementation; QA pending)
+## Native IV30 same-database owner boundary (implementation; QA accepted 2026-11-30)
 
 - The owner-only unified Bronze verifier validates exact event/session/segment/batch/artifact/audit lineage without managing transaction boundaries.
 - native_surface_recording.persist_medallion writes immutable native surface variants and audit lineage through the existing owner's one writable connection. The sidecar persist API and global separate-database invariant remain unchanged.
@@ -729,3 +729,10 @@ A P1 item is complete only when:
 - Fixed unified replay to reassemble through the owner-only Bronze verifier; without this, replay attempted the legacy sidecar reader against the unified schema.
 - The new regression asserts exact replay/result equality, immutable retry behavior, and `decision_eligibility_asserted=false`. Focused and full Ruff, mypy and pytest gates are pending user execution.
 - The sidecar remains the operational fallback; no provider switch, paper-loop wiring, historical backfill, or sidecar deletion is authorized by this tranche.
+
+
+### QA acceptance update — 2026-11-30
+
+The user confirmed focused and full QA/tests passed for the unified native surface persistence/replay tranche on branch `feat/md02-native-surface-integration`. This accepts the software integration regression only. The compatibility sidecar remains the operational fallback. No production provider/source authority, continuous owner orchestration, paper-loop provider cutover, decision eligibility, live execution, historical backfill or sidecar retirement is authorized by this QA result.
+
+The next dependency is source readiness: the existing provider-neutral reference Bronze/Silver framework explicitly does not select source authority, and no reviewed dataset-specific expiry-calendar, forward or risk-free-rate normalizer/provider set is established. The owner lifecycle must not synthesize or silently select these inputs. Resolve and implement those governed source contracts before scheduling native surface recording from the continuous owner.
