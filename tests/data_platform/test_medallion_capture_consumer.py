@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 from multiprocessing import get_context
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 import pytest
@@ -168,9 +168,11 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
     monkeypatch.setattr(BronzeEventStore, "append_batch", original_append)
     outcomes = consumer.run_once()
     recovered = next(item for item in outcomes if item["status"] == "INGESTED")
-    receipts = recovered["receipts"]
-    assert receipts[0]["receipt"]["already_committed"] is True
-    assert receipts[1]["receipt"]["inserted_variants"] == 1
+    receipts = cast(list[dict[str, object]], recovered["receipts"])
+    first_receipt = cast(dict[str, object], receipts[0]["receipt"])
+    second_receipt = cast(dict[str, object], receipts[1]["receipt"])
+    assert first_receipt["already_committed"] is True
+    assert second_receipt["inserted_variants"] == 1
 
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
