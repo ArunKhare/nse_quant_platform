@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
 from nse_quant.market_data.kite_stream import (
@@ -284,10 +285,10 @@ def test_market_state_payload_rejects_old_candle_even_when_feature_refresh_is_re
 
 def test_kite_tick_callback_handoff_submits_each_decoded_tick_without_waiting():
     class Intake:
-        def __init__(self):
-            self.items = []
+        def __init__(self) -> None:
+            self.items: list[tuple[dict[str, Any], datetime]] = []
 
-        def submit_tick(self, tick, *, received_at):
+        def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool:
             self.items.append((tick, received_at))
             return True
 
