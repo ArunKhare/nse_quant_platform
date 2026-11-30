@@ -35,6 +35,7 @@ MAX_RECORDS = 10_000
 MAX_ARTIFACT_BYTES = 16_777_216
 MAX_BATCH_PAYLOAD_BYTES = 16_777_216
 _REVISION = re.compile(r"^[a-f0-9]{40}$")
+_ACQUISITION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 def _canonical(value: object) -> bytes:
@@ -71,6 +72,7 @@ def ingest_reference_data(
     to_dt: datetime,
     actor_id: str,
     code_revision: str,
+    acquisition_id: str | None = None,
 ) -> dict[str, Any]:
     """Fetch one named reference source and retain its exact payloads in Bronze.
 
@@ -99,6 +101,10 @@ def ingest_reference_data(
         raise ValueError("REFERENCE_ACTOR_REQUIRED")
     if not isinstance(code_revision, str) or _REVISION.fullmatch(code_revision) is None:
         raise ValueError("REFERENCE_CODE_REVISION_REQUIRED")
+    if acquisition_id is not None and (
+        not isinstance(acquisition_id, str) or _ACQUISITION_ID.fullmatch(acquisition_id) is None
+    ):
+        raise ValueError("REFERENCE_ACQUISITION_ID_INVALID")
 
     scope_document = [
         VERSION,
@@ -108,6 +114,8 @@ def ingest_reference_data(
         from_utc.isoformat(),
         to_utc.isoformat(),
     ]
+    if acquisition_id is not None:
+        scope_document.append(acquisition_id)
     scope = _sha(_canonical(scope_document))
     source_label = f"reference_data:{provider_id}:{scope[:16]}"
 
@@ -185,6 +193,7 @@ def ingest_reference_data(
             "subject": subject,
             "from": from_utc.isoformat(),
             "to": to_utc.isoformat(),
+            **({"acquisition_id": acquisition_id} if acquisition_id is not None else {}),
             "records": [
                 {
                     "source_record_id": item.source_record_id,
@@ -236,6 +245,7 @@ def ingest_reference_data(
         "provider_id": provider_id,
         "dataset": dataset,
         "subject": subject,
+        "acquisition_id": acquisition_id,
         "batch_key": receipt.batch_key,
         "batch_fingerprint": receipt.batch_fingerprint,
         "manifest_sha256": manifest_hash,
