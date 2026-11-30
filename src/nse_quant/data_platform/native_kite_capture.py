@@ -597,6 +597,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
         raise CaptureFailure("Unsupported capture acknowledgement version")
     paths = []
     observed_payload_hashes: list[str] = []
+    observed_record_segments: list[str] = []
     total = 0
     expected = 1
     for seal_name in final["seals"]:
@@ -641,6 +642,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 elif declared_payload_hash not in (None, payload_hash):
                     raise CaptureFailure("Envelope payload checksum mismatch")
                 observed_payload_hashes.append(payload_hash)
+                observed_record_segments.append(filename)
         if records != seal["records"] or not 1 <= records <= 1000:
             raise CaptureFailure("Segment record count mismatch")
         total += records
@@ -672,6 +674,17 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
             if type(record_count) is int and record_count > 0:
                 last_record = f"frame-{next_record + record_count - 1:012d}"
             durable_at = ack.get("data_durable_at")
+            expected_segments = (
+                list(
+                    dict.fromkeys(
+                        observed_record_segments[
+                            next_record - 1 : next_record - 1 + record_count
+                        ]
+                    )
+                )
+                if type(record_count) is int and 1 <= record_count <= 256
+                else []
+            )
             try:
                 parsed_durable_at = datetime.fromisoformat(durable_at)
             except (TypeError, ValueError):
@@ -689,6 +702,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 or len(hashes) != record_count
                 or not isinstance(ack_segments, list)
                 or not ack_segments
+                or ack_segments != expected_segments
                 or any(not isinstance(name, str) or name not in declared for name in ack_segments)
                 or any(
                     not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
