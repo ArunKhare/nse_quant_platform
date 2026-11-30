@@ -258,6 +258,14 @@ order handling. Redis is not on the trading critical path.
 - Real-Redis outage/recovery testing is opt-in and separately recorded; it is
   not a prerequisite for deterministic unit acceptance.
 
+**Focused QA:**
+
+```powershell
+uv run pytest tests/ops/test_redis_heartbeat.py tests/ops/test_redis_health.py -q
+uv run ruff check src/nse_quant/ops/redis_heartbeat.py src/nse_quant/ops/redis_health.py scripts/inspect/redis_process_health.py tests/ops/test_redis_heartbeat.py tests/ops/test_redis_health.py
+uv run mypy src/nse_quant/ops/redis_heartbeat.py src/nse_quant/ops/redis_health.py scripts/inspect/redis_process_health.py tests/ops/test_redis_heartbeat.py tests/ops/test_redis_health.py
+```
+
 ## 6. Medallion — MD-01 through MD-03
 
 Implementation must follow the target contracts in the charter and
