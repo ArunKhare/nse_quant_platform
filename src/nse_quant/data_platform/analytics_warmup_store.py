@@ -117,6 +117,11 @@ def initialize_analytics_warmup_store(conn: Any) -> None:
             "job_id VARCHAR PRIMARY KEY, scope_key VARCHAR NOT NULL, "
             "checkpoint_sha256 VARCHAR NOT NULL, attempted_at TIMESTAMPTZ NOT NULL)"
         )
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS "analytics_warmup"."runtime_schedule" ('
+            "instrument_symbol VARCHAR PRIMARY KEY, last_evaluated_at TIMESTAMPTZ, "
+            "last_status VARCHAR NOT NULL, last_error VARCHAR)"
+        )
         if not versions:
             nonempty = any(
                 conn.execute(f'SELECT 1 FROM "analytics_warmup"."{table}" LIMIT 1').fetchone()
@@ -182,6 +187,23 @@ def _has_successful_audit_attempt(conn: Any, scope_key: str, checkpoint_sha256: 
         ):
             return True
     return False
+
+
+def get_analytics_warmup_checkpoint_head_sha256(
+    conn: Any,
+    *,
+    policy_id: str,
+    analytics_family: str,
+    instrument: str,
+    timeframe: str,
+) -> str | None:
+    """Return the current CAS head for one exact warmup scope."""
+    scope_key = _sha256(_canonical([VERSION, policy_id, analytics_family, instrument, timeframe]))
+    row = conn.execute(
+        'SELECT checkpoint_sha256 FROM "analytics_warmup"."heads" WHERE scope_key = ?',
+        [scope_key],
+    ).fetchone()
+    return str(row[0]) if row is not None else None
 
 
 def restore_analytics_warmup_checkpoint(
