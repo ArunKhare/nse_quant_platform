@@ -92,9 +92,12 @@ class MedallionCaptureConsumer:
 
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 else:
-                    import fcntl
+                    fcntl_module = __import__("fcntl")
 
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl_module.flock(
+                        handle.fileno(),
+                        fcntl_module.LOCK_EX | fcntl_module.LOCK_NB,
+                    )
             except OSError as exc:
                 lock_conflict_errnos = {
                     errno.EACCES,
@@ -116,9 +119,9 @@ class MedallionCaptureConsumer:
 
                     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                 else:
-                    import fcntl
+                    fcntl_module = __import__("fcntl")
 
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                    fcntl_module.flock(handle.fileno(), fcntl_module.LOCK_UN)
         finally:
             handle.close()
 
