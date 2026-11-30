@@ -72,13 +72,26 @@ def test_nse_calendar_rejects_empty_subject_coverage():
         lambda: (_nse_contract_file(), "release-1", datetime(2026, 11, 30, 8, tzinfo=UTC)),
         clock=lambda: datetime(2026, 11, 30, 8, 1, tzinfo=UTC),
     )
-    with pytest.raises(ValueError, match="NO_LISTED_CONTRACTS"):
-        provider.fetch_reference_data(
-            "expiry_calendar",
-            "FINNIFTY",
-            datetime(2026, 11, 30, tzinfo=UTC),
-            datetime(2027, 1, 1, tzinfo=UTC),
-        )
+    payloads = provider.fetch_reference_data(
+        "expiry_calendar",
+        "FINNIFTY",
+        datetime(2026, 11, 30, tzinfo=UTC),
+        datetime(2027, 1, 1, tzinfo=UTC),
+    )
+    normalized = NSEExpiryCalendarNormalizer().normalize(
+        dataset="expiry_calendar",
+        subject="FINNIFTY",
+        records=(
+            {
+                "source_record_id": payloads[0].source_record_id,
+                "payload": payloads[0].payload,
+                "source_available_at": payloads[0].source_available_at,
+                "received_at": payloads[0].received_at,
+            },
+        ),
+    )
+    assert normalized[0].status == "QUARANTINED"
+    assert normalized[0].reason_code == "NSE_EXPIRY_CALENDAR_COVERAGE_INVALID"
 
 
 class _FakeKite:
