@@ -736,9 +736,23 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
     journal_root = tmp_path / "journals"
     consumer = _consumer(tmp_path, journal_root)
     consumer.kite_forward_provider = cast(Any, object())
+
+    class _Session:
+        @staticmethod
+        def contains(_value: datetime) -> bool:
+            return True
+
+    class _Calendar:
+        @staticmethod
+        def session_for_date(_day: date, *, include_special: bool) -> _Session:
+            assert include_special is True
+            return _Session()
+
+    consumer.trading_calendar = cast(Any, _Calendar())
     snapshot_at = "2026-11-30T10:00:00+00:00"
     cohort = {
         "as_of": snapshot_at,
+        "is_market_open": True,
         "pins": [
             {
                 "source_label": "kite_live_option_chain:session:2026-11-30T10:00:00+00:00:2026-12-03",
