@@ -76,12 +76,14 @@ class RawFrameJournal:
         self._segment_index = 0
         self._total_records = 0
         self._seals: list[str] = []
+        self._ack_sequence = 0
         self._failed = False
         self._closed = False
         _new_json(
             self.directory / "session_start.json",
             {
                 "journal_version": 1,
+                "acknowledgement_version": 1,
                 "capture_session_id": session_id,
                 "source": "kite_websocket",
                 "started_at": datetime.now(UTC).isoformat(),
@@ -182,6 +184,8 @@ class RawFrameJournal:
             if self._closed or self._failed:
                 raise CaptureFailure("Journal is closed or failed")
             record_ids: list[str] = []
+            payload_hashes: list[str] = []
+            touched_segments: list[str] = []
             try:
                 for (
                     payload,
@@ -192,6 +196,7 @@ class RawFrameJournal:
                     instrument_ref,
                 ) in records:
                     record_id = f"frame-{self._total_records + 1:012d}"
+                    payload_hash = hashlib.sha256(payload).hexdigest()
                     line = (
                         _json_bytes(
                             {
@@ -201,6 +206,7 @@ class RawFrameJournal:
                                 "source_record_id": record_id,
                                 "received_at": received_at.astimezone(UTC).isoformat(),
                                 "payload_base64": base64.b64encode(payload).decode("ascii"),
+                                "payload_sha256": payload_hash,
                                 "payload_format": payload_format,
                                 "origin_kind": "live_provider",
                                 "exchange_ts": (
@@ -225,6 +231,8 @@ class RawFrameJournal:
                         self._seal_segment()
                     if self._handle is None:
                         self._open_segment()
+                    if self._path is not None and self._path.name not in touched_segments:
+                        touched_segments.append(self._path.name)
                     if self._handle is None:
                         raise CaptureFailure("Journal handle unavailable")
                     pending = memoryview(line)
@@ -238,9 +246,26 @@ class RawFrameJournal:
                     self._total_records += 1
                     self._total_bytes += len(line)
                     record_ids.append(record_id)
+                    payload_hashes.append(payload_hash)
                 if self._handle is not None:
                     self._handle.flush()
                     os.fsync(self._handle.fileno())
+                self._ack_sequence += 1
+                _new_json(
+                    self.directory / f"ack-{self._ack_sequence:012d}.json",
+                    {
+                        "journal_version": 1,
+                        "acknowledgement_version": 1,
+                        "capture_session_id": self.session_id,
+                        "ack_sequence": self._ack_sequence,
+                        "first_record_id": record_ids[0],
+                        "last_record_id": record_ids[-1],
+                        "record_count": len(record_ids),
+                        "payload_sha256": payload_hashes,
+                        "segments": touched_segments,
+                        "data_durable_at": datetime.now(UTC).isoformat(),
+                    },
+                )
                 return tuple(record_ids)
             except BaseException:
                 self._failed = True
@@ -267,6 +292,7 @@ class RawFrameJournal:
                     "capture_session_id": self.session_id,
                     "status": status,
                     "records": self._total_records,
+                    "acknowledgement_count": self._ack_sequence,
                     "seals": self._seals,
                     "audit_job_id": audit_job_id,
                     "closed_at": datetime.now(UTC).isoformat(),
