@@ -189,13 +189,25 @@ def evaluate_medallion_har_rv_warmup(
     for session in sessions:
         day_rows = by_day.get(session.session_date, {})
         expected = _expected_minutes(session)
-        if len(day_rows) != len(expected) or any(ts not in day_rows for ts in expected):
+        if (
+            len(day_rows) != len(expected)
+            or len(lineage_by_day.get(session.session_date, [])) != len(expected)
+            or any(ts not in day_rows for ts in expected)
+        ):
             incomplete.append(session.session_date.isoformat())
             continue
         pins.append(_session_pin(session.session_date, lineage_by_day[session.session_date]))
 
+    valid_session_dates = {
+        session.session_date
+        for session in sessions
+        if session.session_date.isoformat() not in incomplete
+    }
+    complete_candle_rows = [
+        row for row in candle_rows if row[0].astimezone(IST).date() in valid_session_dates
+    ]
     daily = build_daily_rv_observations(
-        candle_rows,
+        complete_candle_rows,
         calendar=calendar,
         as_of=cutoff,
     )
