@@ -531,6 +531,16 @@ class RawFrameJournalWorker:
             self._submitted += 1
             return True
 
+    def mark_failed(self, reason: str) -> None:
+        """Fail the session closed while allowing already accepted work to drain."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Capture failure reason is required")
+        with self._lock:
+            self._last_error = reason.strip()
+            self._accepting = False
+            self._failed.set()
+            self._stop.set()
+
     @property
     def failed(self) -> bool:
         return self._failed.is_set()
