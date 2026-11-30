@@ -86,7 +86,7 @@ class MedallionCaptureConsumer:
                     import fcntl
 
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except (OSError, BlockingIOError) as exc:
+            except OSError as exc:
                 raise MedallionOwnerAlreadyRunning(
                     "Another Medallion store owner holds the database lock"
                 ) from exc
@@ -110,8 +110,9 @@ class MedallionCaptureConsumer:
         audit_path = session_dir / "audit.duckdb"
         if audit_path.is_symlink() or not audit_path.is_file():
             return False
-        conn = duckdb.connect(str(audit_path), read_only=True)
+        conn: duckdb.DuckDBPyConnection | None = None
         try:
+            conn = duckdb.connect(str(audit_path), read_only=True)
             row = conn.execute(
                 """
                 SELECT j.command_name, e.state
@@ -127,7 +128,8 @@ class MedallionCaptureConsumer:
         except duckdb.Error:
             return False
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     @staticmethod
     def _validate_segment_events(
@@ -201,6 +203,8 @@ class MedallionCaptureConsumer:
         with ledger.execution(parent):
             first_sequence = 1
             for segment in segments:
+                if segment.path.is_symlink():
+                    raise CaptureFailure("Capture segment became a symlink after verification")
                 with segment.path.open("rb") as handle:
                     raw = handle.read(8_388_609)
                 if len(raw) > 8_388_608 or hashlib.sha256(raw).hexdigest() != segment.sha256:
@@ -330,7 +334,7 @@ class MedallionCaptureConsumer:
                         {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
                     )
                     continue
-            except (CaptureFailure, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            except (CaptureFailure, OSError, ValueError, KeyError) as exc:
                 outcomes.append(
                     {
                         "status": "REJECTED",
@@ -381,10 +385,15 @@ class MedallionCaptureConsumer:
             conn, store, ledger = self._open_store()
             try:
                 manifests = ManifestStore(self.manifest_root)
+                reported: dict[str, str] = {}
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     for outcome in outcomes:
-                        print(json.dumps(outcome, sort_keys=True), flush=True)
+                        identity = str(outcome.get("session_id", outcome.get("session", "unknown")))
+                        rendered = json.dumps(outcome, sort_keys=True)
+                        if reported.get(identity) != rendered:
+                            print(rendered, flush=True)
+                            reported[identity] = rendered
                     time.sleep(self.poll_seconds)
             finally:
                 conn.close()
