@@ -24,10 +24,11 @@ class NativeSurfaceIV30Provider:
     def __init__(
         self,
         *,
-        bronze_reader: ConnectionFactory,
-        silver_reader: ConnectionFactory,
+        bronze_reader: ConnectionFactory | None = None,
+        silver_reader: ConnectionFactory | None = None,
         observation_id: str,
         expected_sha256: str,
+        medallion_reader: ConnectionFactory | None = None,
     ) -> None:
         if not isinstance(observation_id, str) or len(observation_id) != 64:
             raise ValueError("EXACT_SURFACE_OBSERVATION_ID_REQUIRED")
@@ -35,8 +36,18 @@ class NativeSurfaceIV30Provider:
             raise ValueError("EXACT_SURFACE_SHA256_REQUIRED")
         if any(character not in "0123456789abcdef" for character in observation_id + expected_sha256):
             raise ValueError("EXACT_SURFACE_SHA256_REQUIRED")
-        self._bronze_reader = bronze_reader
-        self._silver_reader = silver_reader
+        if medallion_reader is not None:
+            if bronze_reader is not None or silver_reader is not None:
+                raise ValueError("MEDALLION_READER_CANNOT_MIX_SEPARATE_FACTORIES")
+            self._medallion_reader = medallion_reader
+            self._bronze_reader = None
+            self._silver_reader = None
+        else:
+            if bronze_reader is None or silver_reader is None:
+                raise ValueError("BRONZE_AND_SILVER_READERS_REQUIRED")
+            self._medallion_reader = None
+            self._bronze_reader = bronze_reader
+            self._silver_reader = silver_reader
         self.observation_id = observation_id
         self.expected_sha256 = expected_sha256
 
@@ -50,18 +61,27 @@ class NativeSurfaceIV30Provider:
             or decision_as_of.utcoffset() is None
         ):
             raise ValueError("DECISION_CLOCK_MUST_BE_TIMEZONE_AWARE")
-        with self._bronze_reader() as bronze, self._silver_reader() as silver:
-            document, job_id = recording.read_recording_metadata(
-                silver,
-                observation_id=self.observation_id,
-                expected_sha256=self.expected_sha256,
-            )
-            replayed = recording.replay(
-                bronze,
-                silver,
-                observation_id=self.observation_id,
-                expected_sha256=self.expected_sha256,
-            )
+        if self._medallion_reader is not None:
+            with self._medallion_reader() as medallion:
+                document, job_id = recording.read_recording_metadata(
+                    medallion, observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
+                replayed = recording.replay(
+                    medallion, medallion, observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256, same_database=True,
+                )
+        else:
+            assert self._bronze_reader is not None and self._silver_reader is not None
+            with self._bronze_reader() as bronze, self._silver_reader() as silver:
+                document, job_id = recording.read_recording_metadata(
+                    silver, observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
+                replayed = recording.replay(
+                    bronze, silver, observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
         retained_bundle = document.get("bundle")
         retained_result = retained_bundle.get("result") if isinstance(retained_bundle, dict) else None
         if not isinstance(retained_result, dict) or retained_result != replayed:
