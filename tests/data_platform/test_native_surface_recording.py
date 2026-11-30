@@ -284,6 +284,19 @@ def test_native_surface_recording_pins_provisional_rbi_session_freeze(surface_ca
             session_freeze=changed_freeze,
         )
 
+    changed_scope = dict(freeze, session_id="2026-11-25")
+    with (
+        duckdb.connect(str(bronze_path), read_only=True) as bronze,
+        pytest.raises(ValueError, match="SESSION_FREEZE_SURFACE_SCOPE_MISMATCH"),
+    ):
+        surface.assemble(
+            bronze,
+            snapshots=pins,
+            artifacts=artifacts,
+            policy=policy,
+            session_freeze=changed_scope,
+        )
+
 
 def test_native_surface_exact_retry_is_idempotent(surface_case):
     bronze_path, target_path, pins, artifacts, policy = surface_case
