@@ -69,7 +69,9 @@ def test_publisher_writes_one_validated_receipt_and_reader_revalidates():
         receipt = _receipt()
         digest = publisher.publish(receipt)
         assert len(digest) == 64
-        stored = conn.execute(api.NATIVE_SURFACE_IV30_READ_SQL).fetchone()[0]
+        stored_row = conn.execute(api.NATIVE_SURFACE_IV30_READ_SQL).fetchone()
+        assert stored_row is not None
+        stored = stored_row[0]
         result, raw = api.validate_native_surface_receipt(receipt)
         assert result == receipt["result"]
         assert stored.encode() == raw
