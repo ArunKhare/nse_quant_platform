@@ -404,6 +404,8 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
     from nse_quant.core.settings import get_settings
 
     settings = get_settings().medallion
+    if not settings.enabled or not settings.bronze.enabled:
+        raise RuntimeError("Medallion and Bronze must be enabled for the store owner")
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
