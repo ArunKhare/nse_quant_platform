@@ -15,10 +15,10 @@ IST = ZoneInfo("Asia/Kolkata")
 RAW_RESULT_RESPONSE = b"<html><title>RBI 91-Day T-Bill Auction Result</title></html>"
 RAW_NOTICE_RESPONSE = b"<html><title>RBI 91-Day T-Bill Auction Notice</title></html>"
 RAW_RESPONSE = (
-    b"RBI91D-RESULT\\x00"
+    b"RBI91D-RESULT\x00"
     + len(RAW_RESULT_RESPONSE).to_bytes(8, "big")
     + RAW_RESULT_RESPONSE
-    + b"RBI91D-NOTICE\\x00"
+    + b"RBI91D-NOTICE\x00"
     + len(RAW_NOTICE_RESPONSE).to_bytes(8, "big")
     + RAW_NOTICE_RESPONSE
 )
