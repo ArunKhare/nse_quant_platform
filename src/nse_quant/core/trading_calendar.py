@@ -4,8 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from typing import TYPE_CHECKING
 
 from nse_quant.core.constants import IST, REGULAR_SESSION_CLOSE, REGULAR_SESSION_OPEN
+
+if TYPE_CHECKING:
+    from nse_quant.core.settings import TradingCalendarSettings
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,22 @@ class NSETradingCalendar:
                 session.session_date,
                 [],
             ).append(session)
+
+    @classmethod
+    def from_settings(cls, settings: TradingCalendarSettings) -> NSETradingCalendar:
+        """Build the runtime calendar from the governed settings model."""
+        return cls(
+            closed_dates=set(settings.closed_dates),
+            special_sessions=[
+                SpecialSession(
+                    session_date=item.session_date,
+                    open_time=item.open_time,
+                    close_time=item.close_time,
+                    session_type=item.session_type,
+                )
+                for item in settings.special_sessions
+            ],
+        )
 
     def is_trading_day(
         self,
