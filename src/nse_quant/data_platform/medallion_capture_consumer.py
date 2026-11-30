@@ -637,7 +637,8 @@ class MedallionCaptureConsumer:
             ledger = AuditLedger(conn)
             ledger.initialize()
             initialize_native_surface(
-                conn, actor_id=self.actor, code_revision=self.code_revision
+                conn, actor_id=self.actor, code_revision=self.code_revision,
+                medallion_owner=True,
             )
             initialize_analytics_warmup_store(conn)
             conn.execute(
