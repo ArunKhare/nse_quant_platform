@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -271,4 +271,29 @@ def test_forward_normalizer_quarantines_underlying_subject_mismatch(tmp_path: Pa
     record = result["records"][0]
     assert record["status"] == "QUARANTINED"
     assert record["reason_code"] == "FORWARD_UNDERLYING_SUBJECT_MISMATCH"
+    assert result["decision_eligibility_asserted"] is False
+
+
+
+def test_matched_forward_normalizer_quarantines_stale_observation(tmp_path: Path) -> None:
+    payload = _canonical(
+        {
+            "expiry_close": EXPIRY,
+            "underlying": "NIFTY",
+            "forward": 26250.0,
+            "source": "exchange-forward-test",
+            "source_time": (RECEIVED - timedelta(minutes=6)).isoformat(),
+            "received_at": RECEIVED.isoformat(),
+        }
+    )
+    result = _assess(
+        tmp_path,
+        dataset=FORWARD_DATASET,
+        subject="NIFTY",
+        payload=payload,
+        normalizer=MatchedForwardNormalizer(),
+    )
+    record = result["records"][0]
+    assert record["status"] == "QUARANTINED"
+    assert record["reason_code"] == "FORWARD_OBSERVATION_STALE"
     assert result["decision_eligibility_asserted"] is False
