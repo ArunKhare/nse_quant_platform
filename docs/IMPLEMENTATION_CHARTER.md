@@ -809,11 +809,13 @@ Implementation order is sequential:
 2. MD-01 through MD-03 in dependency order. MD-01 integrates a bounded,
    acknowledged decoded-tick journal into the existing `kite_stream` owner
    and a separate single-writer consumer that verifies and ingests completed
-   sessions into the unified `medallion.duckdb`. Capture-side QA/tests were
-   confirmed 2026-11-30; the continuous-owner QA is pending. MD-02 covers the
-   broader Bronze source-family preservation and migration contracts; MD-03
-   covers Silver normalization/quality, continuous Gold computation,
-   publication and exact retrieval.
+   sessions into the unified `medallion.duckdb`. Capture-side and
+   continuous-owner focused Windows QA plus repository quality gates were
+   user-confirmed as passed on 2026-11-30. Sustained crash/restart, multi-day
+   operation and filesystem/backup restoration remain separate operational
+   acceptance gates. MD-02 covers the broader Bronze source-family preservation
+   and migration contracts; MD-03 covers Silver normalization/quality,
+   continuous Gold computation, publication and exact retrieval.
 3. PT-01: audit and migrate all data-root consumers and subprocess inheritance.
 4. TF-01: enforce the canonical 1m source and completed-bar resampler at all
    acquisition/build boundaries.
