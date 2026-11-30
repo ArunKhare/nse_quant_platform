@@ -773,7 +773,15 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
         consumer,
         "_replay_rbi_session_rate_freeze_on_owner_connection",
         lambda *_args, **_kwargs: {
-            "metadata": {"session_frozen_at": "2026-11-30T09:30:00+00:00"},
+            "metadata": {
+                "session_frozen_at": "2026-11-30T09:30:00+00:00",
+                "rate_artifact_sha256": "5" * 64,
+                "rate_methodology_id": "rbi-91d-tbill-flat-proxy@1",
+                "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
+                "source_record_id": "rbi-91d-record",
+            },
+            "session_freeze_id": "b" * 64,
+            "record_sha256": "c" * 64,
             "rate": frozen_rate,
         },
     )
@@ -840,6 +848,17 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
     assert owner_calls[0]["session_freeze_at"] == datetime(2026, 11, 30, 9, 30, tzinfo=UTC)
     assert owner_calls[0]["include_artifacts"] is True
     assert assemble_calls[0]["artifacts"]["rate"] == frozen_rate
+    assert assemble_calls[0]["session_freeze"] == {
+        "session_freeze_id": "b" * 64,
+        "record_sha256": "c" * 64,
+        "rate_artifact_sha256": "5" * 64,
+        "rate_methodology_id": "rbi-91d-tbill-flat-proxy@1",
+        "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
+        "session_frozen_at": "2026-11-30T09:30:00+00:00",
+        "rbi_source_record_id": "rbi-91d-record",
+        "decision_eligibility_asserted": False,
+    }
+    assert persist_calls[0]["session_freeze"] == assemble_calls[0]["session_freeze"]
     assert persist_calls[0]["snapshots"] == cohort["pins"]
 
     unchanged = consumer._run_native_surface_recording_cycle(
