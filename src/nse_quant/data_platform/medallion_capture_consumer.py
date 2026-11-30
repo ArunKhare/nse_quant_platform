@@ -913,6 +913,25 @@ class MedallionCaptureConsumer:
                 "decision_eligibility_asserted": False,
             }
         snapshot_at = str(cohort["as_of"])
+        snapshot_clock = datetime.fromisoformat(snapshot_at)
+        if snapshot_clock.tzinfo is None or snapshot_clock.utcoffset() is None:
+            raise ValueError("NATIVE_SURFACE_OWNER_SNAPSHOT_CLOCK_INVALID")
+        calendar = self.trading_calendar
+        if calendar is None:
+            raise RuntimeError("NATIVE_SURFACE_OWNER_GOVERNED_CALENDAR_UNAVAILABLE")
+        governed_session = calendar.session_for_date(session_day, include_special=True)
+        if (
+            cohort.get("is_market_open") is not True
+            or governed_session is None
+            or not governed_session.contains(snapshot_clock.astimezone(IST))
+        ):
+            return {
+                "status": "SNAPSHOT_OUTSIDE_GOVERNED_SESSION",
+                "underlying": underlying,
+                "session_id": session_day.isoformat(),
+                "snapshot_as_of": snapshot_at,
+                "decision_eligibility_asserted": False,
+            }
         if last_snapshot_at == snapshot_at:
             return {
                 "status": "NO_NEW_NATIVE_SNAPSHOT",
@@ -954,7 +973,7 @@ class MedallionCaptureConsumer:
         if forward_provider is None:
             raise ValueError("NATIVE_SURFACE_OWNER_KITE_PROVIDER_UNAVAILABLE")
 
-        snapshot_clock = datetime.fromisoformat(snapshot_at).astimezone(UTC)
+        snapshot_clock = snapshot_clock.astimezone(UTC)
         cycle_id = snapshot_clock.strftime("%Y%m%dT%H%M%S%fZ")
         resolved = native_surface_reference_owner.acquire_resolve_and_freeze_native_surface_references(
             conn,
