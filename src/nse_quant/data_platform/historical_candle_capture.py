@@ -130,9 +130,13 @@ class ProviderCandleCaptureSession:
         for candle in candles:
             # REST backfills run on the owner thread, so apply backpressure rather
             # than turning a large warm-up range into a failed bounded queue.
+            backpressure_deadline = time.monotonic() + 30.0
             while self._worker.pending_count >= 4096:
                 if self._worker.failed:
                     raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_WORKER_FAILED")
+                if time.monotonic() >= backpressure_deadline:
+                    self._worker.mark_failed("HISTORICAL_CANDLE_BACKPRESSURE_TIMEOUT")
+                    raise RuntimeError("HISTORICAL_CANDLE_BACKPRESSURE_TIMEOUT")
                 time.sleep(0.005)
             payload, exchange_ts, instrument_ref = encode_historical_candle(
                 candle,
@@ -155,17 +159,24 @@ class ProviderCandleCaptureSession:
         if self._closed:
             return False
         self._closed = True
-        durable = self._worker.close(clean=clean)
-        succeeded = clean and durable
+        succeeded = False
         try:
+            durable = self._worker.close(clean=clean)
+            succeeded = clean and durable
             self._ledger.transition(
                 self.job_id,
                 JobState.SUCCEEDED if succeeded else JobState.FAILED,
                 None if succeeded else "CAPTURE_FAILED",
             )
+            return succeeded
+        except BaseException:
+            try:
+                self._ledger.transition(self.job_id, JobState.FAILED, "CAPTURE_FAILED")
+            except Exception:
+                pass
+            raise
         finally:
             self._audit_conn.close()
-        return succeeded
 
 
 def capture_provider_candles(
