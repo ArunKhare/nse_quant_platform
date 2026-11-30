@@ -343,7 +343,7 @@ class NSEExpiryCalendarNormalizer:
                     try:
                         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
                             decoded = compressed.read(self.max_file_bytes + 1)
-                    except OSError as exc:
+                    except (OSError, EOFError) as exc:
                         raise ValueError("NSE_CONTRACT_MASTER_GZIP_INVALID") from exc
                 else:
                     decoded = raw
@@ -404,7 +404,7 @@ class NSEExpiryCalendarNormalizer:
                         reason=None,
                     )
                 )
-            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            except (KeyError, TypeError, ValueError, OverflowError, csv.Error) as exc:
                 reason = str(exc) if str(exc).isupper() else "NSE_CONTRACT_MASTER_SOURCE_INVALID"
                 output.append(
                     _source_record(row, record_key=record_key, effective_from=None, normalized=None, reason=reason)
