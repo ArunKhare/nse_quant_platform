@@ -45,9 +45,12 @@ from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
 from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
+from nse_quant.data_platform import research_gold_black76 as research_gold_black76
 from nse_quant.data_platform.research_gold_black76_store import (
     initialize_research_gold_black76_store,
+    publish_research_gold_black76,
 )
+
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
@@ -853,6 +856,62 @@ class MedallionCaptureConsumer:
                 return self._replay_rbi_session_rate_freeze_on_owner_connection(
                     conn, underlying=underlying, session_id=session_id
                 )
+            finally:
+                conn.close()
+
+    def build_and_publish_research_black76(
+        self,
+        *,
+        source_artifact: dict[str, Any],
+        expected_source_sha256: str,
+        snapshot_ts: datetime,
+        calendar_artifact: bytes,
+        calendar_sha256: str,
+        forward_artifact: bytes,
+        forward_sha256: str,
+        rate_artifact: bytes,
+        rate_sha256: str,
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build and publish one exact-pinned Black-76 artifact as Medallion owner.
+
+        Reference and Research Gold source resolution is deliberately supplied as
+        immutable, exact-pinned inputs by the caller. This method performs one
+        bounded build, canonical replay validation and Gold publication while
+        holding the sole Medallion owner lock and using its existing connection.
+        It does not select latest source/reference rows or grant decision eligibility.
+        """
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                candidate = research_gold_black76.build_research_gold_black76_bundle(
+                    source_artifact,
+                    expected_source_sha256=expected_source_sha256,
+                    snapshot_ts=snapshot_ts,
+                    calendar_artifact=calendar_artifact,
+                    calendar_sha256=calendar_sha256,
+                    forward_artifact=forward_artifact,
+                    forward_sha256=forward_sha256,
+                    rate_artifact=rate_artifact,
+                    rate_sha256=rate_sha256,
+                    policy=policy,
+                )
+                receipt = publish_research_gold_black76(
+                    conn,
+                    candidate,
+                    source_artifact=source_artifact,
+                    expected_source_sha256=expected_source_sha256,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+                if receipt.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("BLACK76_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+                return {
+                    **receipt,
+                    "analytics_version": research_gold_black76.VERSION,
+                    "owner_managed": True,
+                    "decision_eligibility_asserted": False,
+                }
             finally:
                 conn.close()
 
