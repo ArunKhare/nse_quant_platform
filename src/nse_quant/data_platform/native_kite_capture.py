@@ -581,6 +581,8 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
         raise CaptureFailure("Only cleanly closed version-1 sessions can be drained")
     if final["capture_session_id"] != start["capture_session_id"]:
         raise CaptureFailure("Session identities disagree")
+    if start.get("acknowledgement_version") not in (None, 1):
+        raise CaptureFailure("Unsupported capture acknowledgement version")
     paths = []
     observed_payload_hashes: list[str] = []
     total = 0
