@@ -62,6 +62,30 @@ criteria must be reconciled with the existing module contracts and approved
 requirement matrix before each implementation. This plan does not invent
 missing RD/MD acceptance requirements or widen their authority.
 
+## 3.1 Live analytics warmup
+
+Warmup is evaluated from validated Silver/source observations and does not
+depend on Gold. The deterministic evaluator is implemented in
+`analytics_warmup.py`; durable checkpoint persistence/reconstruction is
+implemented in `analytics_warmup_store.py`.
+
+- The existing Medallion store owner initializes the checkpoint schema inside
+  `medallion.duckdb`; it remains the only writer.
+- Immutable checkpoint records are SHA-256 addressed. Per-scope heads use
+  expected-prior compare-and-swap; audit attempts use the existing
+  `medallion_audit` ledger.
+- Restart restoration verifies the checkpoint hash, successful audit lineage,
+  expected policy hash and exact source pins. Invalid or mismatched state fails
+  closed.
+- Warmup remains separate from Gold publication and decision eligibility.
+- **Remaining:** connect validated Silver evidence adapters, beginning with
+  RV/HAR-RV and multi-timeframe families. Do not treat the current generic
+  evidence DTO as a production Silver adapter.
+
+Focused acceptance:
+`uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py -q`
+plus owner integration, Ruff, mypy and full pytest.
+
 ## 3.2 Native analytics storage reconciliation
 
 The code-inspected storage inventory, current writer/reader boundaries, unified Gold contract requirements and sequential migration gates are maintained in [`docs/NATIVE_ANALYTICS_CONSOLIDATION.md`](NATIVE_ANALYTICS_CONSOLIDATION.md). This is the implementation reference for consolidating native IV30, Black-76 research artifacts and option-stream analytics. The inventory is not a cutover authorization; exact-pinned replay, single-writer ownership and rollback gates remain mandatory.
