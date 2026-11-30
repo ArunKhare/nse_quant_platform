@@ -72,6 +72,25 @@ def initialize(conn: duckdb.DuckDBPyConnection) -> None:
         )
         """
     )
+    columns = {
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='silver' AND table_name='rbi_session_rate_freezes'"
+        ).fetchall()
+    }
+    if columns != {
+        "session_freeze_id",
+        "underlying",
+        "session_id",
+        "methodology_id",
+        "session_frozen_at",
+        "record_sha256",
+        "record_bytes",
+        "audit_job_id",
+        "recorded_at",
+    }:
+        raise ValueError("RBI_SESSION_FREEZE_SCHEMA_MISMATCH")
 
 
 def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[str, Any], bytes, str]:
@@ -229,7 +248,17 @@ def _audit_verified(
     if len(job) != 1:
         raise ValueError("RBI_SESSION_FREEZE_AUDIT_JOB_MISSING")
     row = job[0]
-    if row[0] is not None or row[1] != COMMAND or row[3] != freeze_id or row[4] != digest:
+    if (
+        row[0] is not None
+        or row[1] != COMMAND
+        or not isinstance(row[2], str)
+        or not row[2].strip()
+        or row[3] != freeze_id
+        or row[4] != digest
+        or not isinstance(row[5], str)
+        or len(row[5]) != 40
+        or any(char not in "0123456789abcdef" for char in row[5])
+    ):
         raise ValueError("RBI_SESSION_FREEZE_AUDIT_IDENTITY_MISMATCH")
     history = conn.execute(
         "SELECT event_index,state,reason_code,recorded_at FROM medallion_audit.job_events "
