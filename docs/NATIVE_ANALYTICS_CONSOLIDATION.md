@@ -94,8 +94,21 @@ The initial deterministic contract is implemented in
 - `READY_OBSERVATION` means the source window is adequate; `READY` additionally
   requires all declared analytics dependencies to be `READY`.
 - A canonical checkpoint payload binds policy hash, evidence hash, source pins,
-  scope, state and evaluation clock. Checkpoint persistence/reconstruction is
-  not yet integrated with the Medallion store owner.
+  scope, state and evaluation clock.
+- Durable storage is implemented in
+  `src/nse_quant/data_platform/analytics_warmup_store.py`. The single
+  `MedallionCaptureConsumer` owner initializes the `analytics_warmup` schema
+  inside `medallion.duckdb`; no second database or writer is introduced.
+- Checkpoints are immutable, SHA-256 addressed records. A per-scope head is
+  advanced with compare-and-swap against the expected prior checkpoint. Audit
+  attempts use the existing `medallion_audit` ledger. Exact retries retain a
+  separate audit attempt without duplicating the checkpoint.
+- Restart restoration reads the committed scope head, verifies the checkpoint
+  hash and successful audit lineage, and requires the caller to supply the
+  expected policy hash and exact source pins. Missing heads return no checkpoint;
+  dangling, tampered, unaudited or mismatched records fail closed.
+- The store API is not yet called by a family-specific Silver evidence adapter.
+  The current tranche provides durable storage/recovery primitives only.
 - Decision eligibility remains false in every warmup state. Gold publication
   and point-in-time decision-context admission remain separate gates.
 
