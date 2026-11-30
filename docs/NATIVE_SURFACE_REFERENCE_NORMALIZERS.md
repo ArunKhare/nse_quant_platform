@@ -1,6 +1,6 @@
 # Native surface reference normalizers
 
-**Status:** The three direct-input Silver normalizers, exact-pinned native-surface resolver, RBI auction provider, RBI 91-day proxy Silver normalizer and exact-pinned flat-rate resolver are implemented on the feature branch. The RBI path has focused tests authored but has not yet passed local QA. Persistent session-freeze storage and continuous Medallion-owner consumption remain unimplemented; no paper-loop or decision-eligibility cutover is included.
+**Status:** The three direct-input Silver normalizers, exact-pinned native-surface resolver, RBI auction provider, RBI 91-day proxy Silver normalizer and exact-pinned flat-rate resolver are implemented on the feature branch. The RBI provider, normalizer and combined resolver have passed user-reported QA on 2026-11-30. Owner-side immutable session-freeze persistence and restart/replay recovery are implemented in this tranche; continuous reference-data scheduling and native-surface owner-loop consumption remain separate work. No paper-loop or decision-eligibility cutover is included.
 
 ## Scope and ownership
 
@@ -183,6 +183,58 @@ paper-loop cutover or sidecar retirement.
 
 The normalizers alone do not authorize any provider cutover, Gold publication, paper-loop wiring, decision eligibility, live execution, historical backfill or sidecar retirement.
 
+
+## Immutable RBI session-freeze persistence — implementation on feature branch
+
+The Medallion single-writer owner initializes
+`silver.rbi_session_rate_freezes` in the existing unified Medallion database.
+The table stores the session/underlying identity, methodology, freeze clock,
+exact rate artifact bytes and hash, full canonical metadata/provenance,
+record hash, audit job ID and recorded-at clock. A unique constraint on
+`(underlying, session_id)` prevents a second methodology/source selection
+from being inserted for the same underlying/session.
+
+Owner API:
+- `MedallionCaptureConsumer.persist_rbi_session_rate_freeze(metadata=..., rate=...)`
+- `MedallionCaptureConsumer.replay_rbi_session_rate_freeze(underlying=..., session_id=...)`
+
+Both APIs acquire the existing Medallion owner lock and open the existing
+unified store. They do not create another database or writer process.
+Persistence validates the deterministic session key, methodology and
+provisional quality, false eligibility assertion, source/Silver/artifact pins,
+and exact rate-artifact content. The insert is transactional and linked to
+an append-only audit job. An exact retry returns the existing record only
+after verifying its bytes and successful audit history. Any different
+observation for the same underlying/session fails with
+`RBI_SESSION_FREEZE_SESSION_CONFLICT`.
+
+Replay after restart retrieves the exact retained rate artifact and metadata,
+recomputes the record and artifact hashes, verifies the audit job's complete
+PLANNED → RUNNING → SUCCEEDED history, and fails closed for missing,
+conflicted, tampered or unaudited records. The store does not select a new
+observation during replay.
+
+Focused tests:
+- first persistence and exact retry through separate owner instances;
+- restart recovery of identical metadata and rate artifact;
+- conflicting source selection for an already frozen session rejected;
+- tampered record bytes rejected on replay;
+- missing freeze rejected;
+- any decision-eligibility assertion rejected.
+
+**Operational boundary:** this provides owner-controlled persistence and
+recovery APIs. It does not yet schedule RBI acquisition/normalization or call
+the resolver automatically from `run_forever`; the orchestrator must pass
+the exact resolver output to the owner API. Paper-loop inputs and live-order
+execution remain unchanged.
+
+Focused QA (PowerShell):
+
+```powershell
+uv run pytest tests/data_platform/test_rbi_session_freeze_store.py tests/data_platform/test_medallion_capture_consumer.py -q
+uv run ruff check src/nse_quant/data_platform/rbi_session_freeze_store.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_rbi_session_freeze_store.py
+uv run mypy src/nse_quant/data_platform/rbi_session_freeze_store.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_rbi_session_freeze_store.py
+```
 
 ## RBI 91-day auction proxy — implementation on feature branch
 
