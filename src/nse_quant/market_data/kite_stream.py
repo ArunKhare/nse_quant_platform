@@ -69,6 +69,8 @@ class _CaptureObservationSubmitter(Protocol):
         instrument_ref: str | None = None,
     ) -> bool: ...
 
+    def mark_failed(self, reason: str) -> None: ...
+
 
 def _submit_capture_intake_ticks(
     worker: _CaptureIntakeSubmitter | None,
@@ -93,11 +95,15 @@ def _submit_capture_intake_native_option_chain(
     """Queue exact native snapshot artifacts; journal I/O remains asynchronous."""
     if worker is None:
         return 0
-    records = build_live_native_option_chain_capture_records(
-        snapshots=snapshots,
-        run_id=run_id,
-        ticks=ticks,
-    )
+    try:
+        records = build_live_native_option_chain_capture_records(
+            snapshots=snapshots,
+            run_id=run_id,
+            ticks=ticks,
+        )
+    except Exception as exc:  # noqa: BLE001
+        worker.mark_failed(f"NATIVE_OPTION_CHAIN_ENCODE_FAILED:{type(exc).__name__}")
+        return 0
     submitted = 0
     for payload, received_at, payload_format, instrument_ref in records:
         if not worker.submit_observation(
