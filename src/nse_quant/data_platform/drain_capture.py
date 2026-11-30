@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
         state = conn.execute(
             "SELECT e.state FROM medallion_audit.job_events e "
             "JOIN medallion_audit.jobs j ON j.job_id = e.job_id "
-            "WHERE j.job_id = ? AND j.command_name = 'capture.kite_raw@1' "
+            "WHERE j.job_id = ? AND j.command_name IN ('capture.kite_raw@1', 'capture.kite_decoded_ticks@1') "
             "ORDER BY e.event_index DESC LIMIT 1",
             [final["audit_job_id"]],
         ).fetchone()
