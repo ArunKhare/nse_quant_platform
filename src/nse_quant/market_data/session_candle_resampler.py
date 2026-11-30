@@ -243,7 +243,7 @@ def latest_completed_session_candles(
         value = candle.get("date")
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("SESSION_CANDLE_TIMESTAMP_MUST_BE_AWARE")
-        if value + timedelta(minutes=1) <= as_of:
+        if value + timedelta(minutes=1) < as_of:
             eligible.append(candle)
     if not eligible:
         return SessionHistoryResult(
@@ -277,7 +277,10 @@ def latest_completed_session_candles(
         if session.session_date < as_of_local.date():
             effective_close = session.close_time
         elif session.session_date == as_of_local.date():
-            effective_close = min(session.close_time, as_of_minute)
+            elapsed_close = as_of_minute
+            if as_of_local.second == 0 and as_of_local.microsecond == 0:
+                elapsed_close -= timedelta(minutes=1)
+            effective_close = min(session.close_time, elapsed_close.time())
         else:
             continue
         if effective_close <= session.open_time:
