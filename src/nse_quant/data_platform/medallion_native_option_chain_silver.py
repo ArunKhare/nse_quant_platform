@@ -84,6 +84,15 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
     )
     conn.execute(
+        'CREATE TABLE IF NOT EXISTS "silver"."native_option_chain_session_receipts" ('
+        "capture_session_id VARCHAR PRIMARY KEY, parent_job_id VARCHAR NOT NULL, "
+        "job_id VARCHAR NOT NULL, lineage_sha256 VARCHAR NOT NULL, "
+        "source_snapshots BIGINT NOT NULL, source_observations BIGINT NOT NULL, "
+        "normalized_at TIMESTAMPTZ NOT NULL, "
+        "publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
+        "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
+    )
+    conn.execute(
         'CREATE TABLE IF NOT EXISTS "silver"."native_option_quotes" ('
         "source_observation_id VARCHAR PRIMARY KEY, revision_id VARCHAR NOT NULL, "
         "capture_event_id VARCHAR NOT NULL, envelope_hash VARCHAR NOT NULL, "
@@ -475,6 +484,24 @@ def normalize_native_option_chain_session(
                     ],
                 )
                 inserted += 1
+            conn.execute(
+                """
+                INSERT INTO silver.native_option_chain_session_receipts (
+                    capture_session_id, parent_job_id, job_id, lineage_sha256,
+                    source_snapshots, source_observations, normalized_at,
+                    publication_asserted, decision_eligibility_asserted
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, FALSE)
+                """,
+                [
+                    capture_session_id,
+                    parent_job_id,
+                    job_id,
+                    lineage_hash,
+                    len(events),
+                    len(prepared),
+                    normalized_at,
+                ],
+            )
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -493,3 +520,22 @@ def normalize_native_option_chain_session(
         "publication_asserted": False,
         "decision_eligibility_asserted": False,
     }
+
+
+def native_option_chain_session_normalized(
+    conn: Any, *, capture_session_id: str, parent_job_id: str
+) -> bool:
+    """Return whether this exact committed capture session has a durable Silver receipt."""
+    row = conn.execute(
+        """
+        SELECT parent_job_id, publication_asserted, decision_eligibility_asserted
+        FROM silver.native_option_chain_session_receipts
+        WHERE capture_session_id=?
+        """,
+        [capture_session_id],
+    ).fetchone()
+    if row is None:
+        return False
+    if row != (parent_job_id, False, False):
+        raise ValueError("NATIVE_OPTION_SILVER_SESSION_RECEIPT_CONFLICT")
+    return True
