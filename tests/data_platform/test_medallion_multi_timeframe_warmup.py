@@ -70,7 +70,7 @@ def _seed(
                     price - 0.5,
                     price + 0.1,
                     1000,
-                    datetime(2026, 11, 30, 10, 0, tzinfo=IST),
+                    candle_ts + timedelta(minutes=1),
                     False,
                     False,
                 )
@@ -148,6 +148,7 @@ def test_medallion_multi_timeframe_warmup_rejects_unrequested_timeframe() -> Non
             )
     finally:
         conn.close()
+
 
 def test_multitimeframe_gap_policy_ignores_exchange_overnight_closure(monkeypatch) -> None:
     monkeypatch.setattr(adapter, "TIMEFRAME_REQUIREMENTS", {"60m": 12})
