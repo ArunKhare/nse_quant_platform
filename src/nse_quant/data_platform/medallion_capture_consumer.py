@@ -11,11 +11,11 @@ import hashlib
 import json
 import os
 import time
-from datetime import UTC, datetime
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterator
 
 import duckdb
 
@@ -29,7 +29,6 @@ from nse_quant.data_platform.native_kite_capture import (
     VerifiedSegment,
     verify_sealed_session,
 )
-
 
 _CAPTURE_COMMANDS = {"capture.kite_raw@1", "capture.kite_decoded_ticks@1"}
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
@@ -107,9 +106,7 @@ class MedallionCaptureConsumer:
                 }
                 if exc.errno not in lock_conflict_errnos:
                     raise
-                raise MedallionOwnerAlreadyRunning(
-                    "Another Medallion store owner holds the database lock"
-                ) from exc
+                raise MedallionOwnerAlreadyRunning("Another Medallion store owner holds the database lock") from exc
             try:
                 yield
             finally:
@@ -188,12 +185,8 @@ class MedallionCaptureConsumer:
         )
 
     @staticmethod
-    def _preserve_acknowledgements(
-        session_dir: Path, manifests: ManifestStore
-    ) -> list[dict[str, object]]:
-        start = json.loads(
-            (session_dir / "session_start.json").read_text(encoding="utf-8")
-        )
+    def _preserve_acknowledgements(session_dir: Path, manifests: ManifestStore) -> list[dict[str, object]]:
+        start = json.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
         if start.get("acknowledgement_version") != 1:
             return []
         preserved: list[dict[str, object]] = []
@@ -233,10 +226,7 @@ class MedallionCaptureConsumer:
             "command": "medallion.ingest_kite_session@1",
             "session_id": session_id,
             "acknowledgements": acknowledgement_refs,
-            "segments": [
-                {"file": item.path.name, "sha256": item.sha256, "records": item.records}
-                for item in segments
-            ],
+            "segments": [{"file": item.path.name, "sha256": item.sha256, "records": item.records} for item in segments],
             "target_db": str(self.medallion_db),
             "actor": self.actor,
             "code_revision": self.code_revision,
@@ -275,9 +265,7 @@ class MedallionCaptureConsumer:
                     "segment": segment.path.name,
                     "sha256": segment.sha256,
                 }
-                segment_bytes = json.dumps(
-                    segment_plan, sort_keys=True, separators=(",", ":")
-                ).encode()
+                segment_bytes = json.dumps(segment_plan, sort_keys=True, separators=(",", ":")).encode()
                 manifests.put(segment_bytes)
                 child = ledger.plan_job(
                     command_name="medallion.ingest_kite_segment@1",
@@ -288,9 +276,7 @@ class MedallionCaptureConsumer:
                     config_hash=_INGEST_CONFIG_HASH,
                 )
                 with ledger.execution(child):
-                    batch_key = (
-                        f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
-                    )
+                    batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
                     receipt = store.append_batch(
                         events,
                         batch_key=batch_key,
@@ -303,9 +289,7 @@ class MedallionCaptureConsumer:
                         "receipt": asdict(receipt),
                     }
                     receipts.append(item)
-                    manifests.put(
-                        json.dumps(item, sort_keys=True, separators=(",", ":")).encode()
-                    )
+                    manifests.put(json.dumps(item, sort_keys=True, separators=(",", ":")).encode())
             table = qualified_bronze_name(conn, "event_variants")
             conflicts = conn.execute(
                 f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
@@ -324,9 +308,7 @@ class MedallionCaptureConsumer:
                 "conflicting_capture_id_count": conflicts[0],
                 "receipts": receipts,
             }
-            manifests.put(
-                json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
-            )
+            manifests.put(json.dumps(result, sort_keys=True, separators=(",", ":")).encode())
         conn.execute("BEGIN TRANSACTION")
         try:
             conn.execute(
@@ -350,13 +332,10 @@ class MedallionCaptureConsumer:
         return result
 
     @staticmethod
-    def _session_receipt_exists(
-        conn: duckdb.DuckDBPyConnection, session_id: str
-    ) -> bool:
+    def _session_receipt_exists(conn: duckdb.DuckDBPyConnection, session_id: str) -> bool:
         return (
             conn.execute(
-                "SELECT 1 FROM medallion_audit.capture_session_receipts "
-                "WHERE capture_session_id = ?",
+                "SELECT 1 FROM medallion_audit.capture_session_receipts WHERE capture_session_id = ?",
                 [session_id],
             ).fetchone()
             is not None
@@ -400,14 +379,10 @@ class MedallionCaptureConsumer:
                     continue
                 segments = verify_sealed_session(session_dir)
                 if not segments:
-                    outcomes.append(
-                        {"status": "EMPTY_SESSION", "session": session_dir.name}
-                    )
+                    outcomes.append({"status": "EMPTY_SESSION", "session": session_dir.name})
                     continue
                 audit_job_id = final.get("audit_job_id")
-                if not isinstance(audit_job_id, str) or not self._capture_audit_succeeded(
-                    session_dir, audit_job_id
-                ):
+                if not isinstance(audit_job_id, str) or not self._capture_audit_succeeded(session_dir, audit_job_id):
                     outcomes.append(
                         {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
                     )
@@ -421,9 +396,7 @@ class MedallionCaptureConsumer:
                     }
                 )
                 continue
-            outcome = self._ingest_session(
-                conn, store, ledger, manifests, session_dir, segments
-            )
+            outcome = self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
             self._completed_session_ids.add(session_id)
             outcomes.append(outcome)
         return outcomes
