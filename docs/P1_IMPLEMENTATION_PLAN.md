@@ -266,6 +266,10 @@ uv run ruff check src/nse_quant/ops/redis_heartbeat.py src/nse_quant/ops/redis_h
 uv run mypy src/nse_quant/ops/redis_heartbeat.py src/nse_quant/ops/redis_health.py scripts/inspect/redis_process_health.py tests/ops/test_redis_heartbeat.py tests/ops/test_redis_health.py
 ```
 
+**Acceptance:** target-environment focused QA and full Ruff, mypy and pytest
+gates were user-confirmed on 2026-11-30. Optional real-Redis outage/recovery
+testing remains a separate environment-level check.
+
 ## 6. Medallion — MD-01 through MD-03
 
 Implementation must follow the target contracts in the charter and
@@ -281,6 +285,62 @@ Implementation must follow the target contracts in the charter and
 - Do not treat enriched legacy option-stream rows as raw observations.
 - Do not place calculated IV/Greeks, IV30, RV/VRP, spot features or regimes
   in Bronze.
+
+### 6.1 MD-01 — direct capture intake handoff
+
+**Capture-side implementation observed:**
+
+- The existing `kite_stream` WebSocket remains the sole live capture owner;
+  no second Kite subscription or independent raw-capture process is started.
+- Its existing decoded `on_ticks` callback submits each provider tick to a
+  process-local bounded queue. It does not perform journal file writes or
+  `fsync` on the callback thread.
+- A dedicated journal worker batches up to 256 queued observations per write.
+  It appends ordered JSONL envelopes and fsyncs the touched segment before
+  writing an acknowledgement checkpoint.
+- The queue capacity is 8,192 observations. The worker exposes submitted,
+  durable, pending and rejected counts plus its last error.
+- The envelope retains the session-local source record sequence, receipt
+  timestamp, optional exchange timestamp, provider instrument token, exact
+  decoded tick JSON and SHA-256 payload hash. The representation is explicitly
+  `kite_decoded_tick_json@1`; this is not a byte-for-byte raw WebSocket frame.
+- A durable acknowledgement records the contiguous record range, payload
+  hashes, touched segments and data-durability timestamp. Session verification
+  checks the acknowledgement sequence and hashes against the sealed records.
+- Queue overflow, serialization failure, persistence failure or shutdown
+  timeout marks the capture session failed. Previously accepted queue entries
+  are drained when possible, but the session is not eligible for automatic
+  Bronze ingestion. The operational market-data writer continues independently;
+  intake failure is surfaced as degraded status, not silently treated as durable.
+- The journal is rooted under the configured Medallion Bronze root at
+  `journals/{capture_session_id}`. Its session-scoped audit ledger is separate
+  from the three primary operational/Medallion databases.
+- `kite_stream` does not open or write `medallion.duckdb`. Existing
+  `market_data.duckdb` operational writes and legacy option-stream/native-chain
+  snapshot paths remain transitional until separately migrated.
+
+**MD-01 capture-side acceptance:**
+
+- [x] The existing capture owner produces the intake; no duplicate Kite
+      subscriber is introduced.
+- [x] Tick callbacks enqueue without journal disk I/O or waiting on the writer.
+- [x] Queue and batch sizes are bounded; accepted records are durably
+      acknowledged only after segment fsync and checkpoint persistence.
+- [x] Receipt/source clocks, provider token, local ordering and payload hashes
+      are retained and verified.
+- [x] Queue overflow and persistence failures produce an explicitly failed
+      session; already accepted records are drained when possible.
+- [x] Status exposes submitted/durable/pending/rejected counts and failure state.
+- [ ] Focused Windows tests and full Ruff, mypy and pytest gates pass.
+- [ ] Sustained-volume, disk-full, process-crash and Windows restart/recovery
+      acceptance pass.
+- [ ] A single Medallion store owner continuously consumes acknowledged
+      sessions into the unified `medallion.duckdb` Bronze schema. The existing
+      operator-driven `drain_capture` command still targets the transitional
+      dedicated Bronze store; this is not yet the target continuous consumer.
+
+The capture-side implementation does not authorize operational cutover,
+decision eligibility, paper-loop consumer migration or live broker execution.
 
 ### Silver
 
