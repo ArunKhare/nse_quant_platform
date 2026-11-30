@@ -664,6 +664,36 @@ class MedallionCaptureConsumer:
             raise
 
 
+    def _persist_rbi_session_rate_freeze_on_owner_connection(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        metadata: dict[str, object],
+        rate: tuple[bytes, str],
+    ) -> dict[str, object]:
+        """Persist using the connection already owned by the active owner loop."""
+        return rbi_session_freeze_store.persist(
+            conn,
+            metadata=metadata,
+            rate=rate,
+            actor_id=self.actor,
+            code_revision=self.code_revision,
+        )
+
+    def _replay_rbi_session_rate_freeze_on_owner_connection(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        underlying: str,
+        session_id: str,
+    ) -> dict[str, object]:
+        """Recover using the connection already owned by the active owner loop."""
+        return rbi_session_freeze_store.replay(
+            conn,
+            underlying=underlying,
+            session_id=session_id,
+        )
+
     def persist_rbi_session_rate_freeze(
         self,
         *,
@@ -674,12 +704,8 @@ class MedallionCaptureConsumer:
         with self._owner_lock():
             conn, _store, _ledger = self._open_store()
             try:
-                return rbi_session_freeze_store.persist(
-                    conn,
-                    metadata=metadata,
-                    rate=rate,
-                    actor_id=self.actor,
-                    code_revision=self.code_revision,
+                return self._persist_rbi_session_rate_freeze_on_owner_connection(
+                    conn, metadata=metadata, rate=rate
                 )
             finally:
                 conn.close()
@@ -694,10 +720,8 @@ class MedallionCaptureConsumer:
         with self._owner_lock():
             conn, _store, _ledger = self._open_store()
             try:
-                return rbi_session_freeze_store.replay(
-                    conn,
-                    underlying=underlying,
-                    session_id=session_id,
+                return self._replay_rbi_session_rate_freeze_on_owner_connection(
+                    conn, underlying=underlying, session_id=session_id
                 )
             finally:
                 conn.close()
