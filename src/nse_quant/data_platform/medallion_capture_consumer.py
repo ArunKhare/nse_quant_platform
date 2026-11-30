@@ -836,13 +836,16 @@ class MedallionCaptureConsumer:
             }
 
         pin_value = rbi_outcome.get("assessment_pin")
+        forward_provider = self.kite_forward_provider
+        if forward_provider is None:
+            raise ValueError("NATIVE_SURFACE_OWNER_KITE_PROVIDER_UNAVAILABLE")
         if not isinstance(pin_value, dict):
             raise ValueError("NATIVE_SURFACE_OWNER_RBI_ASSESSMENT_PIN_MISSING")
         result = native_surface_reference_owner.acquire_resolve_and_freeze_native_surface_references(
             bronze,
             silver,
             calendar_provider=build_nse_expiry_calendar_provider(session_day),
-            forward_provider=self.kite_forward_provider,
+            forward_provider=forward_provider,
             underlying=underlying,
             session_id=session_id,
             session_date=session_day,
@@ -905,7 +908,10 @@ class MedallionCaptureConsumer:
                         and last_reference_outcome is not None
                         and time.monotonic() >= next_native_retry_at
                     ):
-                        session = self.trading_calendar.session_for_date(current_day, include_special=True)
+                        calendar = self.trading_calendar
+                        if calendar is None:
+                            raise RuntimeError("NATIVE_SURFACE_OWNER_GOVERNED_CALENDAR_UNAVAILABLE")
+                        session = calendar.session_for_date(current_day, include_special=True)
                         now_local = datetime.now(IST)
                         if session is not None and session.contains(now_local):
                             for underlying in self.native_surface_underlyings:
