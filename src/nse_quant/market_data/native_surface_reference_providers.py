@@ -7,11 +7,7 @@ Neither provider is registered globally or selected implicitly.
 
 from __future__ import annotations
 
-import csv
-import gzip
 import hashlib
-import io
-import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -43,56 +39,13 @@ def _expiry_close(value: date) -> datetime:
     return datetime.combine(value, time(15, 30), tzinfo=IST)
 
 
-def _parse_expiry(value: object) -> date:
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    if not isinstance(value, str):
-        raise ValueError("NSE_CONTRACT_EXPIRY_INVALID")
-    for fmt in ("%Y-%m-%d", "%d-%b-%Y", "%d-%B-%Y", "%d/%m/%Y"):
-        try:
-            return datetime.strptime(value.strip(), fmt).date()
-        except ValueError:
-            pass
-    raise ValueError("NSE_CONTRACT_EXPIRY_INVALID")
-
-
-def _csv_rows(raw: bytes) -> list[dict[str, str]]:
-    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_CONTRACT_MASTER_BYTES:
-        raise ValueError("NSE_CONTRACT_MASTER_SIZE_INVALID")
-    if raw[:2] == b"\x1f\x8b":
-        try:
-            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
-                raw = compressed.read(MAX_CONTRACT_MASTER_BYTES + 1)
-        except OSError as exc:
-            raise ValueError("NSE_CONTRACT_MASTER_GZIP_INVALID") from exc
-        if not raw or len(raw) > MAX_CONTRACT_MASTER_BYTES:
-            raise ValueError("NSE_CONTRACT_MASTER_DECOMPRESSED_SIZE_INVALID")
-    try:
-        reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
-        if not reader.fieldnames:
-            raise ValueError("NSE_CONTRACT_MASTER_HEADER_MISSING")
-        return [{str(key).strip(): str(value or "").strip() for key, value in row.items()} for row in reader]
-    except UnicodeDecodeError as exc:
-        raise ValueError("NSE_CONTRACT_MASTER_ENCODING_INVALID") from exc
-
-
-def _column(row: Mapping[str, str], names: tuple[str, ...]) -> str:
-    for name in names:
-        value = row.get(name)
-        if value:
-            return value
-    raise ValueError("NSE_CONTRACT_MASTER_REQUIRED_COLUMN_MISSING")
-
-
 class NSEExpiryCalendarProvider:
-    """NSE contract-master adapter; transport must supply official NSE file bytes.
+    """NSE official F&O-MII contract-master source adapter.
 
-    fetch_contract_master returns (raw_file_bytes, release_id, first_seen_at).
-    The caller is responsible for downloading only the official NSE F&O-MII
-    contract file and retaining the source URL/release identity in its transport
-    audit. The provider does not scrape NSE pages or bypass NSE terms.
+    fetch_contract_master returns (exact compressed or plain file bytes,
+    official release filename/identity, collector first-seen clock). The raw
+    file bytes are retained unchanged in Bronze and decoded by the dedicated
+    NSE Silver normalizer.
     """
 
     provider_id = NSE_PROVIDER_ID
@@ -122,40 +75,26 @@ class NSEExpiryCalendarProvider:
     ) -> tuple[ProviderPayload, ...]:
         if dataset != CALENDAR_DATASET or not subject or subject.strip() != subject:
             raise ValueError("NSE_EXPIRY_CALENDAR_REQUEST_MISMATCH")
-        start = _aware_utc(from_dt, "NSE_EXPIRY_CALENDAR_AWARE_RANGE_REQUIRED").date()
-        end = _aware_utc(to_dt, "NSE_EXPIRY_CALENDAR_AWARE_RANGE_REQUIRED").date()
+        start = _aware_utc(from_dt, "NSE_EXPIRY_CALENDAR_AWARE_RANGE_REQUIRED")
+        end = _aware_utc(to_dt, "NSE_EXPIRY_CALENDAR_AWARE_RANGE_REQUIRED")
         if start > end:
             raise ValueError("NSE_EXPIRY_CALENDAR_RANGE_INVALID")
         raw, release_id, first_seen = self._fetch_contract_master()
         first_seen = _aware_utc(first_seen, "NSE_CONTRACT_MASTER_FIRST_SEEN_INVALID")
         received_at = _aware_utc(self._clock(), "NSE_CONTRACT_MASTER_RECEIPT_INVALID")
-        if first_seen > received_at or not release_id or release_id.strip() != release_id:
+        if (
+            not isinstance(raw, bytes)
+            or not 0 < len(raw) <= MAX_CONTRACT_MASTER_BYTES
+            or not isinstance(release_id, str)
+            or not release_id
+            or release_id.strip() != release_id
+            or len(release_id.encode()) > 48
+            or first_seen > received_at
+        ):
             raise ValueError("NSE_CONTRACT_MASTER_RELEASE_INVALID")
-        rows = _csv_rows(raw)
-        expiries: set[date] = set()
-        for row in rows:
-            symbol = _column(row, ("SYMBOL", "Underlying", "TckrSymb", "UNDERLYING"))
-            if symbol != subject:
-                continue
-            instrument = _column(row, ("INSTRUMENT", "Instrument", "FinInstrmTp", "INSTRUMENT_TYPE")).upper()
-            if instrument not in {"FUTIDX", "FUTSTK", "OPTIDX", "OPTSTK", "FUT", "CE", "PE", "IDF", "STF", "IDO", "STO"}:
-                continue
-            expiry = _parse_expiry(_column(row, ("FinInstrmActlXpryDt", "EXPIRY_DT", "Expiry", "XpryDt", "EXPIRY")))
-            if start <= expiry <= end:
-                expiries.add(expiry)
-        if not expiries:
-            raise ValueError("NSE_EXPIRY_CALENDAR_NO_LISTED_CONTRACTS")
-        closes = [_expiry_close(item).isoformat() for item in sorted(expiries)]
-        document = {
-            "source": f"NSE_FO_MII_CONTRACT_MASTER:{release_id}",
-            "available_at": first_seen.isoformat(),
-            "closes": closes,
-        }
-        payload = _canonical(document)
-        record_id = hashlib.sha256(
-            b"nse-expiry-calendar\x00" + release_id.encode() + b"\x00" + subject.encode() + b"\x00" + payload
-        ).hexdigest()
-        return (ProviderPayload(record_id, payload, first_seen, received_at),)
+        digest = hashlib.sha256(raw).hexdigest()
+        record_id = f"nsefo:{release_id}:{digest}"
+        return (ProviderPayload(record_id, raw, first_seen, received_at),)
 
 
 class KiteMatchedFuturesForwardProvider:
