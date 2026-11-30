@@ -40,6 +40,21 @@ _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _RELEASE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 
 
+def rbi_session_freeze_observation_id(*, session_id: str, underlying: str) -> str:
+    """Return the immutable surface-record scope for one underlying/session."""
+    if (
+        not isinstance(session_id, str)
+        or not session_id.strip()
+        or session_id.strip() != session_id
+        or not isinstance(underlying, str)
+        or not underlying.strip()
+        or underlying.strip() != underlying
+    ):
+        raise ValueError("RBI_TBILL_PROXY_SESSION_IDENTITY_REQUIRED")
+    identity = f"{METHODOLOGY_ID}|{underlying}|{session_id}".encode()
+    return hashlib.sha256(identity).hexdigest()
+
+
 def _canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
@@ -144,7 +159,7 @@ class RBI91DayTBillYieldNormalizer:
                 published_date = _iso_date(doc["published_date"], "RBI_TBILL_PROXY_PUBLICATION_DATE_INVALID")
                 if published_date < auction_date:
                     raise ValueError("RBI_TBILL_PROXY_PUBLICATION_BEFORE_AUCTION")
-                if isinstance(doc["tenor_days"], bool) or doc["tenor_days"] != TENOR_DAYS:
+                if type(doc["tenor_days"]) is not int or doc["tenor_days"] != TENOR_DAYS:
                     raise ValueError("RBI_TBILL_PROXY_TENOR_MISMATCH")
                 cutoff_price = _number(
                     doc["cutoff_price"], positive=True, code="RBI_TBILL_PROXY_CUTOFF_PRICE_INVALID"
@@ -157,12 +172,12 @@ class RBI91DayTBillYieldNormalizer:
 
                 first_seen_at = _aware_utc(doc["first_seen_at"], "RBI_TBILL_PROXY_FIRST_SEEN_CLOCK_INVALID")
                 source_clock = row.get("source_available_at")
-                if not isinstance(source_clock, datetime) or source_clock.tzinfo is None:
+                if (not isinstance(source_clock, datetime) or source_clock.tzinfo is None or source_clock.utcoffset() is None):
                     raise ValueError("RBI_TBILL_PROXY_SOURCE_CLOCK_MISSING")
                 if source_clock.astimezone(UTC) != first_seen_at:
                     raise ValueError("RBI_TBILL_PROXY_SOURCE_CLOCK_MISMATCH")
                 received_at = row.get("received_at")
-                if not isinstance(received_at, datetime) or received_at.tzinfo is None:
+                if (not isinstance(received_at, datetime) or received_at.tzinfo is None or received_at.utcoffset() is None):
                     raise ValueError("RBI_TBILL_PROXY_RECEIPT_CLOCK_INVALID")
                 received_utc = received_at.astimezone(UTC)
                 if first_seen_at > received_utc:
@@ -305,7 +320,8 @@ def resolve_rbi_91day_flat_proxy_artifact(
     first_seen_at = _aware_utc(observation.get("first_seen_at"), "RBI_TBILL_PROXY_FIRST_SEEN_CLOCK_INVALID")
     received_at = _aware_utc(observation.get("received_at"), "RBI_TBILL_PROXY_RECEIPT_CLOCK_INVALID")
     if (
-        observation.get("tenor_days") != TENOR_DAYS
+        type(observation.get("tenor_days")) is not int
+        or observation.get("tenor_days") != TENOR_DAYS
         or published_date > freeze_at.date()
         or auction_date > freeze_at.date()
         or first_seen_at > freeze_at
@@ -349,6 +365,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         "decision_eligibility_asserted": False,
         "session_id": session_id,
         "session_frozen_at": freeze_at.isoformat(),
+        "surface_observation_id": rbi_session_freeze_observation_id(session_id=session_id, underlying="NIFTY"),
         "auction_date": auction_date.isoformat(),
         "published_date": published_date.isoformat(),
         "first_seen_at": first_seen_at.isoformat(),
