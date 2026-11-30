@@ -66,6 +66,7 @@ class MedallionCaptureConsumer:
         if self.journal_root == self.manifest_root or self.journal_root in self.manifest_root.parents:
             raise ValueError("Ingestion manifests must be outside capture session directories")
         self._lock_path = self.medallion_db.parent / ".locks" / "medallion-store-owner.lock"
+        self._completed_session_ids: set[str] = set()
 
     @contextmanager
     def _owner_lock(self) -> Iterator[None]:
@@ -340,10 +341,10 @@ class MedallionCaptureConsumer:
                 session_id = final.get("capture_session_id")
                 if not isinstance(session_id, str) or not session_id.strip():
                     raise CaptureFailure("Capture session identity is missing")
+                if session_id in self._completed_session_ids:
+                    continue
                 if self._session_receipt_exists(conn, session_id):
-                    outcomes.append(
-                        {"status": "ALREADY_INGESTED", "session_id": session_id}
-                    )
+                    self._completed_session_ids.add(session_id)
                     continue
                 segments = verify_sealed_session(session_dir)
                 if not segments:
@@ -368,9 +369,11 @@ class MedallionCaptureConsumer:
                     }
                 )
                 continue
-            outcomes.append(
-                self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
+            outcome = self._ingest_session(
+                conn, store, ledger, manifests, session_dir, segments
             )
+            self._completed_session_ids.add(session_id)
+            outcomes.append(outcome)
         return outcomes
 
     def _open_store(self) -> tuple[duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger]:
