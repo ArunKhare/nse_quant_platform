@@ -33,10 +33,11 @@ def _assessment():
 
 
 def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset, subject, operation):
-    calls = []
+    ingest_calls: list[tuple[object, dict[str, object]]] = []
+    normalize_calls: list[dict[str, object]] = []
 
     def ingest(registry, conn, **kwargs):
-        calls.append((registry, kwargs))
+        ingest_calls.append((registry, kwargs))
         assert registry.get(provider.provider_id) is provider
         return {
             "batch_key": pipeline._batch_key(
@@ -52,7 +53,7 @@ def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset,
         }
 
     def normalize(*args, **kwargs):
-        calls.append(kwargs)
+        normalize_calls.append(kwargs)
         return _assessment()
 
     monkeypatch.setattr(pipeline, "ingest_reference_data", ingest)
@@ -70,13 +71,15 @@ def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset,
         code_revision=REVISION,
         acquisition_id=f"{provider.provider_id}:session-2026-11-30",
     )
-    assert len(calls) == 2
-    registry, request = calls[0]
+    assert len(ingest_calls) == 1
+    assert len(normalize_calls) == 1
+    registry, request = ingest_calls[0]
     assert registry.get(provider.provider_id) is provider
     assert request["dataset"] == dataset
     assert request["subject"] == subject
     assert request["acquisition_id"] == f"{provider.provider_id}:session-2026-11-30"
-    assert calls[1]["normalizer"].version in {"nse-expiry-calendar@1", "native-matched-forward@1"}
+    normalizer = normalize_calls[0]["normalizer"]
+    assert getattr(normalizer, "version", None) in {"nse-expiry-calendar@1", "native-matched-forward@1"}
     assert result["assessment_pin"] == {"revision_id": "b" * 64, "context_sha256": "c" * 64}
     assert result["decision_eligibility_asserted"] is False
 
