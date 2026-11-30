@@ -168,11 +168,7 @@ not silently change the selected market-data source.
 7. Add or revise the approved source-selection policy before using a new
    provider for backfill, research evidence or decision inputs.
 
-No external provider is configured by this tranche. No credentials, vendor
-priority, source precedence or automatic failover is introduced. The current
-entry points register Kite only; adding another adapter requires registering
-it in the relevant process and implementing the capability-specific method
-protocol before it can be selected.
+The RBI 91-day adapter is available as `nse_quant.market_data.rbi_tbill_auction_provider.RBI91DayTBillAuctionProvider`. It discovers official RBI cut-off result releases from the Government Securities Auction archive, cross-checks the 91-day auction date against the matching official auction notice, and retains the exact result/notice response bytes in the Bronze payload envelope. It records `first_seen_at` as the collector's first successful observation time; it does not treat RSS `pubDate` or the RBI page's date-only field as a precise publication timestamp. The adapter is not registered globally or enabled in a production owner loop by this change. Provider selection remains explicit; no source precedence or automatic fallback is introduced.
 
 ## Provider-neutral reference Silver assessment
 
