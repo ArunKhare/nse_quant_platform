@@ -269,6 +269,7 @@ def resolve_native_surface_reference_artifacts_with_rbi_proxy(
     forward_source_record_ids: Mapping[str, str],
     rbi_proxy_pin: SilverAssessmentPin,
     rbi_proxy_source_record_id: str,
+    calendar_normalizer: Any | None = None,
 ) -> dict[str, Any]:
     """Resolve calendar, matched forwards and RBI flat proxy from exact Silver pins.
 
@@ -312,7 +313,7 @@ def resolve_native_surface_reference_artifacts_with_rbi_proxy(
         silver_reader,
         revision_id=calendar_pin.revision_id,
         expected_context_sha256=calendar_pin.context_sha256,
-        normalizer=ExpiryCalendarNormalizer(),
+        normalizer=calendar_normalizer or ExpiryCalendarNormalizer(),
     )
     forward_assessment = read_reference_data_silver(
         bronze_reader,
