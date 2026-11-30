@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +40,7 @@ from nse_quant.market_data.published_snapshot_provider import (
 )
 from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
+    QuackSnapshotSession,
     connect_reader,
 )
 from nse_quant.market_data.replay_provider import (
@@ -275,7 +276,7 @@ def main() -> int:
                 native_quack_uri = f"quack:127.0.0.1:{settings.native_surface_quack.port}"
 
                 @contextmanager
-                def native_surface_reader():
+                def native_surface_reader() -> Iterator[QuackSnapshotSession]:
                     session = connect_native_surface_reader(
                         native_quack_uri,
                         str(settings.native_surface_quack.token),
