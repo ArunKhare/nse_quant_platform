@@ -273,7 +273,7 @@ def evaluate_medallion_har_rv_warmup(
         }
 
     persisted: dict[str, object] | None = None
-    if actor_id is not None and code_revision is not None:
+    if actor_id is not None and code_revision is not None and selected_pins:
         persisted = record_analytics_warmup_checkpoint(
             conn,
             checkpoint=warmup.checkpoint,
