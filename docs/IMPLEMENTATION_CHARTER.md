@@ -803,9 +803,15 @@ Implementation order is sequential:
    worker state/error diagnostics and recovery logs. Redis failure must never
    block market capture, decision/risk evaluation or broker order handling.
    It does not restart application processes, repair orders, alter process
-   locks or grant trading authority; target-environment QA remains pending.
-2. MD-01 through MD-03 in dependency order: durable direct-capture handoff,
-   Bronze preservation, Silver normalization/quality, continuous Gold
+   locks or grant trading authority; RD-04 target-environment QA/tests were
+   user-confirmed on 2026-11-30. Optional real-Redis outage/recovery acceptance
+   remains a separate environment-level check.
+2. MD-01 through MD-03 in dependency order. MD-01 now integrates a bounded
+   asynchronous, acknowledged decoded-tick journal into the existing
+   `kite_stream` owner; target-environment QA remains pending. This capture
+   slice does not implement the continuous Medallion store owner or unified
+   Bronze ingestion. MD-02 covers Bronze preservation and unified-store
+   ingestion; MD-03 covers Silver normalization/quality, continuous Gold
    computation, publication and exact retrieval.
 3. PT-01: audit and migrate all data-root consumers and subprocess inheritance.
 4. TF-01: enforce the canonical 1m source and completed-bar resampler at all
