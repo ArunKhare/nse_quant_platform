@@ -853,3 +853,48 @@ integration steps and must retain the exact configured observation ID/SHA-256
 pair. The existing dedicated native-IV30 sidecar provider is not silently
 selected as a fallback. Decision eligibility remains false and live order
 execution remains disabled.
+
+
+
+### Native IV30 Quack owner lifecycle and paper-loop cutover — implementation; QA pending
+
+The Medallion continuous owner now initializes the dedicated
+`native_surface_iv30_slot` on its existing unified Medallion writer
+connection, starts the authenticated loopback-only Quack service on a
+dedicated port, and publishes only after the S2 recording has been replayed
+and verified again through owner-connection APIs. Slot initialization is
+idempotent across owner restarts and validates the persisted schema.
+
+The paper loop now consumes the Quack receipt through
+`QuackNativeSurfaceIV30Provider`. It does not open `medallion.duckdb`,
+does not use the legacy native-IV30 sidecar provider as a fallback, and
+remains fail-closed when the Quack endpoint is disabled, unavailable, stale,
+future-dated or mismatched. The receipt remains observation-only with
+`decision_eligibility_asserted=false`; live order execution remains disabled.
+
+A separate `native_surface_quack` configuration prevents collision with the
+market-state Quack service. Enable the same endpoint configuration for the
+owner and paper-loop processes, and provide its secret only through the
+environment:
+
+```powershell
+$env:NATIVE_SURFACE_QUACK__ENABLED = "true"
+$env:NATIVE_SURFACE_QUACK__TOKEN = "<43-character-url-safe-token>"
+```
+
+The default endpoint is loopback port 8766; it must differ from the existing
+market-state Quack port. The service is started and stopped with the Medallion
+owner connection. Do not expose it beyond loopback or commit its token.
+
+**Focused QA (PowerShell):**
+
+```powershell
+uv run pytest tests/core/test_quack_settings.py tests/data_platform/test_native_surface_quack.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_capture_consumer.py -q
+uv run ruff check src/nse_quant/core/settings.py src/nse_quant/data_platform/native_surface_quack.py src/nse_quant/data_platform/medallion_capture_consumer.py scripts/run_paper_loop.py tests/core/test_quack_settings.py tests/data_platform/test_native_surface_quack.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_capture_consumer.py
+uv run mypy src/nse_quant/core/settings.py src/nse_quant/data_platform/native_surface_quack.py src/nse_quant/data_platform/medallion_capture_consumer.py scripts/run_paper_loop.py tests/core/test_quack_settings.py tests/data_platform/test_native_surface_quack.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_capture_consumer.py
+```
+
+This is software integration only. Real Quack extension/service startup,
+cross-process owner-to-paper consumption, restart/recovery and freshness
+acceptance must be exercised in the configured target environment. No
+decision eligibility or live execution authority is granted.
