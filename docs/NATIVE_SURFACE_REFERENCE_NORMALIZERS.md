@@ -190,6 +190,7 @@ Modules:
 - `nse_quant.market_data.rbi_tbill_auction_provider.RBI91DayTBillAuctionProvider`
 - `nse_quant.data_platform.rbi_91day_tbill_proxy.RBI91DayTBillYieldNormalizer`
 - `nse_quant.data_platform.rbi_91day_tbill_proxy.resolve_rbi_91day_flat_proxy_artifact`
+- `nse_quant.data_platform.native_surface_reference_resolver.resolve_native_surface_reference_artifacts_with_rbi_proxy`
 
 The provider uses the RBI Government Securities Auction press-release archive
 (`FS_PressRelease.aspx?fn=2757`). It discovers 91/182/364-day T-bill cut-off
@@ -213,8 +214,11 @@ not emit an expiry-specific `annual_rate`.
 
 After ingesting the provider payload with the existing
 `ingest_reference_data` function and normalizing the exact Bronze batch with
-`normalize_reference_data_batch`, call
-`resolve_rbi_91day_flat_proxy_artifact` with the exact Silver assessment pin,
+`normalize_reference_data_batch`, use
+`resolve_native_surface_reference_artifacts_with_rbi_proxy` to combine exact
+calendar and matched-forward Silver pins with the RBI proxy pin. The lower-level
+`resolve_rbi_91day_flat_proxy_artifact` can also be used independently. The
+combined resolver accepts the exact RBI Silver assessment pin,
 source-record ID, NSE session start, session ID, underlying and selected
 expiry closes. The resolver enforces:
 - exact Silver revision/context and source-record selection;
@@ -245,7 +249,7 @@ decision eligibility, live execution, existing daily IV30 path or
 Focused QA:
 
 ```powershell
-uv run pytest tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_reference_normalizers.py tests/data_platform/test_native_surface_reference_resolver.py -q
-uv run ruff check src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py
-uv run mypy src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py
+uv run pytest tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_rbi_proxy_resolver.py tests/data_platform/test_native_surface_reference_normalizers.py tests/data_platform/test_native_surface_reference_resolver.py -q
+uv run ruff check src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py src/nse_quant/data_platform/native_surface_reference_resolver.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_rbi_proxy_resolver.py
+uv run mypy src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py src/nse_quant/data_platform/native_surface_reference_resolver.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_rbi_proxy_resolver.py
 ```
