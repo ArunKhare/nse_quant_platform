@@ -9,6 +9,8 @@ from typing import Any
 
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as CODEC_VERSION,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import (
     derive_records,
     replay_snapshot,
 )
@@ -90,8 +92,10 @@ def _read_recording_bytes_unchecked(
     for value in (source_label, snapshot_id, capture_event_id, envelope_hash):
         if not isinstance(value, str) or not value.strip():
             raise NativeBronzeRejected("NATIVE_BRONZE_EXACT_PINS_REQUIRED")
-    if any(len(value) != 64 or any(char not in "0123456789abcdef" for char in value)
-           for value in (snapshot_id, capture_event_id, envelope_hash)):
+    if any(
+        len(value) != 64 or any(char not in "0123456789abcdef" for char in value)
+        for value in (snapshot_id, capture_event_id, envelope_hash)
+    ):
         raise NativeBronzeRejected("NATIVE_BRONZE_HASH_PIN_INVALID")
 
     rows = conn.execute(
@@ -109,16 +113,32 @@ def _read_recording_bytes_unchecked(
         raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
     row = rows[0]
     (
-        event_id, stored_envelope_hash, ingest_sequence, source, session_id,
-        source_record_id, received_at, recorded_at, exchange_ts, payload_value,
-        payload_hash, payload_format, origin_kind, envelope_json, batch_key, child_job_id,
+        event_id,
+        stored_envelope_hash,
+        ingest_sequence,
+        source,
+        session_id,
+        source_record_id,
+        received_at,
+        recorded_at,
+        exchange_ts,
+        payload_value,
+        payload_hash,
+        payload_format,
+        origin_kind,
+        envelope_json,
+        batch_key,
+        child_job_id,
     ) = row
     if (
         stored_envelope_hash != envelope_hash
         or source != SOURCE
-        or not isinstance(session_id, str) or not session_id
-        or not isinstance(source_record_id, str) or not source_record_id
-        or type(ingest_sequence) is not int or ingest_sequence <= 0
+        or not isinstance(session_id, str)
+        or not session_id
+        or not isinstance(source_record_id, str)
+        or not source_record_id
+        or type(ingest_sequence) is not int
+        or ingest_sequence <= 0
         or payload_format != PAYLOAD_FORMAT
         or origin_kind != "live_provider"
         or not isinstance(payload_value, (bytes, bytearray))
@@ -140,9 +160,7 @@ def _read_recording_bytes_unchecked(
     snapshot = snapshot_doc.get("snapshot")
     if not isinstance(snapshot, dict):
         raise NativeBronzeRejected("NATIVE_BRONZE_SNAPSHOT_REQUIRED")
-    expected_source_label = (
-        f"kite_live_option_chain:{session_id}:{snapshot.get('ts')}:{snapshot.get('expiry')}"
-    )
+    expected_source_label = f"kite_live_option_chain:{session_id}:{snapshot.get('ts')}:{snapshot.get('expiry')}"
     source_time = _aware(datetime.fromisoformat(str(snapshot.get("ts"))))
     if (
         event_id != expected_event_id
@@ -172,9 +190,12 @@ def _read_recording_bytes_unchecked(
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_RECEIPT_MISSING_OR_AMBIGUOUS")
     parent_job_id, plan_hash, segment_count, record_count, ingested_at = receipts[0]
     if (
-        not isinstance(plan_hash, str) or len(plan_hash) != 64
-        or type(segment_count) is not int or segment_count < 1
-        or type(record_count) is not int or record_count < 1
+        not isinstance(plan_hash, str)
+        or len(plan_hash) != 64
+        or type(segment_count) is not int
+        or segment_count < 1
+        or type(record_count) is not int
+        or record_count < 1
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_RECEIPT_INVALID")
     session_counts = conn.execute(
@@ -199,11 +220,15 @@ def _read_recording_bytes_unchecked(
     segment_name, segment_hash = segment_identity.rsplit(":", 1)
     if len(segment_hash) != 64 or any(char not in "0123456789abcdef" for char in segment_hash):
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_IDENTITY_INVALID")
-    expected_child_scope = "sha256:" + _sha(_canonical({
-        "session_id": session_id,
-        "segment": segment_name,
-        "sha256": segment_hash,
-    }))
+    expected_child_scope = "sha256:" + _sha(
+        _canonical(
+            {
+                "session_id": session_id,
+                "segment": segment_name,
+                "sha256": segment_hash,
+            }
+        )
+    )
     if child[4] != expected_child_scope:
         raise NativeBronzeRejected("NATIVE_BRONZE_SEGMENT_AUDIT_SCOPE_MISMATCH")
 
@@ -252,10 +277,14 @@ def _read_recording_bytes_unchecked(
         or artifacts[0][1] != child_job_id
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_LINEAGE_INVALID")
-    expected_batch_fingerprint = _sha(_canonical({
-        "input_file_hash": batch[1],
-        "events": [(item[0], item[1]) for item in batch_events],
-    }))
+    expected_batch_fingerprint = _sha(
+        _canonical(
+            {
+                "input_file_hash": batch[1],
+                "events": [(item[0], item[1]) for item in batch_events],
+            }
+        )
+    )
     if batch[0] != expected_batch_fingerprint or event_id not in {item[0] for item in batch_events}:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
 
@@ -279,10 +308,21 @@ def _read_recording_bytes_unchecked(
 
     metadata = {
         "version": VERSION,
-        "event": [event_id, envelope_hash, ingest_sequence, source, session_id, source_record_id,
-                  _aware(received_at).isoformat(), _aware(recorded_at).isoformat(),
-                  _aware(exchange_ts).isoformat() if exchange_ts is not None else None,
-                  payload_hash, payload_format, origin_kind, envelope_json],
+        "event": [
+            event_id,
+            envelope_hash,
+            ingest_sequence,
+            source,
+            session_id,
+            source_record_id,
+            _aware(received_at).isoformat(),
+            _aware(recorded_at).isoformat(),
+            _aware(exchange_ts).isoformat() if exchange_ts is not None else None,
+            payload_hash,
+            payload_format,
+            origin_kind,
+            envelope_json,
+        ],
         "snapshot_id": snapshot_id,
         "session_receipt": [parent_job_id, plan_hash, segment_count, record_count, _aware(ingested_at).isoformat()],
         "parent_job": [parent[0], parent[2], parent[4], parent[5], parent[6]],
@@ -308,9 +348,7 @@ def read_recording_bytes(
     envelope_hash: str,
 ) -> tuple[str, bytes]:
     """Read one exact recording in a read-only, transactionally consistent snapshot."""
-    readonly = conn.execute(
-        "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
-    ).fetchall()
+    readonly = conn.execute("SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()").fetchall()
     if readonly != [(True,)]:
         raise NativeBronzeRejected("NATIVE_BRONZE_READONLY_READER_REQUIRED")
     conn.execute("BEGIN TRANSACTION")
