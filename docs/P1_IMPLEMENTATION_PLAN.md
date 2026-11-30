@@ -607,7 +607,7 @@ sidecar are not retired by this tranche.
 **Focused QA (PowerShell):**
 
 ```powershell
-uv run pytest tests/data_platform/test_medallion_native_option_chain_silver.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_bronze.py -q
+uv run pytest tests/data_platform/test_medallion_native_option_chain_silver.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_capture_consumer.py -q
 uv run ruff check src/nse_quant/data_platform/medallion_native_option_chain_bronze.py src/nse_quant/data_platform/medallion_native_option_chain_silver.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_silver.py
 uv run mypy src/nse_quant/data_platform/medallion_native_option_chain_bronze.py src/nse_quant/data_platform/medallion_native_option_chain_silver.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_silver.py
 ```
@@ -616,8 +616,8 @@ After focused QA, run the repository-wide gates in Section 11. This tranche
 does not grant Gold publication, paper-loop eligibility or live execution
 authority.
 
-The capture-side implementation does not authorize operational cutover,
-decision eligibility, paper-loop consumer migration or live broker execution.
+The capture-side implementation alone does not authorize operational cutover,
+decision eligibility or live broker execution.
 
 **Focused QA (PowerShell):**
 
