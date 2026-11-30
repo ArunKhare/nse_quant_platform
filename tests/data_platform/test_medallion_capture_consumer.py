@@ -74,6 +74,42 @@ def _capture_session(
     return session_dir
 
 
+
+def _capture_historical_candle_session(journal_root: Path, name: str) -> Path:
+    session_dir = journal_root / name
+    journal = RawFrameJournal(
+        session_dir,
+        name,
+        source="kite_rest_historical",
+    )
+    audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
+    try:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        job = ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id="kite_stream",
+            scope_ref=name,
+            code_revision="capture-test-revision",
+            config_hash="d" * 64,
+        )
+        ledger.transition(job, JobState.RUNNING)
+        worker = RawFrameJournalWorker(journal, audit_job_id=job)
+        received_at = datetime(2026, 11, 30, 10, 1, tzinfo=UTC)
+        payload = b'{"date":"2026-11-30T10:00:00+05:30","open":100}'
+        assert worker.submit_observation(
+            payload,
+            payload_format="kite_historical_candle_json@1",
+            received_at=received_at,
+            exchange_ts=received_at,
+            instrument_ref="NSE:NIFTY:256265",
+        )
+        assert worker.close(clean=True)
+        ledger.transition(job, JobState.SUCCEEDED)
+    finally:
+        audit_conn.close()
+    return session_dir
+
 def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
     root = tmp_path / "medallion"
     return MedallionCaptureConsumer(
@@ -332,3 +368,28 @@ def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
             session_id="native-session",
             first_sequence=1,
         )
+
+
+def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    _capture_historical_candle_session(journal_root, "historical-candles")
+
+    outcomes = _consumer(tmp_path, journal_root).run_once()
+    assert len(outcomes) == 1
+    assert outcomes[0]["status"] == "INGESTED"
+    assert outcomes[0]["silver"] is None
+
+    conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        row = conn.execute(
+            f"SELECT source, payload_format, instrument_ref FROM {variants}"
+        ).fetchone()
+        assert row == (
+            "kite_rest_historical",
+            "kite_historical_candle_json@1",
+            "NSE:NIFTY:256265",
+        )
+    finally:
+        conn.close()
