@@ -82,15 +82,14 @@ class TechnicalIndicatorsPlugin(EvidencePlugin):
             interval_minutes = self._interval_minutes(timeframe)
             required_bars = max(self._settings.ema_periods)
 
-            completed = list(
-                latest_completed_session_candles(
-                    candles,
-                    interval_minutes=interval_minutes,
-                    limit=required_bars,
-                    as_of=as_of,
-                    calendar=self._calendar,
-                ).candles
+            session_result = latest_completed_session_candles(
+                candles,
+                interval_minutes=interval_minutes,
+                limit=required_bars,
+                as_of=as_of,
+                calendar=self._calendar,
             )
+            completed = list(session_result.candles)
 
             closes = [candle.close for candle in completed]
             highs = [candle.high for candle in completed]
@@ -123,6 +122,7 @@ class TechnicalIndicatorsPlugin(EvidencePlugin):
                 "atr_normalized_momentum": momentum,
                 "ema20_distance": ema20_distance,
                 "rsi_divergence": None,
+                "source_quality": session_result.quality_summary,
                 "complete": (
                     rsi is not None
                     and macd is not None
