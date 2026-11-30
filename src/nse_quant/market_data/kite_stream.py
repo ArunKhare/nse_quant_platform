@@ -638,6 +638,9 @@ def main() -> int:
 
         def on_ticks(client, ticks):
             received_at = datetime.now(UTC)
+            if capture_intake_worker is not None:
+                for raw_tick in ticks:
+                    capture_intake_worker.submit_tick(raw_tick, received_at=received_at)
             with lock:
                 for raw_tick in ticks:
                     token = int(raw_tick["instrument_token"])
@@ -844,6 +847,21 @@ def main() -> int:
                     "completed_spot_candles": len(completed),
                     "medallion_option_stream": medallion_status,
                     "medallion_native_option_chain": native_medallion_status,
+                    "capture_intake": (
+                        {
+                            "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
+                            "session_id": run_id,
+                            "session_dir": str(capture_intake_session_dir),
+                            "submitted": capture_intake_worker.submitted_count,
+                            "durable": capture_intake_worker.durable_count,
+                            "pending": capture_intake_worker.pending_count,
+                            "rejected": capture_intake_worker.rejected_count,
+                            "last_error": capture_intake_worker.last_error,
+                            "decision_eligibility_asserted": False,
+                        }
+                        if capture_intake_worker is not None
+                        else capture_intake_status
+                    ),
                 },
             )
 
