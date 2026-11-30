@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from nse_quant.core.trading_calendar import TradingSession
 from nse_quant.market_data.candle_resampler import ResampledCandle
@@ -41,6 +42,8 @@ class SessionResampleResult:
     interval_minutes: int
     candles: tuple[ResampledCandle, ...]
     quality: SessionCandleQuality
+    as_of: datetime | None = None
+    source_pins: tuple[tuple[str, str, str], ...] = ()
 
 
 def expected_session_minute_timestamps(session: TradingSession) -> tuple[datetime, ...]:
@@ -155,4 +158,82 @@ def resample_session_candles(
         interval_minutes=interval_minutes,
         candles=tuple(buckets),
         quality=quality,
+    )
+
+
+
+def resample_medallion_session(
+    conn: Any,
+    *,
+    symbol: str,
+    instrument_token: int,
+    session: TradingSession,
+    interval_minutes: int,
+    as_of: datetime,
+) -> SessionResampleResult:
+    """Read exact latest-as-of Silver candle revisions and resample one session.
+
+    The returned source_pins identify every selected source observation,
+    immutable revision and payload hash. The caller must persist these pins
+    alongside any downstream artifact; this function grants no eligibility.
+    """
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("MEDALLION_SESSION_SYMBOL_REQUIRED")
+    if type(instrument_token) is not int or instrument_token <= 0:
+        raise ValueError("MEDALLION_SESSION_INSTRUMENT_TOKEN_INVALID")
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("MEDALLION_SESSION_AS_OF_MUST_BE_AWARE")
+    rows = conn.execute(
+        '''
+        SELECT source_observation_id, revision_id, payload_hash, candle_ts,
+               open, high, low, close, volume
+        FROM "silver"."market_candles_1m"
+        WHERE symbol = ?
+          AND instrument_token = ?
+          AND "interval" = '1m'
+          AND candle_ts >= ?
+          AND candle_ts < ?
+          AND recorded_at <= ?
+        QUALIFY row_number() OVER (
+            PARTITION BY source_observation_id
+            ORDER BY recorded_at DESC, revision_id DESC
+        ) = 1
+        ORDER BY candle_ts
+        ''',
+        [
+            symbol,
+            instrument_token,
+            session.opens_at.astimezone(UTC),
+            session.closes_at.astimezone(UTC),
+            as_of.astimezone(UTC),
+        ],
+    ).fetchall()
+    candles: list[dict[str, object]] = []
+    pins: list[tuple[str, str, str]] = []
+    for source_id, revision_id, payload_hash, candle_ts, opened, high, low, close, volume in rows:
+        candles.append(
+            {
+                "date": candle_ts,
+                "open": opened,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": volume,
+                "revision_id": revision_id,
+                "payload_hash": payload_hash,
+            }
+        )
+        pins.append((source_id, revision_id, payload_hash))
+    result = resample_session_candles(
+        candles,
+        session=session,
+        interval_minutes=interval_minutes,
+    )
+    return SessionResampleResult(
+        version=result.version,
+        interval_minutes=result.interval_minutes,
+        candles=result.candles,
+        quality=result.quality,
+        as_of=as_of.astimezone(UTC),
+        source_pins=tuple(pins),
     )
