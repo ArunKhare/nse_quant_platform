@@ -169,6 +169,36 @@ class MedallionCaptureConsumer:
             )
         )
 
+    @staticmethod
+    def _preserve_acknowledgements(
+        session_dir: Path, manifests: ManifestStore
+    ) -> list[dict[str, object]]:
+        start = json.loads(
+            (session_dir / "session_start.json").read_text(encoding="utf-8")
+        )
+        if start.get("acknowledgement_version") != 1:
+            return []
+        preserved: list[dict[str, object]] = []
+        for ack_path in sorted(session_dir.glob("ack-*.json")):
+            if ack_path.is_symlink():
+                raise CaptureFailure("Symlinked acknowledgement is not accepted")
+            raw = ack_path.read_bytes()
+            ack = json.loads(raw)
+            manifest_path = manifests.put(raw)
+            preserved.append(
+                {
+                    "file": ack_path.name,
+                    "manifest_sha256": manifest_path.stem,
+                    "ack_sequence": ack["ack_sequence"],
+                    "first_record_id": ack["first_record_id"],
+                    "last_record_id": ack["last_record_id"],
+                    "record_count": ack["record_count"],
+                    "segments": ack["segments"],
+                    "data_durable_at": ack["data_durable_at"],
+                }
+            )
+        return preserved
+
     def _ingest_session(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -180,9 +210,11 @@ class MedallionCaptureConsumer:
     ) -> dict[str, object]:
         final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
         session_id = final["capture_session_id"]
+        acknowledgement_refs = self._preserve_acknowledgements(session_dir, manifests)
         plan = {
             "command": "medallion.ingest_kite_session@1",
             "session_id": session_id,
+            "acknowledgements": acknowledgement_refs,
             "segments": [
                 {"file": item.path.name, "sha256": item.sha256, "records": item.records}
                 for item in segments
