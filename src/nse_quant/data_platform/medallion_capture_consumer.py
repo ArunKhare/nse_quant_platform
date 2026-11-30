@@ -26,6 +26,7 @@ from nse_quant.core.settings import NativeSurfaceQuackSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_native_option_chain_bronze,
+    medallion_native_option_chain_silver,
     native_surface_recording,
     native_surface_reference_owner,
     rbi_reference_pipeline,
@@ -463,6 +464,32 @@ class MedallionCaptureConsumer:
             raise
         return result
 
+    def _normalize_native_option_chain_silver(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        capture_session_id: str,
+        parent_job_id: str,
+    ) -> dict[str, object]:
+        """Build/replay native quote Silver only after its Bronze parent is committed."""
+        try:
+            return medallion_native_option_chain_silver.normalize_native_option_chain_session(
+                conn,
+                capture_session_id=capture_session_id,
+                parent_job_id=parent_job_id,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "status": "FAILED",
+                "capture_session_id": capture_session_id,
+                "error_type": type(exc).__name__,
+                "reason": str(exc)[:512],
+                "publication_asserted": False,
+                "decision_eligibility_asserted": False,
+            }
+
     @staticmethod
     def _session_receipt_exists(conn: duckdb.DuckDBPyConnection, session_id: str) -> bool:
         return (
@@ -507,7 +534,31 @@ class MedallionCaptureConsumer:
                 if session_id in self._completed_session_ids:
                     continue
                 if self._session_receipt_exists(conn, session_id):
-                    self._completed_session_ids.add(session_id)
+                    receipt_row = conn.execute(
+                        """
+                        SELECT ingestion_job_id
+                        FROM medallion_audit.capture_session_receipts
+                        WHERE capture_session_id=?
+                        """,
+                        [session_id],
+                    ).fetchone()
+                    if receipt_row is None or not isinstance(receipt_row[0], str):
+                        raise CaptureFailure("Capture session receipt parent job is missing")
+                    native_silver = self._normalize_native_option_chain_silver(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=receipt_row[0],
+                    )
+                    outcomes.append(
+                        {
+                            "status": "SILVER_REPLAYED" if native_silver.get("status") != "FAILED" else "SILVER_RETRY_PENDING",
+                            "session_id": session_id,
+                            "native_option_chain_silver": native_silver,
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    if native_silver.get("status") != "FAILED":
+                        self._completed_session_ids.add(session_id)
                     continue
                 segments = verify_sealed_session(session_dir)
                 if not segments:
@@ -529,7 +580,14 @@ class MedallionCaptureConsumer:
                 )
                 continue
             outcome = self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
-            self._completed_session_ids.add(session_id)
+            native_silver = self._normalize_native_option_chain_silver(
+                conn,
+                capture_session_id=session_id,
+                parent_job_id=str(outcome["job_id"]),
+            )
+            outcome["native_option_chain_silver"] = native_silver
+            if native_silver.get("status") != "FAILED":
+                self._completed_session_ids.add(session_id)
             outcomes.append(outcome)
         return outcomes
 
