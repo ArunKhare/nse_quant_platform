@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import duckdb
@@ -30,11 +31,12 @@ def _consumer(root: Path) -> MedallionCaptureConsumer:
 
 
 def _freeze():
+    derived_rate = math.log1p((5.8846 / 100.0) * (91 / 365)) / (91 / 365)
     rate = {
         "kind": "rate",
         "data": {
             "2026-12-31T04:30:00+00:00": {
-                "annual_rate": 0.0587,
+                "annual_rate": derived_rate,
                 "convention": "annual_continuously_compounded",
                 "source": "RBI_91D_TBILL_PRIMARY_AUCTION:2026-2027/1561",
                 "available_at": "2026-11-25T10:00:00+00:00",
@@ -72,7 +74,7 @@ def _freeze():
         "day_count": "ACT/365",
         "tenor_years": 91 / 365,
         "conversion": "ln(1 + y * (91/365)) / (91/365)",
-        "derived_continuous_rate": 0.0587,
+        "derived_continuous_rate": derived_rate,
         "max_age_calendar_days": 10,
         "rate_artifact_sha256": rate_sha,
     }
