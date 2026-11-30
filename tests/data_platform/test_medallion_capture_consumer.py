@@ -27,8 +27,6 @@ from nse_quant.data_platform.medallion_capture_consumer import (
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
-)
-from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     latest_snapshot_cohort_pins_owner,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
@@ -697,7 +695,6 @@ def test_identical_provider_candle_replay_across_sessions_is_idempotent(tmp_path
         conn.close()
 
 
-
 def test_native_session_freeze_replay_outcome_is_json_serializable(monkeypatch: pytest.MonkeyPatch) -> None:
     consumer = object.__new__(MedallionCaptureConsumer)
     metadata = {
@@ -810,7 +807,8 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
         "acquire_resolve_and_freeze_native_surface_references",
         resolve_references,
     )
-    expected = b'{"bundle":{"result":{"iv30":{"iv":0.2},"iv90":{"iv":0.22},"rr25":0.01,"decision_eligibility_asserted":false}}}'
+    expected = b'{"bundle":{"result":{"iv30":{"iv":0.2},"iv90":{"iv":0.22},"rr25":0.01, \
+        "decision_eligibility_asserted":false}}}'
     assemble_calls: list[dict[str, Any]] = []
 
     def assemble(_conn: Any, **kwargs: Any) -> bytes:

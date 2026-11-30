@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import duckdb
 
@@ -712,7 +712,6 @@ class MedallionCaptureConsumer:
             conn.close()
             raise
 
-
     def _persist_rbi_session_rate_freeze_on_owner_connection(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -753,9 +752,7 @@ class MedallionCaptureConsumer:
         with self._owner_lock():
             conn, _store, _ledger = self._open_store()
             try:
-                return self._persist_rbi_session_rate_freeze_on_owner_connection(
-                    conn, metadata=metadata, rate=rate
-                )
+                return self._persist_rbi_session_rate_freeze_on_owner_connection(conn, metadata=metadata, rate=rate)
             finally:
                 conn.close()
 
@@ -824,7 +821,6 @@ class MedallionCaptureConsumer:
                 "decision_eligibility_asserted": False,
             }
 
-
     def _run_native_surface_reference_cycle(
         self,
         bronze: duckdb.DuckDBPyConnection,
@@ -881,9 +877,7 @@ class MedallionCaptureConsumer:
                 revision_id=str(pin_value["revision_id"]),
                 context_sha256=str(pin_value["context_sha256"]),
             ),
-            freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(
-                bronze, **kwargs
-            ),
+            freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(bronze, **kwargs),
             actor_id=self.actor,
             code_revision=self.code_revision,
         )
@@ -987,9 +981,7 @@ class MedallionCaptureConsumer:
                 revision_id=str(pin_value["revision_id"]),
                 context_sha256=str(pin_value["context_sha256"]),
             ),
-            freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(
-                conn, **kwargs
-            ),
+            freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(conn, **kwargs),
             actor_id=self.actor,
             code_revision=self.code_revision,
             cycle_id=cycle_id,
@@ -1122,10 +1114,7 @@ class MedallionCaptureConsumer:
                         native_retry_day = current_day
                         next_native_retry_at = 0.0
                         next_surface_retry_at = 0.0
-                    if (
-                        last_reference_success_day != current_day
-                        and time.monotonic() >= next_reference_retry_at
-                    ):
+                    if last_reference_success_day != current_day and time.monotonic() >= next_reference_retry_at:
                         reference_outcome = self._run_rbi_reference_data_cycle(conn, silver)
                         outcomes.append(reference_outcome)
                         last_reference_outcome = reference_outcome
@@ -1207,9 +1196,7 @@ class MedallionCaptureConsumer:
                                     }
                                 outcomes.append(surface_outcome)
                                 if surface_outcome.get("status") == "SURFACE_RECORDED":
-                                    last_surface_snapshot_at[underlying] = str(
-                                        surface_outcome["snapshot_as_of"]
-                                    )
+                                    last_surface_snapshot_at[underlying] = str(surface_outcome["snapshot_as_of"])
                             next_surface_retry_at = time.monotonic() + 30.0
                     for outcome in outcomes:
                         outcome_identity = str(

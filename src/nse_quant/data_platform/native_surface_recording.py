@@ -20,6 +20,8 @@ from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
 )
 from nse_quant.data_platform.rbi_91day_tbill_proxy import (
     METHODOLOGY_ID as RBI_PROXY_METHODOLOGY_ID,
+)
+from nse_quant.data_platform.rbi_91day_tbill_proxy import (
     QUALITY_STATUS as RBI_PROXY_QUALITY_STATUS,
 )
 
@@ -55,9 +57,7 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
     return doc["data"]
 
 
-def _session_freeze(
-    value: object, *, rate_data: object, rate_sha256: str
-) -> dict[str, Any]:
+def _session_freeze(value: object, *, rate_data: object, rate_sha256: str) -> dict[str, Any]:
     required = {
         "session_freeze_id",
         "record_sha256",
@@ -110,9 +110,7 @@ def _session_freeze(
         or not value["rbi_source_record_id"].strip()
         or not isinstance(value["rbi_source_release_id"], str)
         or not value["rbi_source_release_id"].strip()
-        or rate_sources != {
-            f"RBI_91D_TBILL_PRIMARY_AUCTION:{value['rbi_source_release_id']}"
-        }
+        or rate_sources != {f"RBI_91D_TBILL_PRIMARY_AUCTION:{value['rbi_source_release_id']}"}
         or value["decision_eligibility_asserted"] is not False
     ):
         raise ValueError("SESSION_FREEZE_PROVENANCE_MISMATCH")
@@ -121,7 +119,11 @@ def _session_freeze(
 
 
 def assemble(
-    bronze: Any, *, snapshots: list[dict[str, str]], artifacts: dict[str, tuple[bytes, str]], policy: dict[str, Any],
+    bronze: Any,
+    *,
+    snapshots: list[dict[str, str]],
+    artifacts: dict[str, tuple[bytes, str]],
+    policy: dict[str, Any],
     owner_connection: bool = False,
     session_freeze: dict[str, Any] | None = None,
 ) -> bytes:
@@ -227,14 +229,11 @@ def assemble(
     return raw
 
 
-def initialize(
-    target: Any, *, actor_id: str, code_revision: str, medallion_owner: bool = False
-) -> None:
+def initialize(target: Any, *, actor_id: str, code_revision: str, medallion_owner: bool = False) -> None:
     common.execution(actor_id, code_revision)
     if medallion_owner:
         bronze_tables = target.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema='bronze' AND table_name='event_variants'"
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze' AND table_name='event_variants'"
         ).fetchone()
         if bronze_tables != (1,):
             raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
@@ -269,9 +268,7 @@ def _inputs(doc: dict[str, Any]) -> dict[str, Any]:
     inputs: dict[str, Any] = {
         "snapshots": doc["snapshots"],
         "policy": doc["policy"],
-        "artifacts": {
-            k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()
-        },
+        "artifacts": {k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()},
     }
     if "session_freeze" in doc:
         inputs["session_freeze"] = doc["session_freeze"]
@@ -297,8 +294,7 @@ def persist(
     common.execution(actor_id, code_revision)
     if same_database:
         bronze_tables = target.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema='bronze' AND table_name='event_variants'"
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze' AND table_name='event_variants'"
         ).fetchone()
         if bronze_tables != (1,):
             raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
@@ -323,8 +319,7 @@ def persist(
         raise ValueError("REVIEWED_SURFACE_CHANGED")
     table = common.table(target, TABLE)
     variant = target.execute(
-        f"SELECT digest, CASE WHEN octet_length(body)<=? THEN body END, job_id "
-        f"FROM {table} WHERE scope=? AND digest=?",
+        f"SELECT digest, CASE WHEN octet_length(body)<=? THEN body END, job_id FROM {table} WHERE scope=? AND digest=?",
         [MAX_RECORD, observation_id, expected_sha256],
     ).fetchone()
     existing = _variants(target, observation_id)
@@ -343,9 +338,7 @@ def persist(
             config_hash=expected_sha256,
         )
         with ledger.execution(job):
-            if assemble(
-                bronze, **_inputs(_object(original)), owner_connection=same_database
-            ) != original:
+            if assemble(bronze, **_inputs(_object(original)), owner_connection=same_database) != original:
                 raise ValueError("SURFACE_SOURCE_DRIFT")
             target.execute(f"INSERT INTO {table} VALUES (?,?,?,?)", [observation_id, expected_sha256, original, job])
     return dict(
@@ -356,7 +349,11 @@ def persist(
 
 
 def replay(
-    bronze: Any, reader: Any, *, observation_id: str, expected_sha256: str,
+    bronze: Any,
+    reader: Any,
+    *,
+    observation_id: str,
+    expected_sha256: str,
     same_database: bool = False,
 ) -> dict[str, Any]:
     if same_database:
@@ -380,10 +377,7 @@ def replay(
     return doc["bundle"]["result"]
 
 
-
-def read_recording_metadata(
-    reader: Any, *, observation_id: str, expected_sha256: str
-) -> tuple[dict[str, Any], str]:
+def read_recording_metadata(reader: Any, *, observation_id: str, expected_sha256: str) -> tuple[dict[str, Any], str]:
     """Read one exact audited surface recording and return its retained document/job pin."""
     base.readonly(reader)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
@@ -400,11 +394,12 @@ def persist_medallion(conn: Any, **kwargs: Any) -> dict[str, Any]:
     return persist(conn, conn, same_database=True, **kwargs)
 
 
-def replay_medallion(
-    conn: Any, *, observation_id: str, expected_sha256: str
-) -> dict[str, Any]:
+def replay_medallion(conn: Any, *, observation_id: str, expected_sha256: str) -> dict[str, Any]:
     """Replay an exact native surface from a read-only unified Medallion connection."""
     return replay(
-        conn, conn, observation_id=observation_id,
-        expected_sha256=expected_sha256, same_database=True,
+        conn,
+        conn,
+        observation_id=observation_id,
+        expected_sha256=expected_sha256,
+        same_database=True,
     )
