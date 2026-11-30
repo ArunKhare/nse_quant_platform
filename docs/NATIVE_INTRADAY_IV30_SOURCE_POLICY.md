@@ -151,12 +151,16 @@ successfully captures the result and corresponding auction notice. This is
 the point-in-time availability clock used by the resolver. It is not a claim
 about the exact time RBI published the page.
 
-The implementation is deliberately not yet enabled in the continuous
-Medallion owner. A persistent owner-side session-freeze record, immutable
-same-session conflict/restart behavior, and owner-loop scheduling still need
-to be implemented and tested before this can be described as an operational
-session-frozen service. Decision eligibility remains false, the paper loop is
-unchanged, and live order execution remains out of scope.
+The RBI provider acquisition and Silver normalization are now scheduled by
+the continuous Medallion owner. The owner uses a deterministic daily request
+window, verifies and replays an already committed Bronze batch instead of
+re-fetching it, and resumes older committed batches that have no Silver
+assessment. The immutable owner-side session-freeze ledger is also implemented.
+The continuous owner does not yet invoke the combined calendar/forward/RBI
+resolver or create session freezes automatically; exact calendar and matched-
+forward Silver pins must be supplied by their governed provider pipelines.
+Decision eligibility remains false, the paper loop is unchanged, and live
+order execution remains out of scope.
 
 
 ## Owner-side immutable session freeze — implementation status
@@ -185,3 +189,52 @@ method on its already-owned connection before native surface recording consumes
 the frozen rate. The public one-shot owner API is for controlled operations and
 tests; it cannot acquire the owner lock while a separate long-running owner
 process already holds it. The paper loop and live execution remain unchanged.
+
+
+## Continuous owner acquisition and Silver normalization — implemented on feature branch
+
+The configured Medallion capture owner now opens two independently governed
+stores while holding its existing exclusive process lock:
+
+- unified Medallion database: Bronze reference observations and the immutable
+  `silver.rbi_session_rate_freezes` owner ledger;
+- `medallion.silver.root_path / "reference_data.duckdb"`: provider-reference
+  Silver assessments, isolated from Bronze and the owner freeze ledger.
+
+The owner registers `RBI91DayTBillAuctionProvider` explicitly and runs the
+RBI reference cycle once at startup and once when the NSE-local calendar date
+changes in `run_forever`. `run_once` performs one explicit bounded cycle.
+The daily request scope is deterministic: UTC midnight ten calendar days
+before the NSE-local date through the end of that date. The same request scope
+always produces the same Bronze batch key.
+
+Recovery behavior:
+- If the daily Bronze batch already exists, the owner verifies its exact
+  manifest, event bytes, audit lineage and batch fingerprint, then resumes
+  Silver normalization without fetching RBI again.
+- Before current-day acquisition, the owner scans earlier RBI Bronze batches
+  and normalizes any batch that lacks the current RBI normalizer assessment.
+- Silver normalization is idempotent for the exact batch, manifest and
+  normalizer version.
+- A malformed, conflicting, missing or unaudited Bronze batch fails closed.
+  Provider/normalization errors are surfaced as a failed owner-cycle outcome;
+  the owner does not claim a successful assessment.
+
+The collector's `first_seen_at` remains the availability clock. If the owner
+starts after the NSE session opens, that newly captured observation cannot be
+used for that session's freeze. A subsequent pre-open acquisition may be
+eligible for the next session, subject to the existing ten-calendar-day
+freshness and exact resolver checks.
+
+This integration does not yet invoke the combined calendar/forward/RBI
+resolver or automatically persist a new session freeze. It does not invent
+calendar or forward pins, alter the existing EOD bootstrap script, change the
+paper loop, assert decision eligibility, or enable live order execution.
+
+Focused QA (PowerShell):
+
+```powershell
+uv run pytest tests/data_platform/test_rbi_reference_pipeline.py tests/data_platform/test_rbi_session_freeze_store.py tests/data_platform/test_medallion_capture_consumer.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py -q
+uv run ruff check src/nse_quant/data_platform/rbi_reference_pipeline.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_rbi_reference_pipeline.py
+uv run mypy src/nse_quant/data_platform/rbi_reference_pipeline.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_rbi_reference_pipeline.py
+```
