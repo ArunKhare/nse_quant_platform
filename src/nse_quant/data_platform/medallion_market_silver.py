@@ -100,7 +100,8 @@ def normalize_kite_session(
     initialize_market_silver(conn)
     bronze = conn.execute(
         'SELECT capture_event_id, envelope_hash, payload, payload_hash, '
-        'source_record_id, received_at, exchange_ts, payload_format '
+        'source_record_id, received_at, exchange_ts, payload_format, '
+        'envelope_json, source, origin_kind '
         'FROM "bronze"."event_variants" WHERE capture_session_id=? '
         'AND source=? ORDER BY ingest_sequence',
         [capture_session_id, "kite_websocket"],
@@ -110,10 +111,30 @@ def normalize_kite_session(
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
     rows: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str]] = []
-    for event_id, envelope_hash, payload_value, payload_hash, record_id, received, exchange, fmt in selected:
+    for (event_id, envelope_hash, payload_value, payload_hash, record_id, received, exchange, fmt, envelope_json, source, origin_kind) in selected:
         payload = bytes(payload_value)
         if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+        if source != "kite_websocket" or origin_kind != "live_provider":
+            raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
+        if _sha(envelope_json.encode()) != envelope_hash:
+            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
+        try:
+            envelope = json.loads(envelope_json)
+        except (TypeError, json.JSONDecodeError):
+            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
+        expected_event_id = _sha(_canonical([source, capture_session_id, record_id]).encode())
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("capture_session_id") != capture_session_id
+            or envelope.get("source_record_id") != record_id
+            or envelope.get("source") != source
+            or envelope.get("payload_hash") != payload_hash
+            or envelope.get("payload_format") != fmt
+            or envelope.get("origin_kind") != origin_kind
+            or event_id != expected_event_id
+        ):
+            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
         try:
             tick = json.loads(payload)
         except (UnicodeDecodeError, json.JSONDecodeError):
