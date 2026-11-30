@@ -49,10 +49,31 @@ run on the WebSocket callback.
 The existing operational market-data writer remains separate and continues its
 transitional role. `kite_stream` does not open `medallion.duckdb`.
 
-The current `drain_capture` command remains operator-driven and targets the
-transitional dedicated Bronze store. A continuous Medallion store-owner consumer
-and unified `medallion.duckdb` Bronze ingestion remain outstanding; this
-capture-side integration does not complete MD-01 end-to-end or authorize cutover.
+The continuous consumer is implemented in
+`nse_quant.data_platform.medallion_capture_consumer` and launched by
+`scripts/run_medallion_store_owner.py`. It polls
+`medallion.bronze.root_path/journals`, verifies sealed segments and acknowledgement
+coverage, then reads the session audit ledger read-only and requires the capture
+job to be SUCCEEDED. Active sessions are ignored; failed, empty, malformed or
+unaudited sessions are not ingested.
+
+The owner is the only process that opens `medallion.root_path/medallion.duckdb`
+for writes. A cross-platform OS advisory lock under the database root rejects a
+second owner and is released automatically when the process exits. Bronze,
+Silver, Gold and audit schemas are permitted in this unified target; unrelated
+schemas are rejected. Each segment is appended using a deterministic key pinned
+to session ID, segment filename and SHA-256. The Bronze batch receipt is the
+durable restart checkpoint: already committed segments exact-retry without
+duplicate observations, while remaining segments resume. Parent/child audit jobs
+and content-addressed manifests record the ingestion. Conflicts remain preserved
+and are reported; they do not grant Silver or decision eligibility.
+
+The long-running owner holds its lock and writable DuckDB connection for its
+lifetime. Use `--once` for a bounded operator pass. The legacy `drain_capture`
+command remains a transitional dedicated-Bronze utility and must not be run as
+a second writer against the unified Medallion file. Consumer QA and sustained
+Windows crash/restart acceptance remain pending; no production cutover is
+authorized by this implementation.
 
 ## 1. First patch: implemented boundaries
 
