@@ -30,8 +30,7 @@ operational market-data schema or authorize production cutover, consumer migrati
 or live broker execution.
 
 MD-01 integrates the existing `kite_stream` WebSocket callback with
-`RawFrameJournalWorker`. The callback serializes and submits decoded provider
-ticks to a bounded queue; a dedicated worker batches up to 256 events, writes
+`RawFrameJournalWorker`. The callback enqueues decoded provider tick objects to a bounded queue; a dedicated worker batches up to 256 events, writes
 append-only JSONL segments and fsyncs them before writing per-batch durable
 acknowledgement checkpoints. The queue capacity is 8,192. Each envelope retains
 the local capture sequence, receipt clock, optional exchange clock, provider
