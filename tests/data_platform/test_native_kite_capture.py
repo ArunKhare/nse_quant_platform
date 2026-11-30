@@ -410,3 +410,50 @@ def test_async_intake_worker_drains_accepted_records_on_unclean_shutdown(tmp_pat
     assert final["status"] == "FAILED"
     assert final["records"] == 2
     assert worker.durable_count == 2
+
+
+def test_acknowledgement_checkpoint_detects_payload_hash_tampering(tmp_path):
+    store = journal(tmp_path)
+    append(store, b"first-payload")
+    store.close(clean=True, audit_job_id="job-1")
+    ack_path = store.directory / "ack-000000000001.json"
+    ack = json.loads(ack_path.read_text())
+    ack["payload_sha256"][0] = "0" * 64
+    ack_path.write_text(json.dumps(ack))
+    with pytest.raises(module.CaptureFailure, match="acknowledgement"):
+        module.verify_sealed_session(store.directory)
+
+
+def test_acknowledgement_checkpoint_is_required_for_new_journal_sessions(tmp_path):
+    store = journal(tmp_path)
+    append(store, b"durable-payload")
+    store.close(clean=True, audit_job_id="job-1")
+    (store.directory / "ack-000000000001.json").unlink()
+    with pytest.raises(module.CaptureFailure, match="acknowledgement count"):
+        module.verify_sealed_session(store.directory)
+
+
+def test_batched_journal_append_creates_one_ack_for_ordered_records(tmp_path):
+    store = journal(tmp_path)
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    records = tuple(
+        (
+            payload,
+            received_at,
+            "kite_decoded_tick_json@1",
+            None,
+            None,
+            str(token),
+        )
+        for token, payload in ((123, b"first"), (456, b"second"))
+    )
+    assert store.append_batch(records) == (
+        "frame-000000000001",
+        "frame-000000000002",
+    )
+    store.close(clean=True, audit_job_id="job-1")
+    assert json.loads((store.directory / "session_final.json").read_text())[
+        "acknowledgement_count"
+    ] == 1
+    events = read_envelopes(module.verify_sealed_session(store.directory))
+    assert [item["instrument_ref"] for item in events] == ["123", "456"]
