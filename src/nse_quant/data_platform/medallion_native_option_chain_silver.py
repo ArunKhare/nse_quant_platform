@@ -491,6 +491,7 @@ def normalize_native_option_chain_session(
                     source_snapshots, source_observations, normalized_at,
                     publication_asserted, decision_eligibility_asserted
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, FALSE, FALSE)
+                ON CONFLICT (capture_session_id) DO NOTHING
                 """,
                 [
                     capture_session_id,
