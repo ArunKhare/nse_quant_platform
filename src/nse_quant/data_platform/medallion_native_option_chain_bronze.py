@@ -476,11 +476,11 @@ def latest_snapshot_cohort_pins_owner(
         SELECT capture_event_id, envelope_hash, payload
         FROM bronze.event_variants
         WHERE source=? AND payload_format=? AND origin_kind='live_provider'
-          AND received_at>=? AND received_at=?
+          AND received_at=?
           AND json_extract_string(CAST(payload AS VARCHAR), '$.snapshot.underlying')=?
         ORDER BY ingest_sequence
         """,
-        [SOURCE, PAYLOAD_FORMAT, start, latest_received_at, underlying],
+        [SOURCE, PAYLOAD_FORMAT, latest_received_at, underlying],
     ).fetchall()
     pins: dict[str, dict[str, str]] = {}
     market_open_for_cohort: bool | None = None
