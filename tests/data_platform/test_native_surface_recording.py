@@ -568,7 +568,11 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
                 owner_connection=True,
             )
             unified_doc = json.loads(unified_raw)
-            assert unified_doc["bundle"]["result"] == sidecar_result
+            unified_result_before_persist = unified_doc["bundle"]["result"]
+            assert {
+                key: value for key, value in unified_result_before_persist.items() if key != "batch_id"
+            } == {key: value for key, value in sidecar_result.items() if key != "batch_id"}
+            assert unified_result_before_persist["batch_id"] != sidecar_result["batch_id"]
             unified_sha = surface.bundle.sha256(unified_raw)
             persist_kwargs = dict(
                 observation_id=observation_id,
@@ -600,7 +604,10 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
             observation_id=observation_id,
             expected_sha256=unified_sha,
         )
-    assert unified_result == sidecar_result
+    assert {
+        key: value for key, value in unified_result.items() if key != "batch_id"
+    } == {key: value for key, value in sidecar_result.items() if key != "batch_id"}
+    assert unified_result["batch_id"] != sidecar_result["batch_id"]
     assert unified_result["iv30"]["iv"] == pytest.approx(0.25)
     assert unified_result["iv90"]["iv"] == pytest.approx(0.25)
     assert unified_result["decision_eligibility_asserted"] is False
@@ -612,5 +619,8 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
     )
     envelope = provider("NIFTY", AS_OF + timedelta(seconds=10))
     assert envelope["replayed"] is True
-    assert envelope["result"] == sidecar_result
+    assert {
+        key: value for key, value in envelope["result"].items() if key != "batch_id"
+    } == {key: value for key, value in sidecar_result.items() if key != "batch_id"}
+    assert envelope["result"]["batch_id"] == unified_result["batch_id"]
     assert envelope["result"]["decision_eligibility_asserted"] is False
