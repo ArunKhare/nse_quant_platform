@@ -274,7 +274,12 @@ def latest_completed_session_candles(
         ]
         if not session_rows:
             continue
-        effective_close = min(session.close_time, as_of_minute)
+        if session.session_date < as_of_local.date():
+            effective_close = session.close_time
+        elif session.session_date == as_of_local.date():
+            effective_close = min(session.close_time, as_of_minute)
+        else:
+            continue
         if effective_close <= session.open_time:
             continue
         effective_session = TradingSession(
