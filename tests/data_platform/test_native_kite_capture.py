@@ -557,3 +557,22 @@ def test_async_intake_worker_rejects_invalid_native_observation(tmp_path):
         )
     assert worker.close(clean=False) is False
 
+def test_mark_failed_closes_intake_and_prevents_clean_session(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    worker.mark_failed("NATIVE_OPTION_CHAIN_ENCODE_FAILED:ValueError")
+    assert worker.failed
+    assert not worker.submit_tick(
+        {"instrument_token": 123},
+        received_at=datetime(2026, 11, 30, 10, 0, tzinfo=UTC),
+    )
+    assert not worker.close(clean=True)
+    final = json.loads((journal_store.directory / "session_final.json").read_text())
+    assert final["status"] == "FAILED"
+    assert worker.last_error == "INTAKE_NOT_ACCEPTING" or worker.last_error.startswith(
+        "NATIVE_OPTION_CHAIN_ENCODE_FAILED:"
+    )
+
