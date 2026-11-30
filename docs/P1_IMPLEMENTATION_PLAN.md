@@ -380,8 +380,8 @@ shutdown. The default paths are `medallion.bronze.root_path/journals`,
 
 ```powershell
 uv run pytest tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_bronze.py -q
-uv run ruff check src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/bronze.py scripts/run_medallion_store_owner.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_bronze.py
-uv run mypy src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/bronze.py scripts/run_medallion_store_owner.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_bronze.py
+uv run ruff check src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/bronze.py scripts/run_medallion_store_owner.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_bronze.py
+uv run mypy src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/native_kite_capture.py src/nse_quant/data_platform/bronze.py scripts/run_medallion_store_owner.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_bronze.py
 ```
 
 After focused QA, run the repository-wide Ruff, mypy and pytest gates.
