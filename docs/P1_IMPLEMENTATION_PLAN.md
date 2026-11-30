@@ -150,6 +150,23 @@ Focused acceptance:
 `uv run pytest tests/market_data/test_session_candle_resampler.py tests/core/test_trading_calendar.py -q`
 plus Ruff, mypy and full pytest.
 
+## 3.3 Historical requirement-ID reconciliation
+
+The initial discrepancy matrix is the historical baseline; the evolved
+17-step roadmap dated 2026-11-30 governs scheduling. In particular, the
+original MD-01 (Medallion contracts), MD-02 (Bronze/Silver/Gold integration)
+and MD-03 (decision-ready Gold artifacts) were broad scopes that have since
+been decomposed: current MD-02 is Bronze preservation/unified ingestion, and
+current MD-03 is Silver/Gold processing/publication. Original MD-03's
+end-to-end decision-ready outcome additionally depends on the Evidence
+Registry/Policy Framework, Decision Evidence Bundle and decision-loop migration.
+Do not use the evolved IDs to erase original acceptance criteria.
+
+The original OP-03 separate decisions/paper-orders ownership, VR-01 strict
+30-day native IV30 evidence, PT-01, TF-01, EV-01 and DOC-01/02 governance
+requirements remain traceable even where the evolved sequence groups them or
+does not repeat their IDs. See the crosswalk in `docs/ROADMAP.md`.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
@@ -517,14 +534,15 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 - [ ] Native snapshot builder produces the canonical payload without database
       I/O.
 
-- [ ] End-to-end native observation ingestion through the audited journal,
+- [x] End-to-end native observation ingestion through the audited journal,
       continuous Medallion owner, unified Bronze event store and ingestion
       receipt; verify exact payload bytes/hash, session and record identity,
-      source clock, instrument reference, and idempotent second owner cycle.
+      source clock, instrument reference, and idempotent replay after a new
+      owner instance. User-confirmed focused and repository QA passed 2026-11-30.
 
-The end-to-end owner-path test is now present in
-`tests/data_platform/test_medallion_capture_consumer.py`. Its execution and
-repository-wide QA remain pending; this is not yet a QA-accepted completion.
+The test is present in `tests/data_platform/test_medallion_capture_consumer.py`.
+This closes the code-QA gate for this integration test only; it does not close
+broader MD-02 source-family migration or operational acceptance.
 
 This is a bounded first MD-02 integration step, not completion of MD-02 or
 approval to retire the transitional stores.
