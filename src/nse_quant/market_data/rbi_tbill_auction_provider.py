@@ -12,7 +12,7 @@ import base64
 import hashlib
 import json
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import Callable
 from urllib.parse import parse_qs, urljoin, urlparse
@@ -129,7 +129,7 @@ def _result_fields(raw: bytes) -> tuple[date, str, float, float]:
 
 def _notice_fields(raw: bytes) -> tuple[date, str]:
     text = _text(raw)
-    if "Auction of 91-Day" not in text and "Auction of 91-Day" not in text:
+    if "Auction of 91-Day" not in text:
         raise ValueError("RBI_TBILL_PROVIDER_NOTICE_TITLE_MISMATCH")
     match = re.search(
         r"91-Day\s+[0-9,]+\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})",
@@ -216,7 +216,7 @@ class RBI91DayTBillAuctionProvider:
             ]
             if len(matching_notices) != 1:
                 continue
-            notice_url, notice_raw, auction_date, notice_release_id = matching_notices[0]
+            notice_url, notice_raw, auction_date, _notice_release_id = matching_notices[0]
             candidates.append(
                 (
                     auction_date,
