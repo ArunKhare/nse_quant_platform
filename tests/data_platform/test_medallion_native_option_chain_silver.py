@@ -60,6 +60,25 @@ def _native_session(journal_root: Path, session_id: str) -> None:
                         "exchange_ts": AT.isoformat(),
                         "trade_ts": None,
                         "received_at": AT.isoformat(),
+                    },
+                    {
+                        "instrument": {
+                            "tradingsymbol": "NIFTY26DEC25000PE",
+                            "instrument_token": 102,
+                            "underlying": "NIFTY",
+                            "expiry": expiry,
+                            "strike": 25_000.0,
+                            "option_type": "PE",
+                            "lot_size": 75,
+                        },
+                        "ltp": 110.0,
+                        "bid": 109.0,
+                        "ask": 111.0,
+                        "volume": 1_400,
+                        "oi": 5_000,
+                        "exchange_ts": AT.isoformat(),
+                        "trade_ts": None,
+                        "received_at": AT.isoformat(),
                     }
                 ],
             },
@@ -99,8 +118,8 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
     silver = ingested["native_option_chain_silver"]
     assert silver["status"] == "NORMALIZED"
     assert silver["source_snapshots"] == 1
-    assert silver["source_observations"] == 1
-    assert silver["inserted_observations"] == 1
+    assert silver["source_observations"] == 2
+    assert silver["inserted_observations"] == 2
     assert silver["inserted_snapshots"] == 1
     assert silver["publication_asserted"] is False
     assert silver["decision_eligibility_asserted"] is False
@@ -166,8 +185,8 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
     replayed = next(item for item in replay if item["status"] == "SILVER_REPLAYED")
     assert replayed["native_option_chain_silver"]["status"] == "NORMALIZED"
     assert replayed["native_option_chain_silver"]["inserted_observations"] == 0
-    assert replayed["native_option_chain_silver"]["exact_retries"] == 1
+    assert replayed["native_option_chain_silver"]["exact_retries"] == 2
     assert replayed["native_option_chain_silver"]["exact_snapshot_retries"] == 1
     with duckdb.connect(str(db_path), read_only=True) as conn:
-        assert conn.execute("SELECT count(*) FROM silver.native_option_quotes").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM silver.native_option_quotes").fetchone() == (2,)
         assert conn.execute("SELECT count(*) FROM silver.native_option_chain_snapshots").fetchone() == (1,)
