@@ -195,9 +195,12 @@ affected buckets are omitted and partial final buckets are never emitted.
 The Medallion reader selects latest revisions as of an explicit aware timestamp
 and returns exact source observation/revision/payload pins for downstream
 lineage. The existing UTC wall-clock resampler remains for legacy consumers and
-has not yet been migrated. Derived bars are not persisted to Silver/Gold, and
-restart cursor recovery, exchange holiday-data governance and RV/HAR-RV warmup
-remain pending. No warmup readiness or decision eligibility is granted.
+has not yet been migrated. Holiday closures and special sessions are supplied
+through governed `trading_calendar` settings; the application does not yet
+fetch or certify official NSE calendar updates. Derived bars are not persisted
+to Silver/Gold, and restart cursor recovery, exchange holiday-data governance
+and RV/HAR-RV warmup remain pending. No warmup readiness or decision eligibility
+is granted.
 
 ## 6. Sequential implementation order
 
