@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
 VERSION = "medallion-market-silver@1"
 COMMAND = "medallion.normalize_market_ticks@1"
@@ -98,6 +99,25 @@ def normalize_kite_session(
     ):
         raise ValueError("MEDALLION_MARKET_SILVER_IDENTITY_REQUIRED")
     initialize_market_silver(conn)
+    ledger = AuditLedger(conn)
+    ledger.register_contract(
+        DatasetContract(
+            name="silver.market_observations",
+            version="1",
+            layer=Layer.SILVER,
+            write_policy=WritePolicy.APPEND_REVISIONS,
+            entity_keys=("capture_event_id",),
+            required_columns=(
+                "capture_event_id",
+                "envelope_hash",
+                "payload_hash",
+                "source_revision",
+                "received_at",
+                "recorded_at",
+            ),
+            owner="medallion_market_silver",
+        )
+    )
     bronze = conn.execute(
         'SELECT capture_event_id, envelope_hash, payload, payload_hash, '
         'source_record_id, received_at, exchange_ts, payload_format, '
@@ -176,7 +196,6 @@ def normalize_kite_session(
             )
         )
     lineage_hash = _sha(_canonical(lineage).encode())
-    ledger = AuditLedger(conn)
     job = ledger.plan_job(
         command_name=COMMAND,
         actor_id=actor_id,
