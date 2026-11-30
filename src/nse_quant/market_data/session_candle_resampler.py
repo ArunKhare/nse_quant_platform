@@ -262,6 +262,8 @@ def latest_completed_session_candles(
         max(local_dates),
         include_special=True,
     )
+    as_of_local = as_of.astimezone(IST)
+    as_of_minute = as_of_local.time().replace(second=0, microsecond=0)
     output: list[ResampledCandle] = []
     qualities: list[SessionCandleQuality] = []
     for session in sessions:
@@ -272,8 +274,17 @@ def latest_completed_session_candles(
         ]
         if not session_rows:
             continue
+        effective_close = min(session.close_time, as_of_minute)
+        if effective_close <= session.open_time:
+            continue
+        effective_session = TradingSession(
+            session_date=session.session_date,
+            open_time=session.open_time,
+            close_time=effective_close,
+            session_type=session.session_type,
+        )
         if interval_minutes == 1:
-            indexed, quality = validate_session_candles(session_rows, session=session)
+            indexed, quality = validate_session_candles(session_rows, session=effective_session)
             rejected = set(quality.duplicate_timestamps)
             for timestamp, row in sorted(indexed.items()):
                 if timestamp in rejected:
@@ -300,7 +311,7 @@ def latest_completed_session_candles(
             continue
         result = resample_session_candles(
             session_rows,
-            session=session,
+            session=effective_session,
             interval_minutes=interval_minutes,
         )
         output.extend(result.candles)
