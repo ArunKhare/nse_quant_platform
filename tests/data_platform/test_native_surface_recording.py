@@ -376,7 +376,7 @@ def _resolved_reference_artifacts(
             f"forward-{index}",
             common.canonical(
                 {
-                    "expiry_close": close,
+                    "expiry_close": close.isoformat(),
                     "underlying": "NIFTY",
                     "forward": 25000.0,
                     "source": "synthetic-forward-source",
