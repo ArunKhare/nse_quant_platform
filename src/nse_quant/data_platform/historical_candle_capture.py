@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -127,6 +128,12 @@ class ProviderCandleCaptureSession:
         received_at = datetime.now(UTC)
         submitted = 0
         for candle in candles:
+            # REST backfills run on the owner thread, so apply backpressure rather
+            # than turning a large warm-up range into a failed bounded queue.
+            while self._worker.pending_count >= 4096:
+                if self._worker.failed:
+                    raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_WORKER_FAILED")
+                time.sleep(0.005)
             payload, exchange_ts, instrument_ref = encode_historical_candle(
                 candle,
                 expected_symbol=symbol,
