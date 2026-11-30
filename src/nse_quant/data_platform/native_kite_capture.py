@@ -388,9 +388,7 @@ class RawFrameJournalWorker:
             raise ValueError("Capture close timeout must be positive")
         self.journal = journal
         self.audit_job_id = audit_job_id
-        self._queue: queue.Queue[
-            tuple[bytes, datetime, str, datetime | None, str | None, str | None]
-        ] = queue.Queue(
+        self._queue: queue.Queue[tuple[dict[str, Any], datetime]] = queue.Queue(
             maxsize=queue_capacity
         )
         self._stop = Event()
@@ -418,28 +416,48 @@ class RawFrameJournalWorker:
             return value.isoformat()
         raise TypeError(f"Unsupported decoded tick value: {type(value).__name__}")
 
+    @classmethod
+    def _encode_tick(
+        cls,
+        tick: dict[str, Any],
+        received_at: datetime,
+    ) -> tuple[bytes, datetime, str, datetime | None, str | None, str | None]:
+        raw = json.dumps(
+            tick,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+            default=cls._json_default,
+        ).encode("utf-8")
+        exchange_ts = tick.get("exchange_timestamp")
+        if exchange_ts is not None and (
+            not isinstance(exchange_ts, datetime)
+            or exchange_ts.tzinfo is None
+            or exchange_ts.utcoffset() is None
+        ):
+            exchange_ts = None
+        instrument_token = tick.get("instrument_token")
+        instrument_ref = (
+            str(instrument_token)
+            if isinstance(instrument_token, (str, int))
+            and not isinstance(instrument_token, bool)
+            else None
+        )
+        return (
+            raw,
+            received_at.astimezone(UTC),
+            "kite_decoded_tick_json@1",
+            exchange_ts,
+            None,
+            instrument_ref,
+        )
+
     def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool:
-        """Enqueue the earliest decoded provider tick without disk I/O or waiting."""
+        """Enqueue a decoded provider tick without serialization or disk I/O."""
         if not isinstance(tick, dict):
             raise TypeError("Decoded provider tick must be a mapping")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("Receipt timestamp must be timezone-aware")
-        try:
-            raw = json.dumps(
-                tick,
-                sort_keys=True,
-                separators=(",", ":"),
-                allow_nan=False,
-                default=self._json_default,
-            ).encode("utf-8")
-        except (TypeError, ValueError) as exc:
-            with self._lock:
-                self._rejected += 1
-                self._last_error = type(exc).__name__
-                self._failed.set()
-                self._accepting = False
-                self._stop.set()
-            return False
         with self._lock:
             if not self._accepting or self._failed.is_set():
                 self._rejected += 1
@@ -447,31 +465,8 @@ class RawFrameJournalWorker:
                     self._last_error = self._last_error or "INTAKE_NOT_ACCEPTING"
                     self._failed.set()
                 return False
-            exchange_ts = tick.get("exchange_timestamp")
-            if exchange_ts is not None and (
-                not isinstance(exchange_ts, datetime)
-                or exchange_ts.tzinfo is None
-                or exchange_ts.utcoffset() is None
-            ):
-                exchange_ts = None
-            instrument_token = tick.get("instrument_token")
-            instrument_ref = (
-                str(instrument_token)
-                if isinstance(instrument_token, (str, int))
-                and not isinstance(instrument_token, bool)
-                else None
-            )
             try:
-                self._queue.put_nowait(
-                    (
-                        raw,
-                        received_at.astimezone(UTC),
-                        "kite_decoded_tick_json@1",
-                        exchange_ts,
-                        None,
-                        instrument_ref,
-                    )
-                )
+                self._queue.put_nowait((tick, received_at.astimezone(UTC)))
             except queue.Full:
                 self._rejected += 1
                 self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
@@ -541,10 +536,21 @@ class RawFrameJournalWorker:
                     except queue.Empty:
                         break
                 try:
-                    if not self._writer_failed.is_set():
-                        self.journal.append_batch(tuple(batch))
+                    encoded_batch = []
+                    for tick, received_at in batch:
+                        try:
+                            encoded_batch.append(self._encode_tick(tick, received_at))
+                        except (TypeError, ValueError) as exc:
+                            with self._lock:
+                                self._rejected += 1
+                                self._last_error = type(exc).__name__
+                                self._accepting = False
+                            self._failed.set()
+                            self._stop.set()
+                    if encoded_batch and not self._writer_failed.is_set():
+                        self.journal.append_batch(tuple(encoded_batch))
                         with self._lock:
-                            self._durable += len(batch)
+                            self._durable += len(encoded_batch)
                 except Exception as exc:  # noqa: BLE001
                     with self._lock:
                         self._last_error = type(exc).__name__
