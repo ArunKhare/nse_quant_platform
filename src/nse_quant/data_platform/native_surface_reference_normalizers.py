@@ -340,7 +340,7 @@ class NSEExpiryCalendarNormalizer:
                     or hashlib.sha256(raw).hexdigest() != parts[2]
                 ):
                     raise ValueError("NSE_CONTRACT_MASTER_SOURCE_ID_OR_HASH_INVALID")
-                if raw[:2] == b"\\x1f\\x8b":
+                if raw[:2] == b"\x1f\x8b":
                     try:
                         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
                             decoded = compressed.read(self.max_file_bytes + 1)
