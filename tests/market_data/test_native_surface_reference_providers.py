@@ -13,6 +13,7 @@ from nse_quant.data_platform.native_surface_reference_normalizers import (
 from nse_quant.market_data.native_surface_reference_providers import (
     KiteMatchedFuturesForwardProvider,
     NSEExpiryCalendarProvider,
+    nse_contract_master_fetcher,
 )
 
 
@@ -224,3 +225,62 @@ def test_nse_provider_accepts_current_udiff_contract_master_column_names():
     )
     assert normalized[0].status == "ACCEPTED"
     assert b"2026-12-01T10:00:00+00:00" in normalized[0].normalized_payload
+
+
+
+def test_nse_contract_master_fetcher_downloads_only_the_exact_session_file():
+    first_seen = datetime(2026, 11, 30, 8, 2, tzinfo=UTC)
+    requests = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def geturl(self):
+            return "https://nsearchives.nseindia.com/content/fo/NSE_FO_contract_30112026.csv.gz"
+
+        def read(self, limit):
+            assert limit > 0
+            return b"official-gzip-bytes"
+
+    def opener(request, *, timeout):
+        requests.append((request, timeout))
+        return Response()
+
+    fetch = nse_contract_master_fetcher(
+        date(2026, 11, 30),
+        clock=lambda: first_seen,
+        opener=opener,
+    )
+    raw, release_id, seen_at = fetch()
+    assert raw == b"official-gzip-bytes"
+    assert release_id == "NSE_FO_contract_30112026.csv.gz"
+    assert seen_at == first_seen
+    assert requests[0][0].full_url.endswith("/NSE_FO_contract_30112026.csv.gz")
+    assert requests[0][1] == 20
+
+
+def test_nse_contract_master_fetcher_rejects_non_nse_redirect():
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def geturl(self):
+            return "https://attacker.example/contract.csv.gz"
+
+        def read(self, _limit):
+            return b"untrusted"
+
+    fetch = nse_contract_master_fetcher(
+        date(2026, 11, 30),
+        clock=lambda: datetime(2026, 11, 30, 8, tzinfo=UTC),
+        opener=lambda *_args, **_kwargs: Response(),
+    )
+    with pytest.raises(ValueError, match="REDIRECT_NOT_OFFICIAL"):
+        fetch()
