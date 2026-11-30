@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import duckdb
 
@@ -33,8 +34,8 @@ def _assessment():
 
 
 def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset, subject, operation):
-    ingest_calls: list[tuple[object, dict[str, object]]] = []
-    normalize_calls: list[dict[str, object]] = []
+    ingest_calls: list[tuple[Any, dict[str, Any]]] = []
+    normalize_calls: list[dict[str, Any]] = []
 
     def ingest(registry, conn, **kwargs):
         ingest_calls.append((registry, kwargs))
