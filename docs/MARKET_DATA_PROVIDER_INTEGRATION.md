@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, and exact-pinned reference Bronze verification implemented. No external provider adapter is selected; vendor/source authority remains open.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, and exact-pinned reference Bronze verification implemented. Initial NSE/Kite/RBI source policy is approved for provisional intraday IV30 research; source adapters, RBI proxy normalizer and resolver integration remain unimplemented.
 
 ## Purpose and boundary
 
@@ -8,9 +8,9 @@ The provider integration is a vendor-neutral acquisition boundary. It supports
 broker-connected market data today and future independent sources for historical
 backfill and research across index/equity cash and index/equity options, plus
 separate reference-data feeds such as expiry calendars, rates, forward
-observations and corporate actions. External reference-data integration is a
-required platform capability; the specific providers and source authorities
-remain undecided and are intentionally not nominated by this contract.
+observations and corporate actions. Initial source selection is recorded in
+`NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`; this provider contract remains
+vendor-neutral and does not hardwire source authority into adapter registration.
 
 A provider adapter owns vendor-specific authentication, transport, pagination,
 streaming, rate limits, retries and native-response decoding. It does not own
@@ -118,12 +118,35 @@ contract. The new verifier is provider-neutral and validates the reference
 ingestion batch; it does not decode vendor formats, normalize reference
 datasets, establish authority, or grant eligibility.
 
+## Approved initial source policy
+
+The initial provisional intraday IV30 source policy is recorded in
+`docs/NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`:
+
+- NSE official specifications/circulars/holiday notices govern expiry rules.
+- Kite supplies intraday spot/options and the same-expiry NFO futures forward.
+- RBI's latest published 91-day T-bill primary auction cut-off YTM supplies a
+  session-frozen flat proxy, with methodology
+  `rbi-91d-tbill-flat-proxy@1`.
+- The proxy is provisional research-only; stale/missing inputs fail closed and
+  `decision_eligibility_asserted=false`.
+
+This is an approved initial policy, not a claim that the required adapters are
+already implemented or operational. Kite currently does not advertise the
+reference-data capability. RBI and NSE reference adapters must use the existing
+provider-neutral reference Bronze/Silver pipeline. The RBI raw auction
+observation must not be represented by the existing expiry-specific
+`risk_free_rate` normalizer; it requires a distinct proxy-observation contract
+and an exact-pinned resolver transformation.
+
 ## Source authority and execution separation
 
-A future source-selection policy is a separate, versioned platform-owned
-artifact. It must identify use case, asset class, dataset, interval, provider,
-effective period, precedence, fallback permission and reconciliation rules.
-No authority or precedence is inferred from registration.
+The source-selection policy is a separate, versioned platform-owned artifact.
+The initial policy is recorded in
+`docs/NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`. It identifies dataset-specific
+source roles, freshness, conflict handling and the provisional rate method.
+Future provider additions still require an explicit policy revision; no
+authority or precedence is inferred from registration.
 
 Provider availability does not establish source authority. Vendor identity,
 licensing, data rights, adjustment methodology, corporate-action treatment,
@@ -142,8 +165,8 @@ not silently change the selected market-data source.
 4. Normalize through existing canonical Bronze/Silver contracts.
 5. Add source-specific raw-payload retention, quality, coverage, licensing and reconciliation tests.
 6. Register the adapter only in the process/use case that needs it.
-7. Add a separate approved source-selection policy before using it for
-   backfill, research evidence or decision inputs.
+7. Add or revise the approved source-selection policy before using a new
+   provider for backfill, research evidence or decision inputs.
 
 No external provider is configured by this tranche. No credentials, vendor
 priority, source precedence or automatic failover is introduced. The current
