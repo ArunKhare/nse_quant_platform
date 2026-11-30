@@ -78,7 +78,7 @@ def _verify_job(conn: Any, job_id: str, *, command: str, parent_job_id: str | No
     return row
 
 
-def read_recording_bytes(
+def _read_recording_bytes_unchecked(
     conn: Any,
     *,
     source_label: str,
@@ -237,7 +237,8 @@ def read_recording_bytes(
         [batch[1]],
     ).fetchall()
     if (
-        batch[7] != child_job_id
+        batch[1] != segment_hash
+        or batch[7] != child_job_id
         or child[1] != parent_job_id
         or type(batch[2]) is not int
         or batch[2] != len(batch_events)
@@ -258,8 +259,21 @@ def read_recording_bytes(
     if batch[0] != expected_batch_fingerprint or event_id not in {item[0] for item in batch_events}:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
 
-    for clock in (recorded_at, ingested_at, batch[8], artifacts[0][2]):
-        _aware(clock)
+    event_recorded_at = _aware(recorded_at)
+    session_ingested_at = _aware(ingested_at)
+    batch_committed_at = _aware(batch[8])
+    artifact_recorded_at = _aware(artifacts[0][2])
+    child_history = _job_history(conn, child_job_id)
+    child_running_at = _aware(child_history[1][2])
+    child_succeeded_at = _aware(child_history[2][2])
+    parent_history = _job_history(conn, parent_job_id)
+    parent_succeeded_at = _aware(parent_history[2][2])
+    if not (
+        child_running_at <= event_recorded_at <= batch_committed_at <= child_succeeded_at
+        and artifact_recorded_at <= batch_committed_at
+        and parent_succeeded_at <= session_ingested_at
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_DATA_CLOCK_ORDER_INVALID")
     if record_count < 1 or segment_count < 1:
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_COUNTS_INVALID")
 
@@ -283,6 +297,36 @@ def read_recording_bytes(
         ],
     }
     return _sha(_canonical(metadata)), payload
+
+
+def read_recording_bytes(
+    conn: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+) -> tuple[str, bytes]:
+    """Read one exact recording in a read-only, transactionally consistent snapshot."""
+    readonly = conn.execute(
+        "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
+    ).fetchall()
+    if readonly != [(True,)]:
+        raise NativeBronzeRejected("NATIVE_BRONZE_READONLY_READER_REQUIRED")
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        result = _read_recording_bytes_unchecked(
+            conn,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+        )
+        conn.execute("COMMIT")
+        return result
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
 
 
 def read_option_chain_snapshot_bronze(
