@@ -149,6 +149,9 @@ class RBI91DayTBillYieldNormalizer:
                     "first_seen_at",
                     "source_release_id",
                     "source_url",
+                    "auction_notice_url",
+                    "auction_notice_release_id",
+                    "auction_notice_response_sha256",
                     "source_response_base64",
                     "source_response_sha256",
                 }
@@ -199,6 +202,21 @@ class RBI91DayTBillYieldNormalizer:
                 ):
                     raise ValueError("RBI_TBILL_PROXY_SOURCE_URL_INVALID")
 
+                notice_url = doc["auction_notice_url"]
+                notice_parsed = urlparse(notice_url) if isinstance(notice_url, str) else None
+                notice_release_id = doc["auction_notice_release_id"]
+                notice_hash = doc["auction_notice_response_sha256"]
+                if (
+                    notice_parsed is None
+                    or notice_parsed.scheme != "https"
+                    or notice_parsed.hostname not in {"rbi.org.in", "www.rbi.org.in"}
+                    or not isinstance(notice_release_id, str)
+                    or _RELEASE_ID.fullmatch(notice_release_id) is None
+                    or not isinstance(notice_hash, str)
+                    or _SHA256.fullmatch(notice_hash) is None
+                ):
+                    raise ValueError("RBI_TBILL_PROXY_AUCTION_NOTICE_IDENTITY_INVALID")
+
                 encoded = doc["source_response_base64"]
                 if not isinstance(encoded, str) or len(encoded) > ((MAX_RESPONSE_BYTES + 2) // 3) * 4:
                     raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BOUND")
@@ -225,6 +243,9 @@ class RBI91DayTBillYieldNormalizer:
                     "received_at": received_utc.isoformat(),
                     "source_release_id": release_id,
                     "source_url": source_url,
+                    "auction_notice_url": notice_url,
+                    "auction_notice_release_id": notice_release_id,
+                    "auction_notice_response_sha256": notice_hash,
                     "source_response_sha256": source_hash,
                 }
                 output.append(
@@ -375,6 +396,9 @@ def resolve_rbi_91day_flat_proxy_artifact(
         "received_at": received_at.isoformat(),
         "source_release_id": release_id,
         "source_url": observation["source_url"],
+        "auction_notice_url": observation["auction_notice_url"],
+        "auction_notice_release_id": observation["auction_notice_release_id"],
+        "auction_notice_response_sha256": observation["auction_notice_response_sha256"],
         "source_response_sha256": observation["source_response_sha256"],
         "source_record_id": source_record_id,
         "silver_revision_id": assessment_pin.revision_id,
