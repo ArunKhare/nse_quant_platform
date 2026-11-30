@@ -215,11 +215,48 @@ uv run ruff check src/nse_quant/ops/redis_health.py scripts/inspect/redis_proces
 uv run mypy src/nse_quant/ops/redis_health.py scripts/inspect/redis_process_health.py tests/ops/test_redis_health.py
 ```
 
-### 5.5 RD-04 — recovery visibility
+### 5.5 RD-04 — non-blocking telemetry recovery and visibility
 
-RD-04 remains pending a separate focused inspection. Do not infer automated
-restart, heartbeat repair, failover, Redis persistence, distributed locks or
-decision-loop recovery from RD-03.
+**Live-trading safety objective:** loss of optional Redis telemetry must never
+block market capture, a paper/live decision loop, risk evaluation or broker
+order handling. Redis is not on the trading critical path.
+
+**Implementation contract:**
+
+- The process-owned heartbeat worker retries Redis connection and heartbeat
+  publication failures on its background thread only. Application threads
+  continue to submit status through the existing bounded, non-blocking queue.
+- Retry delay uses interruptible exponential backoff: 1, 2, 4, 8, 16 and then
+  30 seconds maximum. The consecutive-failure backoff resets after a successful
+  reconnect; the lifetime reconnect-attempt counter remains observable.
+- The worker retains only the latest process status. After reconnect it
+  republishes that current status; it does not replay an unbounded stale queue.
+- Expose local worker state, last error type and reconnect-attempt count for
+  diagnostics. State values are CONNECTING, CONNECTED, RECONNECTING and
+  STOPPED. Failure and recovery transitions are logged. RECONNECTING means
+  telemetry is degraded, not that trading is blocked.
+- Client creation, PING, SET and close remain on the worker thread. Each
+  connection operation retains bounded socket timeouts. Shutdown remains
+  bounded; terminal heartbeat delivery is best-effort when Redis is unavailable.
+- Redis remains optional. No configured URL means no worker.
+- This work does not restart or fail over application processes, repair orders,
+  change process locks, coordinate writers, or determine trading eligibility.
+
+**Acceptance:**
+
+- Simulated initial connection failure followed by Redis recovery reconnects
+  and publishes the latest current process status.
+- Simulated write failure closes the failed client and recovers on the worker
+  thread without blocking the caller.
+- Status submission remains non-blocking during connection and retry backoff;
+  queue capacity remains one and latest status wins.
+- Retry delay is bounded, interruptible on shutdown and resets after recovery.
+- Worker exposes state/error/attempt diagnostics; recovery is logged.
+- Shutdown remains bounded and terminal status is best-effort.
+- No Redis outage changes decision, risk, order, lock or broker behaviour.
+- Focused Windows tests plus full Ruff, mypy and pytest gates pass.
+- Real-Redis outage/recovery testing is opt-in and separately recorded; it is
+  not a prerequisite for deterministic unit acceptance.
 
 ## 6. Medallion — MD-01 through MD-03
 
