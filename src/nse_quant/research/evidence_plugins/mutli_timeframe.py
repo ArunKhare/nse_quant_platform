@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from nse_quant.research.candle_resampler import ResampledCandle, latest_completed_candles
+from nse_quant.market_data.session_candle_resampler import (
+    latest_completed_session_candles,
+    trading_calendar_for_store,
+)
+from nse_quant.research.candle_resampler import ResampledCandle
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
@@ -38,6 +42,7 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
             raise ValueError("At least one timeframe must be configured")
 
         self._store = store
+        self._calendar = trading_calendar_for_store(store)
         self._timeframes = timeframes
         self._history_limit = history_limit
 
@@ -89,10 +94,14 @@ class MultiTimeframeTrendPlugin(EvidencePlugin):
         for timeframe in self._timeframes:
             interval_minutes, required_buckets = TIMEFRAME_RULES[timeframe]
 
-            completed = latest_completed_candles(
-                candles,
-                interval_minutes=interval_minutes,
-                limit=required_buckets,
+            completed = list(
+                latest_completed_session_candles(
+                    candles,
+                    interval_minutes=interval_minutes,
+                    limit=required_buckets,
+                    as_of=as_of,
+                    calendar=self._calendar,
+                ).candles
             )
 
             trend = self._trend(completed) if len(completed) >= required_buckets else None
