@@ -157,3 +157,28 @@ same-session conflict/restart behavior, and owner-loop scheduling still need
 to be implemented and tested before this can be described as an operational
 session-frozen service. Decision eligibility remains false, the paper loop is
 unchanged, and live order execution remains out of scope.
+
+
+## Owner-side immutable session freeze — implementation status
+
+The RBI proxy resolver now has an owner persistence boundary in
+`MedallionCaptureConsumer`. The existing unified Medallion database stores
+the exact session-frozen rate artifact and provenance in
+`silver.rbi_session_rate_freezes`, keyed by underlying and NSE session.
+The single-writer owner lock is reused; no second database or competing
+writer is introduced.
+
+- First write is append-only and audited.
+- Exact retries verify record bytes and successful audit history.
+- A different source or artifact for the same underlying/session is rejected.
+- Restart recovery replays the exact stored artifact and metadata; it never
+  selects a newer auction observation.
+- Freshness, 91-day tenor, ACT/365 methodology result, artifact hash and
+  provisional quality are revalidated at persistence.
+- `decision_eligibility_asserted` must remain false.
+
+This implements persistence and recovery APIs, not automatic acquisition or
+continuous resolver scheduling. The owner lifecycle must explicitly invoke
+the resolver and then call the owner persistence API before the frozen rate
+can be consumed by native surface recording. The paper loop and live
+execution remain unchanged.
