@@ -24,10 +24,11 @@
 > take precedence. This notice does not itself authorize migration or cutover.
 
 
-Status: Medallion foundation and MD-01 capture-side intake integration implemented;
-target-environment focused/full QA and tests confirmed by user on 2026-11-30. This work does not change the transitional
-operational market-data schema or authorize production cutover, consumer migration
-or live broker execution.
+Status: MD-01 capture-side intake QA was user-confirmed on 2026-11-30. The
+continuous single-writer journal-to-unified-Medallion consumer is implemented;
+its target-environment QA is pending. This work does not change the transitional
+operational market-data schema or authorize production cutover, decision-consumer
+migration or live broker execution.
 
 MD-01 integrates the existing `kite_stream` WebSocket callback with
 `RawFrameJournalWorker`. The callback enqueues decoded provider tick objects to a bounded queue; a dedicated worker batches up to 256 events, writes
