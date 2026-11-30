@@ -67,9 +67,9 @@ class NativeSurfaceIV30Provider:
                     medallion, observation_id=self.observation_id,
                     expected_sha256=self.expected_sha256,
                 )
-                replayed = recording.replay(
-                    medallion, medallion, observation_id=self.observation_id,
-                    expected_sha256=self.expected_sha256, same_database=True,
+                replayed = recording.replay_medallion(
+                    medallion, observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
                 )
         else:
             assert self._bronze_reader is not None and self._silver_reader is not None
