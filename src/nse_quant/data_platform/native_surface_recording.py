@@ -17,6 +17,10 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_option_chain_snapshot_bronze,
 )
+from nse_quant.data_platform.rbi_91day_tbill_proxy import (
+    METHODOLOGY_ID as RBI_PROXY_METHODOLOGY_ID,
+    QUALITY_STATUS as RBI_PROXY_QUALITY_STATUS,
+)
 
 VERSION = "native-s2-surface-recording@1"
 COMMAND = "persist.native_s2_surface@1"
@@ -50,9 +54,41 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
     return doc["data"]
 
 
+
+
+def _session_freeze(value: object, *, rate_sha256: str) -> dict[str, Any]:
+    required = {
+        "session_freeze_id",
+        "record_sha256",
+        "rate_artifact_sha256",
+        "rate_methodology_id",
+        "quality_status",
+        "session_frozen_at",
+        "rbi_source_record_id",
+        "decision_eligibility_asserted",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ValueError("SESSION_FREEZE_PROVENANCE_FIELDS_REQUIRED")
+    if (
+        not base.pin(value["session_freeze_id"])
+        or not base.pin(value["record_sha256"])
+        or not base.pin(value["rate_artifact_sha256"])
+        or value["rate_artifact_sha256"] != rate_sha256
+        or value["rate_methodology_id"] != RBI_PROXY_METHODOLOGY_ID
+        or value["quality_status"] != RBI_PROXY_QUALITY_STATUS
+        or not isinstance(value["rbi_source_record_id"], str)
+        or not value["rbi_source_record_id"].strip()
+        or value["decision_eligibility_asserted"] is not False
+    ):
+        raise ValueError("SESSION_FREEZE_PROVENANCE_MISMATCH")
+    _clock(value["session_frozen_at"])
+    return dict(value)
+
+
 def assemble(
     bronze: Any, *, snapshots: list[dict[str, str]], artifacts: dict[str, tuple[bytes, str]], policy: dict[str, Any],
     owner_connection: bool = False,
+    session_freeze: dict[str, Any] | None = None,
 ) -> bytes:
     """Project reviewed native records; never use caller-supplied premium rows."""
     if not owner_connection:
@@ -124,15 +160,19 @@ def assemble(
     if len(expiries) != len({expiry for expiry, _ in expiries}):
         raise ValueError("DUPLICATE_NATIVE_EXPIRY_SNAPSHOT")
     evidence = dict(policy=policy, calendar=calendar, forwards=forwards, premiums=premiums)
-    raw = common.canonical(
-        dict(
-            version=VERSION,
-            snapshots=ordered,
-            artifacts={k: [v.hex(), pin] for k, (v, pin) in artifacts.items()},
-            policy=policy,
-            bundle=json.loads(bundle.build_bundle(evidence)),
-        )
+    document = dict(
+        version=VERSION,
+        snapshots=ordered,
+        artifacts={k: [v.hex(), pin] for k, (v, pin) in artifacts.items()},
+        policy=policy,
+        bundle=json.loads(bundle.build_bundle(evidence)),
     )
+    if session_freeze is not None:
+        document["session_freeze"] = _session_freeze(
+            session_freeze,
+            rate_sha256=artifacts["rate"][1],
+        )
+    raw = common.canonical(document)
     if len(raw) > MAX_RECORD:
         raise ValueError("RECORD_BYTE_BOUND")
     return raw
@@ -177,11 +217,14 @@ def _verified(conn: Any, row: tuple[Any, ...], scope: str) -> bytes:
 
 
 def _inputs(doc: dict[str, Any]) -> dict[str, Any]:
-    return dict(
+    inputs = dict(
         snapshots=doc["snapshots"],
         policy=doc["policy"],
         artifacts={k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()},
     )
+    if "session_freeze" in doc:
+        inputs["session_freeze"] = doc["session_freeze"]
+    return inputs
 
 
 def persist(
@@ -196,6 +239,7 @@ def persist(
     artifacts: dict[str, tuple[bytes, str]],
     policy: dict[str, Any],
     same_database: bool = False,
+    session_freeze: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Retain immutable variants; same_database is reserved for the Medallion owner."""
 
@@ -217,8 +261,12 @@ def persist(
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
     original = assemble(
-        bronze, snapshots=snapshots, artifacts=artifacts, policy=policy,
+        bronze,
+        snapshots=snapshots,
+        artifacts=artifacts,
+        policy=policy,
         owner_connection=same_database,
+        session_freeze=session_freeze,
     )
     if bundle.sha256(original) != expected_sha256:
         raise ValueError("REVIEWED_SURFACE_CHANGED")
