@@ -247,6 +247,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
     *,
     assessment_pin: SilverAssessmentPin,
     subject: str,
+    underlying: str,
     source_record_id: str,
     session_id: str,
     session_start: datetime,
@@ -261,6 +262,8 @@ def resolve_rbi_91day_flat_proxy_artifact(
     """
     if subject != "INR":
         raise ValueError("RBI_TBILL_PROXY_SUBJECT_MISMATCH")
+    if not isinstance(underlying, str) or not underlying.strip() or underlying.strip() != underlying:
+        raise ValueError("RBI_TBILL_PROXY_UNDERLYING_REQUIRED")
     if (
         not isinstance(source_record_id, str)
         or not source_record_id.strip()
@@ -365,7 +368,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         "decision_eligibility_asserted": False,
         "session_id": session_id,
         "session_frozen_at": freeze_at.isoformat(),
-        "surface_observation_id": rbi_session_freeze_observation_id(session_id=session_id, underlying="NIFTY"),
+        "surface_observation_id": rbi_session_freeze_observation_id(session_id=session_id, underlying=underlying),
         "auction_date": auction_date.isoformat(),
         "published_date": published_date.isoformat(),
         "first_seen_at": first_seen_at.isoformat(),
