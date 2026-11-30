@@ -389,6 +389,35 @@ def read_recording_metadata(reader: Any, *, observation_id: str, expected_sha256
     return _object(raw), str(rows[0][2])
 
 
+def read_recording_metadata_owner(
+    conn: Any, *, observation_id: str, expected_sha256: str
+) -> tuple[dict[str, Any], str]:
+    """Read one exact audited recording on the active Medallion owner connection."""
+    if not base.pin(observation_id) or not base.pin(expected_sha256):
+        raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
+    rows = _variants(conn, observation_id)
+    if len(rows) != 1 or rows[0][0] != expected_sha256:
+        raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
+    raw = _verified(conn, rows[0], observation_id)
+    return _object(raw), str(rows[0][2])
+
+
+def replay_medallion_owner(
+    conn: Any, *, observation_id: str, expected_sha256: str
+) -> dict[str, Any]:
+    """Replay exact Bronze/Silver evidence without opening a competing connection."""
+    if not base.pin(observation_id) or not base.pin(expected_sha256):
+        raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
+    rows = _variants(conn, observation_id)
+    if len(rows) != 1 or rows[0][0] != expected_sha256:
+        raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
+    raw = _verified(conn, rows[0], observation_id)
+    doc = _object(raw)
+    if assemble(conn, **_inputs(doc), owner_connection=True) != raw:
+        raise ValueError("SURFACE_REPLAY_MISMATCH")
+    return doc["bundle"]["result"]
+
+
 def persist_medallion(conn: Any, **kwargs: Any) -> dict[str, Any]:
     """Persist a native surface using the active Medallion owner's connection."""
     return persist(conn, conn, same_database=True, **kwargs)
