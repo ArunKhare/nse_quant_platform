@@ -11,7 +11,7 @@ import duckdb
 import pytest
 
 from nse_quant.data_platform.audit import AuditLedger, JobState
-from nse_quant.data_platform.bronze import qualified_bronze_name
+from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_name
 from nse_quant.data_platform.medallion_capture_consumer import (
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
@@ -26,9 +26,10 @@ def _capture_session(
     audit_success: bool = True,
     clean: bool = True,
     records: int = 2,
+    max_segment_records: int = 1000,
 ) -> Path:
     session_dir = journal_root / name
-    journal = RawFrameJournal(session_dir, name)
+    journal = RawFrameJournal(session_dir, name, max_segment_records=max_segment_records)
     audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
     try:
         ledger = AuditLedger(audit_conn)
@@ -110,6 +111,51 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
         conn.close()
     assert (active_dir / "session_start.json").is_file()
     assert not (active_dir / "session_final.json").exists()
+
+
+def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    _capture_session(
+        journal_root,
+        "recoverable-session",
+        records=2,
+        max_segment_records=1,
+    )
+    consumer = _consumer(tmp_path, journal_root)
+    original_append = BronzeEventStore.append_batch
+
+    def fail_second_segment(self, events, **kwargs):
+        if "segment-000002.jsonl" in kwargs["batch_key"]:
+            raise OSError("injected second-segment interruption")
+        return original_append(self, events, **kwargs)
+
+    monkeypatch.setattr(BronzeEventStore, "append_batch", fail_second_segment)
+    with pytest.raises(OSError, match="second-segment"):
+        consumer.run_once()
+
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (1,)
+    finally:
+        conn.close()
+
+    monkeypatch.setattr(BronzeEventStore, "append_batch", original_append)
+    outcomes = consumer.run_once()
+    recovered = next(item for item in outcomes if item["status"] == "INGESTED")
+    receipts = recovered["receipts"]
+    assert receipts[0]["receipt"]["already_committed"] is True
+    assert receipts[1]["receipt"]["inserted_variants"] == 1
+
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
+        assert conn.execute(f"SELECT count(*) FROM {qualified_bronze_name(conn, 'ingest_batches')}").fetchone() == (2,)
+    finally:
+        conn.close()
 
 
 def _competing_owner_attempt(
