@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -81,10 +81,16 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
         "acquire_and_normalize_nse_expiry_calendar",
         lambda *_args, **_kwargs: {"assessment_pin": calendar_pin},
     )
+    forward_acquisition_calls = []
+
+    def acquire_forwards(*_args, **kwargs):
+        forward_acquisition_calls.append(kwargs)
+        return {"assessment_pin": forward_pin}
+
     monkeypatch.setattr(
         owner,
         "acquire_and_normalize_kite_matched_forwards",
-        lambda *_args, **_kwargs: {"assessment_pin": forward_pin},
+        acquire_forwards,
     )
 
     def read_silver(_bronze, _silver, *, normalizer, **_kwargs):
@@ -130,16 +136,24 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
         freeze_writer=freeze_writer,
         actor_id="medallion_store_owner",
         code_revision="a" * 40,
+        cycle_id="cycle-20261130T092000Z",
+        session_freeze_at=FREEZE_AT - timedelta(minutes=1),
+        include_artifacts=True,
     )
 
     assert result["status"] == "SESSION_RATE_FROZEN"
     assert result["calendar_source_record_id"] == "nse-calendar-record"
     assert result["forward_source_record_ids"] == {EXPIRY: "kite-forward-record"}
     assert result["rbi_source_record_id"] == "rbi-91d-record"
-    assert result["session_freeze_at"] == FREEZE_AT.isoformat()
+    assert result["session_freeze_at"] == (FREEZE_AT - timedelta(minutes=1)).isoformat()
+    assert result["as_of"] == FREEZE_AT.isoformat()
     assert result["decision_eligibility_asserted"] is False
+    assert result["artifacts"]["calendar"] == (b"calendar", "1" * 64)
+    assert forward_acquisition_calls[0]["acquisition_id"] == (
+        "KITE:NIFTY:2026-11-30:cycle-20261130T092000Z"
+    )
     assert resolved_calls[0]["as_of"] == FREEZE_AT
-    assert resolved_calls[0]["session_start"] == FREEZE_AT
+    assert resolved_calls[0]["session_start"] == FREEZE_AT - timedelta(minutes=1)
     assert resolved_calls[0]["calendar_normalizer"].version == "nse-expiry-calendar@1"
     assert freeze_calls == [({"decision_eligibility_asserted": False}, (b"rate", "3" * 64))]
 
