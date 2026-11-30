@@ -301,6 +301,8 @@ def test_multi_session_history_adapter_omits_bucket_with_missing_source_minute()
     assert len(result.candles) == 24
     assert result.quality[0].complete is False
     assert len(result.quality[0].missing_timestamps) == 1
+    assert result.quality_summary["incomplete_sessions"] == 1
+    assert result.quality_summary["missing_minutes"] == 1
 
 
 def test_multi_session_history_adapter_preserves_validated_one_minute_bars() -> None:
