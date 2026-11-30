@@ -293,6 +293,126 @@ def test_consumer_rejects_empty_clean_session_without_creating_ingest_job(tmp_pa
         conn.close()
 
 
+def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    session_id = "native-option-chain-session"
+    session_dir = journal_root / session_id
+    journal = RawFrameJournal(session_dir, session_id)
+    audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
+    received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    source_label = (
+        f"kite_live_option_chain:{session_id}:"
+        f"{received_at.isoformat()}:2026-12-03"
+    )
+    payload = make_snapshot(
+        source_label,
+        {
+            "ts": received_at.isoformat(),
+            "underlying": "NIFTY",
+            "spot": 25000.0,
+            "expiry": "2026-12-03",
+            "is_market_open": True,
+            "quotes": [
+                {
+                    "instrument": {
+                        "tradingsymbol": "NIFTY26DEC25000CE",
+                        "instrument_token": 101,
+                        "underlying": "NIFTY",
+                        "expiry": "2026-12-03",
+                        "strike": 25000.0,
+                        "option_type": "CE",
+                        "lot_size": 75,
+                    },
+                    "ltp": 100.0,
+                    "bid": 99.0,
+                    "ask": 101.0,
+                    "volume": 100,
+                    "oi": 1000,
+                    "exchange_ts": received_at.isoformat(),
+                    "trade_ts": received_at.isoformat(),
+                    "received_at": received_at.isoformat(),
+                }
+            ],
+        },
+    )
+    audit_job_id = ""
+    try:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        audit_job_id = ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id="kite_stream",
+            scope_ref=session_id,
+            code_revision="capture-test-revision",
+            config_hash="c" * 64,
+        )
+        ledger.transition(audit_job_id, JobState.RUNNING)
+        worker = RawFrameJournalWorker(journal, audit_job_id=audit_job_id)
+        assert worker.submit_observation(
+            payload,
+            payload_format=NATIVE_CODEC_VERSION,
+            received_at=received_at,
+            instrument_ref="NIFTY:2026-12-03",
+        )
+        assert worker.close(clean=True)
+        ledger.transition(audit_job_id, JobState.SUCCEEDED)
+    finally:
+        audit_conn.close()
+
+    consumer = _consumer(tmp_path, journal_root)
+    outcomes = consumer.run_once()
+    assert len(outcomes) == 1
+    assert outcomes[0]["status"] == "INGESTED"
+    assert outcomes[0]["session_id"] == session_id
+    assert outcomes[0]["record_count"] == 1
+
+    conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        row = conn.execute(
+            f"SELECT source, capture_session_id, source_record_id, received_at, "
+            f"payload, payload_hash, payload_format, envelope_json FROM {variants}"
+        ).fetchone()
+        assert row is not None
+        assert row[:4] == (
+            "kite_websocket",
+            session_id,
+            "frame-000000000001",
+            received_at,
+        )
+        assert bytes(row[4]) == payload
+        assert row[5] == __import__("hashlib").sha256(payload).hexdigest()
+        assert row[6] == NATIVE_CODEC_VERSION
+        envelope = json.loads(row[7])
+        assert envelope["instrument_ref"] == "NIFTY:2026-12-03"
+        assert envelope["origin_kind"] == "live_provider"
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.capture_session_receipts "
+            "WHERE capture_session_id = ?",
+            [session_id],
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.jobs "
+            "WHERE command_name = 'medallion.ingest_kite_session@1'"
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
+
+    assert consumer.run_once() == []
+    conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
+    try:
+        variants = qualified_bronze_name(conn, "event_variants")
+        assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.capture_session_receipts "
+            "WHERE capture_session_id = ?",
+            [session_id],
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
+
+
 def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
     received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
     source_label = "kite_live_option_chain:native-session:2026-11-30T10:00:00+00:00:2026-12-03"
