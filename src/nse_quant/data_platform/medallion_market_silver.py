@@ -16,7 +16,7 @@ from typing import Any
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
-VERSION = "medallion-market-silver@1"
+VERSION = "medallion-market-silver@2"
 COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
 MAX_ROWS = 2_000_000
@@ -72,7 +72,9 @@ def initialize_market_silver(conn: Any) -> None:
         "last_price DOUBLE, open_price DOUBLE, high_price DOUBLE, low_price DOUBLE, "
         "close_price DOUBLE, volume BIGINT, oi BIGINT, source_payload BLOB NOT NULL, "
         "source_revision VARCHAR NOT NULL, normalized_at TIMESTAMPTZ NOT NULL, "
-        "job_id VARCHAR NOT NULL, publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
+        "source_observation_id VARCHAR NOT NULL, revision_id VARCHAR NOT NULL, "
+        "recorded_at TIMESTAMPTZ NOT NULL, job_id VARCHAR NOT NULL, "
+        "publication_asserted BOOLEAN NOT NULL DEFAULT FALSE, "
         "decision_eligibility_asserted BOOLEAN NOT NULL DEFAULT FALSE)"
     )
     if not versions:
@@ -111,9 +113,10 @@ def normalize_kite_session(
                 "capture_event_id",
                 "envelope_hash",
                 "payload_hash",
-                "source_revision",
+                "source_observation_id",
+                "revision_id",
+                "recorded_at",
                 "received_at",
-                "normalized_at",
             ),
             owner="medallion_market_silver",
         )
@@ -219,9 +222,23 @@ def normalize_kite_session(
                         raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
                     continue
                 conn.execute(
-                    'INSERT INTO "silver"."market_observations" VALUES '
-                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                    [*row, datetime.now(UTC), job, False, False],
+                    'INSERT INTO "silver"."market_observations" ('
+                    "capture_event_id, envelope_hash, payload_hash, capture_session_id, "
+                    "source_record_id, instrument_token, exchange_ts, received_at, "
+                    "last_price, open_price, high_price, low_price, close_price, volume, oi, "
+                    "source_payload, source_revision, normalized_at, source_observation_id, "
+                    "revision_id, recorded_at, job_id, publication_asserted, "
+                    "decision_eligibility_asserted) VALUES "
+                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    [
+                        *row,
+                        row[0],
+                        row[16],
+                        datetime.now(UTC),
+                        job,
+                        False,
+                        False,
+                    ],
                 )
             conn.execute("COMMIT")
         except BaseException:
