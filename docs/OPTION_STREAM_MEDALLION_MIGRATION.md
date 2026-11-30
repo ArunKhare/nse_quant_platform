@@ -83,6 +83,21 @@ clocks, source payload/envelope hashes, schema version, ordering, acknowledgemen
 and restart recovery. It is a durable transport/recovery boundary, not another
 database or a second capture owner.
 
+The controlling end-to-end live path is:
+
+```text
+kite_stream
+  -> durable capture intake journal
+  -> Medallion store owner
+  -> Bronze -> Silver -> Gold
+  -> published point-in-time decision context
+  -> paper_loop and dashboard
+```
+
+No direct capture-to-Silver/Gold path, dashboard read of mutable Bronze/Silver,
+or paper-loop read of the transitional market_data database is part of the
+target architecture.
+
 ## Native raw option-chain contract
 
 The existing `native-option-chain-snapshot@1` contract retains raw option
