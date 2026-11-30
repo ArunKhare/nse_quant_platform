@@ -19,8 +19,6 @@ def checkpoint(*, evaluated_at: str = "2026-11-30T09:00:00+00:00") -> WarmupChec
         analytics_family="realized_volatility",
         instrument="NSE:RELIANCE",
         timeframe="1m",
-        expected_policy_sha256="a" * 64,
-        expected_source_pins=("silver:revision:abc123",),
         state="READY",
         evaluated_at=evaluated_at,
         source_pins=("silver:revision:abc123",),
@@ -73,8 +71,8 @@ def test_checkpoint_round_trip_is_durable_and_audited(connection) -> None:
             analytics_family="realized_volatility",
             instrument="NSE:RELIANCE",
             timeframe="1m",
-        expected_policy_sha256="a" * 64,
-        expected_source_pins=("silver:revision:abc123",),
+            expected_policy_sha256="a" * 64,
+            expected_source_pins=("silver:revision:abc123",),
         ) == item
     finally:
         reopened.close()
@@ -159,8 +157,8 @@ def test_restore_rejects_tampered_checkpoint_payload(connection) -> None:
             analytics_family="realized_volatility",
             instrument="NSE:RELIANCE",
             timeframe="1m",
-        expected_policy_sha256="a" * 64,
-        expected_source_pins=("silver:revision:abc123",),
+            expected_policy_sha256="a" * 64,
+            expected_source_pins=("silver:revision:abc123",),
         )
 
 
