@@ -8,6 +8,8 @@ import nse_quant.data_platform.medallion_har_rv_warmup as adapter
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy, WarmupState
+from nse_quant.data_platform.analytics_warmup_store import initialize_analytics_warmup_store
+from nse_quant.data_platform.audit import AuditLedger
 
 
 def _seed_sessions(conn: duckdb.DuckDBPyConnection, *, omit_last_minute: bool = False) -> datetime:
@@ -90,6 +92,8 @@ def test_medallion_har_warmup_uses_complete_as_of_silver_sessions(monkeypatch) -
     conn = duckdb.connect(":memory:")
     try:
         as_of = _seed_sessions(conn)
+        AuditLedger(conn).initialize()
+        initialize_analytics_warmup_store(conn)
         result = adapter.evaluate_medallion_har_rv_warmup(
             conn,
             symbol="RELIANCE",
@@ -98,6 +102,8 @@ def test_medallion_har_warmup_uses_complete_as_of_silver_sessions(monkeypatch) -
             evaluated_at=as_of + timedelta(seconds=1),
             calendar=NSETradingCalendar(),
             policy=_policy(),
+            actor_id="test-actor",
+            code_revision="test-revision",
         )
         assert result.warmup.state is WarmupState.READY
         assert len(result.observations) == 2
@@ -107,6 +113,9 @@ def test_medallion_har_warmup_uses_complete_as_of_silver_sessions(monkeypatch) -
         assert result.forecast_volatility == 0.2
         assert result.warmup.decision_eligible is False
         assert result.forecast_details["gate_eligible"] is False
+        assert result.checkpoint_persistence is not None
+        assert result.checkpoint_persistence["status"] == "recorded_analytics_warmup_checkpoint"
+        assert result.checkpoint_persistence["decision_eligible"] is False
     finally:
         conn.close()
 
