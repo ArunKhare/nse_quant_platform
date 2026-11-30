@@ -1016,6 +1016,8 @@ class MedallionCaptureConsumer:
         session_freeze_provenance: dict[str, Any] = {
             "session_freeze_id": str(frozen["session_freeze_id"]),
             "record_sha256": str(frozen["record_sha256"]),
+            "underlying": underlying,
+            "session_id": session_day.isoformat(),
             "rate_artifact_sha256": str(frozen_metadata["rate_artifact_sha256"]),
             "rate_methodology_id": str(frozen_metadata["rate_methodology_id"]),
             "quality_status": str(frozen_metadata["quality_status"]),
