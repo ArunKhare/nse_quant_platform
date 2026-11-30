@@ -210,7 +210,6 @@ class KiteMatchedFuturesForwardProvider:
         end = _aware_utc(to_dt, "KITE_FORWARD_AWARE_RANGE_REQUIRED")
         if start > end:
             raise ValueError("KITE_FORWARD_RANGE_INVALID")
-        received_at = _aware_utc(self._clock(), "KITE_FORWARD_RECEIPT_CLOCK_INVALID")
         instruments = self._kite.instruments("NFO")
         selected: list[tuple[date, str]] = []
         for row in instruments:
@@ -231,6 +230,7 @@ class KiteMatchedFuturesForwardProvider:
         for offset in range(0, len(keys), 200):
             batch_keys = keys[offset : offset + 200]
             quotes = self._kite.quote(batch_keys)
+            received_at = _aware_utc(self._clock(), "KITE_FORWARD_RECEIPT_CLOCK_INVALID")
             for key in batch_keys:
                 quote = quotes.get(key)
                 if not isinstance(quote, dict):
