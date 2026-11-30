@@ -367,3 +367,26 @@ def test_async_intake_worker_rejects_non_json_tick_without_raising(tmp_path):
     assert not worker.close(clean=True)
     final = json.loads((journal_store.directory / "session_final.json").read_text())
     assert final["status"] == "FAILED"
+
+
+def test_async_intake_worker_owns_journal_writes_on_background_thread(tmp_path, monkeypatch):
+    journal_store = journal(tmp_path)
+    append_threads: list[int] = []
+    caller_thread = threading.get_ident()
+    original_append = journal_store.append
+
+    def recording_append(*args, **kwargs):
+        append_threads.append(threading.get_ident())
+        return original_append(*args, **kwargs)
+
+    monkeypatch.setattr(journal_store, "append", recording_append)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    assert worker.submit_tick(
+        {"instrument_token": 123},
+        received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+    )
+    assert worker.close(clean=True)
+    assert append_threads and caller_thread not in append_threads
