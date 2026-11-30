@@ -38,6 +38,7 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze as read_medallion_native_snapshot,
     read_recording_bytes as read_medallion_native_recording_bytes,
 )
+from nse_quant.data_platform.medallion_native_option_chain_bronze import NativeBronzeRejected
 
 
 def _capture_session(
@@ -438,6 +439,29 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
         ).fetchone() == (1,)
     finally:
         conn.close()
+
+    # A changed payload cannot be replayed under the previously accepted pins.
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    writer = duckdb.connect(str(db_path))
+    try:
+        writer.execute(
+            "UPDATE bronze.event_variants SET payload = ? WHERE capture_event_id = ?",
+            [b"tampered", capture_event_id],
+        )
+    finally:
+        writer.close()
+    reader = duckdb.connect(str(db_path), read_only=True)
+    try:
+        with pytest.raises(NativeBronzeRejected, match="PAYLOAD_HASH_MISMATCH"):
+            read_medallion_native_recording_bytes(
+                reader,
+                source_label=source_label,
+                snapshot_id=snapshot_id,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+            )
+    finally:
+        reader.close()
 
 
 def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
