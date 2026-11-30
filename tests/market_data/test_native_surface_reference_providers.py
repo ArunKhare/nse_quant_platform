@@ -7,8 +7,8 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from nse_quant.data_platform.native_surface_reference_normalizers import (
-    ExpiryCalendarNormalizer,
     MatchedForwardNormalizer,
+    NSEExpiryCalendarNormalizer,
 )
 from nse_quant.market_data.native_surface_reference_providers import (
     KiteMatchedFuturesForwardProvider,
@@ -51,7 +51,7 @@ def test_nse_expiry_calendar_provider_emits_normalizer_compatible_snapshot():
     payload = payloads[0]
     assert payload.source_available_at == first_seen
     assert payload.received_at == received
-    normalized = ExpiryCalendarNormalizer().normalize(
+    normalized = NSEExpiryCalendarNormalizer().normalize(
         dataset="expiry_calendar",
         subject="NIFTY",
         records=(
@@ -64,7 +64,7 @@ def test_nse_expiry_calendar_provider_emits_normalizer_compatible_snapshot():
         ),
     )
     assert normalized[0].status == "ACCEPTED"
-    assert b"2026-12-01T15:30:00+05:30" in normalized[0].normalized_payload
+    assert b"2026-12-01T10:00:00+00:00" in normalized[0].normalized_payload
 
 
 def test_nse_calendar_rejects_empty_subject_coverage():
@@ -198,4 +198,17 @@ def test_nse_provider_accepts_current_udiff_contract_master_column_names():
         datetime(2027, 1, 1, tzinfo=UTC),
     )
     assert len(result) == 1
-    assert b"2026-12-01T15:30:00+05:30" in result[0].payload
+    normalized = NSEExpiryCalendarNormalizer().normalize(
+        dataset="expiry_calendar",
+        subject="NIFTY",
+        records=(
+            {
+                "source_record_id": result[0].source_record_id,
+                "payload": result[0].payload,
+                "source_available_at": result[0].source_available_at,
+                "received_at": result[0].received_at,
+            },
+        ),
+    )
+    assert normalized[0].status == "ACCEPTED"
+    assert b"2026-12-01T10:00:00+00:00" in normalized[0].normalized_payload
