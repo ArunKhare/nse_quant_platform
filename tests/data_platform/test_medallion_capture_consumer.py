@@ -272,7 +272,7 @@ def test_consumer_rejects_empty_clean_session_without_creating_ingest_job(tmp_pa
 
 def test_consumer_accepts_only_valid_native_option_chain_payload_envelopes():
     received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
-    source_label = "kite_live_option_chain:run-1:2026-11-30T10:00:00+00:00:2026-12-03"
+    source_label = "kite_live_option_chain:native-session:2026-11-30T10:00:00+00:00:2026-12-03"
     payload = make_snapshot(
         source_label,
         {
