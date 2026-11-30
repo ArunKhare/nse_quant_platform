@@ -65,6 +65,14 @@ def _text(value: Any) -> str:
     raise ValueError("redis_heartbeat_value_not_text")
 
 
+def _required_text(payload: dict[str, Any], field: str) -> str:
+    """Return a non-empty string field from an untrusted heartbeat payload."""
+    value = payload.get(field)
+    if not isinstance(value, str) or not value:
+        raise ValueError("invalid_heartbeat_payload")
+    return value
+
+
 def _process_health(
     *,
     key: str,
@@ -75,16 +83,15 @@ def _process_health(
 ) -> ProcessHealth:
     if payload.get("schema_version") != "process_heartbeat_v1":
         raise ValueError("unsupported_heartbeat_schema")
-    role = payload.get("role")
-    run_id = payload.get("run_id")
-    owner_id = payload.get("owner_id")
-    hostname = payload.get("hostname")
+    role = _required_text(payload, "role")
+    run_id = _required_text(payload, "run_id")
+    owner_id = _required_text(payload, "owner_id")
+    hostname = _required_text(payload, "hostname")
     pid = payload.get("pid")
     status = payload.get("status")
     updated_at_raw = payload.get("updated_at")
     if (
-        not all(isinstance(item, str) and item for item in (role, run_id, owner_id, hostname))
-        or type(pid) is not int
+        type(pid) is not int
         or pid < 1
         or status not in {"starting", "running", "stopped", "failed"}
         or not isinstance(updated_at_raw, str)
