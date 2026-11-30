@@ -1013,6 +1013,16 @@ class MedallionCaptureConsumer:
             "kernel": cm.VERSION,
             "delta": cm.DELTA_CONVENTION,
         }
+        session_freeze_provenance: dict[str, Any] = {
+            "session_freeze_id": str(frozen["session_freeze_id"]),
+            "record_sha256": str(frozen["record_sha256"]),
+            "rate_artifact_sha256": str(frozen_metadata["rate_artifact_sha256"]),
+            "rate_methodology_id": str(frozen_metadata["rate_methodology_id"]),
+            "quality_status": str(frozen_metadata["quality_status"]),
+            "session_frozen_at": str(frozen_metadata["session_frozen_at"]),
+            "rbi_source_record_id": str(frozen_metadata["source_record_id"]),
+            "decision_eligibility_asserted": False,
+        }
         snapshots = cast(list[dict[str, str]], cohort["pins"])
         expected = native_surface_recording.assemble(
             conn,
@@ -1020,6 +1030,7 @@ class MedallionCaptureConsumer:
             artifacts=artifacts,
             policy=policy,
             owner_connection=True,
+            session_freeze=session_freeze_provenance,
         )
         expected_sha256 = native_surface_recording.bundle.sha256(expected)
         identity = {
@@ -1043,6 +1054,7 @@ class MedallionCaptureConsumer:
             snapshots=snapshots,
             artifacts=artifacts,
             policy=policy,
+            session_freeze=session_freeze_provenance,
         )
         document = json.loads(expected)
         surface_result = document["bundle"]["result"]
@@ -1056,6 +1068,10 @@ class MedallionCaptureConsumer:
             "surface_as_of": as_of.isoformat(),
             "observation_id": observation_id,
             "surface_sha256": expected_sha256,
+            "session_freeze_id": session_freeze_provenance["session_freeze_id"],
+            "rate_methodology_id": session_freeze_provenance["rate_methodology_id"],
+            "quality_status": session_freeze_provenance["quality_status"],
+            "rate_artifact_sha256": session_freeze_provenance["rate_artifact_sha256"],
             "iv30": surface_result.get("iv30"),
             "iv90": surface_result.get("iv90"),
             "rr25": surface_result.get("rr25"),
