@@ -32,7 +32,9 @@ or live broker execution.
 MD-01 integrates the existing `kite_stream` WebSocket callback with
 `RawFrameJournalWorker`. The callback enqueues decoded provider tick objects to a bounded queue; a dedicated worker batches up to 256 events, writes
 append-only JSONL segments and fsyncs them before writing per-batch durable
-acknowledgement checkpoints. The queue capacity is 8,192. Each envelope retains
+acknowledgement checkpoints. The queue capacity is 8,192. The audit job is
+`capture.kite_decoded_ticks@1`, distinct from the byte-raw capture CLI. Each
+envelope retains
 the local capture sequence, receipt clock, optional exchange clock, provider
 instrument token, decoded tick JSON and payload SHA-256. The payload format is
 explicitly `kite_decoded_tick_json@1`, not a byte-exact raw WebSocket frame.
@@ -41,7 +43,8 @@ Queue overflow, serialization/persistence failure or shutdown timeout makes the
 session non-clean and ineligible for automatic Bronze drain. Already accepted
 records are drained when possible; failure state and submitted/durable/pending/
 rejected counts are exposed in the existing stream status and published
-operational snapshot. Tick JSON serialization, disk writes and fsync do not run on the WebSocket callback.
+operational snapshot. Tick JSON serialization, disk writes and fsync do not
+run on the WebSocket callback.
 The existing operational market-data writer remains separate and continues its
 transitional role. `kite_stream` does not open `medallion.duckdb`.
 
