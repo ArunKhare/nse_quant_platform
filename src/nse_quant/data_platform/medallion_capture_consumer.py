@@ -789,13 +789,18 @@ class MedallionCaptureConsumer:
             raise ValueError("RBI_REFERENCE_OWNER_CLOCK_MUST_BE_AWARE")
         session_day = captured_at.astimezone(IST).date()
         try:
-            return rbi_reference_pipeline.acquire_and_normalize_rbi_reference(
+            result = rbi_reference_pipeline.acquire_and_normalize_rbi_reference(
                 bronze,
                 silver,
                 session_day=session_day,
                 actor_id=self.actor,
                 code_revision=self.code_revision,
             )
+            acquisition = result.get("acquisition")
+            if isinstance(acquisition, dict) and "records" in acquisition:
+                acquisition = {key: value for key, value in acquisition.items() if key != "records"}
+                result = {**result, "acquisition": acquisition}
+            return result
         except Exception as exc:
             return {
                 "status": "FAILED",
