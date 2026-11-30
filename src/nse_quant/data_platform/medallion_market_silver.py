@@ -179,7 +179,7 @@ def normalize_kite_session(
                     continue
                 conn.execute(
                     'INSERT INTO "silver"."market_observations" VALUES '
-                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                     [*row, datetime.now(UTC), job],
                 )
             conn.execute("COMMIT")
