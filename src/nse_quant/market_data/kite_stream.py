@@ -53,6 +53,19 @@ from ..persistence.store_factory import open_market_data_store
 from ..persistence.store_paths import market_data_store_path
 
 
+def _submit_capture_intake_ticks(
+    worker: RawFrameJournalWorker | None,
+    ticks: list[dict[str, Any]],
+    *,
+    received_at: datetime,
+) -> None:
+    """Queue decoded provider ticks without performing journal I/O on the callback."""
+    if worker is None:
+        return
+    for raw_tick in ticks:
+        worker.submit_tick(raw_tick, received_at=received_at)
+
+
 def _start_optional_redis_heartbeat(
     redis_url: str | None,
     *,
@@ -639,9 +652,11 @@ def main() -> int:
 
         def on_ticks(client, ticks):
             received_at = datetime.now(UTC)
-            if capture_intake_worker is not None:
-                for raw_tick in ticks:
-                    capture_intake_worker.submit_tick(raw_tick, received_at=received_at)
+            _submit_capture_intake_ticks(
+                capture_intake_worker,
+                ticks,
+                received_at=received_at,
+            )
             with lock:
                 for raw_tick in ticks:
                     token = int(raw_tick["instrument_token"])
