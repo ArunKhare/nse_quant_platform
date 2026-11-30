@@ -735,7 +735,7 @@ A P1 item is complete only when:
 
 The user confirmed focused and full QA/tests passed for the unified native surface persistence/replay tranche on branch `feat/md02-native-surface-integration`. This accepts the software integration regression only. The compatibility sidecar remains the operational fallback. No production provider/source authority, continuous owner orchestration, paper-loop provider cutover, decision eligibility, live execution, historical backfill or sidecar retirement is authorized by this QA result.
 
-The next dependency is source readiness: the existing provider-neutral reference Bronze/Silver framework explicitly does not select source authority, and no reviewed dataset-specific expiry-calendar, forward or risk-free-rate normalizer/provider set is established. The owner lifecycle must not synthesize or silently select these inputs. Resolve and implement those governed source contracts before scheduling native surface recording from the continuous owner.
+The next dependency is source readiness: dataset-specific expiry-calendar, forward and risk-free-rate normalizers are now implemented, but they do not select source authority. Provider licensing, precedence, coverage, revision semantics and point-in-time availability still require explicit review. The owner lifecycle must not synthesize or silently select these inputs. Resolve the provider/source policy and exact-pinned Silver artifact resolver before scheduling native surface recording from the continuous owner.
 
 
 ### Native surface reference normalizers — implementation; QA pending
