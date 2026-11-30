@@ -25,7 +25,7 @@ def make_candle(minute: int, close: float) -> dict:
 
 
 def test_fifteen_minute_bucket_requires_complete_candles():
-    candles = [make_candle(minute, 100 + minute) for minute in range(15)]
+    candles = [make_candle(minute, 100 + minute) for minute in range(14)]
 
     completed = latest_completed_candles(
         candles,
