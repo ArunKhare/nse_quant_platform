@@ -282,6 +282,7 @@ class RedisProcessHeartbeatWorker:
 
     def _run(self) -> None:
         heartbeat: RedisProcessHeartbeat | None = None
+        connected_once = False
         try:
             while True:
                 if heartbeat is None:
@@ -302,8 +303,9 @@ class RedisProcessHeartbeatWorker:
                             break
                         with self._lock:
                             latest_status = self._latest_status
-                        heartbeat.publish(latest_status)
-                        recovered = self.reconnect_attempts > 0
+                        heartbeat.publish(latest_status if connected_once else "starting")
+                        recovered = connected_once
+                        connected_once = True
                         self._set_state("CONNECTED")
                         with self._lock:
                             self._consecutive_failures = 0
