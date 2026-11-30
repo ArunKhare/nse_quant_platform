@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 import duckdb
 
-from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.core.settings import (
     MedallionWarmupInstrumentSettings,
     MedallionWarmupPolicySettings,
     MedallionWarmupSettings,
 )
-from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
+from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
+from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 
 
 def _capture_one_candle(journal_root: Path) -> None:
@@ -59,6 +59,17 @@ def _warmup_settings(*, enabled: bool = True) -> MedallionWarmupSettings:
                 minimum_window_seconds=20_000_000,
                 maximum_age_seconds=86_400,
                 maximum_gap_seconds=172_800,
+            )
+,
+            MedallionWarmupPolicySettings(
+                policy_id="mtf-60m-nifty-test",
+                policy_version="1.0.0",
+                analytics_family="multi_timeframe_trend",
+                timeframe="60m",
+                minimum_observations=61,
+                minimum_window_seconds=3_600,
+                maximum_age_seconds=7_200,
+                maximum_gap_seconds=0,
             )
         ],
     )
