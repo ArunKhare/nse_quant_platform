@@ -106,6 +106,9 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         variants = qualified_bronze_name(conn, "event_variants")
+        assert conn.execute(
+            'SELECT version, definition FROM "analytics_warmup"."schema_versions"'
+        ).fetchall() == [(1, "analytics-warmup-store@1")]
         assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
