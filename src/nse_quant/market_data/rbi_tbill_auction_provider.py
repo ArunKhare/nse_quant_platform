@@ -12,7 +12,7 @@ import base64
 import hashlib
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from typing import Callable
 from urllib.parse import parse_qs, urljoin, urlparse
