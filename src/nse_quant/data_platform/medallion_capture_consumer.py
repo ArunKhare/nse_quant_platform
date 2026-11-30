@@ -1069,7 +1069,9 @@ class MedallionCaptureConsumer:
                 last_reference_success_day: date | None = None
                 next_reference_retry_at = 0.0
                 next_native_retry_at = 0.0
+                next_surface_retry_at = 0.0
                 native_retry_day: date | None = None
+                last_surface_snapshot_at: dict[str, str] = {}
                 last_reference_outcome: dict[str, object] | None = None
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
@@ -1079,6 +1081,7 @@ class MedallionCaptureConsumer:
                     if native_retry_day != current_day:
                         native_retry_day = current_day
                         next_native_retry_at = 0.0
+                        next_surface_retry_at = 0.0
                     if (
                         last_reference_success_day != current_day
                         and time.monotonic() >= next_reference_retry_at
@@ -1131,6 +1134,43 @@ class MedallionCaptureConsumer:
                                     completed_native_sessions.add(identity)
                                 else:
                                     next_native_retry_at = time.monotonic() + 900.0
+                    if (
+                        self.native_surface_underlyings
+                        and last_reference_success_day == current_day
+                        and last_reference_outcome is not None
+                        and time.monotonic() >= next_surface_retry_at
+                    ):
+                        calendar = self.trading_calendar
+                        if calendar is None:
+                            raise RuntimeError("NATIVE_SURFACE_OWNER_GOVERNED_CALENDAR_UNAVAILABLE")
+                        session = calendar.session_for_date(current_day, include_special=True)
+                        now_local = datetime.now(IST)
+                        if session is not None and session.contains(now_local):
+                            for underlying in self.native_surface_underlyings:
+                                try:
+                                    surface_outcome = self._run_native_surface_recording_cycle(
+                                        conn,
+                                        silver,
+                                        underlying=underlying,
+                                        session_day=current_day,
+                                        rbi_outcome=last_reference_outcome,
+                                        last_snapshot_at=last_surface_snapshot_at.get(underlying),
+                                    )
+                                except Exception as exc:
+                                    surface_outcome = {
+                                        "status": "FAILED",
+                                        "underlying": underlying,
+                                        "session_id": current_day.isoformat(),
+                                        "error_type": type(exc).__name__,
+                                        "reason": str(exc)[:512],
+                                        "decision_eligibility_asserted": False,
+                                    }
+                                outcomes.append(surface_outcome)
+                                if surface_outcome.get("status") == "SURFACE_RECORDED":
+                                    last_surface_snapshot_at[underlying] = str(
+                                        surface_outcome["snapshot_as_of"]
+                                    )
+                            next_surface_retry_at = time.monotonic() + 30.0
                     for outcome in outcomes:
                         outcome_identity = str(
                             outcome.get(
