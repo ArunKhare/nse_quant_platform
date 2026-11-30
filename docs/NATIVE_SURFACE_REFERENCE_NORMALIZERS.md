@@ -142,9 +142,10 @@ uv run mypy src/nse_quant/data_platform/native_surface_reference_resolver.py tes
 ```
 
 Then run the repository-wide quality gates in the implementation plan.
-Provider/source authority review, same-database owner persistence/replay,
-continuous owner scheduling, paper-loop cutover and sidecar retirement remain
-separate gates.
+Provider/source authority review, operational acceptance of the enabled
+runtime, paper-loop cutover and sidecar retirement remain separate gates.
+Same-database freeze persistence and continuous owner scheduling are now
+implemented on this feature branch.
 
 ## Resolver-to-owner persistence integration — implementation; QA pending
 
@@ -176,10 +177,10 @@ paper-loop cutover or sidecar retirement.
 
 ## Next gates
 
-1. Review provider licensing, source authority, precedence, coverage, revision behavior and source-clock semantics independently for each dataset.
-2. Implement an explicit, reviewed adapter for each approved provider; keep registry configuration disabled until approval.
-3. Prove same-database owner-only persistence/replay from the exact-pinned resolved assessment artifacts.
-4. Only then consider scheduling the resolver/recorder in the continuous Medallion owner. Keep the sidecar as fallback until cutover review and operational acceptance.
+1. Complete focused and repository-wide QA for the owner wiring and session-scoped Bronze replay changes.
+2. Review provider licensing, source authority, precedence, coverage, revision behavior and source-clock semantics independently for each dataset.
+3. Enable the opt-in runtime only after confirming the Kite access token and NSE archive access in the deployment environment.
+4. Separately review paper-loop consumption and sidecar retirement; this tranche does not grant decision eligibility or alter those boundaries.
 
 The normalizers alone do not authorize any provider cutover, Gold publication, paper-loop wiring, decision eligibility, live execution, historical backfill or sidecar retirement.
 
@@ -223,11 +224,10 @@ Focused tests:
 - missing freeze rejected;
 - any decision-eligibility assertion rejected.
 
-**Operational boundary:** this provides owner-controlled persistence and
-recovery APIs. It does not yet schedule RBI acquisition/normalization or call
-the resolver automatically from `run_forever`; the orchestrator must pass
-the exact resolver output to the owner API. Paper-loop inputs and live-order
-execution remain unchanged.
+**Operational boundary:** these owner-controlled persistence and recovery
+APIs are now called by the opt-in native-surface cycle in `run_forever`.
+The cycle supplies exact resolver output through the connection-scoped owner
+method. Paper-loop inputs and live-order execution remain unchanged.
 
 The reference-data normalizer uses a separate Silver database because
 `normalize_reference_data_batch` rejects a Bronze/Silver database identity
