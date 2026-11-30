@@ -344,6 +344,7 @@ def test_15m_structure_uses_completed_buckets() -> None:
     assert timeframe["opening_range"]["high"] == 110
     assert timeframe["opening_range"]["low"] == 90
     assert timeframe["opening_range"]["complete"] is True
+    assert timeframe["source_quality"]["complete_sessions"] == 1
 
     _query, params = store.conn.queries[0]
     assert params[1] == decision_ts
