@@ -331,3 +331,38 @@ def test_reference_ingestion_rejects_malformed_acquisition_identity(tmp_path: Pa
         assert provider.calls == []
     finally:
         bronze.close()
+
+
+
+def test_reference_ingestion_uses_explicit_bounded_source_payload_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payloads = (
+        ProviderPayload(
+            source_record_id="large-reference-record",
+            payload=b"12345678",
+            source_available_at=None,
+            received_at=datetime(2026, 1, 1, tzinfo=UTC),
+        ),
+    )
+    monkeypatch.setattr(reference_ingestion, "configured_bronze_max_payload_bytes", lambda: 4)
+    provider = ReferenceProvider(payloads)
+    registry = MarketDataProviderRegistry()
+    registry.register(provider)
+    bronze = _bronze(tmp_path / "bronze.duckdb")
+    try:
+        receipt = ingest_reference_data(
+            registry,
+            bronze,
+            provider_id="reference_archive",
+            dataset="expiry_calendar",
+            subject="NIFTY",
+            from_dt=FROM,
+            to_dt=TO,
+            actor_id="test-operator",
+            code_revision=REVISION,
+            max_payload_bytes=8,
+        )
+        assert receipt["record_count"] == 1
+    finally:
+        bronze.close()
