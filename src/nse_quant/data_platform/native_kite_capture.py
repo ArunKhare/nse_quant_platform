@@ -620,7 +620,11 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                     raise CaptureFailure("Envelope identity/order mismatch")
                 payload = base64.b64decode(envelope["payload_base64"], validate=True)
                 payload_hash = hashlib.sha256(payload).hexdigest()
-                if envelope.get("payload_sha256") not in (None, payload_hash):
+                declared_payload_hash = envelope.get("payload_sha256")
+                if start.get("acknowledgement_version") == 1:
+                    if declared_payload_hash != payload_hash:
+                        raise CaptureFailure("Envelope payload checksum missing or mismatched")
+                elif declared_payload_hash not in (None, payload_hash):
                     raise CaptureFailure("Envelope payload checksum mismatch")
                 observed_payload_hashes.append(payload_hash)
         if records != seal["records"] or not 1 <= records <= 1000:
@@ -648,6 +652,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
             ack = json.loads(ack_path.read_text(encoding="utf-8"))
             record_count = ack.get("record_count")
             hashes = ack.get("payload_sha256")
+            ack_segments = ack.get("segments")
             first_record = f"frame-{next_record:012d}"
             last_record = None
             if type(record_count) is int and record_count > 0:
@@ -668,6 +673,9 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 or not 1 <= record_count <= 256
                 or not isinstance(hashes, list)
                 or len(hashes) != record_count
+                or not isinstance(ack_segments, list)
+                or not ack_segments
+                or any(name not in declared for name in ack_segments)
                 or any(
                     not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
                     for value in hashes
