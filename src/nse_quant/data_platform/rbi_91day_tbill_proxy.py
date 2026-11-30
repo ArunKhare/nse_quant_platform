@@ -201,12 +201,20 @@ class RBI91DayTBillYieldNormalizer:
 
                 first_seen_at = _aware_utc(doc["first_seen_at"], "RBI_TBILL_PROXY_FIRST_SEEN_CLOCK_INVALID")
                 source_clock = row.get("source_available_at")
-                if (not isinstance(source_clock, datetime) or source_clock.tzinfo is None or source_clock.utcoffset() is None):
+                if (
+                    not isinstance(source_clock, datetime)
+                    or source_clock.tzinfo is None
+                    or source_clock.utcoffset() is None
+                ):
                     raise ValueError("RBI_TBILL_PROXY_SOURCE_CLOCK_MISSING")
                 if source_clock.astimezone(UTC) != first_seen_at:
                     raise ValueError("RBI_TBILL_PROXY_SOURCE_CLOCK_MISMATCH")
                 received_at = row.get("received_at")
-                if (not isinstance(received_at, datetime) or received_at.tzinfo is None or received_at.utcoffset() is None):
+                if (
+                    not isinstance(received_at, datetime)
+                    or received_at.tzinfo is None
+                    or received_at.utcoffset() is None
+                ):
                     raise ValueError("RBI_TBILL_PROXY_RECEIPT_CLOCK_INVALID")
                 received_utc = received_at.astimezone(UTC)
                 if first_seen_at > received_utc:
@@ -378,6 +386,7 @@ def resolve_rbi_91day_flat_proxy_artifact(
         or published_date > freeze_at.date()
         or auction_date > freeze_at.date()
         or first_seen_at > freeze_at
+        or received_at > freeze_at
         or received_at < first_seen_at
     ):
         raise ValueError("RBI_TBILL_PROXY_NOT_AVAILABLE_AT_SESSION_FREEZE")
