@@ -173,15 +173,16 @@ def normalize_kite_session(
         event_clock = _aware(tick.get("exchange_timestamp")) or _aware(exchange)
         last = _price(tick.get("last_price"))
         values: dict[str, float | None] = {}
+        ohlc = tick.get("ohlc")
+        if ohlc is not None and not isinstance(ohlc, dict):
+            raise ValueError("MEDALLION_MARKET_SILVER_OHLC_OBJECT_INVALID")
         for source_name, target_name in (
-            ("ohlc.open", "open"),
-            ("ohlc.high", "high"),
-            ("ohlc.low", "low"),
-            ("ohlc.close", "close"),
+            ("open", "open"),
+            ("high", "high"),
+            ("low", "low"),
+            ("close", "close"),
         ):
-            value: object = tick.get("ohlc")
-            for part in source_name.split("."):
-                value = value.get(part) if isinstance(value, dict) else None
+            value = ohlc.get(source_name) if isinstance(ohlc, dict) else None
             values[target_name] = _price(value)
         volume = tick.get("volume")
         oi = tick.get("oi")
