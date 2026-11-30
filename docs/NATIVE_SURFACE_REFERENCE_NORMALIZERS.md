@@ -395,8 +395,47 @@ The feature branch now contains explicit reference-data adapters in
   compatible with the current provider-neutral Bronze ingestion and Silver
   normalizers. They are not globally registered.
 
-These are provider implementations, not owner scheduling. NSE transport
-configuration, authenticated Kite client lifecycle, explicit provider
-registration, exact Silver assessment pin selection, and continuous owner
-resolver/freeze orchestration remain outstanding. No automatic source
-precedence, fallback, or decision eligibility is introduced.
+## Continuous Medallion owner integration — implemented on feature branch
+
+The continuous owner now has an opt-in native-surface reference cycle. Set
+medallion.native_surface.enabled=true and configure the explicit underlying
+scope. The owner requires a pre-authenticated KITE_API_KEY and
+KITE_ACCESS_TOKEN; it does not initiate browser or headless login.
+
+For each configured underlying during a governed NSE session, the owner:
+1. Replays an existing immutable session freeze first. A valid freeze is never
+   recalculated or overwritten.
+2. Downloads only the exact session-date
+   NSE_FO_contract_ddmmyyyy.csv.gz file from the official NSE archive path.
+   There is no previous-date fallback. The raw contract master is retained in
+   Bronze with a dedicated 16 MB reference-payload bound; the general Bronze
+   capture payload limit is unchanged.
+3. Acquires Kite NFO FUT quotes, using a deterministic session-scoped
+   acquisition identity and exact Silver assessment pin. The source and receipt
+   clocks are retained and the five-minute quote-age check remains mandatory.
+4. Reads and replay-verifies the exact NSE, Kite and RBI Silver assessments,
+   selects one accepted calendar record, one accepted RBI record and one
+   accepted Kite forward record per expiry. Ambiguous source records fail
+   closed; no latest-row selection or fallback is inferred.
+5. Calls the RBI-proxy resolver with the exact pins and source-record IDs, then
+   persists the returned flat rate artifact and provenance through the
+   existing Medallion owner connection into the immutable session-freeze
+   ledger.
+
+Reference ingestion now supports an optional acquisition_id in the Bronze
+scope and manifest. It distinguishes session-scoped observations while
+preserving the previous deterministic scope when acquisition_id is omitted.
+The Bronze reader verifies this identity during replay. The forward request
+range is anchored to the session date so the same session acquisition can be
+recovered after restart.
+
+The freeze timestamp is the receipt time of the acquired forward snapshot,
+not a claimed NSE publication timestamp. The RBI source must have been
+available by that timestamp and must satisfy the ten-calendar-day auction-age
+guard. All outputs retain decision_eligibility_asserted=false. The owner
+integration does not change the paper loop, enable live orders, or grant
+decision eligibility. The new cycle runs in run_forever; run_once remains the
+bounded capture/warmup pass and does not perform external reference acquisition.
+
+The setting is disabled by default. This avoids breaking existing owner
+deployments that do not yet have a valid Kite access token.
