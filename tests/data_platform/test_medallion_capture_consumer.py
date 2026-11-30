@@ -400,7 +400,8 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
     finally:
         conn.close()
 
-    assert consumer.run_once() == []
+    restarted_consumer = _consumer(tmp_path, journal_root)
+    assert restarted_consumer.run_once() == []
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
         variants = qualified_bronze_name(conn, "event_variants")
