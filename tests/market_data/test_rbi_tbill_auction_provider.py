@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+
 import pytest
 
 from nse_quant.market_data import rbi_tbill_auction_provider as provider
@@ -92,18 +95,18 @@ def test_provider_fetches_result_and_matching_notice_and_preserves_original_resp
     """
     pages = {archive_url: archive, result_url: result_page, notice_url: notice_page}
     monkeypatch.setattr(provider, "_fetch", lambda url: pages[url])
-    captured_at = __import__("datetime").datetime(2026, 11, 25, 3, 0, tzinfo=__import__("datetime").UTC)
+    captured_at = datetime(2026, 11, 25, 3, 0, tzinfo=UTC)
     adapter = provider.RBI91DayTBillAuctionProvider(clock=lambda: captured_at)
 
     records = adapter.fetch_reference_data(
         "risk_free_rate_proxy",
         "INR",
-        __import__("datetime").datetime(2026, 11, 25, 0, 0, tzinfo=__import__("datetime").UTC),
-        __import__("datetime").datetime(2026, 11, 25, 23, 59, tzinfo=__import__("datetime").UTC),
+        datetime(2026, 11, 25, 0, 0, tzinfo=UTC),
+        datetime(2026, 11, 25, 23, 59, tzinfo=UTC),
     )
 
     assert len(records) == 1
-    payload = __import__("json").loads(records[0].payload)
+    payload = json.loads(records[0].payload)
     assert payload["auction_date"] == "2026-11-25"
     assert payload["published_date"] == "2026-11-25"
     assert payload["cutoff_ytm_percent"] == pytest.approx(5.8846)
