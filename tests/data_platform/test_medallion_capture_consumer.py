@@ -403,3 +403,24 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
         )
     finally:
         conn.close()
+
+
+def test_identical_provider_candle_replay_across_sessions_is_idempotent(tmp_path):
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    _capture_historical_candle_session(journal_root, "historical-candles-a")
+    _capture_historical_candle_session(journal_root, "historical-candles-b")
+
+    outcomes = _consumer(tmp_path, journal_root).run_once()
+    assert len(outcomes) == 2
+    assert all(item["status"] == "INGESTED" for item in outcomes)
+
+    conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
+    try:
+        assert conn.execute('SELECT count(*) FROM "silver"."market_candles_1m"').fetchone() == (1,)
+        assert conn.execute(
+            'SELECT count(DISTINCT source_observation_id), count(DISTINCT revision_id) '
+            'FROM "silver"."market_candles_1m"'
+        ).fetchone() == (1, 1)
+    finally:
+        conn.close()
