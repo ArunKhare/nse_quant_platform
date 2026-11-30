@@ -188,6 +188,19 @@ def assemble(
                 raise ValueError("PREMIUM_COUNT_BOUND")
     if len(expiries) != len({expiry for expiry, _ in expiries}):
         raise ValueError("DUPLICATE_NATIVE_EXPIRY_SNAPSHOT")
+    freeze_provenance = None
+    if session_freeze is not None:
+        freeze_provenance = _session_freeze(
+            session_freeze,
+            rate_data=parts["rate"],
+            rate_sha256=artifacts["rate"][1],
+        )
+        if (
+            identity is None
+            or identity[0] != freeze_provenance["underlying"]
+            or identity[1].astimezone(IST).date().isoformat() != freeze_provenance["session_id"]
+        ):
+            raise ValueError("SESSION_FREEZE_SURFACE_SCOPE_MISMATCH")
     evidence = dict(policy=policy, calendar=calendar, forwards=forwards, premiums=premiums)
     document = dict(
         version=VERSION,
@@ -196,12 +209,8 @@ def assemble(
         policy=policy,
         bundle=json.loads(bundle.build_bundle(evidence)),
     )
-    if session_freeze is not None:
-        document["session_freeze"] = _session_freeze(
-            session_freeze,
-            rate_data=parts["rate"],
-            rate_sha256=artifacts["rate"][1],
-        )
+    if freeze_provenance is not None:
+        document["session_freeze"] = freeze_provenance
     raw = common.canonical(document)
     if len(raw) > MAX_RECORD:
         raise ValueError("RECORD_BYTE_BOUND")
