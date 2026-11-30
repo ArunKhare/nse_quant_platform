@@ -50,13 +50,18 @@ def _accepted(assessment: dict[str, Any], *, dataset: str, subject: str) -> list
         or assessment.get("decision_eligibility_asserted") is not False
     ):
         raise ValueError("NATIVE_SURFACE_OWNER_ASSESSMENT_CONTRACT_MISMATCH")
+    source_rows = assessment.get("records")
+    if not isinstance(source_rows, (list, tuple)) or not source_rows:
+        raise ValueError("NATIVE_SURFACE_OWNER_NO_SOURCE_RECORDS")
     rows = [
         row
-        for row in assessment.get("records", ())
+        for row in source_rows
         if row.get("status") == "ACCEPTED" and row.get("reason_code") is None
     ]
     if not rows:
         raise ValueError("NATIVE_SURFACE_OWNER_NO_ACCEPTED_SOURCE_RECORDS")
+    if len(rows) != len(source_rows):
+        raise ValueError("NATIVE_SURFACE_OWNER_SOURCE_RECORD_QUARANTINED")
     return rows
 
 
