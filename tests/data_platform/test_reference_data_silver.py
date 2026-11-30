@@ -271,7 +271,7 @@ def test_reference_silver_reader_rejects_tampered_source_observation_id(tmp_path
     persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
     with duckdb.connect(str(silver_path)) as writer:
         writer.execute(
-            "UPDATE silver.reference_data_records "
+            'UPDATE "silver"."silver".reference_data_records '
             "SET source_observation_id='tampered' "
             "WHERE revision_id=? AND ordinal=0",
             [persisted["revision_id"]],
@@ -298,7 +298,8 @@ def test_reference_silver_reader_rejects_tampered_normalized_record(tmp_path: Pa
     persisted = _persist(bronze_path, silver_path, receipt, RateNormalizer())
     with duckdb.connect(str(silver_path)) as writer:
         writer.execute(
-            "UPDATE silver.reference_data_records SET record_bytes=? WHERE revision_id=? AND ordinal=0",
+            'UPDATE "silver"."silver".reference_data_records '
+            "SET record_bytes=? WHERE revision_id=? AND ordinal=0",
             [b"tampered", persisted["revision_id"]],
         )
 
