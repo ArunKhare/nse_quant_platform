@@ -599,7 +599,7 @@ class MedallionCaptureConsumer:
                 instrument_outcome["families"] = family_results
             except Exception as exc:
                 instrument_outcome["status"] = "WARMUP_FAILED"
-                instrument_outcome["reason"] = type(exc).__name__
+                instrument_outcome["reason"] = f"{type(exc).__name__}:{str(exc)[:240]}"
 
             recorded_at = datetime.now(UTC)
             conn.execute(
