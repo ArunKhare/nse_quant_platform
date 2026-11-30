@@ -125,7 +125,7 @@ def initialize_analytics_warmup_store(conn: Any) -> None:
         if not versions:
             nonempty = any(
                 conn.execute(f'SELECT 1 FROM "analytics_warmup"."{table}" LIMIT 1').fetchone()
-                for table in ("checkpoints", "heads", "attempts")
+                for table in ("checkpoints", "heads", "attempts", "runtime_schedule")
             )
             if nonempty:
                 raise WarmupRejected("WARMUP_STORE_PARTIAL_SCHEMA_NOT_ADOPTABLE")
@@ -203,7 +203,26 @@ def get_analytics_warmup_checkpoint_head_sha256(
         'SELECT checkpoint_sha256 FROM "analytics_warmup"."heads" WHERE scope_key = ?',
         [scope_key],
     ).fetchone()
-    return str(row[0]) if row is not None else None
+    if row is None:
+        return None
+    record = conn.execute(
+        'SELECT scope_key, checkpoint_json FROM "analytics_warmup"."checkpoints" '
+        "WHERE checkpoint_sha256 = ?",
+        [row[0]],
+    ).fetchone()
+    if record is None or record[0] != scope_key or not isinstance(record[1], str):
+        raise WarmupRejected("WARMUP_CHECKPOINT_HEAD_DANGLING")
+    checkpoint = _decode_checkpoint(record[1], str(row[0]))
+    if (
+        checkpoint.policy_id != policy_id
+        or checkpoint.analytics_family != analytics_family
+        or checkpoint.instrument != instrument
+        or checkpoint.timeframe != timeframe
+    ):
+        raise WarmupRejected("WARMUP_CHECKPOINT_SCOPE_MISMATCH")
+    if not _has_successful_audit_attempt(conn, scope_key, str(row[0])):
+        raise WarmupRejected("WARMUP_CHECKPOINT_AUDIT_NOT_SUCCEEDED")
+    return str(row[0])
 
 
 def restore_analytics_warmup_checkpoint(
