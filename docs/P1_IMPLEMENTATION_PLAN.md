@@ -518,8 +518,10 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 - The reader also verifies the durable session receipt, the parent ingestion
   job, the segment child job and its scope, the segment batch fingerprint,
   exact retained input artifact hash, and session/segment record counts.
-  Its recording fingerprint binds those identities and audit metadata; it
-  does not discover a latest row or assert eligibility.
+  Its recording fingerprint binds those identities and audit metadata.
+  All reads execute through a read-only connection and one transactionally
+  consistent database snapshot; it does not discover a latest row or assert
+  eligibility.
 - Extended the existing owner-ingestion integration test to replay the exact
   unified Bronze snapshot and reject payload tampering. This reuses the
   existing capture consumer and Bronze tables; no new writer, service or
