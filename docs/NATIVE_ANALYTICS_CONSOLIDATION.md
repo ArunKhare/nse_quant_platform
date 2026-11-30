@@ -124,7 +124,7 @@ The initial deterministic contract is implemented in
   session manifest, and optionally persists one audited checkpoint per
   timeframe. Maximum-gap policy is measured within each NSE session; overnight,
   weekend and configured market-closure intervals are not treated as missing
-  intraday observations. Its focused QA is pending.
+  intraday observations. Its focused QA was user-confirmed passed on 2026-11-30.
 - HAR-RV forecasts remain diagnostic-only. Both adapters leave decision
   eligibility false; Gold publication and point-in-time decision-context
   admission remain separate gates.
@@ -173,7 +173,7 @@ payloads.
 This section records the journal-only milestone and is superseded by section
 5.3. The provider poller and `silver.market_candles_1m` normalizer are now
 implemented. Session-aware resampling and both family warmup adapters are
-implemented (RV/HAR-RV user-QA accepted; multi-timeframe QA pending).
+implemented (RV/HAR-RV and multi-timeframe warmup QA user-confirmed accepted on 2026-11-30).
 Restart cursor recovery and durable completeness-policy governance remain
 open.
 
