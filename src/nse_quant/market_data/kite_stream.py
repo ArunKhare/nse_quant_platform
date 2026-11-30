@@ -949,7 +949,7 @@ def main() -> int:
                         f"missing or mismatched service state: {type(exc).__name__}: {exc}"
                     )
 
-        stream_final_status = "stopped"
+        stream_final_status = "stopped" if connected.is_set() else "failed"
     except KeyboardInterrupt:
         stream_final_status = "stopped"
     finally:
