@@ -115,7 +115,40 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
         frozen_at = datetime.fromisoformat(frozen_text)
     except ValueError as exc:
         raise ValueError("RBI_SESSION_FREEZE_CLOCK_INVALID") from exc
-    _aware(frozen_at, "RBI_SESSION_FREEZE_CLOCK_INVALID")
+    freeze_clock = _aware(frozen_at, "RBI_SESSION_FREEZE_CLOCK_INVALID")
+    try:
+        auction_date = datetime.strptime(metadata["auction_date"], "%Y-%m-%d").date()
+        published_date = datetime.strptime(metadata["published_date"], "%Y-%m-%d").date()
+        first_seen = _aware(datetime.fromisoformat(metadata["first_seen_at"]), "RBI_SESSION_FREEZE_FIRST_SEEN_INVALID")
+        received = _aware(datetime.fromisoformat(metadata["received_at"]), "RBI_SESSION_FREEZE_RECEIPT_INVALID")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("RBI_SESSION_FREEZE_SOURCE_CLOCKS_INVALID") from exc
+    max_age = metadata.get("max_age_calendar_days")
+    if (
+        type(metadata.get("source_tenor_days")) is not int
+        or metadata["source_tenor_days"] != 91
+        or metadata.get("day_count") != "ACT/365"
+        or type(max_age) is not int
+        or max_age != 10
+        or auction_date > freeze_clock.date()
+        or published_date > freeze_clock.date()
+        or (freeze_clock.date() - auction_date).days > max_age
+        or first_seen > freeze_clock
+        or received > freeze_clock
+        or received < first_seen
+    ):
+        raise ValueError("RBI_SESSION_FREEZE_SOURCE_NOT_AVAILABLE_AT_FREEZE")
+    ytm = metadata.get("source_ytm_percent")
+    derived_rate = metadata.get("derived_continuous_rate")
+    if (
+        isinstance(ytm, bool)
+        or not isinstance(ytm, (int, float))
+        or not math.isfinite(float(ytm))
+        or isinstance(derived_rate, bool)
+        or not isinstance(derived_rate, (int, float))
+        or not math.isfinite(float(derived_rate))
+    ):
+        raise ValueError("RBI_SESSION_FREEZE_DERIVED_RATE_INVALID")
     if not isinstance(rate, tuple) or len(rate) != 2:
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_REQUIRED")
     raw, digest = rate
@@ -145,11 +178,12 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
             or not item["source"].startswith("RBI_91D_TBILL_PRIMARY_AUCTION:")
         ):
             raise ValueError("RBI_SESSION_FREEZE_RATE_ENTRY_INVALID")
-        _aware(datetime.fromisoformat(item["available_at"]), "RBI_SESSION_FREEZE_RATE_CLOCK_INVALID")
+        if _aware(datetime.fromisoformat(item["available_at"]), "RBI_SESSION_FREEZE_RATE_CLOCK_INVALID") != first_seen:
+            raise ValueError("RBI_SESSION_FREEZE_RATE_CLOCK_MISMATCH")
+        if not math.isclose(float(value), float(derived_rate), rel_tol=0.0, abs_tol=1e-12):
+            raise ValueError("RBI_SESSION_FREEZE_FLAT_RATE_MISMATCH")
     normalized_metadata = dict(metadata)
-    normalized_metadata["session_frozen_at"] = _aware(
-        frozen_at, "RBI_SESSION_FREEZE_CLOCK_INVALID"
-    ).isoformat()
+    normalized_metadata["session_frozen_at"] = freeze_clock.isoformat()
     record = _canonical(
         {
             "version": VERSION,
