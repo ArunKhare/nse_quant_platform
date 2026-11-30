@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, and exact-pinned reference Bronze verification implemented. Initial NSE/Kite/RBI source policy is approved for provisional intraday IV30 research; source adapters, RBI proxy normalizer and resolver integration remain unimplemented.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, exact-pinned reference Bronze verification, and an RBI 91-day T-bill auction adapter are implemented. The separate RBI proxy Silver normalizer and exact-pinned flat-rate resolver are implemented on the feature branch. Persistent session-freeze storage and continuous Medallion-owner consumption remain pending QA and integration.
 
 ## Purpose and boundary
 
