@@ -25,8 +25,8 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualif
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
-from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
+from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     VerifiedSegment,
