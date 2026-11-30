@@ -801,7 +801,7 @@ focused and full QA passed on 2026-11-30. Owner-loop orchestration and sidecar
 cutover remain prohibited until provider/source authority is separately
 reviewed. See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`.
 
-### Resolver-backed same-database owner persistence/replay — implementation; QA pending
+### Resolver-backed same-database owner persistence/replay — QA accepted 2026-11-30
 
 Extended the unified native surface integration regression. The test now
 creates actual provider-neutral Bronze batches for calendar, matched-forward
@@ -814,7 +814,42 @@ Acceptance assertions cover analytical result equivalence (apart from the
 separately pinned transport-derived batch ID), owner-connection immutable
 persistence/retry, read-only unified replay and provider envelope equality.
 The test does not change the single-writer owner lifecycle, add a writer, or
-assert decision eligibility. Focused and full QA are pending. Owner scheduling,
-source-authority approval, paper-loop cutover and sidecar retirement remain
+assert decision eligibility. The user confirmed focused and full QA passed on 2026-11-30. The continuous
+Medallion owner now schedules reference acquisition, immutable session freeze
+and S2 surface recording; the owner-side orchestration and recording tranche
+is also user-QA-accepted on 2026-11-30. Source authority beyond the approved
+initial source policy, paper-loop serving and sidecar retirement remain
 separate gates.
 
+
+### Native IV30 Quack snapshot transport — implementation; QA pending
+
+The unified Medallion owner must not be opened through a second DuckDB read-only
+connection while its writer connection is active. The native IV30 paper-loop
+serving path therefore uses the existing authenticated, loopback-only Quack
+snapshot boundary rather than bypassing DuckDB's single-writer/file-lock
+semantics.
+
+Implemented:
+- A dedicated native_surface_iv30 Quack service with one exact SQL
+  allowlist query and one bounded snapshot slot.
+- NativeSurfaceSnapshotPublisher.publish_medallion reads and replays the
+  exact S2 recording through owner-connection-only verification APIs before
+  publishing a receipt.
+- The receipt binds observation ID, surface SHA-256, original recording job,
+  result, publication-availability clock and explicit false decision
+  eligibility.
+- The reader validates canonical JSON, schema, exact pins, internal Black-76
+  source identity, 30-day tenor, positive finite IV, causal clocks and
+  expiry bracket before returning the provider envelope.
+- The paper-side provider reads only the Quack receipt; it never opens the
+  Medallion database and rejects future, stale or wrong-underlying snapshots.
+- Tests cover owner-connection replay, publication/read-back, malformed or
+  authority-escalating receipts, clock validation and stale/future reads.
+
+This tranche does not yet start the Quack service in the Medallion owner or
+switch scripts/run_paper_loop.py to the Quack provider. Those are the next
+integration steps and must retain the exact configured observation ID/SHA-256
+pair. The existing dedicated native-IV30 sidecar provider is not silently
+selected as a fallback. Decision eligibility remains false and live order
+execution remains disabled.
