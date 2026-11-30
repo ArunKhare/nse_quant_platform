@@ -20,9 +20,12 @@ from typing import cast
 
 import duckdb
 
+from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    medallion_native_option_chain_bronze,
+    native_surface_recording,
     native_surface_reference_owner,
     rbi_reference_pipeline,
     rbi_session_freeze_store,
@@ -885,6 +888,162 @@ class MedallionCaptureConsumer:
             code_revision=self.code_revision,
         )
         return result
+
+    def _run_native_surface_recording_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        silver: duckdb.DuckDBPyConnection,
+        *,
+        underlying: str,
+        session_day: date,
+        rbi_outcome: dict[str, object],
+        last_snapshot_at: str | None = None,
+    ) -> dict[str, object]:
+        """Record the newest audited native snapshot cohort with fresh forwards and frozen RBI rate."""
+        cohort = medallion_native_option_chain_bronze.latest_snapshot_cohort_pins_owner(
+            conn,
+            underlying=underlying,
+            session_day=session_day,
+        )
+        if cohort is None:
+            return {
+                "status": "NO_NATIVE_OPTION_CHAIN_SNAPSHOT",
+                "underlying": underlying,
+                "session_id": session_day.isoformat(),
+                "decision_eligibility_asserted": False,
+            }
+        snapshot_at = str(cohort["as_of"])
+        if last_snapshot_at == snapshot_at:
+            return {
+                "status": "NO_NEW_NATIVE_SNAPSHOT",
+                "underlying": underlying,
+                "session_id": session_day.isoformat(),
+                "snapshot_as_of": snapshot_at,
+                "decision_eligibility_asserted": False,
+            }
+
+        try:
+            frozen = self._replay_rbi_session_rate_freeze_on_owner_connection(
+                conn,
+                underlying=underlying,
+                session_id=session_day.isoformat(),
+            )
+        except ValueError as exc:
+            if str(exc) == "RBI_SESSION_FREEZE_MISSING_OR_CONFLICTED":
+                return {
+                    "status": "WAITING_FOR_SESSION_RATE_FREEZE",
+                    "underlying": underlying,
+                    "session_id": session_day.isoformat(),
+                    "snapshot_as_of": snapshot_at,
+                    "decision_eligibility_asserted": False,
+                }
+            raise
+        metadata = frozen.get("metadata")
+        if not isinstance(metadata, dict):
+            raise ValueError("NATIVE_SURFACE_OWNER_FROZEN_RATE_METADATA_INVALID")
+        frozen_metadata = cast(dict[str, object], metadata)
+        freeze_clock = datetime.fromisoformat(str(frozen_metadata["session_frozen_at"]))
+        if freeze_clock.tzinfo is None or freeze_clock.utcoffset() is None:
+            raise ValueError("NATIVE_SURFACE_OWNER_FROZEN_RATE_CLOCK_INVALID")
+
+        pin_value = rbi_outcome.get("assessment_pin")
+        if not isinstance(pin_value, dict):
+            raise ValueError("NATIVE_SURFACE_OWNER_RBI_ASSESSMENT_PIN_MISSING")
+        pin_value = cast(dict[str, object], pin_value)
+        forward_provider = self.kite_forward_provider
+        if forward_provider is None:
+            raise ValueError("NATIVE_SURFACE_OWNER_KITE_PROVIDER_UNAVAILABLE")
+
+        snapshot_clock = datetime.fromisoformat(snapshot_at).astimezone(UTC)
+        cycle_id = snapshot_clock.strftime("%Y%m%dT%H%M%S%fZ")
+        resolved = native_surface_reference_owner.acquire_resolve_and_freeze_native_surface_references(
+            conn,
+            silver,
+            calendar_provider=build_nse_expiry_calendar_provider(session_day),
+            forward_provider=forward_provider,
+            underlying=underlying,
+            session_id=session_day.isoformat(),
+            session_date=session_day,
+            rbi_assessment_pin=SilverAssessmentPin(
+                revision_id=str(pin_value["revision_id"]),
+                context_sha256=str(pin_value["context_sha256"]),
+            ),
+            freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(
+                conn, **kwargs
+            ),
+            actor_id=self.actor,
+            code_revision=self.code_revision,
+            cycle_id=cycle_id,
+            session_freeze_at=freeze_clock,
+            include_artifacts=True,
+        )
+        artifacts_value = resolved.get("artifacts")
+        if not isinstance(artifacts_value, dict) or set(artifacts_value) != {"calendar", "forward", "rate"}:
+            raise ValueError("NATIVE_SURFACE_OWNER_ARTIFACT_SET_INVALID")
+        artifacts = cast(dict[str, tuple[bytes, str]], artifacts_value)
+        if artifacts["rate"] != frozen.get("rate"):
+            raise ValueError("NATIVE_SURFACE_OWNER_SESSION_RATE_ARTIFACT_CHANGED")
+
+        as_of = datetime.fromisoformat(str(resolved["as_of"])).astimezone(UTC)
+        if as_of < snapshot_clock:
+            raise ValueError("NATIVE_SURFACE_OWNER_FORWARD_AS_OF_BEFORE_SNAPSHOT")
+        policy = {
+            "as_of": as_of.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        }
+        snapshots = cast(list[dict[str, str]], cohort["pins"])
+        expected = native_surface_recording.assemble(
+            conn,
+            snapshots=snapshots,
+            artifacts=artifacts,
+            policy=policy,
+            owner_connection=True,
+        )
+        expected_sha256 = native_surface_recording.bundle.sha256(expected)
+        identity = {
+            "version": native_surface_recording.VERSION,
+            "underlying": underlying,
+            "session_id": session_day.isoformat(),
+            "snapshot_as_of": snapshot_at,
+            "snapshot_ids": [item["snapshot_id"] for item in snapshots],
+            "artifact_sha256": {key: value[1] for key, value in artifacts.items()},
+            "policy": policy,
+        }
+        observation_id = hashlib.sha256(
+            json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+        receipt = native_surface_recording.persist_medallion(
+            conn,
+            observation_id=observation_id,
+            expected_sha256=expected_sha256,
+            actor_id=self.actor,
+            code_revision=self.code_revision,
+            snapshots=snapshots,
+            artifacts=artifacts,
+            policy=policy,
+        )
+        document = json.loads(expected)
+        surface_result = document["bundle"]["result"]
+        if surface_result.get("decision_eligibility_asserted") is not False:
+            raise ValueError("NATIVE_SURFACE_RECORDING_ELIGIBILITY_MUST_REMAIN_FALSE")
+        return {
+            "status": "SURFACE_RECORDED",
+            "underlying": underlying,
+            "session_id": session_day.isoformat(),
+            "snapshot_as_of": snapshot_at,
+            "surface_as_of": as_of.isoformat(),
+            "observation_id": observation_id,
+            "surface_sha256": expected_sha256,
+            "iv30": surface_result.get("iv30"),
+            "iv90": surface_result.get("iv90"),
+            "rr25": surface_result.get("rr25"),
+            "exact_retry": receipt["exact_retry"],
+            "conflicted": receipt["conflicted"],
+            "decision_eligibility_asserted": False,
+        }
 
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
