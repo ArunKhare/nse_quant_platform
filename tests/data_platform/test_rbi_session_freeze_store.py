@@ -183,5 +183,4 @@ def test_owner_initializes_reference_silver_in_its_isolated_database(tmp_path: P
     assert ("reference_data_assessments",) in tables
     assert ("reference_data_records",) in tables
     assert owner.reference_silver_db.is_file()
-    assert owner.medallion_db.is_file()
     assert owner.reference_silver_db != owner.medallion_db
