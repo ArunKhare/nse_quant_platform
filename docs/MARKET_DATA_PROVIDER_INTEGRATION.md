@@ -131,13 +131,14 @@ The initial provisional intraday IV30 source policy is recorded in
 - The proxy is provisional research-only; stale/missing inputs fail closed and
   `decision_eligibility_asserted=false`.
 
-This is an approved initial policy, not a claim that the required adapters are
-already implemented or operational. Kite currently does not advertise the
-reference-data capability. RBI and NSE reference adapters must use the existing
-provider-neutral reference Bronze/Silver pipeline. The RBI raw auction
-observation must not be represented by the existing expiry-specific
-`risk_free_rate` normalizer; it requires a distinct proxy-observation contract
-and an exact-pinned resolver transformation.
+This is an approved initial policy, not a claim that the provider paths are
+already operationally enabled. The explicit NSE contract-master and Kite
+matched-futures adapters now implement the existing `ReferenceDataProvider`
+contract. They are deliberately not globally registered or wired into the
+continuous owner until the official NSE contract-file transport and Kite
+authenticated client lifecycle are supplied by configuration. The RBI raw
+auction observation remains a distinct proxy-observation contract and must
+never be represented by the expiry-specific `risk_free_rate` normalizer.
 
 ## Source authority and execution separation
 
@@ -209,3 +210,41 @@ and matched-forward provider pins are not yet supplied by this workflow. It
 therefore does not automatically create a session freeze or route this proxy
 into surface decisions. The provisional quality label and false eligibility
 assertion remain mandatory.
+
+
+## Native surface reference provider adapters — implemented on feature branch
+
+Module: `nse_quant.market_data.native_surface_reference_providers`.
+
+- `NSEExpiryCalendarProvider` consumes the official NSE F&O-MII contract
+  master payload through an injected transport callback. It supports the
+  documented MII and UDiFF-style contract identity columns, filters contracts
+  by exact underlying and expiry range, and emits a complete ordered expiry
+  close snapshot. The callback must supply the official file bytes, release
+  identity and collector first-seen clock. The provider does not scrape NSE,
+  infer an exchange publication timestamp, or bypass NSE terms.
+- `KiteMatchedFuturesForwardProvider` uses Kite's NFO instrument master to
+  identify exact-underlying FUT contracts and Kite full quotes to obtain each
+  contract's last traded price and last-trade clock. It rejects missing,
+  stale (default five-minute maximum age), future-dated or non-positive
+  observations. It never derives a forward from spot, option parity or a
+  different expiry.
+- Both adapters return the existing `ProviderPayload` envelope and declare
+  only the `reference` capability for their respective dataset. The normal
+  provider-neutral Bronze ingestion and dataset-specific Silver normalizers
+  remain the only persistence/normalization boundary.
+- Neither adapter is globally registered. Source selection is explicit and
+  the owner is not yet configured to acquire these datasets. A successful
+  adapter response is not source-authority certification or decision
+  eligibility.
+
+Focused adapter tests cover NSE standard and UDiFF-style headers, exact
+underlying filtering, empty calendar coverage, Kite FUT-only selection,
+normalizer-compatible payloads and stale quote rejection.
+
+NSE publishes the daily F&O-MII contract master on its derivatives reports
+page; its circular describes the daily website dissemination and file
+nomenclature. Kite documents its daily generated instrument master and full
+quote endpoint. Those facts ground the adapter interfaces, but the platform
+still requires an operationally configured NSE transport and authenticated
+Kite client before owner scheduling can be enabled.
