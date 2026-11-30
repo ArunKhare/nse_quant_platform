@@ -289,10 +289,12 @@ class MarketStructurePlugin(EvidencePlugin):
         if not candles or session_start is None:
             return None
 
+        opening_end = session_start + timedelta(minutes=minutes)
         opening_candles = [
             candle
             for candle in candles
-            if session_start <= candle.bucket_start < session_start + timedelta(minutes=minutes)
+            if session_start <= candle.bucket_start
+            and candle.bucket_start + timedelta(minutes=candle.candle_count) <= opening_end
         ]
 
         if not opening_candles:
@@ -301,5 +303,5 @@ class MarketStructurePlugin(EvidencePlugin):
         return {
             "high": max(candle.high for candle in opening_candles),
             "low": min(candle.low for candle in opening_candles),
-            "complete": len(opening_candles) == minutes,
+            "complete": sum(candle.candle_count for candle in opening_candles) == minutes,
         }
