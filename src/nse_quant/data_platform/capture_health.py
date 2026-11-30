@@ -159,15 +159,29 @@ def _valid_envelope(raw: bytes, session_id: str | None, expected_record: int) ->
     received = datetime.fromisoformat(value["received_at"])
     if received.tzinfo is None or received.utcoffset() is None:
         raise ValueError("Naive receipt time")
-    if value.get("payload_format") not in {
+    payload_format = value.get("payload_format")
+    if payload_format not in {
         "kite_ws_binary_payload",
         "kite_ws_text_bytes",
         "kite_ws_text_reencoded_utf8",
+        "kite_decoded_tick_json@1",
     }:
         raise ValueError("Unknown payload representation")
     payload = base64.b64decode(value["payload_base64"], validate=True)
     if len(payload) > 1_048_576:
         raise ValueError("Payload limit")
+    payload_hash = hashlib.sha256(payload).hexdigest()
+    if value.get("payload_sha256") not in (None, payload_hash):
+        raise ValueError("Payload checksum")
+    if payload_format == "kite_decoded_tick_json@1":
+        decoded = json.loads(payload)
+        if not isinstance(decoded, dict) or not isinstance(decoded.get("instrument_token"), int):
+            raise ValueError("Decoded tick identity")
+    exchange_ts = value.get("exchange_ts")
+    if exchange_ts is not None:
+        parsed_exchange_ts = datetime.fromisoformat(exchange_ts)
+        if parsed_exchange_ts.tzinfo is None or parsed_exchange_ts.utcoffset() is None:
+            raise ValueError("Naive exchange time")
 
 
 def inspect_capture(
