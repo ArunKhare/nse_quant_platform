@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import csv
+import io
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from nse_quant.data_platform.native_surface_reference_normalizers import (
+    ExpiryCalendarNormalizer,
+    MatchedForwardNormalizer,
+)
+from nse_quant.market_data.native_surface_reference_providers import (
+    KiteMatchedFuturesForwardProvider,
+    NSEExpiryCalendarProvider,
+)
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _nse_contract_file() -> bytes:
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=["SYMBOL", "INSTRUMENT", "EXPIRY_DT"])
+    writer.writeheader()
+    writer.writerows(
+        [
+            {"SYMBOL": "NIFTY", "INSTRUMENT": "OPTIDX", "EXPIRY_DT": "2026-12-01"},
+            {"SYMBOL": "NIFTY", "INSTRUMENT": "FUTIDX", "EXPIRY_DT": "2026-12-31"},
+            {"SYMBOL": "BANKNIFTY", "INSTRUMENT": "OPTIDX", "EXPIRY_DT": "2026-12-08"},
+            {"SYMBOL": "NIFTY", "INSTRUMENT": "EQ", "EXPIRY_DT": "2026-12-15"},
+        ]
+    )
+    return stream.getvalue().encode()
+
+
+def test_nse_expiry_calendar_provider_emits_normalizer_compatible_snapshot():
+    first_seen = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
+    received = datetime(2026, 11, 30, 8, 1, tzinfo=UTC)
+    provider = NSEExpiryCalendarProvider(
+        lambda: (_nse_contract_file(), "NSE_FO_contract_30112026.csv.gz", first_seen),
+        clock=lambda: received,
+    )
+
+    payloads = provider.fetch_reference_data(
+        "expiry_calendar",
+        "NIFTY",
+        datetime(2026, 11, 30, tzinfo=UTC),
+        datetime(2027, 1, 1, tzinfo=UTC),
+    )
+
+    assert len(payloads) == 1
+    payload = payloads[0]
+    assert payload.source_available_at == first_seen
+    assert payload.received_at == received
+    normalized = ExpiryCalendarNormalizer().normalize(
+        dataset="expiry_calendar",
+        subject="NIFTY",
+        records=(
+            {
+                "source_record_id": payload.source_record_id,
+                "payload": payload.payload,
+                "source_available_at": payload.source_available_at,
+                "received_at": payload.received_at,
+            },
+        ),
+    )
+    assert normalized[0].status == "ACCEPTED"
+    assert b"2026-12-01T15:30:00+05:30" in normalized[0].normalized_payload
+
+
+def test_nse_calendar_rejects_empty_subject_coverage():
+    provider = NSEExpiryCalendarProvider(
+        lambda: (_nse_contract_file(), "release-1", datetime(2026, 11, 30, 8, tzinfo=UTC)),
+        clock=lambda: datetime(2026, 11, 30, 8, 1, tzinfo=UTC),
+    )
+    with pytest.raises(ValueError, match="NO_LISTED_CONTRACTS"):
+        provider.fetch_reference_data(
+            "expiry_calendar",
+            "FINNIFTY",
+            datetime(2026, 11, 30, tzinfo=UTC),
+            datetime(2027, 1, 1, tzinfo=UTC),
+        )
+
+
+class _FakeKite:
+    def __init__(self, instruments, quotes):
+        self._instruments = instruments
+        self._quotes = quotes
+        self.requested = []
+
+    def instruments(self, exchange):
+        assert exchange == "NFO"
+        return self._instruments
+
+    def quote(self, keys):
+        self.requested.extend(keys)
+        return {key: self._quotes[key] for key in keys if key in self._quotes}
+
+
+def test_kite_matched_forward_provider_emits_independent_future_observation():
+    received = datetime(2026, 11, 30, 9, 20, tzinfo=UTC)
+    trade_time = received - timedelta(seconds=20)
+    kite = _FakeKite(
+        [
+            {
+                "exchange": "NFO",
+                "instrument_type": "FUT",
+                "name": "NIFTY",
+                "expiry": date(2026, 12, 1),
+                "tradingsymbol": "NIFTY26DECFUT",
+            },
+            {
+                "exchange": "NFO",
+                "instrument_type": "CE",
+                "name": "NIFTY",
+                "expiry": date(2026, 12, 1),
+                "tradingsymbol": "NIFTY26DEC25000CE",
+            },
+        ],
+        {
+            "NFO:NIFTY26DECFUT": {
+                "last_price": 26125.5,
+                "last_trade_time": trade_time,
+            }
+        },
+    )
+    provider = KiteMatchedFuturesForwardProvider(kite, clock=lambda: received)
+    payloads = provider.fetch_reference_data(
+        "forward_observation",
+        "NIFTY",
+        datetime(2026, 11, 30, tzinfo=UTC),
+        datetime(2026, 12, 2, tzinfo=UTC),
+    )
+
+    assert len(payloads) == 1
+    assert kite.requested == ["NFO:NIFTY26DECFUT"]
+    payload = payloads[0]
+    normalized = MatchedForwardNormalizer().normalize(
+        dataset="forward_observation",
+        subject="NIFTY",
+        records=(
+            {
+                "source_record_id": payload.source_record_id,
+                "payload": payload.payload,
+                "source_available_at": payload.source_available_at,
+                "received_at": payload.received_at,
+            },
+        ),
+    )
+    assert normalized[0].status == "ACCEPTED"
+    assert b'"forward":26125.5' in normalized[0].normalized_payload
+    assert b'"kind":"matched_forward_observation"' in normalized[0].normalized_payload
+
+
+def test_kite_matched_forward_rejects_stale_future_quote():
+    received = datetime(2026, 11, 30, 9, 20, tzinfo=UTC)
+    kite = _FakeKite(
+        [
+            {
+                "exchange": "NFO",
+                "instrument_type": "FUT",
+                "name": "NIFTY",
+                "expiry": date(2026, 12, 1),
+                "tradingsymbol": "NIFTY26DECFUT",
+            }
+        ],
+        {
+            "NFO:NIFTY26DECFUT": {
+                "last_price": 26125.5,
+                "last_trade_time": received - timedelta(minutes=6),
+            }
+        },
+    )
+    provider = KiteMatchedFuturesForwardProvider(kite, clock=lambda: received)
+    with pytest.raises(ValueError, match="QUOTE_STALE"):
+        provider.fetch_reference_data(
+            "forward_observation",
+            "NIFTY",
+            datetime(2026, 11, 30, tzinfo=UTC),
+            datetime(2026, 12, 2, tzinfo=UTC),
+        )
