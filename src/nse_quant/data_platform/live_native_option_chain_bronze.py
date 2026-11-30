@@ -90,6 +90,42 @@ def _snapshot_document(snapshot: Any, ticks: dict[int, dict[str, Any]]) -> dict[
     }
 
 
+def build_live_native_option_chain_capture_records(
+    *,
+    snapshots: list[Any],
+    run_id: str,
+    ticks: dict[int, dict[str, Any]],
+) -> tuple[tuple[bytes, datetime, str, str], ...]:
+    """Build immutable native snapshot payloads for the durable Kite intake.
+
+    Each expiry remains a separate native-option-chain-snapshot@1 artifact.
+    The exact codec bytes are passed unchanged to the capture journal; this
+    helper performs no database I/O.
+    """
+    if not snapshots:
+        raise ValueError("NATIVE_OPTION_CHAIN_SNAPSHOT_REQUIRED")
+    if not run_id.strip():
+        raise ValueError("NATIVE_OPTION_CHAIN_CAPTURE_IDENTITY_REQUIRED")
+    records: list[tuple[bytes, datetime, str, str]] = []
+    for snapshot in snapshots:
+        if snapshot.ts.tzinfo is None or snapshot.ts.utcoffset() is None:
+            raise ValueError("NATIVE_OPTION_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
+        source_label = (
+            f"kite_live_option_chain:{run_id}:"
+            f"{snapshot.ts.astimezone(UTC).isoformat()}:{snapshot.expiry.isoformat()}"
+        )
+        payload = make_snapshot(source_label, _snapshot_document(snapshot, ticks))
+        records.append(
+            (
+                payload,
+                snapshot.ts.astimezone(UTC),
+                NATIVE_CODEC_VERSION,
+                f"{snapshot.underlying}:{snapshot.expiry.isoformat()}",
+            )
+        )
+    return tuple(records)
+
+
 def preserve_live_native_option_chain_snapshots(
     settings: Any,
     *,
