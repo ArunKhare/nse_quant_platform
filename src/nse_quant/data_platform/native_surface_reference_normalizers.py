@@ -107,11 +107,15 @@ def _source_record(
     )
 
 
+def _record_clock(value: object, code: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(code)
+    return value.astimezone(UTC)
+
+
 def _metadata_clock(row: dict[str, Any], payload_clock: datetime, field: str) -> None:
-    source_clock = row.get("source_available_at")
-    if not isinstance(source_clock, datetime) or source_clock.tzinfo is None:
-        raise ValueError("SOURCE_AVAILABILITY_CLOCK_MISSING")
-    if source_clock.astimezone(UTC) != payload_clock:
+    source_clock = _record_clock(row.get("source_available_at"), "SOURCE_AVAILABILITY_CLOCK_MISSING")
+    if source_clock != payload_clock:
         raise ValueError(field)
 
 
@@ -137,8 +141,8 @@ class ExpiryCalendarNormalizer:
                 source = _identifier(doc["source"], "CALENDAR_SOURCE_INVALID")
                 available = _clock(doc["available_at"])
                 _metadata_clock(row, available, "CALENDAR_SOURCE_CLOCK_MISMATCH")
-                received = row["received_at"]
-                if not isinstance(received, datetime) or available > received.astimezone(UTC):
+                received = _record_clock(row["received_at"], "CALENDAR_RECEIPT_CLOCK_INVALID")
+                if available > received:
                     raise ValueError("CALENDAR_NOT_AVAILABLE_AT_RECEIPT")
                 closes = doc["closes"]
                 if not isinstance(closes, list) or not 1 <= len(closes) <= 512:
@@ -199,8 +203,8 @@ class RiskFreeRateNormalizer:
                 source = _identifier(doc["source"], "RISK_FREE_RATE_SOURCE_INVALID")
                 available = _clock(doc["available_at"])
                 _metadata_clock(row, available, "RISK_FREE_RATE_SOURCE_CLOCK_MISMATCH")
-                received = row["received_at"]
-                if not isinstance(received, datetime) or available > received.astimezone(UTC):
+                received = _record_clock(row["received_at"], "RISK_FREE_RATE_RECEIPT_CLOCK_INVALID")
+                if available > received:
                     raise ValueError("RISK_FREE_RATE_NOT_AVAILABLE_AT_RECEIPT")
                 normalized = {
                     "expiry_close": expiry.isoformat(),
@@ -253,13 +257,9 @@ class MatchedForwardNormalizer:
                 source = _identifier(doc["source"], "FORWARD_SOURCE_INVALID")
                 source_time = _clock(doc["source_time"])
                 _metadata_clock(row, source_time, "FORWARD_SOURCE_CLOCK_MISMATCH")
-                received = row["received_at"]
+                received = _record_clock(row["received_at"], "FORWARD_RECEIPT_CLOCK_INVALID")
                 payload_received = _clock(doc["received_at"])
-                if (
-                    not isinstance(received, datetime)
-                    or payload_received != received.astimezone(UTC)
-                    or source_time > payload_received
-                ):
+                if payload_received != received or source_time > payload_received:
                     raise ValueError("FORWARD_RECEIPT_CLOCK_MISMATCH")
                 normalized = {
                     "expiry_close": expiry.isoformat(),
