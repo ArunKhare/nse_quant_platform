@@ -98,10 +98,10 @@ is sealed in session metadata and every event envelope; the Medallion consumer
 validates that identity and ingests the historical source into Bronze without
 passing it through the decoded-tick Silver normalizer.
 
-This does not yet implement historical 1-minute polling, a canonical Silver
-candle dataset, session-aware resampling, or RV/HAR-RV warmup. Those remain the
-next sequential steps. Tick-aggregated live bars remain transitional and must
-not be relabelled as provider-captured canonical candles.
+This was the journal-only milestone. It is superseded by section 3.2.2, which
+adds provider 1-minute polling and the canonical Silver candle dataset.
+Session-aware resampling and RV/HAR-RV warmup remain pending. Tick-aggregated
+live bars remain transitional and must not be relabelled as canonical candles.
 
 ### 3.2.2 TF-01 — provider 1-minute Bronze/Silver path
 
