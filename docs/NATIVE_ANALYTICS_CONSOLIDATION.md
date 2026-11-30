@@ -185,11 +185,19 @@ revisions are idempotent. Publication and decision-eligibility flags remain
 false. Tick-derived `silver.market_observations` remain a separate dataset and
 are not used as canonical candle input.
 
-This tranche does not yet implement the shared session-aware higher-timeframe
-resampler, historical restart cursor recovery, candle completeness/holiday
-quality policy, or RV/HAR-RV warmup adapter. In-process polling high-water state
-is not a durable recovery checkpoint. The 1-minute Silver dataset is therefore
-not yet a READY warmup source or decision context.
+Session-aware validation and higher-timeframe resampling are now implemented
+in `market_data/session_candle_resampler.py`. The expected minute grid is
+anchored to the configured NSE session open, represented as UTC instants, and
+excludes the session close. Gaps, duplicates, conflicting revisions and
+out-of-session bars are explicit quality findings. A higher-timeframe bucket
+is emitted only when every expected source minute is present exactly once;
+affected buckets are omitted and partial final buckets are never emitted.
+The Medallion reader selects latest revisions as of an explicit aware timestamp
+and returns exact source observation/revision/payload pins for downstream
+lineage. The existing UTC wall-clock resampler remains for legacy consumers and
+has not yet been migrated. Derived bars are not persisted to Silver/Gold, and
+restart cursor recovery, exchange holiday-data governance and RV/HAR-RV warmup
+remain pending. No warmup readiness or decision eligibility is granted.
 
 ## 6. Sequential implementation order
 
