@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -296,7 +297,7 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
 
 def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, monkeypatch):
     journal_store = journal(tmp_path)
-    append_started = __import__("threading").Event()
+    append_started = threading.Event()
     release_append = __import__("threading").Event()
     original_append = journal_store.append
 
