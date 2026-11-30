@@ -216,13 +216,13 @@ assertion remain mandatory.
 
 Module: `nse_quant.market_data.native_surface_reference_providers`.
 
-- `NSEExpiryCalendarProvider` consumes the official NSE F&O-MII contract
-  master payload through an injected transport callback. It supports the
-  documented MII and UDiFF-style contract identity columns, filters contracts
-  by exact underlying and expiry range, and emits a complete ordered expiry
-  close snapshot. The callback must supply the official file bytes, release
-  identity and collector first-seen clock. The provider does not scrape NSE,
-  infer an exchange publication timestamp, or bypass NSE terms.
+- `NSEExpiryCalendarProvider` retains the exact official NSE F&O-MII contract
+  master bytes in Bronze through an injected transport callback. The separate
+  `NSEExpiryCalendarNormalizer` decodes the documented MII/UDiFF contract
+  columns, filters the exact underlying, and emits the ordered expiry-close
+  snapshot. The callback supplies the official file bytes, release identity
+  and collector first-seen clock. No exchange publication timestamp is
+  inferred, and no NSE terms are bypassed.
 - `KiteMatchedFuturesForwardProvider` uses Kite's NFO instrument master to
   identify exact-underlying FUT contracts and Kite full quotes to obtain each
   contract's last traded price and last-trade clock. It rejects missing,
