@@ -6,9 +6,10 @@ from datetime import datetime, time, timedelta
 from typing import Any
 
 from nse_quant.core.constants import IST
-from nse_quant.market_data.candle_resampler import (
-    ResampledCandle,
-    latest_completed_candles,
+from nse_quant.market_data.candle_resampler import ResampledCandle
+from nse_quant.market_data.session_candle_resampler import (
+    latest_completed_session_candles,
+    trading_calendar_for_store,
 )
 from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
@@ -26,6 +27,7 @@ class MarketStructurePlugin(EvidencePlugin):
         settings: Any,
     ) -> None:
         self._store = store
+        self._calendar = trading_calendar_for_store(store)
         self._settings = settings
 
     def build(self, context: DecisionContext) -> dict[str, Any]:
@@ -114,10 +116,14 @@ class MarketStructurePlugin(EvidencePlugin):
                 completed = daily_candles[-max(required_bars, 20):]
                 source_interval = "day"
             else:
-                completed = latest_completed_candles(
-                    candles,
-                    interval_minutes=interval_minutes,
-                    limit=max(required_bars, 20),
+                completed = list(
+                    latest_completed_session_candles(
+                        candles,
+                        interval_minutes=interval_minutes,
+                        limit=max(required_bars, 20),
+                        as_of=as_of,
+                        calendar=self._calendar,
+                    ).candles
                 )
                 source_interval = "1m_resampled"
 
