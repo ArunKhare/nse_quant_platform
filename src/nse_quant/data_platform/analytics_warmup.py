@@ -50,13 +50,13 @@ class AnalyticsWarmupPolicy:
         for value in (self.policy_id, self.policy_version, self.analytics_family):
             if not isinstance(value, str) or not value.strip() or len(value) > _MAX_SCOPE_LENGTH:
                 raise WarmupRejected("WARMUP_POLICY_IDENTITY_INVALID")
-        for value, reason in (
+        for numeric_value, reason in (
             (self.minimum_observations, "WARMUP_MINIMUM_OBSERVATIONS_INVALID"),
             (self.minimum_window_seconds, "WARMUP_MINIMUM_WINDOW_INVALID"),
             (self.maximum_age_seconds, "WARMUP_MAXIMUM_AGE_INVALID"),
             (self.maximum_gap_seconds, "WARMUP_MAXIMUM_GAP_INVALID"),
         ):
-            if type(value) is not int or value < 0:
+            if type(numeric_value) is not int or numeric_value < 0:
                 raise WarmupRejected(reason)
         if self.minimum_observations < 1 or self.maximum_age_seconds < 1:
             raise WarmupRejected("WARMUP_POLICY_MINIMUMS_INVALID")
@@ -162,12 +162,12 @@ def _validate_evidence(evidence: WarmupEvidence) -> tuple[str, ...]:
     ):
         if not isinstance(value, str) or not value.strip() or len(value) > _MAX_SCOPE_LENGTH:
             raise WarmupRejected(f"WARMUP_{field}_INVALID")
-    for value, reason in (
+    for count_value, reason in (
         (evidence.observation_count, "WARMUP_OBSERVATION_COUNT_INVALID"),
         (evidence.valid_observation_count, "WARMUP_VALID_OBSERVATION_COUNT_INVALID"),
         (evidence.maximum_observed_gap_seconds, "WARMUP_GAP_INVALID"),
     ):
-        if type(value) is not int or value < 0:
+        if type(count_value) is not int or count_value < 0:
             raise WarmupRejected(reason)
     if evidence.valid_observation_count > evidence.observation_count:
         raise WarmupRejected("WARMUP_VALID_COUNT_EXCEEDS_TOTAL")
