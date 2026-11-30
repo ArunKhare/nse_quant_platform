@@ -183,12 +183,16 @@ class MedallionCaptureConsumer:
                         f"{snapshot['underlying']}:{snapshot['expiry']}"
                     )
                     source_label = document["source_label"]
+                    expected_source_label = (
+                        f"kite_live_option_chain:{session_id}:"
+                        f"{snapshot['ts']}:{snapshot['expiry']}"
+                    )
                     source_time = datetime.fromisoformat(snapshot["ts"])
                 except (KeyError, TypeError, ValueError) as exc:
                     raise CaptureFailure("Invalid native option-chain source observation") from exc
                 if (
                     event.instrument_ref != expected_instrument_ref
-                    or not source_label.startswith("kite_live_option_chain:")
+                    or source_label != expected_source_label
                     or source_time.utcoffset() is None
                     or source_time.astimezone(UTC) != event.received_at.astimezone(UTC)
                 ):
