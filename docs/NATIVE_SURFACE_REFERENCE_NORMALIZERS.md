@@ -1,6 +1,6 @@
 # Native surface reference normalizers
 
-**Status:** Three deterministic Silver normalizers and the exact-pinned native-surface reference resolver are implemented and user-QA-accepted on 2026-11-30. The resolver-backed same-database owner persistence/replay integration test is implemented; QA pending. Provider selection, source authority and continuous owner-loop consumption remain unconfigured.
+**Status:** Three deterministic Silver normalizers, the exact-pinned native-surface reference resolver and the resolver-backed same-database owner persistence/replay integration are implemented and user-QA-accepted on 2026-11-30. Initial NSE/Kite/RBI source policy is approved for provisional intraday IV30 research. Source adapters, RBI 91-day proxy observation normalizer, session-freeze resolver extension and continuous owner-loop consumption remain unimplemented.
 
 ## Scope and ownership
 
@@ -79,6 +79,25 @@ Malformed payloads, schema mismatches, unsupported conventions, duplicate calend
 Accepted and quarantined outputs both preserve one-to-one source-record coverage. Silver replay requires the same normalizer ID/version and exact original Bronze batch/manifest pins. A normalizer version must never change its output semantics; changes require a new version and a new append-only assessment revision.
 
 All outputs retain `decision_eligibility_asserted=false`.
+
+## Approved provisional RBI 91-day flat proxy
+
+The initial source and methodology decision is recorded in
+`docs/NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`. The RBI input is the latest
+published 91-day T-bill primary auction cut-off YTM available at NSE session
+start, frozen for that session. It is not an expiry-specific observed rate.
+
+Do not route this raw auction observation through `RiskFreeRateNormalizer`,
+which represents direct expiry-specific continuously compounded rates.
+Implement a separate proxy-observation dataset/normalizer preserving the
+native YTM, auction date, publication/availability and receipt clocks. The
+exact-pinned resolver must apply `rbi-91d-tbill-flat-proxy@1`, derive the
+continuous equivalent using the documented ACT/365 conversion, and emit a
+flat per-expiry rate map with shared source-record lineage. Output quality is
+`PROVISIONAL_RBI_91D_FLAT_PROXY`; decision eligibility remains false.
+Missing or stale inputs fail closed. The existing direct-rate normalizer
+remains available for future providers that supply genuine expiry-specific
+rates.
 
 ## Exact-pinned surface reference resolver — implementation; QA accepted 2026-11-30
 
