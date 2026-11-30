@@ -748,6 +748,26 @@ class MedallionWarmupSettings(BaseModel):
         return self
 
 
+
+class NativeSurfaceReferenceSettings(BaseModel):
+    """Opt-in owner acquisition for NSE calendar, Kite forwards and RBI IV30 inputs."""
+
+    enabled: bool = False
+    underlyings: list[str] = Field(default_factory=lambda: ["NIFTY"])
+    max_forward_quote_age_seconds: int = Field(default=300, ge=1, le=300, strict=True)
+
+    @field_validator("underlyings")
+    @classmethod
+    def validate_underlyings(cls, values: list[str]) -> list[str]:
+        if (
+            not values
+            or any(not value or value != value.strip() or value != value.upper() for value in values)
+            or len(values) != len(set(values))
+        ):
+            raise ValueError("medallion.native_surface underlyings must be unique uppercase symbols")
+        return values
+
+
 class MedallionSettings(BaseModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
@@ -760,6 +780,7 @@ class MedallionSettings(BaseModel):
     execution: MedallionExecutionSettings = Field(default_factory=MedallionExecutionSettings)
     expansion: MedallionExpansionSettings = Field(default_factory=MedallionExpansionSettings)
     warmup: MedallionWarmupSettings = Field(default_factory=MedallionWarmupSettings)
+    native_surface: NativeSurfaceReferenceSettings = Field(default_factory=NativeSurfaceReferenceSettings)
 
     @model_validator(mode="after")
     def validate_medallion_safety(self) -> MedallionSettings:
