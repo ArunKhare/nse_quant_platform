@@ -58,9 +58,7 @@ def initialize_market_silver(conn: Any) -> None:
         'CREATE TABLE IF NOT EXISTS "silver"."market_observation_schema_versions" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
-    versions = conn.execute(
-        'SELECT version, definition FROM "silver"."market_observation_schema_versions"'
-    ).fetchall()
+    versions = conn.execute('SELECT version, definition FROM "silver"."market_observation_schema_versions"').fetchall()
     if versions and versions != [(1, VERSION)]:
         raise ValueError("MEDALLION_MARKET_SILVER_SCHEMA_UNSUPPORTED")
     conn.execute(
@@ -122,11 +120,11 @@ def normalize_kite_session(
         )
     )
     bronze = conn.execute(
-        'SELECT capture_event_id, envelope_hash, payload, payload_hash, '
-        'source_record_id, received_at, exchange_ts, payload_format, '
-        'envelope_json, source, origin_kind '
+        "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
+        "source_record_id, received_at, exchange_ts, payload_format, "
+        "envelope_json, source, origin_kind "
         'FROM "bronze"."event_variants" WHERE capture_session_id=? '
-        'AND source=? ORDER BY ingest_sequence',
+        "AND source=? ORDER BY ingest_sequence",
         [capture_session_id, "kite_websocket"],
     ).fetchall()
     selected = [row for row in bronze if row[7] == PAYLOAD_FORMAT]
@@ -134,7 +132,19 @@ def normalize_kite_session(
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
     rows: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str]] = []
-    for (event_id, envelope_hash, payload_value, payload_hash, record_id, received, exchange, fmt, envelope_json, source, origin_kind) in selected:
+    for (
+        event_id,
+        envelope_hash,
+        payload_value,
+        payload_hash,
+        record_id,
+        received,
+        exchange,
+        fmt,
+        envelope_json,
+        source,
+        origin_kind,
+    ) in selected:
         payload = bytes(payload_value)
         if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
@@ -194,9 +204,23 @@ def normalize_kite_session(
         lineage.append((event_id, envelope_hash, payload_hash))
         rows.append(
             (
-                event_id, envelope_hash, payload_hash, capture_session_id, record_id,
-                token, event_clock, receipt, last, values["open"], values["high"],
-                values["low"], values["close"], volume, oi, payload, revision,
+                event_id,
+                envelope_hash,
+                payload_hash,
+                capture_session_id,
+                record_id,
+                token,
+                event_clock,
+                receipt,
+                last,
+                values["open"],
+                values["high"],
+                values["low"],
+                values["close"],
+                volume,
+                oi,
+                payload,
+                revision,
             )
         )
     lineage_hash = _sha(_canonical(lineage).encode())
@@ -213,7 +237,7 @@ def normalize_kite_session(
         try:
             for row in rows:
                 existing = conn.execute(
-                    'SELECT envelope_hash, payload_hash, source_revision '
+                    "SELECT envelope_hash, payload_hash, source_revision "
                     'FROM "silver"."market_observations" WHERE capture_event_id=?',
                     [row[0]],
                 ).fetchone()
@@ -230,7 +254,7 @@ def normalize_kite_session(
                     "source_payload, source_revision, normalized_at, source_observation_id, "
                     "revision_id, recorded_at, job_id, publication_asserted, "
                     "decision_eligibility_asserted) VALUES "
-                    '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [
                         *row,
                         datetime.now(UTC),

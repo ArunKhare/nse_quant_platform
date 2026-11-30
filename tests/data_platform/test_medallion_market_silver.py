@@ -142,15 +142,14 @@ def test_rejects_invalid_tick_without_partial_silver_write(connection) -> None:
     _insert(connection, event)
     parent = _parent(AuditLedger(connection))
 
-    with AuditLedger(connection).execution(parent):
-        with pytest.raises(ValueError, match="INSTRUMENT_TOKEN_INVALID"):
-            normalize_kite_session(
-                connection,
-                capture_session_id="session-001",
-                parent_job_id=parent,
-                actor_id="medallion_owner",
-                code_revision="d" * 40,
-            )
+    with AuditLedger(connection).execution(parent), pytest.raises(ValueError, match="INSTRUMENT_TOKEN_INVALID"):
+        normalize_kite_session(
+            connection,
+            capture_session_id="session-001",
+            parent_job_id=parent,
+            actor_id="medallion_owner",
+            code_revision="d" * 40,
+        )
 
     assert connection.execute(
         "SELECT count(*) FROM information_schema.tables "
