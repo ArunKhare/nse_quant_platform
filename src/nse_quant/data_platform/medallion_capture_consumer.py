@@ -549,9 +549,14 @@ class MedallionCaptureConsumer:
                         capture_session_id=session_id,
                         parent_job_id=receipt_row[0],
                     )
+                    replay_status = (
+                        "SILVER_REPLAYED"
+                        if native_silver.get("status") != "FAILED"
+                        else "SILVER_RETRY_PENDING"
+                    )
                     outcomes.append(
                         {
-                            "status": "SILVER_REPLAYED" if native_silver.get("status") != "FAILED" else "SILVER_RETRY_PENDING",
+                            "status": replay_status,
                             "session_id": session_id,
                             "native_option_chain_silver": native_silver,
                             "decision_eligibility_asserted": False,
