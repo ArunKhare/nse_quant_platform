@@ -66,7 +66,7 @@ def test_nse_expiry_calendar_provider_emits_normalizer_compatible_snapshot():
     assert b"2026-12-01T10:00:00+00:00" in normalized[0].normalized_payload
 
 
-def test_nse_calendar_rejects_empty_subject_coverage():
+def test_nse_calendar_normalizer_quarantines_empty_subject_coverage():
     provider = NSEExpiryCalendarProvider(
         lambda: (_nse_contract_file(), "release-1", datetime(2026, 11, 30, 8, tzinfo=UTC)),
         clock=lambda: datetime(2026, 11, 30, 8, 1, tzinfo=UTC),
