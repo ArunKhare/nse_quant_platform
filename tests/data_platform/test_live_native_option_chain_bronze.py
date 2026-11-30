@@ -62,6 +62,11 @@ def _snapshot() -> ChainSnapshot:
 def test_live_native_option_chain_is_recorded_with_exact_raw_quote_pins(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     snapshot = _snapshot()
+    journal_record = build_live_native_option_chain_capture_records(
+        snapshots=[snapshot],
+        run_id="native-live-001",
+        ticks={101: {"exchange_ts": AT, "trade_ts": AT, "received_at": AT}},
+    )[0]
     receipts = preserve_live_native_option_chain_snapshots(
         settings,
         snapshots=[snapshot],
@@ -86,6 +91,7 @@ def test_live_native_option_chain_is_recorded_with_exact_raw_quote_pins(tmp_path
             envelope_hash=receipt["envelope_hash"],
         )
         assert fingerprint == receipt["recording_fingerprint"]
+        assert raw == journal_record[0]
         assert raw
         assert bronze.execute(
             "SELECT origin_kind FROM bronze.event_variants WHERE capture_event_id=?",
