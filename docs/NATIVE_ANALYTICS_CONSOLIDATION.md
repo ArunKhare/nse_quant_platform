@@ -107,18 +107,24 @@ The initial deterministic contract is implemented in
   hash and successful audit lineage, and requires the caller to supply the
   expected policy hash and exact source pins. Missing heads return no checkpoint;
   dangling, tampered, unaudited or mismatched records fail closed.
-- The RV/HAR-RV family adapter is implemented in
-  `src/nse_quant/data_platform/medallion_har_rv_warmup.py`. It reads the
-  point-in-time canonical provider 1m Silver revisions, requires 275 complete
-  regular NSE sessions to produce 274 daily realized-variance observations,
-  and binds each complete session to a SHA-256 manifest of its exact source
+- The RV/HAR-RV family adapter in
+  `src/nse_quant/data_platform/medallion_har_rv_warmup.py` reads point-in-time
+  canonical provider 1m Silver revisions, requires 275 complete regular NSE
+  sessions to produce 274 daily realized-variance observations, and binds
+  each complete session to a SHA-256 manifest of its exact source
   observation/revision/payload identities. It evaluates the generic warmup
   policy and optionally persists its checkpoint through the existing audited
-  compare-and-swap store. Focused QA is pending.
-- The HAR-RV forecast output remains diagnostic-only. Multi-timeframe family
-  warmup is still pending. Decision eligibility remains false in every warmup
-  state; Gold publication and point-in-time decision-context admission remain
-  separate gates.
+  compare-and-swap store. Focused QA was user-confirmed passed on 2026-11-30.
+- The multi-timeframe family adapter in
+  `src/nse_quant/data_platform/medallion_multi_timeframe_warmup.py` evaluates
+  only explicitly requested 1m/15m/60m scopes from exact as-of Silver revisions
+  using the existing NSE-session-anchored resampler. It enforces 60/16/61
+  completed buckets respectively, validates source-minute quality and
+  selected-session coverage, pins source manifests, and optionally persists
+  one audited checkpoint per timeframe. Its focused QA is pending.
+- HAR-RV forecasts remain diagnostic-only. Both adapters leave decision
+  eligibility false; Gold publication and point-in-time decision-context
+  admission remain separate gates.
 
 The evaluator deliberately does not read or write Gold and does not calculate
 family-specific indicators. Family-specific adapters must derive its evidence
@@ -144,12 +150,11 @@ The schema explicitly records `publication_asserted=false` and
 `decision_eligibility_asserted=false`.
 
 This is the tick-observation Silver layer only. It is not a canonical
-candle/bar dataset and must not be used directly as RV/HAR-RV readiness,
-Gold publication or paper-loop decision context. The canonical provider 1m
-candle path is implemented separately in section 5.3. The RV/HAR-RV warmup
-adapter reads only that provider-captured 1m candle Silver dataset; tick Silver
-remains excluded. Multi-timeframe warmup and derived-candle persistence remain
-separate pending work.
+candle/bar dataset and must not be used directly as RV/HAR-RV or multi-timeframe
+warmup evidence, Gold publication or paper-loop decision context. The canonical
+provider 1m candle path is implemented separately in section 5.3. Both warmup
+adapters read only that provider-captured 1m candle Silver dataset; tick Silver
+remains excluded. Derived-candle persistence remains pending.
 
 ### 5.2 Source-aware provider candle intake — journal foundation
 
@@ -164,9 +169,10 @@ payloads.
 
 This section records the journal-only milestone and is superseded by section
 5.3. The provider poller and `silver.market_candles_1m` normalizer are now
-implemented. Session-aware resampling, restart cursor recovery, completeness
-policy and RV/HAR-RV warmup remain pending before the candles can be used as
-warmup evidence.
+implemented. Session-aware resampling and both family warmup adapters are
+implemented (RV/HAR-RV user-QA accepted; multi-timeframe QA pending).
+Restart cursor recovery and durable completeness-policy governance remain
+open.
 
 ### 5.3 Provider-captured 1-minute candles — first end-to-end tranche
 
@@ -219,9 +225,10 @@ non-migrated legacy consumers, including the offline spot-feature builder.
 Holiday closures and special sessions are supplied through governed
 `trading_calendar` settings; the application does not yet fetch or certify
 official NSE calendar updates. Derived bars are not persisted to Silver/Gold,
-and restart cursor recovery, exchange holiday-data governance and RV/HAR-RV adapter QA remain pending. The adapter computes source-backed
-warmup state and can persist its audited checkpoint; it does not publish Gold
-or grant decision eligibility.
+and restart cursor recovery and exchange holiday-data governance remain
+pending. RV/HAR-RV warmup QA is user-accepted; multi-timeframe warmup QA is
+pending. Both adapters compute source-backed warmup state and can persist
+audited checkpoints; neither publishes Gold or grants decision eligibility.
 
 ## 6. Sequential implementation order
 
