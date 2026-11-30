@@ -331,13 +331,56 @@ Implementation must follow the target contracts in the charter and
 - [x] Queue overflow and persistence failures produce an explicitly failed
       session; already accepted records are drained when possible.
 - [x] Status exposes submitted/durable/pending/rejected counts and failure state.
-- [x] Focused Windows tests and full Ruff, mypy and pytest gates pass (user-confirmed 2026-11-30; capture-side acceptance only).
-- [ ] Sustained-volume, disk-full, process-crash and Windows restart/recovery
-      acceptance pass.
-- [ ] A single Medallion store owner continuously consumes acknowledged
-      sessions into the unified `medallion.duckdb` Bronze schema. The existing
-      operator-driven `drain_capture` command still targets the transitional
-      dedicated Bronze store; this is not yet the target continuous consumer.
+- [x] Capture-side focused Windows tests and full Ruff, mypy and pytest
+      gates pass (user-confirmed 2026-11-30).
+- [x] A separate Medallion owner process now continuously discovers completed
+      capture sessions and imports verified segments into the unified
+      `medallion.duckdb` Bronze schema. Capture and Medallion remain separate
+      processes; `kite_stream` never opens the target database.
+- [x] An OS advisory lock prevents a second owner process from opening the
+      target for writes. The lock is released by the operating system after
+      process termination; no stale PID-file cleanup is required.
+- [x] Only CLOSED sessions with valid seals/acknowledgements and a SUCCEEDED
+      capture audit job are eligible. Active, failed, empty, malformed and
+      unaudited sessions are skipped or reported without being ingested.
+- [x] Segment batch keys pin session ID, segment name and SHA-256. Committed
+      segments are exact-retry idempotent; a partially committed session resumes
+      after restart without duplicating earlier segments.
+- [x] Parent/child ingestion audit jobs, content-addressed manifests and
+      conflict reporting are written in the unified Medallion database/root.
+- [ ] Focused Windows QA for the new continuous owner, full Ruff, mypy and
+      pytest gates (pending user confirmation).
+- [ ] Sustained-volume, disk-full, forced process termination, actual Windows
+      restart and operational recovery acceptance pass.
+- [ ] Multi-day owner/capture operation and filesystem/backup restoration are
+      accepted separately from deterministic tests.
+
+The operator-driven `drain_capture` remains a transitional dedicated-Bronze
+utility. It is not the continuous target owner and must not be run as a second
+writer against `medallion.duckdb`.
+
+**Continuous owner operation (PowerShell):**
+
+```powershell
+$revision = (git rev-parse HEAD).Trim()
+uv run python scripts/run_medallion_store_owner.py --code-revision $revision
+```
+
+Use `--once` for a bounded discovery/import pass. The long-running command
+holds the exclusive owner lock and the sole writable DuckDB connection until
+shutdown. The default paths are `medallion.bronze.root_path/journals`,
+`medallion.root_path/medallion.duckdb`, and
+`medallion.root_path/manifests/capture_ingestion`.
+
+**Focused QA (PowerShell):**
+
+```powershell
+uv run pytest tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_native_capture_bronze_integration.py tests/data_platform/test_native_kite_capture.py tests/data_platform/test_bronze.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/bronze.py scripts/run_medallion_store_owner.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_bronze.py
+uv run mypy src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/bronze.py scripts/run_medallion_store_owner.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_bronze.py
+```
+
+After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 
 The capture-side implementation does not authorize operational cutover,
 decision eligibility, paper-loop consumer migration or live broker execution.
