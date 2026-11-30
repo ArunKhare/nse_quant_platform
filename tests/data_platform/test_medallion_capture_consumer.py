@@ -400,14 +400,19 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name = 'medallion.ingest_kite_session@1'"
         ).fetchone() == (1,)
-        capture_event_id, envelope_hash = conn.execute(
+        event_identity = conn.execute(
             "SELECT capture_event_id, envelope_hash FROM bronze.event_variants"
         ).fetchone()
+        assert event_identity is not None
+        capture_event_id, envelope_hash = event_identity
         session_receipt = conn.execute(
             "SELECT * FROM medallion_audit.capture_session_receipts WHERE capture_session_id = ?",
             [session_id],
         ).fetchone()
-        batch_key = conn.execute("SELECT batch_key FROM bronze.ingest_batches").fetchone()[0]
+        assert session_receipt is not None
+        batch_identity = conn.execute("SELECT batch_key FROM bronze.ingest_batches").fetchone()
+        assert batch_identity is not None
+        batch_key = batch_identity[0]
         snapshot_id = hashlib.sha256(payload).hexdigest()
         recording_fingerprint, retained_payload = read_medallion_native_recording_bytes(
             conn,
