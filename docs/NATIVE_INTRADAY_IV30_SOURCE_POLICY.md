@@ -178,14 +178,13 @@ writer is introduced.
   provisional quality are revalidated at persistence.
 - `decision_eligibility_asserted` must remain false.
 
-This implements persistence and recovery APIs, not automatic acquisition or
-continuous resolver scheduling. On every owner store open, all retained freezes
-are replay-verified before the owner processes work. The active owner loop must
-explicitly invoke the resolver and call the connection-scoped owner persistence
-method on its already-owned connection before native surface recording consumes
-the frozen rate. The public one-shot owner API is for controlled operations and
-tests; it cannot acquire the owner lock while a separate long-running owner
-process already holds it. The paper loop and live execution remain unchanged.
+The configured continuous owner now schedules the initial reference
+acquisition and session freeze, then replays that exact freeze for subsequent
+surface evaluations. On every owner store open, all retained freezes are
+replay-verified before the owner processes work. The public one-shot owner API
+remains for controlled operations and tests; it cannot acquire the owner lock
+while a separate long-running owner process already holds it. The paper loop
+and live execution remain unchanged.
 
 
 ## Continuous owner acquisition and Silver normalization — implemented on feature branch
@@ -279,3 +278,42 @@ the native-surface setting is enabled, verifies the exact Silver assessment
 pins, invokes the combined resolver and writes the immutable session freeze.
 No automatic source precedence, fallback, or decision eligibility is
 introduced.
+
+
+## Native Kite snapshot to audited S2 surface — owner-integrated
+
+The existing Kite stream already emits native option-chain snapshot payloads
+into its bounded, durable capture journal. The Medallion capture owner imports
+those sealed sessions into unified Bronze and verifies the capture session,
+segment, source-envelope and audit lineage before a snapshot can be used.
+
+The owner-side surface cycle now:
+- selects the newest timestamp cohort for one underlying from committed
+  kite_websocket native option-chain observations for the NSE session date;
+- verifies each snapshot through the exact Medallion Bronze reader and
+  retains its source label, snapshot hash, capture event ID, envelope hash
+  and recording fingerprint as explicit pins;
+- obtains a new matched-forward observation batch for that snapshot cohort,
+  with a distinct acquisition ID derived from the snapshot timestamp;
+- reuses the immutable session-frozen RBI rate artifact and refuses any
+  change to that rate artifact or its expiry coverage;
+- builds the S2 evidence bundle only from the exact pinned snapshots and
+  calendar/forward/rate artifacts, then persists an audited immutable variant
+  in silver.s2_surface_variants in the unified Medallion database.
+
+The forward observation is refreshed per surface evaluation; it is not
+reused as a session-long forward. The RBI 91-day proxy remains frozen for the
+underlying/session. Missing, stale, ambiguous or conflicting inputs fail
+closed. Each surface result retains decision_eligibility_asserted=false.
+
+The owner checks for new committed snapshot cohorts on a 30-second retry
+cadence while the governed NSE session is open. Kite's capture journal is
+imported only after a capture session is closed and audited, so surface
+availability is bounded by capture-session closure and Medallion ingestion
+lag; this is not a sub-second streaming surface feed. Raw native snapshots
+remain retained in Bronze even when surface construction fails.
+
+This completes owner-side S2 surface recording, not paper-loop cutover. The
+paper loop, operational decision stores and live execution path remain
+unchanged. The existing daily IV30 path and sidecar remain in place pending
+separate validation and promotion approval.
