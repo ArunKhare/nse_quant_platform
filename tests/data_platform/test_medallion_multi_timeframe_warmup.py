@@ -8,8 +8,8 @@ import pytest
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy, WarmupState
 from nse_quant.data_platform import medallion_multi_timeframe_warmup as adapter
+from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy, WarmupState
 
 
 def _policy() -> AnalyticsWarmupPolicy:
@@ -50,15 +50,27 @@ def _seed(conn: duckdb.DuckDBPyConnection, *, omit_minute: int | None = None) ->
         price = 100.0 + index / 100
         rows.append(
             (
-                source_id, revision_id, payload_hash, "kite_rest_historical",
-                "historical_import", "RELIANCE", 738561, "1m", candle_ts,
-                price, price + 0.5, price - 0.5, price + 0.1, 1000,
-                datetime(2026, 11, 30, 10, 0, tzinfo=IST), False, False,
+                source_id,
+                revision_id,
+                payload_hash,
+                "kite_rest_historical",
+                "historical_import",
+                "RELIANCE",
+                738561,
+                "1m",
+                candle_ts,
+                price,
+                price + 0.5,
+                price - 0.5,
+                price + 0.1,
+                1000,
+                datetime(2026, 11, 30, 10, 0, tzinfo=IST),
+                False,
+                False,
             )
         )
     conn.executemany(
-        'INSERT INTO "silver"."market_candles_1m" VALUES '
-        "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        'INSERT INTO "silver"."market_candles_1m" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         rows,
     )
     return datetime(2026, 11, 30, 15, 30, 1, tzinfo=IST)
@@ -81,7 +93,7 @@ def test_medallion_multi_timeframe_warmup_uses_exact_as_of_silver(monkeypatch) -
         assert result.all_ready
         assert result.decision_eligible is False
         assert set(result.timeframes) == {"1m", "15m"}
-        for timeframe, item in result.timeframes.items():
+        for _timeframe, item in result.timeframes.items():
             assert item.warmup.state is WarmupState.READY
             assert item.completed_buckets == 2
             assert item.source_pins

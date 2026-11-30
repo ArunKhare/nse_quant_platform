@@ -5,13 +5,15 @@ multi-timeframe trend evidence plugin. It reads canonical provider 1m Silver
 revisions, pins the exact source lineage and never writes Gold or grants
 decision eligibility.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Mapping
+from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
@@ -58,9 +60,7 @@ class MedallionMultiTimeframeWarmupResult:
 
     @property
     def all_ready(self) -> bool:
-        return bool(self.timeframes) and all(
-            item.warmup.analytics_ready for item in self.timeframes.values()
-        )
+        return bool(self.timeframes) and all(item.warmup.analytics_ready for item in self.timeframes.values())
 
     @property
     def decision_eligible(self) -> bool:
@@ -68,9 +68,7 @@ class MedallionMultiTimeframeWarmupResult:
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode("utf-8")
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def _sha256(value: bytes) -> str:
@@ -90,10 +88,7 @@ def _session_pin(
         )
         for source_id, revision_id, payload_hash, candle_ts in rows
     )
-    return (
-        f"silver.market_candles_1m:{session_date}:"
-        f"sha256:{_sha256(_canonical(ordered))}"
-    )
+    return f"silver.market_candles_1m:{session_date}:sha256:{_sha256(_canonical(ordered))}"
 
 
 def evaluate_medallion_multi_timeframe_warmup(
@@ -147,9 +142,7 @@ def evaluate_medallion_multi_timeframe_warmup(
             raise ValueError("MULTI_TIMEFRAME_WARMUP_POLICY_BELOW_HISTORY_REQUIREMENT")
     if (actor_id is None) != (code_revision is None):
         raise ValueError("MULTI_TIMEFRAME_WARMUP_CHECKPOINT_AUDIT_IDENTITY_INCOMPLETE")
-    if expected_previous_checkpoint_sha256 is not None and set(
-        expected_previous_checkpoint_sha256
-    ) - set(requested):
+    if expected_previous_checkpoint_sha256 is not None and set(expected_previous_checkpoint_sha256) - set(requested):
         raise ValueError("MULTI_TIMEFRAME_WARMUP_UNREQUESTED_CHECKPOINT_SCOPE")
 
     first_day = cutoff.astimezone(IST).date() - timedelta(days=LOOKBACK_CALENDAR_DAYS)
@@ -219,9 +212,7 @@ def evaluate_medallion_multi_timeframe_warmup(
                 "payload_hash": payload_hash,
             }
         )
-        lineage_by_day.setdefault(day, []).append(
-            (source_id, revision_id, payload_hash, instant)
-        )
+        lineage_by_day.setdefault(day, []).append((source_id, revision_id, payload_hash, instant))
 
     results: dict[str, MedallionTimeframeWarmupResult] = {}
     for timeframe in requested:
@@ -236,22 +227,17 @@ def evaluate_medallion_multi_timeframe_warmup(
         )
         selected_bars = list(history.candles)
         selected_dates = {
-            bar.bucket_start.replace(tzinfo=UTC).astimezone(IST).date().isoformat()
-            for bar in selected_bars
+            bar.bucket_start.replace(tzinfo=UTC).astimezone(IST).date().isoformat() for bar in selected_bars
         }
         quality_by_date = {item.session_date: item for item in history.quality}
-        selected_quality = [
-            quality_by_date[day] for day in sorted(selected_dates) if day in quality_by_date
-        ]
+        selected_quality = [quality_by_date[day] for day in sorted(selected_dates) if day in quality_by_date]
         expected_session_dates: set[str] = set()
         if selected_dates:
             first_selected = min(datetime.fromisoformat(day).date() for day in selected_dates)
             last_selected = max(datetime.fromisoformat(day).date() for day in selected_dates)
             expected_session_dates = {
                 session.session_date.isoformat()
-                for session in calendar.sessions_between(
-                    first_selected, last_selected, include_special=True
-                )
+                for session in calendar.sessions_between(first_selected, last_selected, include_special=True)
             }
         quality_complete = (
             len(selected_dates) > 0
@@ -259,21 +245,10 @@ def evaluate_medallion_multi_timeframe_warmup(
             and expected_session_dates.issubset(quality_by_date)
             and all(item.complete for item in selected_quality)
         )
-        pins = tuple(
-            _session_pin(day, lineage_by_day[day])
-            for day in sorted(selected_dates)
-            if day in lineage_by_day
-        )
-        quality_passed = (
-            quality_complete
-            and len(selected_bars) >= required
-            and len(pins) == len(selected_dates)
-        )
+        pins = tuple(_session_pin(day, lineage_by_day[day]) for day in sorted(selected_dates) if day in lineage_by_day)
+        quality_passed = quality_complete and len(selected_bars) >= required and len(pins) == len(selected_dates)
         if selected_bars:
-            starts = [
-                bar.bucket_start.replace(tzinfo=UTC)
-                for bar in selected_bars
-            ]
+            starts = [bar.bucket_start.replace(tzinfo=UTC) for bar in selected_bars]
             interval_delta = timedelta(minutes=interval)
             window_start = starts[0]
             window_end = starts[-1] + interval_delta
@@ -330,15 +305,9 @@ def evaluate_medallion_multi_timeframe_warmup(
                 "complete_sessions": sum(item.complete for item in selected_quality),
                 "incomplete_sessions": sum(not item.complete for item in selected_quality),
                 "missing_minutes": sum(len(item.missing_timestamps) for item in selected_quality),
-                "duplicate_minutes": sum(
-                    len(item.duplicate_timestamps) for item in selected_quality
-                ),
-                "out_of_session_minutes": sum(
-                    len(item.out_of_session_timestamps) for item in selected_quality
-                ),
-                "conflicting_minutes": sum(
-                    len(item.conflicting_timestamps) for item in selected_quality
-                ),
+                "duplicate_minutes": sum(len(item.duplicate_timestamps) for item in selected_quality),
+                "out_of_session_minutes": sum(len(item.out_of_session_timestamps) for item in selected_quality),
+                "conflicting_minutes": sum(len(item.conflicting_timestamps) for item in selected_quality),
             },
             warmup=warmup,
             checkpoint_persistence=persistence,
