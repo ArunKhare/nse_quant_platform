@@ -111,6 +111,7 @@ class MarketStructurePlugin(EvidencePlugin):
         for timeframe in self._settings.timeframes:
             interval_minutes = self._interval_minutes(timeframe)
             required_bars = (self._settings.swing_lookback * 2) + 1
+            source_quality: dict[str, object] | None = None
 
             if timeframe == "day":
                 completed = daily_candles[-max(required_bars, 20):]
