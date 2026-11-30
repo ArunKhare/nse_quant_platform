@@ -113,3 +113,24 @@ transactions. They provide exact lineage and deterministic recomputation, not
 an atomic cross-database snapshot or a global lock against concurrent appends.
 Callers must use owner-managed connections/snapshots consistent with the
 platform's one-writer-per-store contract.
+
+
+## Native surface dataset-specific normalizers
+
+The native IV30 input normalizers are now implemented in
+`nse_quant.data_platform.native_surface_reference_normalizers`:
+
+- `expiry_calendar` — complete timestamped expiry-close snapshots.
+- `risk_free_rate` — expiry-specific continuously compounded annual rates.
+- `forward_observation` — independently observed underlying forwards.
+
+They implement the existing `ReferenceDataNormalizer` protocol and retain
+one-to-one source coverage through the generic append-only Silver assessment
+and exact Bronze replay path. Invalid records are quarantined with reason
+codes. Provider/source authority is intentionally not selected, no provider
+configuration is enabled, and no Silver assessment is eligible by virtue of
+normalization alone.
+
+Raw payload contracts, clock consistency rules, output semantics and the
+remaining source-authority/resolver gates are specified in
+[`NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`](NATIVE_SURFACE_REFERENCE_NORMALIZERS.md).
