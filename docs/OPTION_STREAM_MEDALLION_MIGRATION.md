@@ -152,9 +152,13 @@ Each quote row preserves:
   receipt timestamp.
 - The complete immutable source snapshot bytes.
 
-The dataset is versioned as `medallion-native-option-chain-silver@1`.
-Observation identity and revision identity are deterministic; exact retries
-are idempotent and conflicts fail closed. This is a source-observation layer,
+The two tables are versioned together as
+`medallion-native-option-chain-silver@1`. The immutable snapshot payload is
+stored once in `silver.native_option_chain_snapshots`; row-level
+`silver.native_option_quotes` records refer to its capture-event and hash
+pins instead of duplicating the full payload for every contract. Observation
+identity and revision identity are deterministic; exact retries are idempotent
+and conflicts fail closed. This is a source-observation layer,
 not a calculated analytics dataset. It does not add IV/Greeks, Gold, decision
 context or eligibility. Both publication and decision-eligibility assertions
 remain false.
