@@ -326,8 +326,9 @@ def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, 
     assert not worker.close(clean=True)
     final = json.loads((journal_store.directory / "session_final.json").read_text())
     assert final["status"] == "FAILED"
-    assert worker.durable_count == 1
+    assert worker.durable_count == 2
     assert worker.rejected_count == 1
+    assert final["records"] == 2
 
 
 def test_async_intake_worker_persistence_failure_is_not_acknowledged(tmp_path, monkeypatch):
@@ -392,3 +393,20 @@ def test_async_intake_worker_owns_journal_writes_on_background_thread(tmp_path, 
     )
     assert worker.close(clean=True)
     assert append_threads and caller_thread not in append_threads
+
+
+def test_async_intake_worker_drains_accepted_records_on_unclean_shutdown(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_tick({"instrument_token": 123}, received_at=received_at)
+    assert worker.submit_tick({"instrument_token": 456}, received_at=received_at)
+
+    assert not worker.close(clean=False)
+    final = json.loads((journal_store.directory / "session_final.json").read_text())
+    assert final["status"] == "FAILED"
+    assert final["records"] == 2
+    assert worker.durable_count == 2
