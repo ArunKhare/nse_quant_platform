@@ -100,7 +100,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
         conn.close()
 
     second = consumer.run_once()
-    assert any(item["status"] == "ALREADY_INGESTED" for item in second)
+    assert second == []
     conn = duckdb.connect(str(db_path), read_only=True)
     try:
         assert conn.execute(
