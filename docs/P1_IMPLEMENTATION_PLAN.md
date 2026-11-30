@@ -78,17 +78,26 @@ implemented in `analytics_warmup_store.py`.
   expected policy hash and exact source pins. Invalid or mismatched state fails
   closed.
 - Warmup remains separate from Gold publication and decision eligibility.
-- **RV/HAR-RV adapter implemented; QA pending:** `medallion_har_rv_warmup.py`
-  reads point-in-time provider-captured `silver.market_candles_1m` revisions,
-  requires 275 complete regular NSE sessions (274 daily RV observations),
-  and binds each session to a SHA-256 manifest of its 1m observation/revision/
-  payload identities. It evaluates the existing warmup policy and can persist
-  the resulting immutable checkpoint through the existing Medallion audit/CAS
-  store. The HAR-RV forecast remains diagnostic-only and never grants gate or
-  decision eligibility. Multi-timeframe warmup remains pending.
+- **RV/HAR-RV adapter implemented; user-confirmed QA passed 2026-11-30:**
+  `medallion_har_rv_warmup.py` reads point-in-time provider-captured
+  `silver.market_candles_1m` revisions, requires 275 complete regular NSE
+  sessions (274 daily RV observations), and binds each session to a SHA-256
+  manifest of its 1m observation/revision/payload identities. It evaluates
+  the existing warmup policy and can persist the immutable checkpoint through
+  the existing Medallion audit/CAS store. The HAR-RV forecast remains
+  diagnostic-only and never grants gate or decision eligibility.
+- **Multi-timeframe adapter implemented; QA pending:**
+  `medallion_multi_timeframe_warmup.py` evaluates only explicitly requested
+  `1m`, `15m` and `60m` scopes using the existing NSE-session-anchored
+  resampler and exact as-of Silver revisions. It checks source-minute quality,
+  requires the requested history depth (60, 16 and 61 completed buckets by
+  timeframe), pins selected sessions with SHA-256 source manifests and can
+  persist each timeframe checkpoint through the existing audited CAS store.
+  It does not add intervals, calculate/publish Gold, or grant decision
+  eligibility.
 
 Focused acceptance:
-`uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py tests/data_platform/test_medallion_har_rv_warmup.py -q`
+`uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py tests/data_platform/test_medallion_har_rv_warmup.py tests/data_platform/test_medallion_multi_timeframe_warmup.py -q`
 plus owner integration, Ruff, mypy and full pytest.
 
 ## 3.2 Native analytics storage reconciliation
@@ -105,7 +114,7 @@ passing it through the decoded-tick Silver normalizer.
 
 This was the journal-only milestone. It is superseded by section 3.2.2, which
 adds provider 1-minute polling and the canonical Silver candle dataset.
-Session-aware resampling and the RV/HAR-RV family adapter are implemented; adapter QA remains pending.
+Session-aware resampling and the RV/HAR-RV family adapter are implemented and user-QA accepted; multi-timeframe warmup implementation is in focused QA.
 Tick-aggregated live bars remain transitional and must not be relabelled as
 canonical candles.
 
