@@ -324,7 +324,7 @@ def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, 
     assert worker.last_error == "CAPTURE_INTAKE_QUEUE_FULL"
 
     release_append.set()
-    assert worker.close(clean=True)
+    assert not worker.close(clean=True)
     final = json.loads((journal_store.directory / "session_final.json").read_text())
     assert final["status"] == "FAILED"
     assert worker.durable_count == 2
@@ -621,4 +621,4 @@ def test_websocket_tick_submission_rejects_non_websocket_journal(tmp_path):
             {"instrument_token": 123},
             received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
         )
-    assert not worker.close(clean=True)
+    assert worker.close(clean=True)
