@@ -649,7 +649,9 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
             record_count = ack.get("record_count")
             hashes = ack.get("payload_sha256")
             first_record = f"frame-{next_record:012d}"
-            last_record = f"frame-{next_record + record_count - 1:012d}" if type(record_count) is int and record_count > 0 else None
+            last_record = None
+            if type(record_count) is int and record_count > 0:
+                last_record = f"frame-{next_record + record_count - 1:012d}"
             durable_at = ack.get("data_durable_at")
             try:
                 parsed_durable_at = datetime.fromisoformat(durable_at)
