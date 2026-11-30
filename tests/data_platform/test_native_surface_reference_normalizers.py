@@ -63,6 +63,7 @@ def _assess(
     subject: str,
     payload: bytes,
     normalizer: ReferenceDataNormalizer,
+    source_time: datetime = AVAILABLE,
 ) -> dict[str, Any]:
     bronze_path = tmp_path / f"{dataset}.bronze.duckdb"
     silver_path = tmp_path / f"{dataset}.silver.duckdb"
@@ -70,7 +71,7 @@ def _assess(
         AuditLedger(bronze).initialize()
         BronzeEventStore(bronze).initialize()
         registry = MarketDataProviderRegistry()
-        registry.register(OneRecordProvider(dataset, payload))
+        registry.register(OneRecordProvider(dataset, payload, source_time=source_time))
         receipt = ingest_reference_data(
             registry,
             bronze,
@@ -292,6 +293,7 @@ def test_matched_forward_normalizer_quarantines_stale_observation(tmp_path: Path
         subject="NIFTY",
         payload=payload,
         normalizer=MatchedForwardNormalizer(),
+        source_time=RECEIVED - timedelta(minutes=6),
     )
     record = result["records"][0]
     assert record["status"] == "QUARANTINED"
