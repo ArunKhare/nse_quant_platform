@@ -71,7 +71,7 @@ def _assessment(payload: dict | None = None):
         "source_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64039",
         "auction_notice_url": "https://www.rbi.org.in/scripts/BS_PressReleaseDisplay.aspx?prid=64014",
         "auction_notice_release_id": "2026-2027/1536",
-        "auction_notice_response_sha256": "c" * 64,
+        "auction_notice_response_sha256": NOTICE_SHA,
         "source_response_sha256": RAW_SHA,
     }
     if payload is not None:
@@ -138,6 +138,7 @@ def test_rbi_normalizer_preserves_native_yield_and_raw_response_hash():
         ({"tenor_days": 182}, "RBI_TBILL_PROXY_TENOR_MISMATCH"),
         ({"source_response_sha256": "0" * 64}, "RBI_TBILL_PROXY_RAW_RESPONSE_HASH_MISMATCH"),
         ({"source_url": "https://example.com/auction"}, "RBI_TBILL_PROXY_SOURCE_URL_INVALID"),
+        ({"auction_notice_response_sha256": "0" * 64}, "RBI_TBILL_PROXY_AUCTION_NOTICE_HASH_MISMATCH"),
         ({"cutoff_ytm_percent": float("nan")}, "RBI_TBILL_PROXY_NONFINITE_JSON"),
     ],
 )
@@ -225,3 +226,11 @@ def test_session_freeze_id_is_stable_and_underlying_scoped():
     assert first == repeated
     assert first != banknifty
     assert len(first) == 64
+
+
+def test_resolver_fails_closed_when_bronze_receipt_is_after_session_freeze(monkeypatch):
+    late_receipt = _assessment(
+        {"received_at": (SESSION_START.astimezone(UTC) + timedelta(seconds=1)).isoformat()}
+    )
+    with pytest.raises(ValueError, match="RBI_TBILL_PROXY_NOT_AVAILABLE_AT_SESSION_FREEZE"):
+        _resolve(monkeypatch, late_receipt)
