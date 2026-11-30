@@ -118,6 +118,33 @@ summary from validated Silver records and preserve the exact revision pins.
 A count-only warmup is insufficient: adapters must supply verified coverage,
 quality and clock evidence.
 
+## 5.1 Medallion-native live market Silver — initial implementation
+
+The Medallion store owner now normalizes sealed-session
+`kite_decoded_tick_json@1` Bronze events into
+`silver.market_observations` in the same `medallion.duckdb` file.
+Normalization runs only after the session's Bronze segments have been
+committed, under a child audit job of the session-ingestion job. Sessions with
+conflicting capture-event variants are not normalized.
+
+The versioned Silver contract retains the exact capture event, envelope and
+payload hashes, session/record identity, instrument token, source exchange
+clock, receipt clock, decoded price/OHLC/volume/OI fields and exact source
+payload bytes. Source revisions are deterministic. Existing rows are immutable:
+an identical retry is idempotent and a conflicting revision fails closed.
+The schema explicitly records `publication_asserted=false` and
+`decision_eligibility_asserted=false`.
+
+This is the first Medallion-native Silver source-observation layer. It is not
+yet a canonical candle/bar dataset and does not claim complete session or
+timeframe coverage. It must not be used directly as RV/HAR-RV readiness,
+Gold publication, or paper-loop decision context. The next stage must derive
+session-aware 1-minute bars from these observations using the governed candle
+policy, with explicit late-tick, duplicate, missing-minute, market-session and
+watermark handling. Higher intervals must be derived from completed 1-minute
+bars. Only then can the RV/HAR-RV and multi-timeframe warmup adapters compute
+coverage-backed evidence and persist exact Silver revision pins.
+
 ## 6. Sequential implementation order
 
 No parallel implementation. Complete and validate each stage before advancing:
