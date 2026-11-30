@@ -66,6 +66,7 @@ def test_publisher_writes_one_validated_receipt_and_reader_revalidates():
     try:
         publisher = api.NativeSurfaceSnapshotPublisher(conn)
         publisher.initialize()
+        publisher.initialize()  # owner restart/reinitialization is schema-idempotent
         receipt = _receipt()
         digest = publisher.publish(receipt)
         assert len(digest) == 64
