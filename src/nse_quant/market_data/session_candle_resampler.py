@@ -6,9 +6,9 @@ bucket; incomplete final session buckets are never emitted.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-import math
 from typing import Any
 
 from nse_quant.core.trading_calendar import TradingSession
