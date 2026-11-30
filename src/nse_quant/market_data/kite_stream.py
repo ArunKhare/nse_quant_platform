@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import threading
 import time
@@ -17,6 +18,8 @@ from kiteconnect import KiteTicker
 
 from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
+from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     preserve_live_native_option_chain_snapshots,
 )
@@ -503,6 +506,67 @@ def main() -> int:
             }
             native_medallion_status = dict(medallion_status)
             print(f"Live option-stream Bronze capture unavailable: {exc}")
+
+    capture_intake_worker: RawFrameJournalWorker | None = None
+    capture_audit_conn: duckdb.DuckDBPyConnection | None = None
+    capture_audit_ledger: AuditLedger | None = None
+    capture_audit_job_id: str | None = None
+    capture_intake_session_dir: Path | None = None
+    capture_intake_status: dict[str, Any] = {
+        "status": "DISABLED" if not medallion_capture_enabled else "PENDING",
+        "decision_eligibility_asserted": False,
+    }
+    if medallion_capture_enabled and medallion_code_revision is not None:
+        try:
+            journal_root = data_root / "bronze" / "journals"
+            journal_root.mkdir(parents=True, exist_ok=True)
+            journal = RawFrameJournal(journal_root / run_id, run_id)
+            capture_intake_session_dir = journal.directory
+            capture_audit_conn = duckdb.connect(str(journal.directory / "audit.duckdb"))
+            capture_audit_ledger = AuditLedger(capture_audit_conn)
+            capture_audit_ledger.initialize()
+            capture_audit_job_id = capture_audit_ledger.plan_job(
+                command_name="capture.kite_raw@1",
+                actor_id="kite_stream",
+                scope_ref="sha256:" + hashlib.sha256(run_id.encode()).hexdigest(),
+                code_revision=medallion_code_revision,
+                config_hash=hashlib.sha256(
+                    b"capture.kite_raw@1;decoded_tick_json@1;bounded_queue=8192"
+                ).hexdigest(),
+            )
+            capture_audit_ledger.transition(capture_audit_job_id, JobState.RUNNING)
+            capture_intake_worker = RawFrameJournalWorker(
+                journal,
+                audit_job_id=capture_audit_job_id,
+            )
+            capture_intake_status = {
+                "status": "RUNNING",
+                "session_id": run_id,
+                "session_dir": str(journal.directory),
+                "decision_eligibility_asserted": False,
+            }
+        except Exception as exc:  # noqa: BLE001
+            capture_intake_status = {
+                "status": "UNAVAILABLE",
+                "reason": type(exc).__name__,
+                "decision_eligibility_asserted": False,
+            }
+            if capture_audit_ledger is not None and capture_audit_job_id is not None:
+                with contextlib.suppress(Exception):
+                    capture_audit_ledger.transition(
+                        capture_audit_job_id,
+                        JobState.FAILED,
+                        "INITIALIZATION_FAILED",
+                    )
+            if capture_audit_conn is not None:
+                with contextlib.suppress(Exception):
+                    capture_audit_conn.close()
+                capture_audit_conn = None
+            print(
+                "Durable Medallion capture intake unavailable; operational capture remains separate:",
+                type(exc).__name__,
+            )
+
     pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
     next_bronze_capture = 0.0
