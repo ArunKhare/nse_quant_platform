@@ -1,4 +1,4 @@
-"""Audited, offline S2 surface recording over reviewed native Bronze snapshots."""
+"""Audited S2 surface recording over reviewed native Bronze snapshots."""
 
 from __future__ import annotations
 
