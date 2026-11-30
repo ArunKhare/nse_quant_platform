@@ -529,53 +529,35 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 
 **Still transitional / not yet accepted:**
 
-- The standalone native-IV30 Bronze recording path remains active as a
-  compatibility sidecar so the exact-pinned native surface reader is not
-  disconnected before its Bronze reader/store migration. It is not the target
-  persistence path and must be retired only after native surface replay is
-  proven against unified Medallion Bronze.
+- The standalone native-IV30 Bronze writer remains active in `kite_stream`
+  as a duplicate compatibility capture path. The owner-side S2 surface
+  recording/replay and Quack publication now use exact unified Bronze pins;
+  the sidecar writer is not the source for that route. Its writer/configuration
+  cleanup and rollback acceptance remain open.
 - The enriched option_stream snapshot path and operational market_data.duckdb
-  writer are not migrated by this tranche.
-- The unified Bronze reader reconstructs and verifies an exact
-  native recording fingerprint, including session receipt, parent/child audit
-  lineage, segment batch fingerprint and retained input artifact.
-- The S2 native surface recorder now reads exact unified Bronze pins and
-  persists/replays through the unified Medallion owner connection. The
-  standalone native-IV30 Bronze writer remains a transitional duplicate
-  capture path; it is not the source used by the owner-side S2/Quack route.
-- Native quote Silver normalization is implemented in
-  `medallion_native_option_chain_silver.py` (see the implementation subsection
-  below). Enriched option-stream Silver/Gold migration and governed Gold
-  publication remain open; do not normalize legacy enriched rows as raw quotes.
+  writer are not migrated. They remain a distinct legacy/derived artifact
+  family and must not be normalized as pristine raw quote observations.
+- The unified Bronze reader verifies the event/envelope and payload hashes,
+  capture-session receipt, parent/child audit history, segment batch
+  fingerprint and retained segment artifact. Its owner-side exact replay and
+  same-database S2 persistence are implemented; user QA acceptance was
+  confirmed 2026-11-30.
 
-**Focused tests added (execution pending):**
-
-- [ ] Exact-byte native observation enqueue and journal persistence.
-- [ ] Rejection of invalid native observation payloads.
-- [ ] Native snapshot codec/source-clock/underlying-expiry validation in the
-      Medallion consumer.
-- [ ] Native snapshot builder produces the canonical payload without database
-      I/O.
+**Capture/reader acceptance:**
 
 - [x] End-to-end native observation ingestion through the audited journal,
-      continuous Medallion owner, unified Bronze event store and ingestion
-      receipt; verify exact payload bytes/hash, session and record identity,
-      source clock, instrument reference, and idempotent replay after a new
-      owner instance. The original ingestion-only assertions were user-QA-
-      accepted 2026-11-30.
-- [ ] Unified Bronze exact-pinned reader replay validates the snapshot ID,
-      envelope, payload, session receipt, parent/child audit lineage, segment
-      batch fingerprint and retained input artifact.
-- [ ] Reader rejects payload tampering and missing/ambiguous session or batch
-      receipts; focused and full quality gates pass.
+  continuous Medallion owner, unified Bronze event store and ingestion
+  receipt; exact payload/hash, session/record identity, source clock,
+  instrument reference and idempotent owner restart replay.
+- [x] Unified Bronze exact-pinned reader validates snapshot, envelope,
+  payload, session receipt, parent/child audit lineage, segment batch
+  fingerprint and retained input artifact.
+- [x] Reader rejects tampered payloads and missing/ambiguous session or batch
+  receipts; focused and full QA user-confirmed 2026-11-30.
 
-The extended integration coverage is in
-`tests/data_platform/test_medallion_capture_consumer.py`. The new reader
-assertions are not yet QA-accepted; this tranche does not complete same-database
-surface replay, broader MD-02 source-family migration or operational acceptance.
-
-This is a bounded first MD-02 integration step, not completion of MD-02 or
-approval to retire the transitional stores.
+This is a partial MD-02 implementation, not completion of the broader
+source-family migration or operational acceptance. The standalone stores
+remain transitional and are not approved for retirement.
 
 
 ### Native option-chain Silver projection — implementation; QA pending
