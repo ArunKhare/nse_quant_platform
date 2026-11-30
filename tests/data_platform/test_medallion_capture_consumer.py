@@ -902,3 +902,59 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
                 }
             },
         )
+
+
+def test_owner_manages_bounded_black76_gold_build_on_existing_connection(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    candidate = {"artifact_id": "a" * 64, "decision_eligibility_asserted": False}
+    calls: dict[str, object] = {}
+
+    def build(source_artifact, **kwargs):
+        calls["source_artifact"] = source_artifact
+        calls["build_kwargs"] = kwargs
+        return candidate
+
+    def publish(conn, document, **kwargs):
+        calls["database_path"] = conn.execute(
+            "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+        ).fetchone()[0]
+        calls["candidate"] = document
+        calls["publish_kwargs"] = kwargs
+        return {
+            "status": "PUBLISHED",
+            "artifact_id": document["artifact_id"],
+            "artifact_sha256": "b" * 64,
+            "decision_eligibility_asserted": False,
+        }
+
+    monkeypatch.setattr(consumer_module.research_gold_black76, "build_research_gold_black76_bundle", build)
+    monkeypatch.setattr(consumer_module, "publish_research_gold_black76", publish)
+    source = {"version": "research_option_chain_observations@1"}
+    snapshot = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    receipt = consumer.build_and_publish_research_black76(
+        source_artifact=source,
+        expected_source_sha256="c" * 64,
+        snapshot_ts=snapshot,
+        calendar_artifact=b'{"kind":"calendar","data":{}}',
+        calendar_sha256="d" * 64,
+        forward_artifact=b'{"kind":"forward","data":[]}',
+        forward_sha256="e" * 64,
+        rate_artifact=b'{"kind":"rate","data":{}}',
+        rate_sha256="f" * 64,
+        policy={"as_of": snapshot.isoformat()},
+    )
+
+    assert calls["source_artifact"] is source
+    assert calls["candidate"] is candidate
+    assert Path(str(calls["database_path"])).resolve() == consumer.medallion_db
+    assert calls["publish_kwargs"] == {
+        "source_artifact": source,
+        "expected_source_sha256": "c" * 64,
+        "actor_id": consumer.actor,
+        "code_revision": consumer.code_revision,
+    }
+    assert receipt["status"] == "PUBLISHED"
+    assert receipt["owner_managed"] is True
+    assert receipt["decision_eligibility_asserted"] is False
