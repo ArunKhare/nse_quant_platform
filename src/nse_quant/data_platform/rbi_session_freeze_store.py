@@ -43,7 +43,7 @@ def _identity(underlying: str, session_id: str) -> str:
         or session_id.strip() != session_id
     ):
         raise ValueError("RBI_SESSION_FREEZE_IDENTITY_REQUIRED")
-    raw = f"{VERSION}|{underlying}|{session_id}".encode()
+    raw = f"rbi-91d-tbill-flat-proxy@1|{underlying}|{session_id}".encode()
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -57,8 +57,8 @@ def initialize(conn: duckdb.DuckDBPyConnection) -> None:
         raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
     conn.execute("CREATE SCHEMA IF NOT EXISTS silver")
     conn.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS "{conn.execute('SELECT current_database()').fetchone()[0]}"."silver"."rbi_session_rate_freezes" (
+        """
+        CREATE TABLE IF NOT EXISTS silver.rbi_session_rate_freezes (
             session_freeze_id VARCHAR PRIMARY KEY,
             underlying VARCHAR NOT NULL,
             session_id VARCHAR NOT NULL,
