@@ -90,6 +90,19 @@ plus owner integration, Ruff, mypy and full pytest.
 
 The code-inspected storage inventory, current writer/reader boundaries, unified Gold contract requirements and sequential migration gates are maintained in [`docs/NATIVE_ANALYTICS_CONSOLIDATION.md`](NATIVE_ANALYTICS_CONSOLIDATION.md). This is the implementation reference for consolidating native IV30, Black-76 research artifacts and option-stream analytics. The inventory is not a cutover authorization; exact-pinned replay, single-writer ownership and rollback gates remain mandatory.
 
+### 3.2.1 TF-01 — provider-captured 1-minute intake foundation
+
+The capture journal now supports an explicit `kite_rest_historical` source
+identity while preserving the existing `kite_websocket` default. Source identity
+is sealed in session metadata and every event envelope; the Medallion consumer
+validates that identity and ingests the historical source into Bronze without
+passing it through the decoded-tick Silver normalizer.
+
+This does not yet implement historical 1-minute polling, a canonical Silver
+candle dataset, session-aware resampling, or RV/HAR-RV warmup. Those remain the
+next sequential steps. Tick-aggregated live bars remain transitional and must
+not be relabelled as provider-captured canonical candles.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
