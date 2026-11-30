@@ -134,7 +134,10 @@ def evaluate_medallion_har_rv_warmup(
         local_day,
         include_special=False,
     )
-    sessions = candidates[-SESSION_COUNT:]
+    completed_sessions = [
+        session for session in candidates if session.closes_at.astimezone(UTC) < cutoff
+    ]
+    sessions = completed_sessions[-SESSION_COUNT:]
     if len(sessions) != SESSION_COUNT:
         raise ValueError("HAR_RV_WARMUP_CALENDAR_HISTORY_INSUFFICIENT")
     first_open = sessions[0].opens_at.astimezone(UTC)
