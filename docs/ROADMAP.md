@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Generic append-only journal ingestion is implemented; native option-chain end-to-end owner-ingestion test added on 2026-11-30 (focused/full QA pending); broader source-family preservation, native replay integration and migration remain pending |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Generic append-only journal ingestion implemented; native option-chain owner-ingestion, exact-byte/hash, audit-receipt and restart-idempotency integration test passed (user-confirmed QA 2026-11-30); broader source-family preservation, native replay integration and migration remain pending |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -49,6 +49,32 @@ consumer migration and Quack activation remain separate gates. See
 Work is sequential, one bounded tranche at a time. No parallel
 implementation. The P1 scope and acceptance rules are maintained in
 `docs/P1_IMPLEMENTATION_PLAN.md`.
+
+## Historical requirement matrix to evolved roadmap crosswalk
+
+The initial discrepancy matrix is retained as the historical baseline. The
+17-step sequence dated 2026-11-30 is the current execution order. Requirement
+IDs were refined as implementation scope became clearer; this is a scope
+crosswalk, not a claim that the original definitions were identical.
+
+| Historical ID / definition | Evolved roadmap mapping | Reconciliation rule |
+|---|---|---|
+| OP-01 — three independent operational databases | OP-01–03 operational ownership | Baseline code is implemented; runtime migration and recovery acceptance remain a separate P0 gate. |
+| OP-02 — one writer per database | OP-01–03 operational ownership | Enforce process ownership at actual entry points; retain operational concurrency/restart acceptance. |
+| OP-03 — separate decisions and paper orders | OP-01–03 operational ownership | Preserve the independent `decisions.duckdb` and `paper_orders.duckdb` owners; do not collapse this into market-state handoff alone. |
+| QK-01–03 — publisher, reader, authorization | QK-01–03 | Code implemented; real multi-process/OS/service acceptance remains separate. |
+| RD-01–04 — Redis configuration, lifecycle, health, recovery | RD-01–04 | Now implemented; optional real-Redis acceptance remains. |
+| MD-01 — Medallion contracts | MD-01 foundation plus MD-02/MD-03 detailed pipeline stages | Contract foundation is not equivalent to a complete production pipeline. |
+| MD-02 — Bronze/Silver/Gold integration | Evolved MD-02 Bronze preservation; evolved MD-03 Silver/Gold processing and publication | Track Bronze and Silver/Gold acceptance separately; the newer MD numbering is a decomposition of the earlier broad scope. |
+| MD-03 — decision-ready Gold artifacts | Evolved MD-03 publication plus Evidence Registry/Policy, Decision Evidence Bundle and decision-loop migration | Gold artifact persistence/publication is not the same as a complete decision-ready context or consumer migration. |
+| PT-01 — `TRADING_DATA_ROOT` | PT-01 | Original requirement retained; complete path-resolution audit remains. |
+| TF-01 — canonical 1m candle policy | TF-01 | Original provider-source and completed-bar policy retained; reconcile all producers/consumers. |
+| VR-01 — valid 30D IV input | P0 native IV30 evidence/migration acceptance; also related to analytics consolidation | This requirement is not removed because it is absent from the 17-row sequence. Preserve strict exact-pinned Black-76 evidence and fail-closed behavior. |
+| EV-01 — evidence builder path protection | EV-01 | Original collision-protection requirement retained. |
+| DOC-01/02 — project status/roadmap and canonical playbook governance | P2 documentation and governance controls | Reconcile canonical locations and registries; do not infer missing project YAML files are requirements to invent. |
+
+The evolved sequence is authoritative for scheduling. The original matrix remains
+a traceability source for acceptance criteria and must not be silently rewritten.
 
 ### Reconciliation to the requested implementation sequence
 
