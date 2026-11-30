@@ -508,3 +508,109 @@ def _unified_surface_case(tmp_path: Path):
         delta=cm.DELTA_CONVENTION,
     )
     return medallion_path, sidecar_path, consumer, sidecar_pins, unified_pins, artifacts, policy
+
+
+def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_path):
+    (
+        medallion_path,
+        sidecar_path,
+        consumer,
+        sidecar_pins,
+        unified_pins,
+        artifacts,
+        policy,
+    ) = _unified_surface_case(tmp_path)
+    sidecar_target_path = tmp_path / "sidecar_surface_silver.duckdb"
+    observation_id = "e" * 64
+
+    with duckdb.connect(str(sidecar_target_path)) as target:
+        surface.initialize(target, actor_id="surface-test", code_revision=REVISION)
+    with (
+        duckdb.connect(str(sidecar_path), read_only=True) as bronze,
+        duckdb.connect(str(sidecar_target_path)) as target,
+    ):
+        sidecar_raw = surface.assemble(
+            bronze, snapshots=sidecar_pins, artifacts=artifacts, policy=policy
+        )
+        sidecar_sha = surface.bundle.sha256(sidecar_raw)
+        sidecar_receipt = surface.persist(
+            bronze,
+            target,
+            observation_id=observation_id,
+            expected_sha256=sidecar_sha,
+            actor_id="surface-test",
+            code_revision=REVISION,
+            snapshots=sidecar_pins,
+            artifacts=artifacts,
+            policy=policy,
+        )
+        assert sidecar_receipt["decision_eligibility_asserted"] is False
+
+    with (
+        duckdb.connect(str(sidecar_path), read_only=True) as bronze,
+        duckdb.connect(str(sidecar_target_path), read_only=True) as reader,
+    ):
+        sidecar_result = surface.replay(
+            bronze,
+            reader,
+            observation_id=observation_id,
+            expected_sha256=sidecar_sha,
+        )
+
+    with consumer._owner_lock():
+        owner_conn, _store, _ledger = consumer._open_store()
+        try:
+            unified_raw = surface.assemble(
+                owner_conn,
+                snapshots=unified_pins,
+                artifacts=artifacts,
+                policy=policy,
+                owner_connection=True,
+            )
+            unified_doc = json.loads(unified_raw)
+            assert unified_doc["bundle"]["result"] == sidecar_result
+            unified_sha = surface.bundle.sha256(unified_raw)
+            persist_kwargs = dict(
+                observation_id=observation_id,
+                expected_sha256=unified_sha,
+                actor_id="medallion_store_owner",
+                code_revision=REVISION,
+                snapshots=unified_pins,
+                artifacts=artifacts,
+                policy=policy,
+            )
+            first = surface.persist_medallion(owner_conn, **persist_kwargs)
+            second = surface.persist_medallion(owner_conn, **persist_kwargs)
+            assert first == dict(
+                conflicted=False,
+                exact_retry=False,
+                decision_eligibility_asserted=False,
+            )
+            assert second == dict(
+                conflicted=False,
+                exact_retry=True,
+                decision_eligibility_asserted=False,
+            )
+        finally:
+            owner_conn.close()
+
+    with duckdb.connect(str(medallion_path), read_only=True) as reader:
+        unified_result = surface.replay_medallion(
+            reader,
+            observation_id=observation_id,
+            expected_sha256=unified_sha,
+        )
+    assert unified_result == sidecar_result
+    assert unified_result["iv30"]["iv"] == pytest.approx(0.25)
+    assert unified_result["iv90"]["iv"] == pytest.approx(0.25)
+    assert unified_result["decision_eligibility_asserted"] is False
+
+    provider = NativeSurfaceIV30Provider(
+        medallion_reader=lambda: duckdb.connect(str(medallion_path), read_only=True),
+        observation_id=observation_id,
+        expected_sha256=unified_sha,
+    )
+    envelope = provider("NIFTY", AS_OF + timedelta(seconds=10))
+    assert envelope["replayed"] is True
+    assert envelope["result"] == sidecar_result
+    assert envelope["result"]["decision_eligibility_asserted"] is False
