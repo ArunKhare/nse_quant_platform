@@ -822,39 +822,14 @@ initial source policy, paper-loop serving and sidecar retirement remain
 separate gates.
 
 
-### Native IV30 Quack snapshot transport — implementation; QA pending
+### Native IV30 Quack snapshot transport — implemented; QA pending
 
-The unified Medallion owner must not be opened through a second DuckDB read-only
-connection while its writer connection is active. The native IV30 paper-loop
-serving path therefore uses the existing authenticated, loopback-only Quack
-snapshot boundary rather than bypassing DuckDB's single-writer/file-lock
-semantics.
-
-Implemented:
-- A dedicated native_surface_iv30 Quack service with one exact SQL
-  allowlist query and one bounded snapshot slot.
-- NativeSurfaceSnapshotPublisher.publish_medallion reads and replays the
-  exact S2 recording through owner-connection-only verification APIs before
-  publishing a receipt.
-- The receipt binds observation ID, surface SHA-256, original recording job,
-  result, publication-availability clock and explicit false decision
-  eligibility.
-- The reader validates canonical JSON, schema, exact pins, internal Black-76
-  source identity, 30-day tenor, positive finite IV, causal clocks and
-  expiry bracket before returning the provider envelope.
-- The paper-side provider reads only the Quack receipt; it never opens the
-  Medallion database and rejects future, stale or wrong-underlying snapshots.
-- Tests cover owner-connection replay, publication/read-back, malformed or
-  authority-escalating receipts, clock validation and stale/future reads.
-
-This tranche does not yet start the Quack service in the Medallion owner or
-switch scripts/run_paper_loop.py to the Quack provider. Those are the next
-integration steps and must retain the exact configured observation ID/SHA-256
-pair. The existing dedicated native-IV30 sidecar provider is not silently
-selected as a fallback. Decision eligibility remains false and live order
-execution remains disabled.
-
-
+Implemented the exact receipt codec, owner-connection replay publisher,
+single-slot Quack authorization query and paper-side freshness-validating
+provider. The owner service startup and paper-loop cutover are now wired in
+the following section. The complete integration remains subject to focused
+and full local QA plus real cross-process service acceptance. Eligibility
+remains false and live execution remains disabled.
 
 ### Native IV30 Quack owner lifecycle and paper-loop cutover — implementation; QA pending
 
