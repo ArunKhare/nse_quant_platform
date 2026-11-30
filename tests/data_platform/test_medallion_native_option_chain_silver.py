@@ -107,8 +107,9 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
     with duckdb.connect(str(db_path), read_only=True) as conn:
         row = conn.execute(
             """
-            SELECT underlying, expiry, spot, is_market_open, tradingsymbol,
-                   instrument_token, strike, option_type, lot_size, ltp,
+            SELECT underlying, expiry, snapshot_ts, source_label, spot,
+                   is_market_open, tradingsymbol, instrument_token, strike,
+                   option_type, lot_size, ltp,
                    bid, ask, volume, oi, capture_event_id, envelope_hash,
                    payload_hash, recording_fingerprint, publication_asserted,
                    decision_eligibility_asserted
@@ -116,9 +117,11 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
             """
         ).fetchone()
         assert row is not None
-        assert row[:14] == (
+        assert row[:16] == (
             "NIFTY",
             datetime(2026, 12, 3).date(),
+            AT,
+            f"kite_live_option_chain:native-session:{AT.isoformat()}:2026-12-03",
             25_000.0,
             True,
             "NIFTY26DEC25000CE",
@@ -132,8 +135,8 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
             1_200,
             4_000,
         )
-        assert all(isinstance(value, str) and len(value) == 64 for value in row[14:18])
-        assert row[18:] == (False, False)
+        assert all(isinstance(value, str) and len(value) == 64 for value in row[16:20])
+        assert row[20:] == (False, False)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name='medallion.normalize_native_option_chain@1'"
