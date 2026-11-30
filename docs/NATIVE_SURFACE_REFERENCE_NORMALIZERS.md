@@ -465,5 +465,10 @@ governed NSE session. Since the source journal is imported only after a
 capture session closes and passes audit, actual surface availability includes
 capture-session closure and Medallion ingestion lag. This is not a sub-second
 feed. Stale, incomplete, ambiguous or conflicting evidence fails closed.
-Every recorded result retains decision_eligibility_asserted=false; paper-loop
-consumption and live execution remain separate approval gates.
+
+Each S2 recording embeds the exact RBI session-freeze ID and record hash,
+underlying/session scope, rate artifact hash, RBI source-record ID, methodology
+version and provisional quality status. Recording validation confirms the
+flat rate map is RBI-sourced, matches the immutable freeze artifact and
+remains decision-ineligible. Paper-loop consumption and live execution remain
+separate approval gates.
