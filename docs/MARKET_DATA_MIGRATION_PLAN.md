@@ -102,7 +102,10 @@ ignores active sessions, verifies closed-session seals and acknowledgement
 coverage, and requires a SUCCEEDED capture audit job before ingestion. It writes
 append-only Bronze events and exact segment artifacts into
 `medallion.root_path/medallion.duckdb`, with parent/child audit jobs and
-content-addressed manifests. A cross-platform OS advisory lock enforces one
+content-addressed manifests. Exact acknowledgement checkpoint files are also
+preserved by hash, including contiguous record ranges and `data_durable_at`
+clocks; the session receipt pins the ingestion manifest. A cross-platform OS
+advisory lock enforces one
 owner process. Segment batch keys include session identity, segment name and
 SHA-256; committed segments are exact-retry idempotent and partially completed
 sessions resume after process restart. Invalid, failed, empty and unaudited
