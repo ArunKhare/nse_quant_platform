@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion and exact-pinned unified Bronze reader are user-QA-accepted; same-database surface persistence/replay integration and sidecar result-equivalence regression are implemented; user-confirmed focused and full QA passed 2026-11-30; broader source-family preservation and migration remain open |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion, exact-pinned unified Bronze reader, and same-database surface persistence/replay are user-QA-accepted; three dataset-specific reference normalizers and exact Silver replay regressions are implemented; QA pending; source authority, pinned artifact resolution and broader migration remain open |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -92,9 +92,11 @@ branch status must be read from the implementation evidence above:
   option-chain ingestion and exact-pinned reader regressions were user-QA-
   accepted on 2026-11-30. Same-database native surface persistence, exact
   read-only replay, provider replay, immutable retry, and sidecar result
-  equivalence are now covered by a new integration regression; focused and
-  full QA for this latest tranche are pending. The sidecar remains the
-  operational fallback until QA and cutover review are accepted.
+  equivalence are also user-QA-accepted. Three dataset-specific native surface
+  reference normalizers (expiry calendar, risk-free rate, matched forward) and
+  exact Bronze-to-Silver replay/quarantine regressions are implemented; QA for
+  this tranche is pending. Provider authority, pinned Silver artifact
+  resolution, owner-loop orchestration and sidecar cutover remain open.
 - MD-03 and all downstream evidence, decision-context, dashboard and
   market_data.duckdb retirement work remain gated on MD-02 source contracts
   and Silver/Gold publication.
@@ -230,7 +232,7 @@ The current legacy live feature and daily-regime artifacts are not promoted
 to canonical Gold status by configuration alignment alone.
 
 
-## Native IV30 surface on unified Medallion — owner path implemented, QA pending
+## Native IV30 surface on unified Medallion — same-database persist/replay QA accepted; orchestration pending
 
 The native surface recorder now supports the single Medallion owner connection.
 It verifies exact journal-imported Bronze event, session receipt, segment
@@ -266,7 +268,7 @@ full QA for this integration tranche are pending; no configured provider
 cutover, historical backfill, surface rebuild, or sidecar retirement is
 implied.
 
-## Provider-neutral reference-data Medallion path — Foundation implemented
+## Provider-neutral reference-data Medallion path — generic foundation and three native surface normalizers implemented; QA pending
 
 The reference-data foundation now includes explicit provider capability
 selection, immutable raw Bronze ingestion, exact-pinned Bronze verification,
@@ -384,3 +386,12 @@ complete NSE trading days and retain auditable evidence for every stage.
 ## References
 
 - `docs/PLATFORM_DISCUSSION_DECISION_RECORD.md`
+
+The three native surface normalizers are implemented in
+`native_surface_reference_normalizers.py`: timestamped expiry-calendar
+snapshots, expiry-specific continuously compounded risk-free rates, and
+independently observed matched forwards. Focused tests exercise exact Bronze
+ingestion, Silver normalization, exact replay and quarantine. This tranche
+does not select a provider, establish source authority, build active artifact
+pins, schedule owner-loop processing, publish Gold or grant eligibility.
+See `docs/NATIVE_SURFACE_REFERENCE_NORMALIZERS.md`. Focused/full QA is pending.
