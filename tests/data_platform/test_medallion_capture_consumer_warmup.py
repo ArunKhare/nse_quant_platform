@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import duckdb
 
@@ -92,7 +93,9 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     assert len(warmup) == 1
     assert warmup[0]["status"] == "WARMUP_EVALUATED"
     assert warmup[0]["decision_eligible"] is False
-    assert warmup[0]["families"]["realized_volatility"]["state"] in {"COLD", "DEGRADED"}
+    families = cast(dict[str, object], warmup[0]["families"])
+    rv_result = cast(dict[str, object], families["realized_volatility"])
+    assert rv_result["state"] in {"COLD", "DEGRADED"}
 
     conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
     try:
