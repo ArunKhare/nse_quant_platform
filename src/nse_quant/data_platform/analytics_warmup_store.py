@@ -17,6 +17,7 @@ from nse_quant.data_platform.analytics_warmup import (
     WarmupCheckpoint,
     WarmupRejected,
     WarmupState,
+    validate_warmup_checkpoint,
 )
 
 VERSION = "analytics-warmup-store@1"
@@ -188,6 +189,8 @@ def restore_analytics_warmup_checkpoint(
     analytics_family: str,
     instrument: str,
     timeframe: str,
+    expected_policy_sha256: str,
+    expected_source_pins: tuple[str, ...],
 ) -> WarmupCheckpoint | None:
     """Restore the explicitly committed scope head and verify its audit lineage."""
     versions = conn.execute(
@@ -219,6 +222,11 @@ def restore_analytics_warmup_checkpoint(
         raise WarmupRejected("WARMUP_CHECKPOINT_SCOPE_MISMATCH")
     if not _has_successful_audit_attempt(conn, scope_key, head[0]):
         raise WarmupRejected("WARMUP_CHECKPOINT_AUDIT_NOT_SUCCEEDED")
+    validate_warmup_checkpoint(
+        checkpoint,
+        expected_policy_sha256=expected_policy_sha256,
+        expected_source_pins=expected_source_pins,
+    )
     return checkpoint
 
 
