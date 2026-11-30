@@ -219,8 +219,8 @@ def latest_completed_session_candles(
     """Return completed bars using governed NSE session boundaries.
 
     Source timestamps identify the start of each one-minute candle. A source
-    candle is eligible only after its full minute has elapsed at the as-of
-    clock. Sessions are validated independently, preventing overnight,
+    candle is eligible only when its full minute ended strictly before the
+    as-of clock. Sessions are validated independently, preventing overnight,
     weekend, holiday and special-session boundaries from leaking into buckets.
     """
     if type(interval_minutes) is not int or interval_minutes <= 0:
