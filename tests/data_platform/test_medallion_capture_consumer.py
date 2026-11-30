@@ -369,7 +369,9 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
     outcomes = _consumer(tmp_path, journal_root).run_once()
     assert len(outcomes) == 1
     assert outcomes[0]["status"] == "INGESTED"
-    assert outcomes[0]["silver"]["candles"] == 1
+    silver_result = outcomes[0]["silver"]
+    assert isinstance(silver_result, dict)
+    assert silver_result["candles"] == 1
 
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
