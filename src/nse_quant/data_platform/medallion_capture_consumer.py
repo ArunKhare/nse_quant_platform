@@ -25,17 +25,7 @@ from nse_quant.data_platform.analytics_warmup_store import (
     get_analytics_warmup_checkpoint_head_sha256,
     initialize_analytics_warmup_store,
 )
-from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
-from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
-    evaluate_medallion_multi_timeframe_warmup,
-)
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
-from nse_quant.data_platform.bronze_import import parse_events
-from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
-from nse_quant.data_platform.manifests import ManifestStore
-from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
-from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     VerifiedSegment,
@@ -482,7 +472,8 @@ class MedallionCaptureConsumer:
         settings = self.warmup_settings
         if settings is None or not bool(getattr(settings, "enabled", False)):
             return []
-        if self.trading_calendar is None:
+        calendar = self.trading_calendar
+        if calendar is None:
             raise RuntimeError("MEDALLION_WARMUP_GOVERNED_CALENDAR_UNAVAILABLE")
 
         now = datetime.now(UTC)
@@ -550,7 +541,7 @@ class MedallionCaptureConsumer:
                         instrument_token=instrument.instrument_token,
                         as_of=now,
                         evaluated_at=now,
-                        calendar=self.trading_calendar,
+                        calendar=calendar,
                         policy=policy,
                         actor_id=self.actor,
                         code_revision=self.code_revision,
