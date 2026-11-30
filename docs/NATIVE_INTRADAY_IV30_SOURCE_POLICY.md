@@ -299,7 +299,11 @@ The owner-side surface cycle now:
   change to that rate artifact or its expiry coverage;
 - builds the S2 evidence bundle only from the exact pinned snapshots and
   calendar/forward/rate artifacts, then persists an audited immutable variant
-  in silver.s2_surface_variants in the unified Medallion database.
+  in silver.s2_surface_variants in the unified Medallion database;
+- embeds the exact RBI session-freeze ID and record hash, underlying/session
+  scope, rate artifact hash, source-record ID, methodology version and
+  provisional quality status in the S2 recording. The recording verifies that
+  the frozen rate is RBI-sourced, flat across expiries and not decision eligible.
 
 The forward observation is refreshed per surface evaluation; it is not
 reused as a session-long forward. The RBI 91-day proxy remains frozen for the
