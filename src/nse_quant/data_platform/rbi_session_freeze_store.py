@@ -108,7 +108,14 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
     ):
         if not _pin(metadata[field]):
             raise ValueError("RBI_SESSION_FREEZE_PROVENANCE_PIN_INVALID")
-    _aware(metadata.get("session_frozen_at"), "RBI_SESSION_FREEZE_CLOCK_INVALID")
+    frozen_text = metadata.get("session_frozen_at")
+    if not isinstance(frozen_text, str):
+        raise ValueError("RBI_SESSION_FREEZE_CLOCK_INVALID")
+    try:
+        frozen_at = datetime.fromisoformat(frozen_text)
+    except ValueError as exc:
+        raise ValueError("RBI_SESSION_FREEZE_CLOCK_INVALID") from exc
+    _aware(frozen_at, "RBI_SESSION_FREEZE_CLOCK_INVALID")
     if not isinstance(rate, tuple) or len(rate) != 2:
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_REQUIRED")
     raw, digest = rate
@@ -141,7 +148,7 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
         _aware(datetime.fromisoformat(item["available_at"]), "RBI_SESSION_FREEZE_RATE_CLOCK_INVALID")
     normalized_metadata = dict(metadata)
     normalized_metadata["session_frozen_at"] = _aware(
-        metadata["session_frozen_at"], "RBI_SESSION_FREEZE_CLOCK_INVALID"
+        frozen_at, "RBI_SESSION_FREEZE_CLOCK_INVALID"
     ).isoformat()
     record = _canonical(
         {
@@ -202,7 +209,7 @@ def persist(
     freeze_id = normalized["session_freeze_id"]
     underlying = normalized["underlying"]
     session_id = normalized["session_id"]
-    table = f'"{conn.execute("SELECT current_database()").fetchone()[0]}"."silver"."rbi_session_rate_freezes"'
+    table = "silver.rbi_session_rate_freezes"
     existing = conn.execute(
         f"SELECT session_freeze_id,record_sha256,record_bytes,audit_job_id "
         f"FROM {table} WHERE underlying=? AND session_id=?",
