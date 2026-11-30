@@ -21,7 +21,9 @@ def _bronze(tmp_path):
 
 
 def _silver(tmp_path):
-    return duckdb.connect(str(tmp_path / "reference_data.duckdb"))
+    conn = duckdb.connect(str(tmp_path / "reference_data.duckdb"))
+    pipeline.initialize_rbi_reference_silver(conn)
+    return conn
 
 
 def _normalization_result():
