@@ -233,10 +233,22 @@ Module: `nse_quant.market_data.native_surface_reference_providers`.
   only the `reference` capability for their respective dataset. The normal
   provider-neutral Bronze ingestion and dataset-specific Silver normalizers
   remain the only persistence/normalization boundary.
-- Neither adapter is globally registered. Source selection is explicit and
-  the owner is not yet configured to acquire these datasets. A successful
-  adapter response is not source-authority certification or decision
-  eligibility.
+- Neither adapter is globally registered. The continuous Medallion owner
+  explicitly constructs and selects them only when
+  medallion.native_surface.enabled=true. A pre-authenticated Kite access token
+  is required; the owner does not initiate login.
+- NSE acquisition uses the exact session-date
+  NSE_FO_contract_ddmmyyyy.csv.gz archive object and does not fall back to a
+  previous date. Its raw payload uses a dedicated 16 MB bound so the general
+  Bronze capture limit is not relaxed.
+- Forward acquisition carries an explicit session acquisition_id in its
+  Bronze scope and manifest. The exact Silver assessment and accepted
+  source-record IDs are replay-verified before the RBI proxy resolver runs.
+  The immutable session rate freeze is written through the existing owner
+  connection and replayed unchanged after restart.
+- All artifacts remain provisional and carry
+  decision_eligibility_asserted=false. This is not source-authority
+  certification, paper-loop integration, or live execution eligibility.
 
 Focused adapter tests cover NSE standard and UDiFF-style headers, exact
 underlying filtering, empty calendar coverage, Kite FUT-only selection,
