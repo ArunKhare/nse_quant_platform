@@ -461,6 +461,24 @@ def test_batched_journal_append_creates_one_ack_for_ordered_records(tmp_path):
     assert [item["instrument_ref"] for item in events] == ["123", "456"]
 
 
+def test_acknowledgement_rejects_inaccurate_segment_coverage(tmp_path):
+    store = journal(tmp_path, max_segment_records=1)
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    store.append_batch(
+        (
+            (b"first", received_at, "kite_decoded_tick_json@1", None, None, "123"),
+            (b"second", received_at, "kite_decoded_tick_json@1", None, None, "456"),
+        )
+    )
+    store.close(clean=True, audit_job_id="job-1")
+    ack_path = store.directory / "ack-000000000001.json"
+    ack = json.loads(ack_path.read_text(encoding="utf-8"))
+    ack["segments"] = ["segment-000001.jsonl"]
+    ack_path.write_text(json.dumps(ack), encoding="utf-8")
+    with pytest.raises(module.CaptureFailure, match="acknowledgement contract"):
+        module.verify_sealed_session(store.directory)
+
+
 def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path, monkeypatch):
     journal_store = journal(tmp_path)
     encoding_started = threading.Event()
