@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 import duckdb
 
@@ -11,6 +11,7 @@ from nse_quant.data_platform.analytics_warmup import AnalyticsWarmupPolicy, Warm
 
 
 def _seed_sessions(conn: duckdb.DuckDBPyConnection, *, omit_last_minute: bool = False) -> datetime:
+    conn.execute("CREATE SCHEMA silver")
     conn.execute(
         """
         CREATE TABLE silver.market_candles_1m (
