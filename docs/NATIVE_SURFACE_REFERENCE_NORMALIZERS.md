@@ -208,11 +208,12 @@ after verifying its bytes and successful audit history. Any different
 observation for the same underlying/session fails with
 `RBI_SESSION_FREEZE_SESSION_CONFLICT`.
 
-Replay after restart retrieves the exact retained rate artifact and metadata,
-recomputes the record and artifact hashes, verifies the audit job's complete
-PLANNED → RUNNING → SUCCEEDED history, and fails closed for missing,
-conflicted, tampered or unaudited records. The store does not select a new
-observation during replay.
+On every owner store open, `verify_all` replays every retained session freeze
+before the owner starts consuming work. Explicit replay retrieves the exact
+retained rate artifact and metadata, recomputes the record and artifact hashes,
+verifies the audit job's complete PLANNED → RUNNING → SUCCEEDED history, and
+fails closed for missing, conflicted, tampered or unaudited records. The store
+does not select a new observation during replay.
 
 Focused tests:
 - first persistence and exact retry through separate owner instances;
