@@ -75,11 +75,44 @@ Each persisted analytics build must retain, at minimum:
 
 The Gold persistence API must be idempotent for exact retries, preserve conflicting variants/quarantine, never overwrite an immutable artifact, and never select a latest row implicitly. Publication is a separate atomic step that pins the exact Gold build IDs and point-in-time knowledge cutoff. Gold presence alone must not grant decision eligibility.
 
-## 5. Sequential implementation order
+## 5. Analytics warmup contract
+
+Live analytics warmup is independent of Gold production. Validated Silver/source
+observations initialize analytics; Gold stores governed analytical outputs and
+publication artifacts only after calculation. Gold presence is not a warmup
+precondition and warmup completion does not grant decision eligibility.
+
+The initial deterministic contract is implemented in
+`src/nse_quant/data_platform/analytics_warmup.py`:
+
+- Versioned policy identity and canonical policy hash.
+- Instrument/timeframe-scoped source evidence with exact source pins, valid
+  observation counts, history-window bounds, freshness, maximum observed gap,
+  quality result and dependency states.
+- Explicit states: `COLD`, `WARMING`, `READY_OBSERVATION`, `READY`,
+  `DEGRADED` and `INVALIDATED`.
+- `READY_OBSERVATION` means the source window is adequate; `READY` additionally
+  requires all declared analytics dependencies to be `READY`.
+- A canonical checkpoint payload binds policy hash, evidence hash, source pins,
+  scope, state and evaluation clock. Checkpoint persistence/reconstruction is
+  not yet integrated with the Medallion store owner.
+- Decision eligibility remains false in every warmup state. Gold publication
+  and point-in-time decision-context admission remain separate gates.
+
+The evaluator deliberately does not read or write Gold and does not calculate
+family-specific indicators. Family-specific adapters must derive its evidence
+summary from validated Silver records and preserve the exact revision pins.
+A count-only warmup is insufficient: adapters must supply verified coverage,
+quality and clock evidence.
+
+## 6. Sequential implementation order
 
 No parallel implementation. Complete and validate each stage before advancing:
 
-1. **Native IV30 reader migration:** implement a unified Bronze reader over journal-imported native observations, retaining exact capture session, segment, acknowledgement, event, envelope, codec, source-label and payload-hash pins. Adapt audited native Silver recording to the single `medallion.duckdb` owner without weakening replay, conflict, audit or fail-closed invariants.
+1. **Warmup foundation:** extend the deterministic policy/evaluator with
+   Medallion-owned durable checkpoint persistence and restart reconstruction;
+   then add family-specific evidence adapters.
+2. **Native IV30 reader migration:** implement a unified Bronze reader over journal-imported native observations, retaining exact capture session, segment, acknowledgement, event, envelope, codec, source-label and payload-hash pins. Adapt audited native Silver recording to the single `medallion.duckdb` owner without weakening replay, conflict, audit or fail-closed invariants.
 2. **Native IV30 cutover:** rebuild a new Silver recording from unified Bronze, verify exact replay against the current dedicated-store result, switch the paper-loop provider to the unified exact-pin reader, and only then disable the dedicated native Bronze/Silver writers. Keep the old files read-only for rollback/retention.
 3. **Option-stream worker consolidation:** move the transitional Silver/Gold calculations into the single Medallion owner, with one database connection and no competing writer. Keep enriched observations labelled as derived/legacy.
 4. **Black-76 Gold persistence:** add a governed immutable Gold writer/reader for the existing canonical research artifact and replay contract; do not introduce another pricing kernel.
@@ -87,7 +120,7 @@ No parallel implementation. Complete and validate each stage before advancing:
 6. **Publication and consumers:** publish atomic point-in-time Gold context; migrate paper-loop and dashboard readers to the same published context. Decisions DB records consumed pins; it does not duplicate Gold analytics.
 7. **Retirement:** retire standalone analytics stores only after path/table/row inventory, rebuilt artifact reconciliation, consumer cutover, rollback acceptance and operator-approved retention.
 
-## 6. Acceptance gates
+## 7. Acceptance gates
 
 - One Medallion store-owner process is the only writer to `medallion.duckdb`.
 - Kite capture remains non-blocking and does not write Silver/Gold.
@@ -95,12 +128,12 @@ No parallel implementation. Complete and validate each stage before advancing:
 - No latest-row lookup, source fallback, pin relaxation, audit bypass or eligibility escalation.
 - Exact retries are idempotent; conflicting immutable variants remain visible and quarantined.
 - Restart/recovery and partial-session replay are covered.
-- Gold builds pin all exact inputs, kernel/config versions and point-in-time clocks.
+- Gold builds pin all exact inputs, kernel/config versions and point-in-time clocks.\n- Warmup is evaluated from validated Silver/source evidence without a Gold dependency; checkpoint restoration verifies exact policy and source pins.
 - Publication is atomic and independent from calculation completion.
 - Paper-loop and dashboard read only published point-in-time context; decisions record consumed IDs/hashes.
 - Focused tests, Ruff, mypy and full pytest pass on the user's Windows environment; live operational acceptance remains separate.
 - No source store is deleted or redirected before the migration and rollback gates are accepted.
 
-## 7. Current status
+## 8. Current status
 
 This document records a code-inspected reconciliation baseline, not a completed data migration. The live native option-chain journal integration is partial: the journal consumer imports native snapshot envelopes into unified Bronze, while the dedicated native-IV30 Bronze compatibility sidecar remains active. Native IV30 Silver, option-stream Silver/Gold and research Black-76 persistence are not yet consolidated. No production cutover, historical backfill, data deletion or decision-eligibility change is authorized by this inventory.
