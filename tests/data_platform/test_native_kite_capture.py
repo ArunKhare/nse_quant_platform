@@ -519,3 +519,41 @@ def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path,
     submitter.join(timeout=1)
     assert not submitter.is_alive()
     assert worker.close(clean=True)
+
+def test_async_intake_worker_preserves_native_source_observation_bytes(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    payload = b'{"source_label":"native","snapshot":{"underlying":"NIFTY"}}'
+    received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_observation(
+        payload,
+        payload_format="native-option-chain-snapshot@1",
+        received_at=received_at,
+        instrument_ref="NIFTY:2026-12-03",
+    )
+    assert worker.close(clean=True)
+    events = read_envelopes(module.verify_sealed_session(journal_store.directory))
+    assert len(events) == 1
+    assert base64.b64decode(events[0]["payload_base64"]) == payload
+    assert events[0]["payload_format"] == "native-option-chain-snapshot@1"
+    assert events[0]["instrument_ref"] == "NIFTY:2026-12-03"
+    assert events[0]["payload_sha256"] == module.hashlib.sha256(payload).hexdigest()
+
+
+def test_async_intake_worker_rejects_invalid_native_observation(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    with pytest.raises(ValueError, match="1 byte to 1 MiB"):
+        worker.submit_observation(
+            b"",
+            payload_format="native-option-chain-snapshot@1",
+            received_at=datetime(2026, 11, 30, 10, 0, tzinfo=UTC),
+        )
+    assert worker.close(clean=False) is False
+
