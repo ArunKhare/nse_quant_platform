@@ -12,9 +12,9 @@ import base64
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
-from typing import Callable
 from urllib.parse import parse_qs, urljoin, urlparse
 from urllib.request import Request, urlopen
 
@@ -215,7 +215,7 @@ class RBI91DayTBillAuctionProvider:
                 item for item in notices if item[2] == published_date
             ]
             if len(matching_notices) != 1:
-                continue
+                raise ValueError("RBI_TBILL_PROVIDER_AUCTION_NOTICE_MATCH_MISSING_OR_CONFLICTED")
             notice_url, notice_raw, auction_date, _notice_release_id = matching_notices[0]
             candidates.append(
                 (
