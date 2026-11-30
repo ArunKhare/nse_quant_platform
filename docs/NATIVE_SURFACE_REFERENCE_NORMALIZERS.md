@@ -1,6 +1,6 @@
 # Native surface reference normalizers
 
-**Status:** Three deterministic Silver normalizers, the exact-pinned native-surface reference resolver and the resolver-backed same-database owner persistence/replay integration are implemented and user-QA-accepted on 2026-11-30. Initial NSE/Kite/RBI source policy is approved for provisional intraday IV30 research. Source adapters, RBI 91-day proxy observation normalizer, session-freeze resolver extension and continuous owner-loop consumption remain unimplemented.
+**Status:** The three direct-input Silver normalizers, exact-pinned native-surface resolver, RBI auction provider, RBI 91-day proxy Silver normalizer and exact-pinned flat-rate resolver are implemented on the feature branch. The RBI path has focused tests authored but has not yet passed local QA. Persistent session-freeze storage and continuous Medallion-owner consumption remain unimplemented; no paper-loop or decision-eligibility cutover is included.
 
 ## Scope and ownership
 
