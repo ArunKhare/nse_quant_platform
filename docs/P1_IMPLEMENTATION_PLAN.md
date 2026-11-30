@@ -123,8 +123,10 @@ pins. It validates the NSE session minute grid, reports gaps/duplicates/
 conflicting revisions/out-of-session bars, excludes affected higher-timeframe
 buckets and never emits a truncated final bucket. Configured special sessions
 now resolve to their declared bounds; multiple special sessions on one date
-require explicit selection. No derived candle persistence, warmup readiness,
-publication or decision eligibility is granted by this tranche.
+require explicit selection. Holiday closures and special sessions still come
+from governed `trading_calendar` configuration; this implementation does not
+fetch or certify the official NSE calendar. No derived candle persistence,
+warmup readiness, publication or decision eligibility is granted by this tranche.
 
 Focused acceptance:
 `uv run pytest tests/market_data/test_session_candle_resampler.py tests/core/test_trading_calendar.py -q`
