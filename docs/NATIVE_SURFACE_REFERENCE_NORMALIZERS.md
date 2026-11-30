@@ -1,6 +1,6 @@
 # Native surface reference normalizers
 
-**Status:** The three direct-input Silver normalizers, exact-pinned native-surface resolver, RBI auction provider, RBI 91-day proxy Silver normalizer and exact-pinned flat-rate resolver are implemented on the feature branch. The RBI provider, normalizer and combined resolver have passed user-reported QA on 2026-11-30. Owner-side immutable session-freeze persistence and restart/replay recovery are implemented in this tranche; continuous reference-data scheduling and native-surface owner-loop consumption remain separate work. No paper-loop or decision-eligibility cutover is included.
+**Status:** The direct-input Silver normalizers, exact-pinned native-surface resolver, RBI auction provider and 91-day proxy resolver, continuous Medallion reference acquisition, immutable session freeze, and owner-side audited S2 recording from exact Kite snapshot cohorts are implemented on the feature branch. The user reported QA passed for the prior reference-owner and typing tranche on 2026-11-30; the new S2 owner-recording tranche still requires focused and repository-wide QA. No paper-loop or decision-eligibility cutover is included.
 
 ## Scope and ownership
 
@@ -334,13 +334,14 @@ calendar days so a weekly auction result remains discoverable at the next
 session start. The Bronze writer must remain the designated owner; do not run
 this as a competing process against the unified Medallion database.
 
-**Operational boundary (current status):** the provider, normalizer and
-exact-pinned resolver are now called by the opt-in continuous Medallion owner.
-The owner persists and replays the immutable session freeze in its existing
-database. This does not yet publish a native surface from live option-chain
-snapshots or wire the result into paper-loop decisions. No decision eligibility,
-live execution, existing daily IV30 path or `bootstrap_nse_eod_iv.py` behavior
-is changed.
+**Operational boundary (current status):** the opt-in continuous Medallion
+owner now imports audited native Kite option-chain capture sessions, selects
+the newest exact-pinned snapshot cohort, refreshes matched forwards for each
+surface evaluation, reuses the immutable session-frozen RBI rate, and persists
+an audited S2 result in the existing unified Medallion database. This is
+owner-side surface recording only; it does not wire the result into paper-loop
+decisions. No decision eligibility, live execution, existing daily IV30 path
+or `bootstrap_nse_eod_iv.py` behavior is changed.
 
 Focused QA:
 
@@ -408,9 +409,11 @@ For each configured underlying during a governed NSE session, the owner:
    There is no previous-date fallback. The raw contract master is retained in
    Bronze with a dedicated 16 MB reference-payload bound; the general Bronze
    capture payload limit is unchanged.
-3. Acquires Kite NFO FUT quotes, using a deterministic session-scoped
-   acquisition identity and exact Silver assessment pin. The source and receipt
-   clocks are retained and the five-minute quote-age check remains mandatory.
+3. Acquires Kite NFO FUT quotes for the initial session freeze. Each later
+   surface evaluation obtains a separate acquisition identity derived from the
+   native snapshot timestamp, so matched forwards are refreshed rather than
+   reused for the whole session. Exact Silver assessment pins, source/receipt
+   clocks and the five-minute quote-age check remain mandatory.
 4. Reads and replay-verifies the exact NSE, Kite and RBI Silver assessments,
    selects one accepted calendar record, one accepted RBI record and one
    accepted Kite forward record per expiry. Ambiguous source records fail
@@ -437,3 +440,30 @@ bounded capture/warmup pass and does not perform external reference acquisition.
 
 The setting is disabled by default. This avoids breaking existing owner
 deployments that do not yet have a valid Kite access token.
+
+
+## Native Kite snapshot to audited S2 surface — owner-integrated
+
+Kite stream's existing bounded capture journal already records native
+option-chain snapshot payloads. The Medallion owner imports only closed,
+audited capture sessions into unified Bronze. It then selects the newest
+same-timestamp cohort for the configured underlying and verifies the exact
+capture event, envelope, payload, session receipt, segment audit and recording
+fingerprint pins.
+
+For each new cohort, the owner resolves a fresh matched-forward assessment
+using a cohort-specific acquisition ID, while keeping the RBI 91-day rate
+artifact frozen to the underlying and NSE session. It checks that the rate
+artifact and expiry coverage still match the immutable session freeze, then
+builds and persists the S2 bundle through
+native_surface_recording.persist_medallion into silver.s2_surface_variants.
+The stored observation includes the exact snapshot pins, reference artifact
+bytes/hashes, policy, computed bundle and successful audit lineage.
+
+The owner checks for new cohorts on a 30-second retry cadence during the
+governed NSE session. Since the source journal is imported only after a
+capture session closes and passes audit, actual surface availability includes
+capture-session closure and Medallion ingestion lag. This is not a sub-second
+feed. Stale, incomplete, ambiguous or conflicting evidence fails closed.
+Every recorded result retains decision_eligibility_asserted=false; paper-loop
+consumption and live execution remain separate approval gates.
