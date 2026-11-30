@@ -219,6 +219,8 @@ def test_native_surface_recording_pins_provisional_rbi_session_freeze(surface_ca
     freeze = {
         "session_freeze_id": "c" * 64,
         "record_sha256": "d" * 64,
+        "underlying": "NIFTY",
+        "session_id": "2026-11-24",
         "rate_artifact_sha256": artifacts["rate"][1],
         "rate_methodology_id": "rbi-91d-tbill-flat-proxy@1",
         "quality_status": "PROVISIONAL_RBI_91D_FLAT_PROXY",
