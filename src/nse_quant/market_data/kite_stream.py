@@ -849,38 +849,48 @@ def main() -> int:
                             from_dt=poll_start,
                             to_dt=poll_end,
                         )
-                        unseen: dict[datetime, dict[str, Any]] = {}
-                        for candle in fetched:
-                            candle_ts = normalize_kite_rest_timestamp(candle.get("date"), field="date")
-                            if candle_ts is None or candle_ts > poll_end.astimezone(UTC):
-                                continue
-                            if last_provider_candle_ts is None or candle_ts > last_provider_candle_ts:
-                                unseen[candle_ts] = candle
-                        ordered = [unseen[key] for key in sorted(unseen)]
-                        if ordered:
-                            submitted = historical_candle_capture.submit_candles(
-                                ordered,
-                                symbol=provider.underlying,
-                                instrument_token=spot_token,
-                            )
-                            last_provider_candle_ts = max(unseen)
-                            historical_candle_capture_status["submitted"] = (
-                                historical_candle_capture.submitted_count
-                            )
-                            historical_candle_capture_status["last_candle_ts"] = (
-                                last_provider_candle_ts.isoformat()
-                            )
-                            print(f"Journaled provider 1m candles: {submitted}")
                     except Exception as exc:  # noqa: BLE001
                         historical_candle_capture_status = {
-                            "status": "FAILED",
+                            "status": "DEGRADED",
                             "reason": type(exc).__name__,
                             "submitted": historical_candle_capture.submitted_count,
                             "decision_eligibility_asserted": False,
                         }
-                        print("Provider 1m candle polling failed:", type(exc).__name__)
-                        historical_candle_capture.close(clean=False)
-                        historical_candle_capture = None
+                        print("Provider 1m candle poll will retry:", type(exc).__name__)
+                    else:
+                        try:
+                            unseen: dict[datetime, dict[str, Any]] = {}
+                            for candle in fetched:
+                                candle_ts = normalize_kite_rest_timestamp(candle.get("date"), field="date")
+                                if candle_ts is None or candle_ts > poll_end.astimezone(UTC):
+                                    continue
+                                if last_provider_candle_ts is None or candle_ts > last_provider_candle_ts:
+                                    unseen[candle_ts] = candle
+                            ordered = [unseen[key] for key in sorted(unseen)]
+                            if ordered:
+                                submitted = historical_candle_capture.submit_candles(
+                                    ordered,
+                                    symbol=provider.underlying,
+                                    instrument_token=spot_token,
+                                )
+                                last_provider_candle_ts = max(unseen)
+                                historical_candle_capture_status = {
+                                    "status": "RUNNING",
+                                    "submitted": historical_candle_capture.submitted_count,
+                                    "last_candle_ts": last_provider_candle_ts.isoformat(),
+                                    "decision_eligibility_asserted": False,
+                                }
+                                print(f"Journaled provider 1m candles: {submitted}")
+                        except Exception as exc:  # noqa: BLE001
+                            historical_candle_capture_status = {
+                                "status": "FAILED",
+                                "reason": type(exc).__name__,
+                                "submitted": historical_candle_capture.submitted_count,
+                                "decision_eligibility_asserted": False,
+                            }
+                            print("Provider 1m candle journal failed:", type(exc).__name__)
+                            historical_candle_capture.close(clean=False)
+                            historical_candle_capture = None
                 next_historical_candle_poll = monotonic_now + args.candle_poll_seconds
             if (
                 medallion_capture_enabled
