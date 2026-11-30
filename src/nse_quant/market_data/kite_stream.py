@@ -518,7 +518,7 @@ def main() -> int:
     }
     if medallion_capture_enabled and medallion_code_revision is not None:
         try:
-            journal_root = data_root / "bronze" / "journals"
+            journal_root = settings.medallion.bronze.root_path / "journals"
             journal_root.mkdir(parents=True, exist_ok=True)
             journal = RawFrameJournal(journal_root / run_id, run_id)
             capture_intake_session_dir = journal.directory
