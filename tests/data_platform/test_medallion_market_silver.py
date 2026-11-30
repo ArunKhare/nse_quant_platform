@@ -140,7 +140,7 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
 def test_rejects_invalid_tick_without_partial_silver_write(connection) -> None:
     event = _event(token=0)
     _insert(connection, event)
-    parent = _parent(AuditLedger(connection), connection)
+    parent = _parent(AuditLedger(connection))
 
     with AuditLedger(connection).execution(parent):
         with pytest.raises(ValueError, match="INSTRUMENT_TOKEN_INVALID"):
