@@ -13,8 +13,8 @@ from typing import Any
 
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.native_surface_reference_normalizers import (
-    ExpiryCalendarNormalizer,
     MatchedForwardNormalizer,
+    NSEExpiryCalendarNormalizer,
 )
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
 from nse_quant.data_platform.reference_data_silver import normalize_reference_data_batch
@@ -163,7 +163,7 @@ def acquire_and_normalize_nse_expiry_calendar(
         subject=underlying,
         from_dt=from_dt,
         to_dt=to_dt,
-        normalizer=ExpiryCalendarNormalizer(),
+        normalizer=NSEExpiryCalendarNormalizer(),
         actor_id=actor_id,
         code_revision=code_revision,
     )
