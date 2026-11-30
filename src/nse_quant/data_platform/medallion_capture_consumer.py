@@ -379,6 +379,8 @@ class MedallionCaptureConsumer:
                 session_id = final.get("capture_session_id")
                 if not isinstance(session_id, str) or not session_id.strip():
                     raise CaptureFailure("Capture session identity is missing")
+                if session_dir.name != session_id:
+                    raise CaptureFailure("Capture session directory identity mismatch")
                 if session_id in self._completed_session_ids:
                     continue
                 if self._session_receipt_exists(conn, session_id):
