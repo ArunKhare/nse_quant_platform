@@ -761,7 +761,13 @@ class NativeSurfaceReferenceSettings(BaseModel):
     def validate_underlyings(cls, values: list[str]) -> list[str]:
         if (
             not values
-            or any(not value or value != value.strip() or value != value.upper() for value in values)
+            or any(
+                not value
+                or value != value.strip()
+                or value != value.upper()
+                or any(character.isspace() for character in value)
+                for value in values
+            )
             or len(values) != len(set(values))
         ):
             raise ValueError("medallion.native_surface underlyings must be unique uppercase symbols")
