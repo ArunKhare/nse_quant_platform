@@ -258,3 +258,111 @@ def test_invalid_tokens(tmp_path, tokens):
     with pytest.raises(ValueError):
         module.KiteRawCallbacks(store, tokens)
     store.close(clean=True, audit_job_id="job-1")
+
+
+def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+        queue_capacity=4,
+    )
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_tick(
+        {"instrument_token": 123, "last_price": 245.5, "exchange_timestamp": received_at},
+        received_at=received_at,
+    )
+    assert worker.submit_tick(
+        {"instrument_token": 456, "last_price": 12.25},
+        received_at=received_at,
+    )
+
+    assert worker.close(clean=True)
+    assert worker.submitted_count == 2
+    assert worker.durable_count == 2
+    assert worker.pending_count == 0
+    assert worker.closed and not worker.failed
+
+    events = read_envelopes(module.verify_sealed_session(journal_store.directory))
+    assert [item["source_record_id"] for item in events] == [
+        "frame-000000000001",
+        "frame-000000000002",
+    ]
+    assert all(item["payload_format"] == "kite_decoded_tick_json@1" for item in events)
+    decoded = [json.loads(base64.b64decode(item["payload_base64"])) for item in events]
+    assert decoded[0]["instrument_token"] == 123
+    assert decoded[0]["exchange_timestamp"] == received_at.isoformat()
+
+
+def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, monkeypatch):
+    journal_store = journal(tmp_path)
+    append_started = __import__("threading").Event()
+    release_append = __import__("threading").Event()
+    original_append = journal_store.append
+
+    def blocked_append(*args, **kwargs):
+        append_started.set()
+        assert release_append.wait(timeout=2)
+        return original_append(*args, **kwargs)
+
+    monkeypatch.setattr(journal_store, "append", blocked_append)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+        queue_capacity=1,
+    )
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_tick({"instrument_token": 123}, received_at=received_at)
+    assert append_started.wait(timeout=1)
+    assert worker.submit_tick({"instrument_token": 456}, received_at=received_at)
+    assert not worker.submit_tick({"instrument_token": 789}, received_at=received_at)
+    assert worker.failed
+    assert worker.last_error == "CAPTURE_INTAKE_QUEUE_FULL"
+
+    release_append.set()
+    assert not worker.close(clean=True)
+    final = json.loads((journal_store.directory / "session_final.json").read_text())
+    assert final["status"] == "FAILED"
+    assert worker.durable_count == 1
+    assert worker.rejected_count == 1
+
+
+def test_async_intake_worker_persistence_failure_is_not_acknowledged(tmp_path, monkeypatch):
+    journal_store = journal(tmp_path)
+    failed = __import__("threading").Event()
+
+    def fail_append(*args, **kwargs):
+        failed.set()
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(journal_store, "append", fail_append)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    assert worker.submit_tick(
+        {"instrument_token": 123},
+        received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+    )
+    assert failed.wait(timeout=1)
+    assert not worker.close(clean=True)
+    assert worker.failed
+    assert worker.durable_count == 0
+    final = json.loads((journal_store.directory / "session_final.json").read_text())
+    assert final["status"] == "FAILED"
+
+
+def test_async_intake_worker_rejects_non_json_tick_without_raising(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(
+        journal_store,
+        audit_job_id="capture-job",
+    )
+    assert not worker.submit_tick(
+        {"instrument_token": 123, "invalid": object()},
+        received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+    )
+    assert worker.failed
+    assert not worker.close(clean=True)
+    final = json.loads((journal_store.directory / "session_final.json").read_text())
+    assert final["status"] == "FAILED"
