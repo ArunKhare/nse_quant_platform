@@ -112,7 +112,7 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
         """
         SELECT capture_event_id, payload_hash, instrument_token, last_price,
                open_price, high_price, low_price, close_price, volume, oi,
-               source_payload, decision_eligible
+               source_payload
         FROM silver.market_observations
         """
     ).fetchall()
@@ -130,7 +130,6 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
         400,
     )
     assert bytes(row[0][10]) == event.payload
-    assert row[0][11] is None if False else True
 
 
 def test_rejects_invalid_tick_without_partial_silver_write(connection) -> None:
