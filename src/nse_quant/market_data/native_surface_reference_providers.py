@@ -11,6 +11,8 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from urllib.request import Request, urlopen
+from urllib.parse import urlparse
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,8 @@ NSE_PROVIDER_ID = "nse_fo_contract_master"
 KITE_FORWARD_PROVIDER_ID = "kite_matched_futures_forward"
 MAX_CONTRACT_MASTER_BYTES = 16_000_000
 MAX_FORWARD_AGE = timedelta(minutes=5)
+NSE_CONTRACT_MASTER_URL = "https://nsearchives.nseindia.com/content/fo/{filename}"
+NSE_OFFICIAL_HOSTS = {"nsearchives.nseindia.com", "www.nseindia.com", "nseindia.com"}
 
 
 def _canonical(value: object) -> bytes:
@@ -109,6 +113,62 @@ class NSEExpiryCalendarProvider:
         digest = hashlib.sha256(raw).hexdigest()
         record_id = f"nsefo:{release_id}:{digest}"
         return (ProviderPayload(record_id, raw, first_seen, received_at),)
+
+
+def nse_contract_master_fetcher(
+    session_day: date,
+    *,
+    clock: Callable[[], datetime] | None = None,
+    opener: Callable[..., Any] = urlopen,
+) -> Callable[[], tuple[bytes, str, datetime]]:
+    """Build an exact-date downloader for NSE's official F&O-MII contract file.
+
+    The file name follows NSE circular NSE/MSD/60315. The downloader does not
+    fall back to a previous trade date: a missing exact-date file is a hard
+    acquisition failure. first_seen_at is the collector's first successful
+    observation clock, not an NSE publication timestamp.
+    """
+    if not isinstance(session_day, date) or isinstance(session_day, datetime):
+        raise ValueError("NSE_CONTRACT_MASTER_SESSION_DATE_INVALID")
+    observed_clock = clock or (lambda: datetime.now(UTC))
+    filename = f"NSE_FO_contract_{session_day:%d%m%Y}.csv.gz"
+    url = NSE_CONTRACT_MASTER_URL.format(filename=filename)
+
+    def fetch() -> tuple[bytes, str, datetime]:
+        request = Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; NSE-Quant-Decision-Platform/1.0)",
+                "Accept": "application/gzip, application/octet-stream, */*",
+                "Referer": "https://www.nseindia.com/all-reports-derivatives",
+            },
+        )
+        with opener(request, timeout=20) as response:
+            final = urlparse(response.geturl())
+            if final.scheme != "https" or final.hostname not in NSE_OFFICIAL_HOSTS:
+                raise ValueError("NSE_CONTRACT_MASTER_REDIRECT_NOT_OFFICIAL")
+            raw = response.read(MAX_CONTRACT_MASTER_BYTES + 1)
+        if not raw or len(raw) > MAX_CONTRACT_MASTER_BYTES:
+            raise ValueError("NSE_CONTRACT_MASTER_RESPONSE_BOUND")
+        first_seen = observed_clock()
+        if not isinstance(first_seen, datetime) or first_seen.tzinfo is None or first_seen.utcoffset() is None:
+            raise ValueError("NSE_CONTRACT_MASTER_FIRST_SEEN_CLOCK_INVALID")
+        return raw, filename, first_seen.astimezone(UTC)
+
+    return fetch
+
+
+def build_nse_expiry_calendar_provider(
+    session_day: date,
+    *,
+    clock: Callable[[], datetime] | None = None,
+    opener: Callable[..., Any] = urlopen,
+) -> NSEExpiryCalendarProvider:
+    """Create an explicit NSE calendar provider for one exact NSE session date."""
+    return NSEExpiryCalendarProvider(
+        nse_contract_master_fetcher(session_day, clock=clock, opener=opener),
+        clock=clock,
+    )
 
 
 class KiteMatchedFuturesForwardProvider:
