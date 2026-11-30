@@ -113,7 +113,7 @@ Public availability is not equivalent to unrestricted data rights. Before enabli
 
 ## Acceptance criteria for the provisional rate path
 
-- The source is an exact RBI 91-day auction observation available before the session start.
+- The source is an exact RBI 91-day auction observation available no later than the recorded session-freeze timestamp.
 - The selected observation is at most 10 calendar days old.
 - The rate is frozen for the full session and cannot change on subsequent intraday refreshes.
 - Raw source bytes and source/receipt clocks are preserved in Bronze.
