@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from nse_quant.data_platform.native_option_chain_snapshot import (
@@ -20,6 +21,7 @@ SOURCE = "kite_websocket"
 PAYLOAD_FORMAT = CODEC_VERSION
 SESSION_COMMAND = "medallion.ingest_kite_session@1"
 SEGMENT_COMMAND = "medallion.ingest_kite_segment@1"
+IST = ZoneInfo("Asia/Kolkata")
 
 
 class NativeBronzeRejected(ValueError):
@@ -435,3 +437,94 @@ def read_option_chain_snapshot_bronze_owner(
         capture_event_id=capture_event_id,
         envelope_hash=envelope_hash,
     )
+
+
+def latest_snapshot_cohort_pins_owner(
+    conn: Any, *, underlying: str, session_day: date
+) -> dict[str, Any] | None:
+    """Return exact owner-verified pins for the newest complete timestamp cohort.
+
+    Only snapshots already committed through a closed, audited capture session
+    are eligible. The helper never reads operational market_data or chooses
+    across different observation timestamps.
+    """
+    if (
+        not isinstance(underlying, str)
+        or not underlying.strip()
+        or underlying.strip() != underlying
+        or not isinstance(session_day, date)
+        or isinstance(session_day, datetime)
+    ):
+        raise ValueError("NATIVE_BRONZE_COHORT_IDENTITY_REQUIRED")
+    start = datetime.combine(session_day, time.min, tzinfo=IST).astimezone(UTC)
+    end = start + timedelta(days=1)
+    rows = conn.execute(
+        """
+        SELECT capture_event_id, envelope_hash, payload
+        FROM bronze.event_variants
+        WHERE source=? AND payload_format=? AND origin_kind='live_provider'
+          AND received_at>=? AND received_at<?
+        ORDER BY received_at DESC, ingest_sequence DESC
+        """,
+        [SOURCE, PAYLOAD_FORMAT, start, end],
+    ).fetchall()
+    cohorts: dict[str, dict[str, dict[str, str]]] = {}
+    for capture_event_id, envelope_hash, payload_value in rows:
+        if not isinstance(payload_value, (bytes, bytearray)):
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_PAYLOAD_INVALID")
+        payload = bytes(payload_value)
+        snapshot_digest = _sha(payload)
+        try:
+            document = replay_snapshot(payload, expected_snapshot_id=snapshot_digest)
+        except (TypeError, ValueError) as exc:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CODEC_REJECTED") from exc
+        snapshot = document.get("snapshot")
+        if not isinstance(snapshot, dict):
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SNAPSHOT_REQUIRED")
+        if snapshot.get("underlying") != underlying:
+            continue
+        try:
+            snapshot_at = datetime.fromisoformat(str(snapshot["ts"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_INVALID") from exc
+        if snapshot_at.tzinfo is None or snapshot_at.utcoffset() is None:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_INVALID")
+        snapshot_at = snapshot_at.astimezone(UTC)
+        if snapshot_at.astimezone(IST).date() != session_day:
+            continue
+        expiry = snapshot.get("expiry")
+        source_label = document.get("source_label")
+        if not isinstance(expiry, str) or not isinstance(source_label, str):
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SOURCE_IDENTITY_INVALID")
+        fingerprint, retained = _read_recording_bytes_unchecked(
+            conn,
+            source_label=source_label,
+            snapshot_id=snapshot_digest,
+            capture_event_id=str(capture_event_id),
+            envelope_hash=str(envelope_hash),
+        )
+        if retained != payload:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_RETAINED_BYTES_MISMATCH")
+        cohort = cohorts.setdefault(snapshot_at.isoformat(), {})
+        if expiry in cohort:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_DUPLICATE_EXPIRY")
+        cohort[expiry] = {
+            "source_label": source_label,
+            "snapshot_id": snapshot_digest,
+            "capture_event_id": str(capture_event_id),
+            "envelope_hash": str(envelope_hash),
+            "expected_recording_fingerprint": fingerprint,
+        }
+    if not cohorts:
+        return None
+    latest_at = max(datetime.fromisoformat(value) for value in cohorts)
+    latest_key = latest_at.isoformat()
+    pins = cohorts[latest_key]
+    if not 1 <= len(pins) <= 16:
+        raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_EXPIRY_BOUND")
+    return {
+        "underlying": underlying,
+        "as_of": latest_at.isoformat(),
+        "pins": [pins[key] for key in sorted(pins)],
+        "decision_eligibility_asserted": False,
+    }
