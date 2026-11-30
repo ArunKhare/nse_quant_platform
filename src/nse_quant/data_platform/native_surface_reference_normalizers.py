@@ -13,7 +13,7 @@ import hashlib
 import io
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -388,7 +388,7 @@ class NSEExpiryCalendarNormalizer:
                 if available > received:
                     raise ValueError("NSE_CONTRACT_MASTER_NOT_AVAILABLE_AT_RECEIPT")
                 closes = [
-                    datetime.combine(expiry, datetime.min.time().replace(hour=15, minute=30), tzinfo=IST)
+                    datetime.combine(expiry, time(15, 30), tzinfo=IST)
                     .astimezone(UTC)
                     .isoformat()
                     for expiry in sorted(expiries)
