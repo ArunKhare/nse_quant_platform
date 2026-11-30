@@ -149,6 +149,16 @@ def _validate(metadata: dict[str, Any], rate: tuple[bytes, str]) -> tuple[dict[s
         or not math.isfinite(float(derived_rate))
     ):
         raise ValueError("RBI_SESSION_FREEZE_DERIVED_RATE_INVALID")
+    tenor_years = 91 / 365
+    expected_rate = math.log1p((float(ytm) / 100.0) * tenor_years) / tenor_years
+    if (
+        not isinstance(metadata.get("tenor_years"), (int, float))
+        or isinstance(metadata.get("tenor_years"), bool)
+        or not math.isclose(float(metadata["tenor_years"]), tenor_years, rel_tol=0.0, abs_tol=1e-15)
+        or metadata.get("conversion") != "ln(1 + y * (91/365)) / (91/365)"
+        or not math.isclose(float(derived_rate), expected_rate, rel_tol=0.0, abs_tol=1e-12)
+    ):
+        raise ValueError("RBI_SESSION_FREEZE_METHODOLOGY_RESULT_MISMATCH")
     if not isinstance(rate, tuple) or len(rate) != 2:
         raise ValueError("RBI_SESSION_FREEZE_RATE_ARTIFACT_REQUIRED")
     raw, digest = rate
