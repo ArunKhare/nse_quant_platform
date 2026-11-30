@@ -547,6 +547,13 @@ class MedallionCaptureConsumer:
                     ).fetchone()
                     if receipt_row is None or not isinstance(receipt_row[0], str):
                         raise CaptureFailure("Capture session receipt parent job is missing")
+                    if medallion_native_option_chain_silver.native_option_chain_session_normalized(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=receipt_row[0],
+                    ):
+                        self._completed_session_ids.add(session_id)
+                        continue
                     native_silver = self._normalize_native_option_chain_silver(
                         conn,
                         capture_session_id=session_id,
@@ -763,6 +770,7 @@ class MedallionCaptureConsumer:
                 code_revision=self.code_revision,
                 medallion_owner=True,
             )
+            medallion_native_option_chain_silver.initialize_native_option_chain_silver(conn)
             # MD-03 starts by placing the existing immutable Black-76 Gold
             # artifact store under the single Medallion writer. Build scheduling
             # and publication remain separate, versioned work.
