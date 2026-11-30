@@ -16,7 +16,7 @@ from nse_quant.research.evidence_plugins.volume_flow import (
     VolumeFlowPlugin,
 )
 
-DECISION_TS = datetime(2026, 10, 31, 10, 0, tzinfo=UTC)
+DECISION_TS = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
 
 
 class FakeResult:
