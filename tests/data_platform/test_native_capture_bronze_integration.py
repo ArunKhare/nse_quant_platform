@@ -122,17 +122,19 @@ def test_decoded_kite_intake_worker_drains_with_durable_acknowledgements(tmp_pat
     try:
         variants = qualified_bronze_name(conn, "event_variants")
         rows = conn.execute(
-            f"SELECT payload, payload_format, exchange_ts, instrument_ref "
+            f"SELECT payload, payload_format, exchange_ts, envelope_json "
             f"FROM {variants} ORDER BY ingest_sequence"
         ).fetchall()
         assert len(rows) == 2
         first_payload = json.loads(bytes(rows[0][0]))
         second_payload = json.loads(bytes(rows[1][0]))
+        first_envelope = json.loads(rows[0][3])
+        second_envelope = json.loads(rows[1][3])
         assert first_payload["instrument_token"] == 123
         assert second_payload["instrument_token"] == 456
         assert rows[0][1] == "kite_decoded_tick_json@1"
         assert rows[0][2] == received_at
-        assert rows[0][3] == "123"
-        assert rows[1][2] is None and rows[1][3] == "456"
+        assert first_envelope["instrument_ref"] == "123"
+        assert rows[1][2] is None and second_envelope["instrument_ref"] == "456"
     finally:
         conn.close()
