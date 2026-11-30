@@ -106,8 +106,16 @@ def ingest_reference_data(
         not isinstance(acquisition_id, str) or _ACQUISITION_ID.fullmatch(acquisition_id) is None
     ):
         raise ValueError("REFERENCE_ACQUISITION_ID_INVALID")
-    payload_limit = configured_bronze_max_payload_bytes() if max_payload_bytes is None else max_payload_bytes
-    if isinstance(payload_limit, bool) or not isinstance(payload_limit, int) or not 1 <= payload_limit <= MAX_BATCH_PAYLOAD_BYTES:
+    payload_limit = (
+        min(configured_bronze_max_payload_bytes(), MAX_BATCH_PAYLOAD_BYTES)
+        if max_payload_bytes is None
+        else max_payload_bytes
+    )
+    if (
+        isinstance(payload_limit, bool)
+        or not isinstance(payload_limit, int)
+        or not 1 <= payload_limit <= MAX_BATCH_PAYLOAD_BYTES
+    ):
         raise ValueError("REFERENCE_PAYLOAD_LIMIT_INVALID")
 
     scope_document = [
@@ -149,7 +157,6 @@ def ingest_reference_data(
 
     prepared: list[ProviderPayload] = []
     seen_ids: set[str] = set()
-    max_payload_bytes = configured_bronze_max_payload_bytes()
     total_payload_bytes = 0
     source = f"reference_data:{provider_id}"
 
