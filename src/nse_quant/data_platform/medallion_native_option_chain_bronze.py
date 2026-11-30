@@ -458,18 +458,32 @@ def latest_snapshot_cohort_pins_owner(
         raise ValueError("NATIVE_BRONZE_COHORT_IDENTITY_REQUIRED")
     start = datetime.combine(session_day, time.min, tzinfo=IST).astimezone(UTC)
     end = start + timedelta(days=1)
+    latest_row = conn.execute(
+        """
+        SELECT max(received_at)
+        FROM bronze.event_variants
+        WHERE source=? AND payload_format=? AND origin_kind='live_provider'
+          AND received_at>=? AND received_at<?
+          AND json_extract_string(CAST(payload AS VARCHAR), '$.snapshot.underlying')=?
+        """,
+        [SOURCE, PAYLOAD_FORMAT, start, end, underlying],
+    ).fetchone()
+    if latest_row is None or latest_row[0] is None:
+        return None
+    latest_received_at = _aware(latest_row[0])
     rows = conn.execute(
         """
         SELECT capture_event_id, envelope_hash, payload
         FROM bronze.event_variants
         WHERE source=? AND payload_format=? AND origin_kind='live_provider'
-          AND received_at>=? AND received_at<?
-        ORDER BY received_at DESC, ingest_sequence DESC
+          AND received_at>=? AND received_at=?
+          AND json_extract_string(CAST(payload AS VARCHAR), '$.snapshot.underlying')=?
+        ORDER BY ingest_sequence
         """,
-        [SOURCE, PAYLOAD_FORMAT, start, end],
+        [SOURCE, PAYLOAD_FORMAT, start, latest_received_at, underlying],
     ).fetchall()
-    cohorts: dict[str, dict[str, dict[str, str]]] = {}
-    cohort_market_open: dict[str, bool] = {}
+    pins: dict[str, dict[str, str]] = {}
+    market_open_for_cohort: bool | None = None
     for capture_event_id, envelope_hash, payload_value in rows:
         if not isinstance(payload_value, (bytes, bytearray)):
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_PAYLOAD_INVALID")
@@ -480,10 +494,8 @@ def latest_snapshot_cohort_pins_owner(
         except (TypeError, ValueError) as exc:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CODEC_REJECTED") from exc
         snapshot = document.get("snapshot")
-        if not isinstance(snapshot, dict):
+        if not isinstance(snapshot, dict) or snapshot.get("underlying") != underlying:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SNAPSHOT_REQUIRED")
-        if snapshot.get("underlying") != underlying:
-            continue
         try:
             snapshot_at = datetime.fromisoformat(str(snapshot["ts"]))
         except (KeyError, TypeError, ValueError) as exc:
@@ -491,8 +503,8 @@ def latest_snapshot_cohort_pins_owner(
         if snapshot_at.tzinfo is None or snapshot_at.utcoffset() is None:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_INVALID")
         snapshot_at = snapshot_at.astimezone(UTC)
-        if snapshot_at.astimezone(IST).date() != session_day:
-            continue
+        if snapshot_at != latest_received_at or snapshot_at.astimezone(IST).date() != session_day:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_MISMATCH")
         expiry = snapshot.get("expiry")
         source_label = document.get("source_label")
         market_open = snapshot.get("is_market_open")
@@ -511,31 +523,24 @@ def latest_snapshot_cohort_pins_owner(
         )
         if retained != payload:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_RETAINED_BYTES_MISMATCH")
-        cohort_key = snapshot_at.isoformat()
-        cohort = cohorts.setdefault(cohort_key, {})
-        previous_market_open = cohort_market_open.setdefault(cohort_key, market_open)
-        if previous_market_open is not market_open:
+        if market_open_for_cohort is not None and market_open_for_cohort is not market_open:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SESSION_FLAG_MISMATCH")
-        if expiry in cohort:
+        market_open_for_cohort = market_open
+        if expiry in pins:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_DUPLICATE_EXPIRY")
-        cohort[expiry] = {
+        pins[expiry] = {
             "source_label": source_label,
             "snapshot_id": snapshot_digest,
             "capture_event_id": str(capture_event_id),
             "envelope_hash": str(envelope_hash),
             "expected_recording_fingerprint": fingerprint,
         }
-    if not cohorts:
-        return None
-    latest_at = max(datetime.fromisoformat(value) for value in cohorts)
-    latest_key = latest_at.isoformat()
-    pins = cohorts[latest_key]
-    if not 1 <= len(pins) <= 16:
+    if not 1 <= len(pins) <= 16 or market_open_for_cohort is None:
         raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_EXPIRY_BOUND")
     return {
         "underlying": underlying,
-        "as_of": latest_at.isoformat(),
-        "is_market_open": cohort_market_open[latest_key],
+        "as_of": latest_received_at.isoformat(),
+        "is_market_open": market_open_for_cohort,
         "pins": [pins[key] for key in sorted(pins)],
         "decision_eligibility_asserted": False,
     }
