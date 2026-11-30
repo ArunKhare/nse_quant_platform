@@ -379,25 +379,29 @@ class MedallionCaptureConsumer:
     def _open_store(self) -> tuple[duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger]:
         self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
         conn = duckdb.connect(str(self.medallion_db))
-        store = BronzeEventStore(conn)
-        store.initialize()
-        store.verify_target()
-        ledger = AuditLedger(conn)
-        ledger.initialize()
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
-                capture_session_id VARCHAR PRIMARY KEY,
-                ingestion_job_id VARCHAR NOT NULL,
-                manifest_sha256 VARCHAR NOT NULL,
-                segment_count BIGINT NOT NULL,
-                record_count BIGINT NOT NULL,
-                ingested_at TIMESTAMPTZ NOT NULL
+        try:
+            store = BronzeEventStore(conn)
+            store.initialize()
+            store.verify_target()
+            ledger = AuditLedger(conn)
+            ledger.initialize()
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
+                    capture_session_id VARCHAR PRIMARY KEY,
+                    ingestion_job_id VARCHAR NOT NULL,
+                    manifest_sha256 VARCHAR NOT NULL,
+                    segment_count BIGINT NOT NULL,
+                    record_count BIGINT NOT NULL,
+                    ingested_at TIMESTAMPTZ NOT NULL
+                )
+                """
             )
-            """
-        )
-        self._register_contract(ledger)
-        return conn, store, ledger
+            self._register_contract(ledger)
+            return conn, store, ledger
+        except BaseException:
+            conn.close()
+            raise
 
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
