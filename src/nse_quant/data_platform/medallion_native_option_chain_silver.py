@@ -60,11 +60,11 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
     """Initialize the versioned native quote projection in unified Medallion."""
     conn.execute('CREATE SCHEMA IF NOT EXISTS "silver"')
     conn.execute(
-        'CREATE TABLE IF NOT EXISTS "silver"."native_option_quote_schema_versions" '
+        'CREATE TABLE IF NOT EXISTS "silver"."native_option_chain_schema_versions" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
     versions = conn.execute(
-        'SELECT version, definition FROM "silver"."native_option_quote_schema_versions"'
+        'SELECT version, definition FROM "silver"."native_option_chain_schema_versions"'
     ).fetchall()
     if versions and versions != [(1, VERSION)]:
         raise ValueError("NATIVE_OPTION_SILVER_SCHEMA_UNSUPPORTED")
@@ -108,7 +108,7 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         if existing_rows is None or existing_rows[0] != 0:
             raise ValueError("NATIVE_OPTION_SILVER_PARTIAL_SCHEMA_NOT_ADOPTABLE")
         conn.execute(
-            'INSERT INTO "silver"."native_option_quote_schema_versions" VALUES (1, ?)',
+            'INSERT INTO "silver"."native_option_chain_schema_versions" VALUES (1, ?)',
             [VERSION],
         )
 
@@ -391,9 +391,7 @@ def normalize_native_option_chain_session(
                 ).fetchone()
                 expected = (row[1], row[3], row[4], row[5])
                 if existing is not None:
-                    if (
-                        existing != expected
-                    ):
+                    if existing != expected:
                         raise ValueError("NATIVE_OPTION_SILVER_IMMUTABLE_CONFLICT")
                     exact_retries += 1
                     continue
