@@ -22,7 +22,7 @@ CALENDAR_DATASET = "expiry_calendar"
 FORWARD_DATASET = "forward_observation"
 NSE_PROVIDER_ID = "nse_fo_contract_master"
 KITE_FORWARD_PROVIDER_ID = "kite_matched_futures_forward"
-MAX_CONTRACT_MASTER_BYTES = 100_000_000
+MAX_CONTRACT_MASTER_BYTES = 16_000_000
 MAX_FORWARD_AGE = timedelta(minutes=5)
 
 
