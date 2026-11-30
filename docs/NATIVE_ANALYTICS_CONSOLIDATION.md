@@ -232,14 +232,23 @@ and restart cursor recovery and exchange holiday-data governance remain
 pending. RV/HAR-RV and multi-timeframe warmup QA are user-accepted as of
 2026-11-30. Both adapters compute source-backed warmup state and can persist
 audited checkpoints; neither publishes Gold or grants decision eligibility.
+The governed `medallion.warmup` configuration is now connected to the existing
+Medallion owner. The owner evaluates only explicitly configured instruments
+and family/timeframe policies, applies a persisted per-instrument cadence and
+per-cycle instrument bound, and advances each checkpoint through the existing
+audited compare-and-swap store. The cadence survives owner restart in
+`analytics_warmup.runtime_schedule`. The production setting remains disabled
+until the operator explicitly configures and enables a reviewed scope. The
+runtime integration is implemented but still requires focused and full QA.
 
 ## 6. Sequential implementation order
 
 No parallel implementation. Complete and validate each stage before advancing:
 
-1. **Warmup foundation:** extend the deterministic policy/evaluator with
-   Medallion-owned durable checkpoint persistence and restart reconstruction;
-   then add family-specific evidence adapters.
+1. **Warmup foundation and owner integration:** deterministic policy/evaluator,
+   Medallion-owned durable checkpoints, HAR-RV and multi-timeframe source
+   adapters, explicit scope/policy configuration, and bounded owner execution
+   are implemented. Owner-runtime QA remains pending.
 2. **Native IV30 reader migration:** implement a unified Bronze reader over journal-imported native observations, retaining exact capture session, segment, acknowledgement, event, envelope, codec, source-label and payload-hash pins. Adapt audited native Silver recording to the single `medallion.duckdb` owner without weakening replay, conflict, audit or fail-closed invariants.
 2. **Native IV30 cutover:** rebuild a new Silver recording from unified Bronze, verify exact replay against the current dedicated-store result, switch the paper-loop provider to the unified exact-pin reader, and only then disable the dedicated native Bronze/Silver writers. Keep the old files read-only for rollback/retention.
 3. **Option-stream worker consolidation:** move the transitional Silver/Gold calculations into the single Medallion owner, with one database connection and no competing writer. Keep enriched observations labelled as derived/legacy.
