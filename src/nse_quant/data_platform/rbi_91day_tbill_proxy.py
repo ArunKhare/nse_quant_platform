@@ -56,8 +56,8 @@ def rbi_session_freeze_id(*, session_id: str, underlying: str) -> str:
 
 
 def _unpack_response_bundle(raw: bytes) -> tuple[bytes, bytes]:
-    result_marker = b"RBI91D-RESULT\\x00"
-    notice_marker = b"RBI91D-NOTICE\\x00"
+    result_marker = b"RBI91D-RESULT\x00"
+    notice_marker = b"RBI91D-NOTICE\x00"
     if not raw.startswith(result_marker):
         raise ValueError("RBI_TBILL_PROXY_RAW_RESPONSE_BUNDLE_INVALID")
     offset = len(result_marker)
