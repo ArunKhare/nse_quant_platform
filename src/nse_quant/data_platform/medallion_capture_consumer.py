@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import time
+from datetime import UTC, datetime
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -275,24 +276,40 @@ class MedallionCaptureConsumer:
             manifests.put(
                 json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
             )
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.capture_session_receipts
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    session_id,
+                    parent,
+                    plan_hash,
+                    len(segments),
+                    sum(item.records for item in segments),
+                    datetime.now(UTC),
+                ],
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
         return result
 
     @staticmethod
-    def _session_already_ingested(
-        conn: duckdb.DuckDBPyConnection,
-        session_id: str,
-        segments: tuple[VerifiedSegment, ...],
+    def _session_receipt_exists(
+        conn: duckdb.DuckDBPyConnection, session_id: str
     ) -> bool:
-        if not segments:
-            return False
-        table = qualified_bronze_name(conn, "ingest_batches")
-        for segment in segments:
-            key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
-            if conn.execute(
-                f"SELECT 1 FROM {table} WHERE batch_key = ?", [key]
-            ).fetchone() is None:
-                return False
-        return True
+        return (
+            conn.execute(
+                "SELECT 1 FROM medallion_audit.capture_session_receipts "
+                "WHERE capture_session_id = ?",
+                [session_id],
+            ).fetchone()
+            is not None
+        )
 
     def _consume_ready_sessions(
         self,
@@ -320,6 +337,14 @@ class MedallionCaptureConsumer:
                         {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "SESSION_NOT_CLOSED"}
                     )
                     continue
+                session_id = final.get("capture_session_id")
+                if not isinstance(session_id, str) or not session_id.strip():
+                    raise CaptureFailure("Capture session identity is missing")
+                if self._session_receipt_exists(conn, session_id):
+                    outcomes.append(
+                        {"status": "ALREADY_INGESTED", "session_id": session_id}
+                    )
+                    continue
                 segments = verify_sealed_session(session_dir)
                 if not segments:
                     outcomes.append(
@@ -343,16 +368,6 @@ class MedallionCaptureConsumer:
                     }
                 )
                 continue
-            if self._session_already_ingested(
-                conn, final["capture_session_id"], segments
-            ):
-                outcomes.append(
-                    {
-                        "status": "ALREADY_INGESTED",
-                        "session_id": final["capture_session_id"],
-                    }
-                )
-                continue
             outcomes.append(
                 self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
             )
@@ -366,6 +381,18 @@ class MedallionCaptureConsumer:
         store.verify_target()
         ledger = AuditLedger(conn)
         ledger.initialize()
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS medallion_audit.capture_session_receipts (
+                capture_session_id VARCHAR PRIMARY KEY,
+                ingestion_job_id VARCHAR NOT NULL,
+                manifest_sha256 VARCHAR NOT NULL,
+                segment_count BIGINT NOT NULL,
+                record_count BIGINT NOT NULL,
+                ingested_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
         self._register_contract(ledger)
         return conn, store, ledger
 
