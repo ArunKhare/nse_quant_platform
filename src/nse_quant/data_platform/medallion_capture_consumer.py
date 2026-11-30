@@ -25,7 +25,6 @@ from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_native_option_chain_bronze,
-    native_surface_quack,
     native_surface_recording,
     native_surface_reference_owner,
     rbi_reference_pipeline,
