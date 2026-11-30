@@ -113,7 +113,7 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
         medallion_db=root / "medallion.duckdb",
         manifest_root=root / "manifests" / "capture_ingestion",
         actor="medallion_store_owner",
-        code_revision="consumer-test-revision",
+        code_revision="c" * 40,
         poll_seconds=0.01,
     )
 
@@ -141,6 +141,10 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
         assert conn.execute(
             'SELECT version, definition FROM "analytics_warmup"."schema_versions"'
         ).fetchall() == [(1, "analytics-warmup-store@1")]
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'silver' AND table_name = 's2_surface_variants'"
+        ).fetchone() == (1,)
         assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'medallion.ingest_kite_session@1'"
