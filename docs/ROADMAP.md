@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Base append-only journal-segment ingestion now lands in `medallion.duckdb`; broader Bronze source-family contracts, preservation and migration remain pending |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Generic append-only journal ingestion is implemented; native option-chain end-to-end owner-ingestion test added on 2026-11-30 (focused/full QA pending); broader source-family preservation, native replay integration and migration remain pending |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -49,6 +49,29 @@ consumer migration and Quack activation remain separate gates. See
 Work is sequential, one bounded tranche at a time. No parallel
 implementation. The P1 scope and acceptance rules are maintained in
 `docs/P1_IMPLEMENTATION_PLAN.md`.
+
+### Reconciliation to the requested implementation sequence
+
+The requested priority sequence remains the planning reference, but current
+branch status must be read from the implementation evidence above:
+
+- OP-01–03 and QK-01–03 are implemented; operational recovery and cutover
+  acceptance remain pending and are tracked separately in the P0 closure plan.
+- RD-01–04 are already implemented on this branch. Their real-Redis
+  environment acceptance is still opt-in and pending; they are not the next
+  unimplemented code tranche.
+- MD-01 durable direct-capture handoff and the continuous single-writer
+  consumer are implemented; sustained operational acceptance remains pending.
+- MD-02 is in progress. Native option-chain exact-envelope validation exists,
+  and an end-to-end journal-to-owner-to-Bronze integration test has been added.
+  That test is not QA-accepted until focused and full repository gates pass.
+- MD-03 and all downstream evidence, decision-context, dashboard and
+  market_data.duckdb retirement work remain gated on MD-02 source contracts
+  and Silver/Gold publication.
+
+Thus the sequence is not being reset or silently reordered: completed RD/MD-01
+code is retained, P0 operational acceptance remains open, and the next code
+tranche continues MD-02 before MD-03.
 
 ### Separate P0 migration and operational acceptance
 
