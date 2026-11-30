@@ -88,7 +88,7 @@ implemented in `analytics_warmup_store.py`.
   decision eligibility. Multi-timeframe warmup remains pending.
 
 Focused acceptance:
-`uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py -q`
+`uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py tests/data_platform/test_medallion_har_rv_warmup.py -q`
 plus owner integration, Ruff, mypy and full pytest.
 
 ## 3.2 Native analytics storage reconciliation
