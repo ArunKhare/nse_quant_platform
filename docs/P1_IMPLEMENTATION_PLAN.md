@@ -607,7 +607,7 @@ sidecar are not retired by this tranche.
 **Focused QA (PowerShell):**
 
 ```powershell
-uv run pytest tests/data_platform/test_medallion_native_option_chain_silver.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_capture_consumer.py -q
+uv run pytest tests/data_platform/test_medallion_native_option_chain_silver.py tests/data_platform/test_medallion_capture_consumer.py -q
 uv run ruff check src/nse_quant/data_platform/medallion_native_option_chain_bronze.py src/nse_quant/data_platform/medallion_native_option_chain_silver.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_silver.py
 uv run mypy src/nse_quant/data_platform/medallion_native_option_chain_bronze.py src/nse_quant/data_platform/medallion_native_option_chain_silver.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_native_option_chain_silver.py
 ```
