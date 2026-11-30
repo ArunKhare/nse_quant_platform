@@ -132,6 +132,14 @@ class MedallionCaptureConsumer:
             raise ValueError("Enabled native surface references require the governed calendar and Kite provider")
         if len(native_surface_underlyings) != len(set(native_surface_underlyings)):
             raise ValueError("Native surface underlying scope must not contain duplicates")
+        if any(
+            not value
+            or value != value.strip()
+            or value != value.upper()
+            or any(character.isspace() for character in value)
+            for value in native_surface_underlyings
+        ):
+            raise ValueError("Native surface underlying scope must use canonical symbols")
         if self.journal_root == self.medallion_db.parent or self.journal_root in self.medallion_db.parents:
             raise ValueError("Medallion database must be outside the capture journal root")
         if self.journal_root == self.manifest_root or self.journal_root in self.manifest_root.parents:
