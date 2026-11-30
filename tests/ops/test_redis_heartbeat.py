@@ -358,6 +358,10 @@ def test_redis_heartbeat_worker_exposes_degraded_state_during_retry(monkeypatch)
     )
     assert worker is not None
     assert failure_observed.wait(timeout=1)
+    for _ in range(100):
+        if worker.state == "RECONNECTING":
+            break
+        threading.Event().wait(0.01)
 
     # The worker is degraded/retrying; this does not make publish wait for Redis.
     worker.publish("running")
