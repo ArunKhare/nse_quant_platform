@@ -242,9 +242,15 @@ manage transaction boundaries.
 The Medallion consumer initializes the native surface Silver table during its
 existing single-writer startup. The read-only provider can use one read-only
 Medallion connection for exact Bronze replay and Silver recording verification.
-The dedicated sidecar provider remains available for rollback. No configured
-provider cutover, historical backfill, surface rebuild, or sidecar retirement
-is implied. Exact unified replay equivalence and operational QA remain open.
+The dedicated sidecar provider remains available for rollback. A focused
+integration regression now drives four expiry snapshots through the existing
+capture journal and Medallion owner, builds the same surface from sidecar and
+unified Bronze, persists/retries the unified recording through the owner's
+single connection, and verifies read-only replay/provider equivalence. The
+test also asserts that decision eligibility remains false. Local focused and
+full QA for this integration tranche are pending; no configured provider
+cutover, historical backfill, surface rebuild, or sidecar retirement is
+implied.
 
 ## Provider-neutral reference-data Medallion path — Foundation implemented
 
