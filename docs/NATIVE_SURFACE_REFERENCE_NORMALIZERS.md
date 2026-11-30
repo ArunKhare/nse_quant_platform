@@ -182,3 +182,70 @@ paper-loop cutover or sidecar retirement.
 4. Only then consider scheduling the resolver/recorder in the continuous Medallion owner. Keep the sidecar as fallback until cutover review and operational acceptance.
 
 The normalizers alone do not authorize any provider cutover, Gold publication, paper-loop wiring, decision eligibility, live execution, historical backfill or sidecar retirement.
+
+
+## RBI 91-day auction proxy — implementation on feature branch
+
+Modules:
+- `nse_quant.market_data.rbi_tbill_auction_provider.RBI91DayTBillAuctionProvider`
+- `nse_quant.data_platform.rbi_91day_tbill_proxy.RBI91DayTBillYieldNormalizer`
+- `nse_quant.data_platform.rbi_91day_tbill_proxy.resolve_rbi_91day_flat_proxy_artifact`
+
+The provider uses the RBI Government Securities Auction press-release archive
+(`FS_PressRelease.aspx?fn=2757`). It discovers 91/182/364-day T-bill cut-off
+result releases and requires a matching official auction notice whose
+91-day auction date matches the result publication date. The result and notice
+HTML responses are retained together in the original Bronze payload envelope;
+their hashes and separate release identities are carried into Silver. The
+provider does not rely on RSS `pubDate`. The collector's `first_seen_at` is
+the source-availability clock for point-in-time eligibility; it is not
+misrepresented as the publisher's exact publication timestamp.
+
+Dataset: `risk_free_rate_proxy`; subject: `INR`.
+Normalizer ID/version: `rbi_91day_tbill_yield` /
+`rbi-91day-tbill-yield@1`.
+
+The normalizer rejects non-91-day tenors, invalid/non-finite YTM or price,
+invalid RBI URLs, missing/malformed source and receipt clocks, inconsistent
+Bronze source-availability clocks, duplicate release IDs and mismatched
+original-response SHA-256. It preserves the native YTM percentage and does
+not emit an expiry-specific `annual_rate`.
+
+After ingesting the provider payload with the existing
+`ingest_reference_data` function and normalizing the exact Bronze batch with
+`normalize_reference_data_batch`, call
+`resolve_rbi_91day_flat_proxy_artifact` with the exact Silver assessment pin,
+source-record ID, NSE session start, session ID, underlying and selected
+expiry closes. The resolver enforces:
+- exact Silver revision/context and source-record selection;
+- auction tenor 91 days and auction/publication/first-seen clocks no later
+  than the session freeze;
+- auction age no greater than 10 calendar days at session start;
+- one deterministic ACT/365 continuously compounded rate for every expiry;
+- `quality_status=PROVISIONAL_RBI_91D_FLAT_PROXY`;
+- `rate_methodology_id=rbi-91d-tbill-flat-proxy@1`;
+- `decision_eligibility_asserted=false`.
+
+Use the returned `rate` artifact as the existing native surface rate
+artifact, and merge the returned `metadata` into the surface `policy`
+document so the recorded surface retains the source, Silver and methodology
+pins. The returned `session_freeze_id` is a deterministic key scoped by
+methodology, underlying and session.
+
+**Operational boundary:** this tranche implements the provider, normalizer
+and pure exact-pinned resolver only. It does not yet persist/lock the
+`session_freeze_id` in the Medallion owner database, schedule reference-data
+ingestion in the continuous owner, or wire the result into the paper loop.
+The stable key is not itself a persistence lock. Until owner-side immutable
+freeze persistence and restart/replay tests are implemented, do not treat the
+resolver as a production session-freeze service. No paper-loop input,
+decision eligibility, live execution, existing daily IV30 path or
+`bootstrap_nse_eod_iv.py` behavior is changed.
+
+Focused QA:
+
+```powershell
+uv run pytest tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py tests/data_platform/test_native_surface_reference_normalizers.py tests/data_platform/test_native_surface_reference_resolver.py -q
+uv run ruff check src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py
+uv run mypy src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quant/data_platform/rbi_91day_tbill_proxy.py tests/market_data/test_rbi_tbill_auction_provider.py tests/data_platform/test_rbi_91day_tbill_proxy.py
+```
