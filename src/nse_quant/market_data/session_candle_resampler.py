@@ -169,6 +169,125 @@ def resample_session_candles(
     )
 
 
+@dataclass(frozen=True)
+class SessionHistoryResult:
+    """Completed multi-session candles with per-session source quality."""
+
+    version: str
+    interval_minutes: int
+    candles: tuple[ResampledCandle, ...]
+    quality: tuple[SessionCandleQuality, ...]
+    as_of: datetime
+
+
+def latest_completed_session_candles(
+    candles: list[dict[str, object]],
+    *,
+    interval_minutes: int,
+    limit: int,
+    as_of: datetime,
+    calendar: Any,
+) -> SessionHistoryResult:
+    """Return completed bars using governed NSE session boundaries.
+
+    Source timestamps identify the start of each one-minute candle. A source
+    candle is eligible only after its full minute has elapsed at the as-of
+    clock. Sessions are validated independently, preventing overnight,
+    weekend, holiday and special-session boundaries from leaking into buckets.
+    """
+    if type(interval_minutes) is not int or interval_minutes <= 0:
+        raise ValueError("interval_minutes must be a positive integer")
+    if type(limit) is not int or limit < 0:
+        raise ValueError("limit must be a non-negative integer")
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("SESSION_HISTORY_AS_OF_MUST_BE_AWARE")
+    if not candles or limit == 0:
+        return SessionHistoryResult(
+            version=SESSION_RESAMPLER_VERSION,
+            interval_minutes=interval_minutes,
+            candles=(),
+            quality=(),
+            as_of=as_of.astimezone(UTC),
+        )
+
+    eligible: list[dict[str, object]] = []
+    for candle in candles:
+        value = candle.get("date")
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("SESSION_CANDLE_TIMESTAMP_MUST_BE_AWARE")
+        if value + timedelta(minutes=1) <= as_of:
+            eligible.append(candle)
+    if not eligible:
+        return SessionHistoryResult(
+            version=SESSION_RESAMPLER_VERSION,
+            interval_minutes=interval_minutes,
+            candles=(),
+            quality=(),
+            as_of=as_of.astimezone(UTC),
+        )
+
+    from nse_quant.core.constants import IST
+
+    local_dates = [item["date"].astimezone(IST).date() for item in eligible]
+    sessions = calendar.sessions_between(
+        min(local_dates),
+        max(local_dates),
+        include_special=True,
+    )
+    output: list[ResampledCandle] = []
+    qualities: list[SessionCandleQuality] = []
+    for session in sessions:
+        session_rows = [
+            candle
+            for candle in eligible
+            if candle["date"].astimezone(IST).date() == session.session_date
+        ]
+        if not session_rows:
+            continue
+        if interval_minutes == 1:
+            indexed, quality = validate_session_candles(session_rows, session=session)
+            rejected = set(quality.duplicate_timestamps)
+            for timestamp, row in sorted(indexed.items()):
+                if timestamp in rejected:
+                    continue
+                values = tuple(
+                    _number(row.get(field))
+                    for field in ("open", "high", "low", "close", "volume")
+                )
+                opened, high, low, close, volume = values
+                if high < max(opened, close, low) or low > min(opened, close, high) or volume < 0:
+                    raise ValueError("SESSION_CANDLE_OHLCV_INVALID")
+                output.append(
+                    ResampledCandle(
+                        bucket_start=timestamp.replace(tzinfo=None),
+                        open=opened,
+                        high=high,
+                        low=low,
+                        close=close,
+                        volume=volume,
+                        candle_count=1,
+                    )
+                )
+            qualities.append(quality)
+            continue
+        result = resample_session_candles(
+            session_rows,
+            session=session,
+            interval_minutes=interval_minutes,
+        )
+        output.extend(result.candles)
+        qualities.append(result.quality)
+
+    output.sort(key=lambda item: item.bucket_start)
+    return SessionHistoryResult(
+        version=SESSION_RESAMPLER_VERSION,
+        interval_minutes=interval_minutes,
+        candles=tuple(output[-limit:]),
+        quality=tuple(qualities),
+        as_of=as_of.astimezone(UTC),
+    )
+
+
 def resample_medallion_session(
     conn: Any,
     *,
