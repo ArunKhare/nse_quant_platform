@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -56,7 +57,7 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
 
 
 
-def _session_freeze(value: object, *, rate_sha256: str) -> dict[str, Any]:
+def _session_freeze(value: object, *, rate_data: object, rate_sha256: str) -> dict[str, Any]:
     required = {
         "session_freeze_id",
         "record_sha256",
@@ -69,6 +70,28 @@ def _session_freeze(value: object, *, rate_sha256: str) -> dict[str, Any]:
     }
     if not isinstance(value, dict) or set(value) != required:
         raise ValueError("SESSION_FREEZE_PROVENANCE_FIELDS_REQUIRED")
+    if not isinstance(rate_data, dict) or not rate_data:
+        raise ValueError("SESSION_FREEZE_RATE_DATA_INVALID")
+    rate_values: set[float] = set()
+    rate_sources: set[str] = set()
+    for rate in rate_data.values():
+        if not isinstance(rate, dict):
+            raise ValueError("SESSION_FREEZE_RATE_DATA_INVALID")
+        annual_rate = rate.get("annual_rate")
+        source = rate.get("source")
+        if (
+            isinstance(annual_rate, bool)
+            or not isinstance(annual_rate, (int, float))
+            or not math.isfinite(float(annual_rate))
+            or rate.get("convention") != "annual_continuously_compounded"
+            or not isinstance(source, str)
+            or not source.startswith("RBI_91D_TBILL_PRIMARY_AUCTION:")
+        ):
+            raise ValueError("SESSION_FREEZE_RATE_DATA_INVALID")
+        rate_values.add(float(annual_rate))
+        rate_sources.add(source)
+    if len(rate_values) != 1 or len(rate_sources) != 1:
+        raise ValueError("SESSION_FREEZE_RATE_NOT_FLAT_OR_SOURCE_MIXED")
     if (
         not base.pin(value["session_freeze_id"])
         or not base.pin(value["record_sha256"])
@@ -170,6 +193,7 @@ def assemble(
     if session_freeze is not None:
         document["session_freeze"] = _session_freeze(
             session_freeze,
+            rate_data=parts["rate"],
             rate_sha256=artifacts["rate"][1],
         )
     raw = common.canonical(document)
