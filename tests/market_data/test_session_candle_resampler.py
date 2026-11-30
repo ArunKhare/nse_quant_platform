@@ -146,6 +146,10 @@ def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins
                 symbol VARCHAR,
                 instrument_token BIGINT,
                 "interval" VARCHAR,
+                source VARCHAR,
+                origin_kind VARCHAR,
+                publication_asserted BOOLEAN,
+                decision_eligibility_asserted BOOLEAN,
                 candle_ts TIMESTAMPTZ,
                 open DOUBLE,
                 high DOUBLE,
@@ -160,7 +164,7 @@ def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins
         recorded = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
         for index, timestamp in enumerate(expected_session_minute_timestamps(session)):
             conn.execute(
-                'INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                'INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [
                     f"observation-{index}",
                     f"revision-{index}",
@@ -168,6 +172,10 @@ def test_medallion_adapter_selects_exact_latest_as_of_revisions_and_returns_pins
                     "NIFTY",
                     256265,
                     "1m",
+                    "kite_rest_historical",
+                    "historical_import",
+                    False,
+                    False,
                     timestamp,
                     100.0,
                     102.0,
