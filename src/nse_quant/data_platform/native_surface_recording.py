@@ -280,3 +280,18 @@ def read_recording_metadata(
         raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
     raw = _verified(reader, rows[0], observation_id)
     return _object(raw), str(rows[0][2])
+
+
+def persist_medallion(conn: Any, **kwargs: Any) -> dict[str, Any]:
+    """Persist a native surface using the active Medallion owner's connection."""
+    return persist(conn, conn, same_database=True, **kwargs)
+
+
+def replay_medallion(
+    conn: Any, *, observation_id: str, expected_sha256: str
+) -> dict[str, Any]:
+    """Replay an exact native surface from a read-only unified Medallion connection."""
+    return replay(
+        conn, conn, observation_id=observation_id,
+        expected_sha256=expected_sha256, same_database=True,
+    )
