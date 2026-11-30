@@ -105,7 +105,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.jobs "
             "WHERE command_name = 'medallion.ingest_kite_session@1'"
-        ).fetchone()[0] == 1
+        ).fetchone() == (1,)
     finally:
         conn.close()
     assert (active_dir / "session_start.json").is_file()
