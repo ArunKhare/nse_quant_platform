@@ -166,11 +166,14 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                     bounds = conn.execute(
                         f"SELECT min({qcolumn}), max({qcolumn}) FROM {quoted}"
                     ).fetchone()
-                    date_range = {
-                        "column": time_column,
-                        "minimum": str(bounds[0]) if bounds and bounds[0] is not None else None,
-                        "maximum": str(bounds[1]) if bounds and bounds[1] is not None else None,
-                    }
+                    if bounds is None:
+                        date_range = {"column": time_column, "status": "UNAVAILABLE"}
+                    else:
+                        date_range = {
+                            "column": time_column,
+                            "minimum": str(bounds[0]) if bounds[0] is not None else None,
+                            "maximum": str(bounds[1]) if bounds[1] is not None else None,
+                        }
                 except (duckdb.Error, OSError):
                     date_range = {"column": time_column, "status": "UNAVAILABLE"}
             result["tables"].append(
