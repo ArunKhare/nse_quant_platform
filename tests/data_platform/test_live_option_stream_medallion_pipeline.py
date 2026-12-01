@@ -375,6 +375,16 @@ def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_pa
             code_revision=REVISION,
         )
         record_result(historical, snapshot, status="SUCCEEDED", result=source_receipt)
+        source_clock = historical.execute(
+            """
+            SELECT e.recorded_at, e.ingest_sequence, b.committed_at
+            FROM bronze.event_variants e
+            JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+            WHERE e.capture_event_id=? AND e.envelope_hash=?
+            """,
+            [source_receipt["capture_event_id"], source_receipt["envelope_hash"]],
+        ).fetchone()
+        assert source_clock is not None
 
     medallion_root = tmp_path / "medallion-historical"
     journal_root = tmp_path / "journals-historical"
@@ -420,7 +430,9 @@ def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_pa
         migration = owner.execute(
             """
             SELECT source_capture_event_id, source_envelope_hash,
-                   source_batch_fingerprint, target_batch_fingerprint, status
+                   source_batch_fingerprint, source_recorded_at,
+                   source_ingest_sequence, source_batch_committed_at,
+                   target_batch_fingerprint, status
             FROM medallion_audit.option_stream_historical_bronze_migrations
             """
         ).fetchone()
@@ -428,6 +440,9 @@ def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_pa
             source_receipt["capture_event_id"],
             source_receipt["envelope_hash"],
             source_receipt["recording_fingerprint"],
+            source_clock[0],
+            source_clock[1],
+            source_clock[2],
             source_receipt["recording_fingerprint"],
             "MIGRATED",
         )
