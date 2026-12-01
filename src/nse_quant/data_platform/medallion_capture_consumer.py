@@ -1598,6 +1598,12 @@ class MedallionCaptureConsumer:
                     ).fetchall()
                     if len(target_event) != 1 or target_event[0][1] != source_fingerprint:
                         raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_OR_FINGERPRINT_MISMATCH")
+                    target_variant_count = conn.execute(
+                        "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
+                        [capture_event_id],
+                    ).fetchone()[0]
+                    if target_variant_count > 1:
+                        status = "CONFLICTED"
                     conn.execute(
                         """
                         INSERT INTO medallion_audit.option_stream_bronze_migrations (
