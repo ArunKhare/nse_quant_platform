@@ -790,8 +790,8 @@ class MedallionCaptureConsumer:
                 CREATE TABLE IF NOT EXISTS medallion_audit.research_gold_black76_schedule (
                     underlying VARCHAR NOT NULL,
                     source_snapshot_ts TIMESTAMPTZ NOT NULL,
-                    source_artifact_id VARCHAR NOT NULL,
-                    source_artifact_sha256 VARCHAR NOT NULL,
+                    source_artifact_id VARCHAR,
+                    source_artifact_sha256 VARCHAR,
                     artifact_id VARCHAR,
                     artifact_sha256 VARCHAR,
                     status VARCHAR NOT NULL,
@@ -1220,6 +1220,13 @@ class MedallionCaptureConsumer:
                 if not isinstance(quote, dict) or not isinstance(quote.get("instrument"), dict):
                     raise ValueError("BLACK76_NATIVE_SOURCE_QUOTE_SCHEMA_INVALID")
                 instrument = quote["instrument"]
+                if (
+                    instrument.get("underlying") != underlying
+                    or instrument.get("expiry") != snapshot.get("expiry")
+                    or type(instrument.get("instrument_token")) is not int
+                    or instrument["instrument_token"] <= 0
+                ):
+                    raise ValueError("BLACK76_NATIVE_SOURCE_INSTRUMENT_IDENTITY_MISMATCH")
                 bid = quote.get("bid")
                 ask = quote.get("ask")
                 if (
@@ -1382,14 +1389,7 @@ class MedallionCaptureConsumer:
             error_message = str(exc)[:512]
 
         completed_at = datetime.now(UTC) if status == "BLOCKED" else None
-        fallback_id = (
-            str(source_artifact["artifact_id"])
-            if source_artifact is not None
-            else research_gold_black76._sha(
-                research_gold_black76._canonical(["native-source-unavailable", underlying, source_snapshot_ts.isoformat()])
-            )
-        )
-        fallback_digest = source_digest or fallback_id
+        source_artifact_id = str(source_artifact["artifact_id"]) if source_artifact is not None else None
         conn.execute(
             """
             INSERT INTO medallion_audit.research_gold_black76_schedule
@@ -1407,7 +1407,7 @@ class MedallionCaptureConsumer:
                 error_message=excluded.error_message
             """,
             [
-                underlying, source_snapshot_ts, fallback_id, fallback_digest,
+                underlying, source_snapshot_ts, source_artifact_id, source_digest,
                 status, attempted_at, completed_at, error_type, error_message,
             ],
         )
