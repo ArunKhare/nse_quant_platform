@@ -56,10 +56,11 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 - `research_gold_black76_store.py` already provides immutable audited publication and exact as-of retrieval; it validates the candidate by replay and preserves `decision_eligibility_asserted=false`.
 - The Medallion owner initializes this existing store in the unified `gold` schema on its single writer connection.
 - `MedallionCaptureConsumer.build_and_publish_research_black76` now performs one bounded build/publish operation while holding the owner lock and using the existing Medallion connection. It delegates calculation to the canonical builder and publication/replay to the audited immutable store; it does not open another writer or select latest source/reference rows.
+- `MedallionCaptureConsumer.retrieve_research_black76_as_of` now serializes exact artifact retrieval under the owner lock, closes the writer connection before opening a read-only connection, and delegates digest, audit, canonical replay and availability-time checks to the existing Gold store.
 - The operation requires the caller to supply the Research Gold source artifact, its exact SHA-256, the exact calendar/forward/rate artifact bytes and hashes, snapshot clock and policy. This deliberately prevents implicit source/reference selection while the upstream option-stream/reference source consolidation is incomplete.
 - The persisted artifact remains research-only: `decision_eligibility_asserted=false`. Gold availability is not publication to a decision context and does not create paper-loop eligibility.
 
-**Remaining MD-03 work:** Wire exact source-artifact retrieval and exact reference-evidence resolution from governed unified Silver, then add a bounded/cadenced owner schedule with durable cursor and restart semantics. Add atomic point-in-time Gold publication and exact as-of consumer retrieval as separate gates. Do not introduce another pricing kernel, writer, implicit latest-row selection or eligibility escalation.
+**Remaining MD-03 work:** Wire exact source-artifact retrieval and exact reference-evidence resolution from governed unified Silver, then add a bounded/cadenced owner schedule with durable cursor and restart semantics. Exact as-of consumer retrieval is now exposed through the owner; automated publication cadence and restart recovery remain outstanding. Do not introduce another pricing kernel, writer, implicit latest-row selection or eligibility escalation.
 
 ## 4. Required unified Gold artifact contract
 
