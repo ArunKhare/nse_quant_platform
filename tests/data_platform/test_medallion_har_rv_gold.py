@@ -198,3 +198,30 @@ def test_har_rv_gold_reader_rejects_payload_tampering(monkeypatch) -> None:
             har_gold.read_har_rv_gold(conn, build_id=build_id)
     finally:
         conn.close()
+
+
+def test_har_rv_gold_does_not_publish_without_minimum_calibration_samples(monkeypatch) -> None:
+    _patch_history(monkeypatch)
+    monkeypatch.setattr(
+        har_gold,
+        "calibrate_har_rv_forecast_errors",
+        lambda _values: {
+            "version": har_gold.HAR_RV_CALIBRATION_VERSION,
+            "samples": har_gold.CALIBRATION_MINIMUM_SAMPLES - 1,
+            "gate_margin_eligible": False,
+            "diagnostic_only": True,
+            "absolute_error_p90": 0.012,
+        },
+    )
+    conn = duckdb.connect(":memory:")
+    try:
+        AuditLedger(conn).initialize()
+        as_of = _seed(conn)
+        result = _build(conn, as_of)
+        assert result["status"] == "HAR_CALIBRATION_UNAVAILABLE"
+        assert result["decision_eligibility_asserted"] is False
+        assert conn.execute(
+            'SELECT count(*) FROM "gold"."har_rv_builds_v2"'
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()
