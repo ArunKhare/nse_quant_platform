@@ -17,7 +17,7 @@ Do not migrate calculated option-stream IV/Greeks as pristine native observation
 
 ### 2.1 Read-only source-family inventory
 
-`scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, and operator-declared owner/writer/readers. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared and inspected. Ownership is operator-declared, not inferred from database metadata.
+`scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, and operator-declared owner, writer, readers and writer-lock status. Every required family must include all four ownership fields; use an explicit `readers=none` when no reader exists and a truthful lock state such as `NOT_HELD`, `HELD` or `NOT_APPLICABLE`. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared, inspected and has complete ownership metadata. Ownership and lock state are operator-declared, not inferred from database metadata.
 
 Default required family keys: `legacy_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
 
@@ -41,10 +41,11 @@ uv run python scripts/migration/inventory_medallion_sources.py `
   --owner legacy_market_data=legacy_market_data_owner `
   --writer legacy_market_data=legacy_market_data_writer `
   --readers legacy_market_data=paper_loop,dashboard,research `
+  --writer-lock-status legacy_market_data=NOT_HELD `
   --output .\data\reports\md02-source-inventory.json
 ```
 
-The command intentionally does not guess paths or claim that one inventory is exhaustive. If a family is stored in a shared database, declare its physical path under each logical family key and document the table subset/ownership in the operator evidence. Add additional `--required-family` entries for any discovered family not covered by the defaults.
+The command intentionally does not guess paths or claim that one inventory is exhaustive. Repeat `--owner`, `--writer`, `--readers` and `--writer-lock-status` for every declared family; the single metadata example above is not by itself a complete inventory. If a family is stored in a shared database, declare its physical path under each logical family key and document the table subset/ownership in the operator evidence. Add additional `--required-family` entries for any discovered family not covered by the defaults.
 
 ### 2.2 Native IV30 Bronze/Silver sidecar migration
 
