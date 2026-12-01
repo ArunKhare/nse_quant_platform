@@ -61,6 +61,17 @@ def _finite(value: object) -> float:
     return number
 
 
+def _require_aware_datetime(value: object, *, field: str) -> datetime:
+    """Narrow a persisted value to an aware datetime before replay use."""
+    if (
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() is None
+    ):
+        raise SpotFeaturesGoldRejected(f"SPOT_FEATURE_{field}_INVALID")
+    return value
+
+
 def _expected_minutes(session: Any) -> tuple[datetime, ...]:
     opened = session.opens_at.astimezone(UTC)
     closed = session.closes_at.astimezone(UTC)
@@ -584,12 +595,16 @@ def replay_spot_features_gold(
     if not isinstance(document, dict):
         raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_CONTEXT_MALFORMED")
     instrument = str(document["instrument"])
+    as_of = _require_aware_datetime(stored["as_of"], field="AS_OF")
+    evaluated_at = _require_aware_datetime(
+        stored["evaluated_at"], field="EVALUATED_AT"
+    )
     result = publish_spot_features_gold(
         conn,
         symbol=instrument.removeprefix("NSE:"),
         instrument_token=int(document["instrument_token"]),
-        as_of=stored["as_of"],
-        evaluated_at=stored["evaluated_at"],
+        as_of=as_of,
+        evaluated_at=evaluated_at,
         calendar=calendar,
         actor_id=actor_id,
         code_revision=code_revision,
