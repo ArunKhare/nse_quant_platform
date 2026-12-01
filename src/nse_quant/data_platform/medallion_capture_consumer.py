@@ -1342,6 +1342,34 @@ class MedallionCaptureConsumer:
                 candidate_count = len(pins_list)
                 for pins in pins_list:
                     source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
+                    revision_id = revision_id_for(
+                        snapshot_id=snapshot_id,
+                        capture_event_id=capture_event_id,
+                        envelope_hash=envelope_hash,
+                        recording_fingerprint=source_fingerprint,
+                    )
+                    existing_receipt = conn.execute(
+                        """
+                        SELECT status FROM medallion_audit.option_stream_bronze_migrations
+                        WHERE source_capture_event_id=? AND source_envelope_hash=?
+                        """,
+                        [capture_event_id, envelope_hash],
+                    ).fetchone()
+                    if existing_receipt is not None:
+                        if existing_receipt[0] == "CONFLICTED":
+                            continue
+                        if existing_receipt[0] not in {"MIGRATED", "EXACT_RETRY"}:
+                            raise ValueError("OPTION_STREAM_BRONZE_MIGRATION_STATUS_INVALID")
+                        silver_exists = conn.execute(
+                            "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
+                            [revision_id],
+                        ).fetchone() is not None
+                        gold_exists = conn.execute(
+                            "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                            [revision_id],
+                        ).fetchone() is not None
+                        if silver_exists and gold_exists:
+                            continue
                     payload = read_bronze_payload(
                         source,
                         source_label=source_label,
@@ -1380,6 +1408,8 @@ class MedallionCaptureConsumer:
                     ):
                         raise ValueError("OPTION_STREAM_SOURCE_BRONZE_LINEAGE_INVALID")
                     source_candidates.append((pins, payload, metadata))
+                    if len(source_candidates) >= max_silver_batch:
+                        break
 
         target_store = BronzeEventStore(conn)
         target_ledger = AuditLedger(conn)
@@ -1461,7 +1491,7 @@ class MedallionCaptureConsumer:
                     or existing_migration[2] != source_first_job_id
                     or existing_migration[3] != target_batch_key
                     or existing_migration[4] != source_fingerprint
-                    or existing_migration[6] not in {"MIGRATED", "EXACT_RETRY"}
+                    or existing_migration[6] not in {"MIGRATED", "EXACT_RETRY", "CONFLICTED"}
                 ):
                     raise ValueError("OPTION_STREAM_BRONZE_MIGRATION_RECEIPT_CONFLICT")
                 target_row = conn.execute(
@@ -1523,7 +1553,7 @@ class MedallionCaptureConsumer:
                         bronze_skipped += 1
                     target_event = conn.execute(
                         """
-                        SELECT e.first_job_id, b.batch_fingerprint
+                        SELECT e.first_job_id, b.batch_fingerprint, e.first_batch_key
                         FROM bronze.event_variants e
                         JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
                         WHERE e.capture_event_id=? AND e.envelope_hash=?
@@ -1545,7 +1575,7 @@ class MedallionCaptureConsumer:
                             source_fingerprint,
                             source_first_job_id,
                             source_recorded_at,
-                            target_batch_key,
+                            target_event[0][2],
                             target_event[0][1],
                             target_event[0][0],
                             migration_job_id,
