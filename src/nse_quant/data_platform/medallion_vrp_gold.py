@@ -538,6 +538,54 @@ def publish_vrp_gold(
     }
 
 
+def _verify_audit(
+    conn: Any,
+    *,
+    job_id: str,
+    build_id: str,
+    underlying: str,
+    as_of: datetime,
+    digest: str,
+) -> None:
+    jobs = conn.execute(
+        """
+        SELECT command_name, scope_ref, code_revision, config_hash,
+               parent_job_id, created_at
+        FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    events = conn.execute(
+        """
+        SELECT event_index, state, recorded_at, reason_code
+        FROM medallion_audit.job_events
+        WHERE job_id=? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    if (
+        len(jobs) != 1
+        or jobs[0][:5] != (
+            COMMAND, f"NSE:{underlying}:{as_of.isoformat()}",
+            jobs[0][2], digest, None,
+        )
+        or not isinstance(jobs[0][2], str)
+        or len(jobs[0][2]) != 40
+        or any(character not in "0123456789abcdef" for character in jobs[0][2])
+        or [(row[0], row[1], row[3]) for row in events]
+        != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+    ):
+        raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_INVALID")
+    clocks = [jobs[0][5], *(row[2] for row in events)]
+    if any(
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() is None
+        for value in clocks
+    ) or clocks != sorted(clocks):
+        raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_CLOCK_INVALID")
+
+
 def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     if not _pin(build_id):
         raise VRPGoldRejected("VRP_BUILD_ID_INVALID")
@@ -608,8 +656,16 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         iv_id, iv_sha, har_id, har_sha, configured_minimum,
         max_age, max_daily_age, digest,
     ]))
-    if expected_id != build_id or not _pin(str(job_id)):
+    if expected_id != build_id or not isinstance(job_id, str) or not job_id:
         raise VRPGoldRejected("VRP_GOLD_IDENTITY_INVALID")
+    _verify_audit(
+        conn,
+        job_id=job_id,
+        build_id=build_id,
+        underlying=underlying,
+        as_of=as_of_clock,
+        digest=digest,
+    )
     return {
         "build_id": build_id,
         "payload": document,
