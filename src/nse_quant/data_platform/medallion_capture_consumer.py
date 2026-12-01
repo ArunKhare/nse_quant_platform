@@ -1509,7 +1509,8 @@ class MedallionCaptureConsumer:
                     len(target_row) != 1
                     or bytes(target_row[0][0]) != payload
                     or target_row[0][1] != envelope_json
-                    or target_row[0][2] != target_batch_key
+                    or target_row[0][2] != existing_migration[3]
+                    or target_row[0][3] != existing_migration[5]
                     or target_row[0][4] != source_fingerprint
                 ):
                     raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_REPLAY_MISMATCH")
