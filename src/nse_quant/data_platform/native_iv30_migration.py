@@ -485,7 +485,7 @@ def reconcile_native_iv30_sidecars(
                     observation_id=observation_id,
                     expected_sha256=digest,
                 )
-                target_result = surface.replay_medallion(
+                target_result = surface.replay_medallion_owner(
                     owner,
                     observation_id=observation_id,
                     expected_sha256=digest,
@@ -513,14 +513,18 @@ def reconcile_native_iv30_sidecars(
             except (ValueError, KeyError, TypeError) as exc:
                 surface_mismatches.append(f"{observation_id}:{type(exc).__name__}")
 
-        target_event_receipts = owner.execute(
+        target_event_receipt_row = owner.execute(
             f"SELECT count(*) FROM {BRONZE_RECEIPTS} WHERE source_database_sha256=?",
             [bronze_sha],
-        ).fetchone()[0]
-        target_surface_receipts = owner.execute(
+        ).fetchone()
+        target_surface_receipt_row = owner.execute(
             f"SELECT count(*) FROM {SURFACE_RECEIPTS} WHERE source_silver_database_sha256=?",
             [silver_sha],
-        ).fetchone()[0]
+        ).fetchone()
+        if target_event_receipt_row is None or target_surface_receipt_row is None:
+            raise ValueError("NATIVE_IV30_RECONCILIATION_COUNT_UNAVAILABLE")
+        target_event_receipts = target_event_receipt_row[0]
+        target_surface_receipts = target_surface_receipt_row[0]
     source_stable = _sha_file(resolved[0]) == bronze_sha and _sha_file(resolved[1]) == silver_sha
     complete = (
         source_stable
