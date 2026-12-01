@@ -911,8 +911,8 @@ def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_ca
             actor_id="md02-migration-test",
             code_revision=REVISION,
         )
-        assert first["bronze"]["source_event_count"] == 1
-        assert first["bronze"]["migrated_event_count"] == 1
+        assert first["bronze"]["source_event_count"] == 4
+        assert first["bronze"]["migrated_event_count"] == 4
         assert first["silver"]["source_surface_count"] == 1
         assert first["silver"]["migrated_surface_count"] == 1
         assert first["decision_eligibility_asserted"] is False
@@ -929,7 +929,7 @@ def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_ca
             actor_id="md02-migration-test",
             code_revision=REVISION,
         )
-        assert second["bronze"]["exact_retry_count"] == 1
+        assert second["bronze"]["exact_retry_count"] == 4
         assert second["silver"]["exact_retry_count"] == 1
 
     assert hashlib.sha256(source_bronze_path.read_bytes()).hexdigest() == source_bronze_sha
