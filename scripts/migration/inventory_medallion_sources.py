@@ -66,7 +66,10 @@ def configured_database_specs() -> list[tuple[str, Path]]:
         ("native_iv30_bronze", native_paths.bronze),
         ("native_iv30_silver", native_paths.silver),
         ("black76_gold", owner_db),
-        ("reference_data", owner_db),
+        (
+            "reference_data",
+            Path(settings.medallion.silver.root_path).expanduser() / "reference_data.duckdb",
+        ),
         (
             "decisions",
             operational_store_path(OperationalStore.DECISIONS),
