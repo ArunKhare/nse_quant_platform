@@ -674,19 +674,26 @@ invoked rather than continuously scheduled with durable restart/cursor state.
   `paper_loop`; no hot-path synchronous rebuild.
 - Do not grant decision eligibility merely because an artifact is in Gold.
 
-**Current MD-03 implementation assessment (2026-12-01):** option-stream
-Silver/Gold feature construction is wired into the continuous Medallion owner;
-option_stream_gold persists versioned feature builds with exact Silver and
-Bronze lineage, but its contract explicitly does not publish a decision bundle.
-The native option-chain projection, RBI/calendar/forward reference normalization,
-session-frozen rate provenance and exact-pinned native surface recording are
-implemented. The immutable Black-76 Gold artifact store supports audited
-publication, point-in-time retrieval and exact replay, and the owner exposes a
-caller-invoked build/publish operation. The remaining MD-03 gap is integration:
-continuous scheduling and durable restart state for the full analytics build,
-complete Gold coverage for the required families, and atomic publication of
-one point-in-time decision context. This assessment does not imply decision
-eligibility or consumer cutover.
+**Current MD-03 implementation assessment (2026-12-02):** option-stream
+Silver/Gold feature construction remains wired into the continuous Medallion
+owner, with exact Silver and Bronze lineage. The native option-chain projection,
+RBI/calendar/forward reference normalization, session-frozen rate provenance
+and exact-pinned native surface recording are implemented. The owner now also
+constructs the Research Gold source artifact directly from owner-verified native
+Bronze pins, resolves exact calendar/forward/frozen-rate artifacts in the same
+owner cycle, and publishes Black-76 Gold through the existing audited store.
+A durable schedule keyed by underlying and source snapshot records PUBLISHED,
+EXACT_RETRY, BLOCKED or retryable FAILED state; exact retries do not create a
+second artifact, and restart re-evaluates incomplete work. The Black-76 builder
+now accepts causal source observations before valuation as-of, subject to the
+configured freshness bound, while retaining original quote clocks and hashes.
+
+MD-03 is not yet closed against the full approved Gold contract: option-stream
+feature Gold does not itself publish a decision bundle; native S2 surfaces
+remain Silver evidence; and continuous Gold coverage for spot/candles,
+multi-timeframe features, RV/HAR-RV, VRP and regimes plus atomic publication of
+one common point-in-time context remain outstanding. No decision eligibility
+or consumer cutover is implied.
 
 ## 7. PT-01 — data-root portability
 
