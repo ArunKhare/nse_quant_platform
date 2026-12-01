@@ -19,7 +19,7 @@ Do not migrate calculated option-stream IV/Greeks as pristine native observation
 
 `scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, and operator-declared owner, writer, readers and writer-lock status. Every required family must include all four ownership fields; use an explicit `readers=none` when no reader exists and a truthful lock state such as `NOT_HELD`, `HELD` or `NOT_APPLICABLE`. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared, inspected and has complete ownership metadata. Ownership and lock state are operator-declared, not inferred from database metadata.
 
-Default required family keys: `legacy_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
+Default required family keys: `legacy_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver` and `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
 
 Example (replace every path with the actual resolved path from the active configuration; repeat for all required families):
 
@@ -84,7 +84,7 @@ The source files are never opened writable. A changed source hash, missing audit
 
 ### 2.3 Cross-family reconciliation
 
-`scripts/migration/reconcile_medallion_source_families.py` combines the existing read-only option-stream Bronze reconciliation with the native IV30 source/target reconciliation. It compares exact Bronze event/envelope/payload identities, migration receipts, source clocks, native recording fingerprints, and old/new S2 surface replay results.
+`scripts/migration/reconcile_medallion_source_families.py` combines the read-only option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity, and native IV30 source/target reconciliation. It compares exact Bronze event/envelope/payload identities and migration receipts, verifies source clocks and audit jobs, compares legacy/unified option-stream Silver observations and Gold feature values (excluding only target-specific audit job IDs and wall-clock recording timestamps), and verifies native IV30 recording fingerprints and old/new S2 surface replay results.
 
 ```powershell
 uv run python scripts/migration/reconcile_medallion_source_families.py `
