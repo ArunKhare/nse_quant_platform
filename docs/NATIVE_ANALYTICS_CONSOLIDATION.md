@@ -1,6 +1,6 @@
 # Native Analytics Storage Reconciliation
 
-**Status:** Option-stream live Silver/Gold owner integration implemented; QA pending  
+**Status:** Unified owner now migrates enriched live option-stream Bronze and builds Silver/Gold; focused QA pending  
 **Branch:** `feat/medallion-feature-store`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
@@ -21,7 +21,7 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 | Native option-chain Bronze | `NativeIV30StorePaths` resolves `medallion.bronze.root_path/native_iv30/option_chain_bronze.duckdb`; table family is the generic Bronze event/audit schema with native snapshot codec and dedicated native recording obligations | Transitional dedicated store; live snapshots are also submitted through the durable Kite journal and imported to unified Bronze | Unified `medallion.duckdb` Bronze |
 | Native IV30 surface Silver | `medallion.silver.root_path/native_iv30/surface_silver.duckdb`; `silver.s2_surface_variants`; contract `native-s2-surface-recording@1` | Dedicated audited, immutable surface recording; exact observation ID + SHA-256 replay | Unified `medallion.duckdb` Silver |
 | Native IV30 decision provider | `NativeSurfaceIV30Provider` reads exact configured pins through `NativeIV30StoreOwner`; replays the surface against Bronze and checks underlying/decision contract | Active exact-pin reader; no latest-row discovery; missing/invalid evidence fails closed | Read-only exact-pin reader over unified Bronze + Silver |
-| Enriched option-stream Bronze | Standalone option-stream Bronze path from `option_stream_bronze_path(settings)` | Transitional derived/enriched source; not pristine provider payload | Preserve provenance in unified Bronze only under its existing legacy/derived contract |
+| Enriched option-stream Bronze | Sidecar path from `option_stream_bronze_path(settings)`; owner validates and copies exact event/envelope/payload into unified Bronze | Bounded, audited migration receipt implemented; source remains read-only for rollback; focused QA pending | Unified `medallion.duckdb` Bronze, retaining `live-option-stream-snapshot@2` and `live_provider` origin |
 | Option-stream Silver | `MedallionCaptureConsumer` initializes the existing `silver.option_stream_*` schema in `medallion.duckdb` and normalizes exact-pinned live Bronze payloads on the owner connection | Unified owner integration implemented; focused QA pending | Unified `medallion.duckdb` Silver |
 | Option-stream Gold | `MedallionCaptureConsumer` initializes and builds existing `gold.option_chain_feature_*` tables on the same owner connection | Unified owner integration implemented; feature context and audit lineage retained; publication/decision eligibility remain false | Unified `medallion.duckdb` Gold |
 | Research Black-76 surface | `research_gold_black76.py` builds `research-gold-black76-surface@1` documents and has deterministic replay; `research_gold_black76_store.py` persists immutable audited artifacts | The Medallion owner initializes the store and exposes a bounded owner-locked build/publish operation; exact source/reference input resolution and recurring scheduling are not yet wired | Unified Gold artifact writer/reader contract |
@@ -44,13 +44,15 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 ### 3.2 Option-stream analytics
 
 - `MedallionCaptureConsumer._open_store` initializes the existing option-stream Silver schema and Gold feature schema in `medallion.duckdb`.
-- The owner reads the dedicated enriched option-stream Bronze database read-only, verifies its Bronze contract, copies a bounded batch of exact-pinned payload bytes, then closes Bronze before normalizing.
+- The owner reads the dedicated enriched option-stream Bronze database read-only and validates each source event using the existing live Bronze reader, including payload hash, exact envelope, original batch fingerprint, source audit command and successful audit clock sequence.
+- It reconstructs the original `BronzeEvent` and appends the same capture-event ID, envelope hash, source/session/record identity, received clock, payload bytes, payload format and `live_provider` origin to unified Bronze. It does not re-encode or relabel the enriched snapshot as native raw option-chain data.
+- `medallion_audit.option_stream_bronze_migrations` records source batch fingerprint, source first-write audit job, source recorded-at clock, target batch fingerprint/job and migration status. The source sidecar remains read-only.
+- Migration and downstream normalization are bounded per owner cycle. A durable migration receipt prevents duplicate copies after restart; missing Silver/Gold work is resumed from the same source payload and exact recording fingerprint. Conflicting event identities remain visible in Bronze and are not normalized into Silver.
 - Silver normalization reuses `build_silver_snapshot`; Gold feature generation reuses `build_option_chain_features`. Both write through the existing owner connection and preserve the existing Silver revision IDs, audit jobs, Gold feature IDs and replay behavior.
-- The continuous owner loop and `run_once` invoke the bounded pipeline. Durable Silver revision and Gold source-revision uniqueness provide restart-safe idempotency; a retry can complete Gold if Silver committed before a prior Gold failure.
-- The owner skips fully completed source revisions and prioritizes missing Silver/Gold work within the configured batch bound. `decision_eligibility_asserted=false` remains embedded in the Gold feature context.
+- `decision_eligibility_asserted=false` remains embedded in the Gold feature context.
 - `scripts/run_option_stream_medallion.py` remains a transitional standalone compatibility worker for rollback/diagnostics only. It must not run concurrently with the unified owner against the same source Bronze because it writes its own Silver/Gold sidecars. The production owner path is the `MedallionCaptureConsumer` integration.
 
-**Remaining:** The enriched option-stream Bronze source itself remains a dedicated sidecar and is not yet consolidated into unified Bronze. Historical Bronze/Silver/Gold sidecar migration, old/new replay parity, and retirement gates remain open. Do not delete or redirect those stores until those gates pass.
+**Remaining:** The sidecar remains the upstream capture destination until the Kite writer is migrated to the durable intake route. Historical-import Bronze migration, complete sidecar row/event parity, replay reconciliation and retirement gates remain open. Do not delete or redirect those stores until those gates pass.
 
 ### 3.3 Research Black-76
 
@@ -281,6 +283,6 @@ No parallel implementation. Complete and validate each stage before advancing:
 
 ## 8. Current status
 
-The live option-stream Silver/Gold computation has been moved into the existing `MedallionCaptureConsumer` lifecycle. Its source remains the dedicated enriched option-stream Bronze sidecar, opened read-only in bounded batches; Silver and Gold now share the unified `medallion.duckdb` owner connection. A focused owner integration test has been added but has not yet been run in the user's Windows environment. The standalone option-stream worker remains transitional and must not run concurrently with the unified owner.
+The live enriched option-stream source is now copied from its dedicated Bronze sidecar into unified `medallion.duckdb` Bronze by the existing `MedallionCaptureConsumer`. Exact event/envelope/payload identity and source batch/audit lineage are recorded in a durable migration receipt. Silver and Gold are then built on the same owner connection. The source sidecar remains read-only for rollback. Focused migration/restart/batch-bound tests have been added; QA for this tranche is pending. The standalone option-stream worker must not run concurrently with the unified owner.
 
-The live native option-chain journal integration remains partial: the journal consumer imports native snapshot envelopes into unified Bronze, while the dedicated native-IV30 Bronze compatibility sidecar remains active. Native IV30 historical sidecar consolidation, enriched option-stream Bronze migration, old/new replay parity and rollback acceptance remain open. No source deletion, sidecar retirement or decision-eligibility change is authorized by this inventory.
+The live native option-chain journal integration remains partial: the journal consumer imports native snapshot envelopes into unified Bronze, while the dedicated native-IV30 Bronze compatibility sidecar remains active. Native IV30 historical sidecar consolidation, historical-import option-stream Bronze migration, full sidecar parity, old/new replay reconciliation and rollback acceptance remain open. No source deletion, sidecar retirement or decision-eligibility change is authorized by this inventory.
