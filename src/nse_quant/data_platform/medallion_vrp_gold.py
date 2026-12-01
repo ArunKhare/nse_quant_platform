@@ -13,8 +13,8 @@ import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from nse_quant.analytics import constant_maturity_inputs as cm
-from nse_quant.data_platform import research_gold_black76, research_gold_black76_store
+from nse_quant.analytics import internal_cm_iv30_contract
+from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.research.har_realized_volatility import (
@@ -140,102 +140,50 @@ def initialize_vrp_gold(conn: Any) -> None:
 def _read_internal_iv30(
     conn: Any,
     *,
-    artifact_id: str,
+    observation_id: str,
     expected_sha256: str,
     underlying: str,
     as_of: datetime,
     max_age_seconds: float,
-) -> tuple[dict[str, Any], dict[str, Any], datetime]:
-    if not _pin(artifact_id) or not _pin(expected_sha256):
-        raise VRPGoldRejected("VRP_EXACT_IV30_ARTIFACT_PINS_REQUIRED")
-    rows = conn.execute(
-        """
-        SELECT artifact_sha256, payload, available_at, recorded_at, job_id
-        FROM "gold"."research_black76_surface_artifacts"
-        WHERE artifact_id = ?
-        """,
-        [artifact_id],
-    ).fetchall()
-    if len(rows) != 1:
-        raise VRPGoldRejected("VRP_IV30_ARTIFACT_NOT_FOUND_OR_CONFLICTED")
-    digest, raw_value, available_at, recorded_at, job_id = rows[0]
-    raw = bytes(raw_value)
-    if digest != expected_sha256 or _sha(raw) != digest:
-        raise VRPGoldRejected("VRP_IV30_ARTIFACT_HASH_MISMATCH")
-    available_clock = _clock(available_at, "IV30_AVAILABLE_AT")
-    recorded_clock = _clock(recorded_at, "IV30_RECORDED_AT")
-    if available_clock > as_of or recorded_clock > as_of:
-        raise VRPGoldRejected("VRP_IV30_ARTIFACT_NOT_AVAILABLE_AS_OF")
-    research_gold_black76_store._verify_audit(
-        conn,
-        job_id=str(job_id),
-        artifact_id=artifact_id,
-        digest=digest,
-        recorded_at=recorded_at,
-    )
+) -> tuple[dict[str, Any], dict[str, Any], datetime, str]:
+    """Replay the exact native Silver recording against retained Bronze on owner connection."""
+    if not _pin(observation_id) or not _pin(expected_sha256):
+        raise VRPGoldRejected("VRP_EXACT_IV30_SURFACE_PINS_REQUIRED")
     try:
-        document = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise VRPGoldRejected("VRP_IV30_ARTIFACT_MALFORMED") from exc
-    if (
-        not isinstance(document, dict)
-        or research_gold_black76._canonical(document) != raw
-        or document.get("version") != research_gold_black76.VERSION
-        or document.get("artifact_id") != artifact_id
-        or document.get("decision_eligibility_asserted") is not False
-    ):
-        raise VRPGoldRejected("VRP_IV30_ARTIFACT_CONTRACT_INVALID")
-    try:
-        result = research_gold_black76.replay_research_gold_black76_bundle(
-            document, expected_sha256=digest
+        recording, recording_job_id = native_surface_recording.read_recording_metadata_owner(
+            conn,
+            observation_id=observation_id,
+            expected_sha256=expected_sha256,
+        )
+        result = native_surface_recording.replay_medallion_owner(
+            conn,
+            observation_id=observation_id,
+            expected_sha256=expected_sha256,
         )
     except (ValueError, TypeError, KeyError) as exc:
-        raise VRPGoldRejected("VRP_IV30_EXACT_REPLAY_FAILED") from exc
-    if (
-        not isinstance(result, dict)
-        or result.get("underlying") != underlying
-        or result.get("version") != cm.VERSION
-        or result.get("iv_source") != "internal_cm"
-        or result.get("mode") != "observation"
-        or result.get("decision_eligibility_asserted") is not False
-    ):
-        raise VRPGoldRejected("VRP_IV30_SOURCE_OR_UNDERLYING_MISMATCH")
-    iv30 = result.get("iv30")
-    if not isinstance(iv30, dict) or iv30.get("days") != 30:
-        raise VRPGoldRejected("VRP_IV30_CONSTANT_MATURITY_TENOR_REQUIRED")
-    iv_value = _finite(iv30.get("iv"), "IV30", minimum=0.0)
-    if iv_value <= 0.0:
-        raise VRPGoldRejected("VRP_IV30_VALUE_INVALID")
-    surface_as_of = _clock(result.get("as_of"), "IV30_AS_OF")
-    source_time = _clock(result.get("source_time"), "IV30_SOURCE_TIME")
-    received_at = _clock(result.get("received_at"), "IV30_RECEIVED_AT")
-    if not source_time <= received_at <= surface_as_of <= as_of:
-        raise VRPGoldRejected("VRP_IV30_CAUSAL_CLOCK_ORDER_INVALID")
-    if (as_of - source_time).total_seconds() > max_age_seconds:
-        raise VRPGoldRejected("VRP_IV30_SOURCE_STALE")
-    if surface_as_of != available_clock:
-        raise VRPGoldRejected("VRP_IV30_GOLD_AVAILABILITY_CLOCK_MISMATCH")
-    if (as_of - surface_as_of).total_seconds() > max_age_seconds:
-        raise VRPGoldRejected("VRP_IV30_OBSERVATION_STALE")
-    target_expiry = surface_as_of + timedelta(days=30)
-    lower_expiry = _clock(iv30.get("lower_expiry"), "IV30_LOWER_EXPIRY")
-    upper_expiry = _clock(iv30.get("upper_expiry"), "IV30_UPPER_EXPIRY")
-    if not surface_as_of < lower_expiry <= target_expiry <= upper_expiry:
-        raise VRPGoldRejected("VRP_IV30_EXPIRY_BRACKET_INVALID")
-    if (
-        not _pin(result.get("calendar_reference_id"))
-        or not isinstance(result.get("forward_reference_ids"), (list, tuple))
-        or not result["forward_reference_ids"]
-        or any(not _pin(item) for item in result["forward_reference_ids"])
-        or not isinstance(result.get("used_tokens"), (list, tuple))
-        or not result["used_tokens"]
-        or any(type(token) is not int or token <= 0 for token in result["used_tokens"])
-    ):
-        raise VRPGoldRejected("VRP_IV30_REFERENCE_LINEAGE_INVALID")
-    _finite(iv30.get("upper_weight"), "IV30_INTERPOLATION_WEIGHT", minimum=0.0)
-    if float(iv30["upper_weight"]) > 1.0:
-        raise VRPGoldRejected("VRP_IV30_INTERPOLATION_WEIGHT_INVALID")
-    return document, result, surface_as_of
+        raise VRPGoldRejected("VRP_IV30_NATIVE_SURFACE_EXACT_REPLAY_FAILED") from exc
+    envelope = {
+        "result": result,
+        "replayed": True,
+        "observation_id": observation_id,
+        "surface_sha256": expected_sha256,
+        "recording_job_id": recording_job_id,
+    }
+    iv_value, metadata = internal_cm_iv30_contract.resolve_replayed_internal_iv30(
+        envelope,
+        underlying=underlying,
+        decision_as_of=as_of,
+        max_age_seconds=max_age_seconds,
+    )
+    if iv_value is None or metadata.get("gate_eligible") is not True:
+        raise VRPGoldRejected(
+            "VRP_NATIVE_INTERNAL_IV30_INELIGIBLE:"
+            + str(metadata.get("reason", "unknown"))[:256]
+        )
+    surface_as_of = _clock(metadata.get("as_of"), "IV30_AS_OF")
+    if recording_job_id != metadata.get("recording_job_id"):
+        raise VRPGoldRejected("VRP_IV30_RECORDING_JOB_ID_MISMATCH")
+    return recording, result, surface_as_of, metadata
 
 
 def _build_document(
