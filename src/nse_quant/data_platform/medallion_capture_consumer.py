@@ -629,10 +629,11 @@ class MedallionCaptureConsumer:
 
     def _run_warmup_cycle(self, conn: duckdb.DuckDBPyConnection) -> list[dict[str, object]]:
         """Run bounded, due instrument warmups inside the existing owner connection."""
-        settings = self.warmup_settings
-        if settings is None or not bool(getattr(settings, "enabled", False)):
+        if self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, settings)
+        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        if not warmup.enabled:
+            return []
         calendar = self.trading_calendar
         if calendar is None:
             raise RuntimeError("MEDALLION_WARMUP_GOVERNED_CALENDAR_UNAVAILABLE")
