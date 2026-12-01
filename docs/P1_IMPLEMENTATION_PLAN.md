@@ -681,12 +681,18 @@ RBI/calendar/forward reference normalization, session-frozen rate provenance
 and exact-pinned native surface recording are implemented. The owner now also
 constructs the Research Gold source artifact directly from owner-verified native
 Bronze pins, resolves exact calendar/forward/frozen-rate artifacts in the same
-owner cycle, and publishes Black-76 Gold through the existing audited store.
+owner cycle, and publishes Black-76 Gold through the existing audited store. Before building, the owner
+requires the exact Bronze payload to match its audited Silver snapshot
+projection, verifies the Silver quote count/revision and successful normalization
+audit, and pins the Silver revision/job alongside the Bronze recording pins.
 A durable schedule keyed by underlying and source snapshot records PUBLISHED,
 EXACT_RETRY, BLOCKED or retryable FAILED state; exact retries do not create a
 second artifact, and restart re-evaluates incomplete work. The Black-76 builder
 now accepts causal source observations before valuation as-of, subject to the
 configured freshness bound, while retaining original quote clocks and hashes.
+Focused regression tests were added for the Bronze/Silver source chain,
+durable/idempotent scheduling and causal quote age. They have not been executed
+in the local Windows environment in this session.
 
 MD-03 is not yet closed against the full approved Gold contract: option-stream
 feature Gold does not itself publish a decision bundle; native S2 surfaces
