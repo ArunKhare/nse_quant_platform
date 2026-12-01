@@ -22,7 +22,6 @@ LIVE_SOURCE = "kite_live_option_stream"
 HISTORICAL_SOURCE = "legacy_option_stream_historical_import"
 LIVE_FORMAT = "live-option-stream-snapshot@2"
 HISTORICAL_FORMAT = "legacy-option-stream-snapshot@1"
-EVENT_KEY = ("capture_event_id", "envelope_hash")
 EVENT_FIELDS = (
     "payload_hash",
     "source",
@@ -109,7 +108,7 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
                    e.capture_session_id, e.source_record_id, e.received_at,
                    e.exchange_ts, e.payload_format, e.origin_kind, e.envelope_json,
                    e.payload, b.batch_fingerprint, e.recorded_at, e.ingest_sequence,
-                   b.committed_at
+                   b.committed_at, e.first_batch_key, e.first_job_id
             FROM bronze.event_variants e
             JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
             WHERE (e.source=? AND e.payload_format=? AND e.origin_kind='live_provider')
