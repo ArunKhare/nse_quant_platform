@@ -37,8 +37,9 @@ boundaries using isolated temporary directories and databases:
 2. **Filesystem backup/restore:** a closed, audited capture directory is copied
    to a separate restore location and its file hashes are compared. The
    restored session is consumed by the owner. After the owner stops, the
-   Medallion DuckDB file is copied and restored to an isolated path; its hash
-   and read-only Bronze contents are checked.
+   Medallion DuckDB file and ingestion manifest root are copied and restored
+   to isolated paths; hashes are compared and the restored owner is replayed to
+   verify that committed Bronze batches are not duplicated.
 
 These are deterministic regression tests, not proof of Windows power-loss
 behavior, storage-device durability, long-duration provider stability or
