@@ -105,7 +105,13 @@ def _initialize_test_conn(conn, as_of: datetime) -> None:
     )
 
 
-def _publish(conn, as_of: datetime):
+def _publish(
+    conn,
+    as_of: datetime,
+    *,
+    max_iv30_age_seconds: float = 300.0,
+    max_daily_close_age_days: int = 5,
+):
     return vrp_gold.publish_vrp_gold(
         conn,
         underlying="NIFTY",
@@ -117,6 +123,8 @@ def _publish(conn, as_of: datetime):
         configured_minimum_vrp=0.0,
         actor_id="test-owner",
         code_revision="a" * 40,
+        max_iv30_age_seconds=max_iv30_age_seconds,
+        max_daily_close_age_days=max_daily_close_age_days,
     )
 
 
@@ -127,7 +135,9 @@ def test_native_vrp_gold_publishes_from_exact_internal_iv30_and_calibrated_har(m
     conn = duckdb.connect(":memory:")
     try:
         _initialize_test_conn(conn, as_of)
-        result = _publish(conn, as_of)
+        result = _publish(
+            conn, as_of, max_iv30_age_seconds=120.0, max_daily_close_age_days=3
+        )
         assert result["status"] == "PUBLISHED"
         assert result["gate_available"] is True
         assert result["gate_passed"] is True
@@ -144,7 +154,9 @@ def test_native_vrp_gold_publishes_from_exact_internal_iv30_and_calibrated_har(m
             conn, build_id=build_id, actor_id="test-owner", code_revision="a" * 40
         )
         assert replay["status"] == "REPLAYED"
-        assert _publish(conn, as_of)["status"] == "ALREADY_PUBLISHED"
+        assert _publish(
+            conn, as_of, max_iv30_age_seconds=120.0, max_daily_close_age_days=3
+        )["status"] == "ALREADY_PUBLISHED"
     finally:
         conn.close()
 
