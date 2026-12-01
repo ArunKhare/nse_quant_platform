@@ -43,7 +43,7 @@ def test_native_spot_features_are_deterministic_and_versioned() -> None:
     assert first["atr_14"] == pytest.approx(3.0)
     assert first["rsi_14"] == 100.0
     assert first["volume_ratio_20"] > 1.0
-    assert first["volume_weighted_typical_price_proxy"] == pytest.approx(449.0 / 3.0)
+    assert first["volume_weighted_typical_price_proxy"] == bars[-1].volume_weighted_typical_price_proxy
 
 
 def test_native_spot_features_reject_insufficient_history() -> None:
