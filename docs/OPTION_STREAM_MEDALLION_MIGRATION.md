@@ -429,8 +429,11 @@ Common rejection meanings:
 
 ```powershell
 uv run pytest tests/data_platform/test_option_stream_history_migration.py -q
+uv run pytest tests/data_platform/test_option_stream_medallion_reconciliation.py -q
 uv run pytest tests/data_platform -q
 uv run pytest tests -q
+uv run ruff check scripts/migration/reconcile_option_stream_medallion.py tests/data_platform/test_option_stream_medallion_reconciliation.py
+uv run mypy scripts/migration/reconcile_option_stream_medallion.py tests/data_platform/test_option_stream_medallion_reconciliation.py
 uv run ruff check .
 uv run mypy .
 git diff --check
