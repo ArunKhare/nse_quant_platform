@@ -2314,8 +2314,14 @@ class MedallionCaptureConsumer:
                 conn.close()
 
 
-def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) -> MedallionCaptureConsumer:
-    """Build the owner from the canonical Medallion settings roots."""
+def configured_consumer(
+    *,
+    code_revision: str,
+    actor: str,
+    poll_seconds: float,
+    enable_native_surface: bool = True,
+) -> MedallionCaptureConsumer:
+    """Build the owner from canonical settings, optionally without Kite surface dependencies."""
     from nse_quant.core.settings import get_settings
 
     configured = get_settings()
@@ -2324,7 +2330,7 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         raise RuntimeError("Medallion, Bronze, and Silver must be enabled for the store owner")
     trading_calendar = NSETradingCalendar.from_settings(configured.trading_calendar)
     kite_forward_provider = None
-    if settings.native_surface.enabled:
+    if enable_native_surface and settings.native_surface.enabled:
         secrets = configured.secrets
         if not secrets.kite_api_key or not secrets.kite_access_token:
             raise RuntimeError(
@@ -2339,8 +2345,8 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
             kite,
             max_quote_age=timedelta(seconds=settings.native_surface.max_forward_quote_age_seconds),
         )
-    native_quack = configured.native_surface_quack
-    if native_quack.enabled and configured.quack.enabled and native_quack.port == configured.quack.port:
+    native_quack = configured.native_surface_quack if enable_native_surface else None
+    if native_quack is not None and native_quack.enabled and configured.quack.enabled and native_quack.port == configured.quack.port:
         raise ValueError("Native surface and market-state Quack services require distinct loopback ports")
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
@@ -2353,7 +2359,9 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         warmup_settings=settings.warmup,
         trading_calendar=trading_calendar,
         native_surface_underlyings=(
-            tuple(settings.native_surface.underlyings) if settings.native_surface.enabled else ()
+            tuple(settings.native_surface.underlyings)
+            if enable_native_surface and settings.native_surface.enabled
+            else ()
         ),
         kite_forward_provider=kite_forward_provider,
         native_surface_quack_settings=native_quack,
