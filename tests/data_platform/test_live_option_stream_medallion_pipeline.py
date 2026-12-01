@@ -9,6 +9,7 @@ import duckdb
 from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshots,
 )
+from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
@@ -167,3 +168,70 @@ def test_live_option_stream_flows_bronze_to_expiry_scoped_silver_and_gold(tmp_pa
                 assert b'"pcr":2.0' in feature_context
                 assert b'"silver_audit_verified":true' in feature_context
                 assert b'"decision_eligibility_asserted":false' in feature_context
+
+
+
+def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    preserve_live_option_stream_snapshots(
+        settings,
+        underlying="NIFTY",
+        snapshot_ts=AT,
+        run_id="capture-owner-001",
+        snapshots=[(EXPIRIES[0], _rows(EXPIRIES[0]))],
+        actor_id="kite_stream",
+        code_revision=REVISION,
+    )
+    bronze_path = tmp_path / "bronze" / "option_stream" / "option_stream_bronze.duckdb"
+    medallion_root = tmp_path / "medallion"
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=medallion_root / "medallion.duckdb",
+        manifest_root=medallion_root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision=REVISION,
+        poll_seconds=0.01,
+        option_stream_bronze_db=bronze_path,
+    )
+
+    outcomes = consumer.run_once()
+    option_outcome = next(item for item in outcomes if item["status"] == "OPTION_STREAM_PROCESSED")
+    assert option_outcome["silver_built"] == 1
+    assert option_outcome["gold_built"] == 1
+
+    with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
+        assert owner.execute(
+            "SELECT count(*) FROM silver.option_stream_revisions"
+        ).fetchone() == (1,)
+        assert owner.execute(
+            "SELECT count(*) FROM silver.option_stream_observations"
+        ).fetchone() == (2,)
+        feature = owner.execute(
+            "SELECT feature_context FROM gold.option_chain_feature_sets"
+        ).fetchone()
+        assert feature is not None
+        assert b'"silver_audit_verified":true' in feature[0]
+        assert b'"decision_eligibility_asserted":false' in feature[0]
+        assert owner.execute(
+            "SELECT count(*) FROM medallion_audit.jobs "
+            "WHERE command_name = 'normalize.option_stream_silver@2'"
+        ).fetchone() == (1,)
+        assert owner.execute(
+            "SELECT count(*) FROM medallion_audit.jobs "
+            "WHERE command_name = 'build.option_chain_features@1'"
+        ).fetchone() == (1,)
+
+    # A restarted owner sees the durable Silver/Gold identities and performs no
+    # duplicate feature build for the already completed Bronze revision.
+    restarted = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=medallion_root / "medallion.duckdb",
+        manifest_root=medallion_root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision=REVISION,
+        poll_seconds=0.01,
+        option_stream_bronze_db=bronze_path,
+    )
+    assert not any(item["status"] == "OPTION_STREAM_PROCESSED" for item in restarted.run_once())
