@@ -48,10 +48,7 @@ def configured_database_specs() -> list[tuple[str, Path]]:
         ("legacy_market_data", Path(settings.storage.db_path).expanduser()),
         (
             "operational_market_data",
-            operational_store_path(
-                OperationalStore.MARKET_DATA,
-                base_path=Path(settings.storage.db_path),
-            ),
+            operational_store_path(OperationalStore.MARKET_DATA),
         ),
         ("option_stream_live_bronze", option_stream_bronze_path(settings)),
         (
@@ -72,17 +69,11 @@ def configured_database_specs() -> list[tuple[str, Path]]:
         ("reference_data", owner_db),
         (
             "decisions",
-            operational_store_path(
-                OperationalStore.DECISIONS,
-                base_path=Path(settings.storage.db_path),
-            ),
+            operational_store_path(OperationalStore.DECISIONS),
         ),
         (
             "paper_orders",
-            operational_store_path(
-                OperationalStore.PAPER_ORDERS,
-                base_path=Path(settings.storage.db_path),
-            ),
+            operational_store_path(OperationalStore.PAPER_ORDERS),
         ),
         ("other_analytics", Path(settings.storage.db_path).expanduser()),
     ]
