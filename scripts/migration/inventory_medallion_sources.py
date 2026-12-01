@@ -1,0 +1,219 @@
+"""Read-only inventory of explicitly declared Medallion migration source families."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+DEFAULT_REQUIRED = (
+    "legacy_market_data",
+    "option_stream_live_bronze",
+    "option_stream_historical_bronze",
+    "option_stream_silver_gold",
+    "native_iv30_bronze",
+    "native_iv30_silver",
+    "black76_gold",
+    "immutable_market_state_snapshots",
+    "captured_rv",
+    "reference_data",
+    "decisions",
+    "paper_orders",
+    "other_analytics",
+)
+TIME_COLUMNS = (
+    "event_ts", "exchange_ts", "received_at", "recorded_at", "created_at",
+    "committed_at", "as_of", "timestamp", "ts", "session_date", "trading_date",
+)
+
+
+def _sha(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _assignment(value: str) -> tuple[str, Path]:
+    if "=" not in value:
+        raise argparse.ArgumentTypeError("Use FAMILY=PATH")
+    family, raw_path = value.split("=", 1)
+    if not family.strip() or not raw_path.strip():
+        raise argparse.ArgumentTypeError("Use nonempty FAMILY=PATH")
+    return family.strip(), Path(raw_path).expanduser()
+
+
+def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> dict[str, Any]:
+    if path.is_symlink():
+        return {"family": family, "path": str(path), "status": "REJECTED_SYMLINK"}
+    if not path.is_file():
+        return {"family": family, "path": str(path), "status": "MISSING"}
+    resolved = path.resolve()
+    result: dict[str, Any] = {
+        "family": family,
+        "path": str(resolved),
+        "status": "INSPECTED",
+        "file_size_bytes": resolved.stat().st_size,
+        "file_sha256": _sha(resolved),
+        "owner": metadata.get("owner"),
+        "writer": metadata.get("writer"),
+        "readers": metadata.get("readers", []),
+        "ownership_evidence": metadata.get("ownership_evidence", "OPERATOR_DECLARED"),
+        "schemas": [],
+        "tables": [],
+    }
+    with duckdb.connect(str(resolved), read_only=True) as conn:
+        schemas = conn.execute(
+            "SELECT schema_name FROM information_schema.schemata "
+            "WHERE catalog_name=current_database() ORDER BY schema_name"
+        ).fetchall()
+        result["schemas"] = [row[0] for row in schemas]
+        tables = conn.execute(
+            "SELECT table_schema, table_name, table_type FROM information_schema.tables "
+            "WHERE table_catalog=current_database() ORDER BY table_schema, table_name"
+        ).fetchall()
+        for schema, table, table_type in tables:
+            quoted = '"' + str(schema).replace('"', '""') + '"."' + str(table).replace('"', '""') + '"'
+            count = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0]
+            columns = conn.execute(f"DESCRIBE SELECT * FROM {quoted}").fetchall()
+            names = {str(row[0]).lower() for row in columns}
+            time_column = next((name for name in TIME_COLUMNS if name in names), None)
+            date_range = None
+            if time_column is not None:
+                qcolumn = '"' + time_column.replace('"', '""') + '"'
+                try:
+                    bounds = conn.execute(
+                        f"SELECT min({qcolumn}), max({qcolumn}) FROM {quoted}"
+                    ).fetchone()
+                    date_range = {
+                        "column": time_column,
+                        "minimum": str(bounds[0]) if bounds and bounds[0] is not None else None,
+                        "maximum": str(bounds[1]) if bounds and bounds[1] is not None else None,
+                    }
+                except duckdb.Error:
+                    date_range = {"column": time_column, "status": "UNAVAILABLE"}
+            result["tables"].append(
+                {
+                    "schema": schema,
+                    "table": table,
+                    "type": table_type,
+                    "row_count": count,
+                    "date_range": date_range,
+                    "columns": [str(row[0]) for row in columns],
+                }
+            )
+    return result
+
+
+def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_dir():
+        return {"family": family, "path": str(path), "status": "MISSING_OR_UNSAFE"}
+    files = []
+    for item in sorted(path.rglob("*")):
+        if item.is_symlink():
+            raise ValueError(f"ARTIFACT_ROOT_CONTAINS_SYMLINK:{item}")
+        if item.is_file():
+            files.append(
+                {
+                    "relative_path": item.relative_to(path).as_posix(),
+                    "size_bytes": item.stat().st_size,
+                    "sha256": _sha(item),
+                }
+            )
+    return {
+        "family": family,
+        "path": str(path.resolve()),
+        "status": "INSPECTED",
+        "owner": metadata.get("owner"),
+        "writer": metadata.get("writer"),
+        "readers": metadata.get("readers", []),
+        "ownership_evidence": metadata.get("ownership_evidence", "OPERATOR_DECLARED"),
+        "file_count": len(files),
+        "total_bytes": sum(item["size_bytes"] for item in files),
+        "files": files,
+    }
+
+
+def build_inventory(
+    databases: list[tuple[str, Path, dict[str, Any]]],
+    artifact_roots: list[tuple[str, Path, dict[str, Any]]],
+    required_families: tuple[str, ...] = DEFAULT_REQUIRED,
+) -> dict[str, Any]:
+    declared = [family for family, _path, _meta in databases + artifact_roots]
+    duplicates = sorted({family for family in declared if declared.count(family) > 1})
+    if duplicates:
+        raise ValueError("DUPLICATE_SOURCE_FAMILY:" + ",".join(duplicates))
+    entries = [
+        _inventory_database(family, path, metadata)
+        for family, path, metadata in databases
+    ] + [
+        _inventory_artifact_root(family, path, metadata)
+        for family, path, metadata in artifact_roots
+    ]
+    by_family = {item["family"]: item for item in entries}
+    missing = sorted(set(required_families) - set(by_family))
+    unresolved = sorted(
+        family for family, item in by_family.items()
+        if item["status"] != "INSPECTED"
+    )
+    return {
+        "schema_version": "medallion-source-inventory@1",
+        "observed_at": datetime.now(UTC).isoformat(),
+        "required_families": list(required_families),
+        "declared_families": sorted(declared),
+        "missing_required_families": missing,
+        "unresolved_families": unresolved,
+        "source_scope_complete": not missing and not unresolved,
+        "ownership_is_operator_declared": True,
+        "databases_and_roots": entries,
+        "migration_authorization": False,
+        "sidecar_retirement_authorized": False,
+        "writer_cutover_authorized": False,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database", action="append", type=_assignment, default=[])
+    parser.add_argument("--artifact-root", action="append", type=_assignment, default=[])
+    parser.add_argument("--owner", action="append", type=_assignment, default=[])
+    parser.add_argument("--writer", action="append", type=_assignment, default=[])
+    parser.add_argument("--readers", action="append", type=_assignment, default=[])
+    parser.add_argument("--required-family", action="append", default=None)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    metadata: dict[str, dict[str, Any]] = {}
+    for key, values in (("owner", args.owner), ("writer", args.writer), ("readers", args.readers)):
+        for family, value in values:
+            metadata.setdefault(family, {})[key] = (
+                [part.strip() for part in str(value).split(",") if part.strip()]
+                if key == "readers" else str(value)
+            )
+    databases = [(family, path, metadata.get(family, {})) for family, path in args.database]
+    roots = [(family, path, metadata.get(family, {})) for family, path in args.artifact_root]
+    report = build_inventory(
+        databases,
+        roots,
+        tuple(args.required_family) if args.required_family else DEFAULT_REQUIRED,
+    )
+    output = args.output.expanduser()
+    if output.is_symlink():
+        parser.error("Output path must not be a symlink")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(output.name + ".tmp")
+    temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(output)
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["source_scope_complete"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
