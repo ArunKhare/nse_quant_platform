@@ -2008,9 +2008,10 @@ class MedallionCaptureConsumer:
                                 INSERT INTO medallion_audit.option_stream_historical_bronze_migrations (
                                     source_capture_event_id, source_envelope_hash, source_batch_key,
                                     source_batch_fingerprint, source_first_job_id, source_recorded_at,
+                                    source_ingest_sequence, source_batch_committed_at,
                                     target_batch_key, target_batch_fingerprint, target_first_job_id,
                                     migration_job_id, status, migrated_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 [
                                     capture_event_id, envelope_hash, source_batch_key,
