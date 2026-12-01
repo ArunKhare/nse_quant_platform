@@ -133,10 +133,15 @@ def test_combined_reconciliation_allows_shared_option_stream_bronze_database(
     paths[1] = paths[0]
     output = tmp_path / "shared-source-report.json"
     captured: list[list[Path]] = []
+
+    def capture_option_bronze(source_paths: list[Path], _owner: Path) -> dict[str, str]:
+        captured.append(source_paths)
+        return {"status": "PASS"}
+
     monkeypatch.setattr(
         combined.reconcile_option_stream_medallion,
         "reconcile",
-        lambda source_paths, _owner: captured.append(source_paths) or {"status": "PASS"},
+        capture_option_bronze,
     )
     monkeypatch.setattr(
         combined,
