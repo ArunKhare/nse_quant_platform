@@ -1577,7 +1577,6 @@ class MedallionCaptureConsumer:
                         input_artifact=payload,
                         job_id=migration_job_id,
                         max_events=1,
-                        max_payload_bytes=16_777_216,
                     )
                     if receipt.conflict_variants:
                         status = "CONFLICTED"
@@ -1597,8 +1596,8 @@ class MedallionCaptureConsumer:
                         """,
                         [capture_event_id, envelope_hash],
                     ).fetchall()
-                    if len(target_event) != 1:
-                        raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_MISSING")
+                    if len(target_event) != 1 or target_event[0][1] != source_fingerprint:
+                        raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_OR_FINGERPRINT_MISMATCH")
                     conn.execute(
                         """
                         INSERT INTO medallion_audit.option_stream_bronze_migrations (
