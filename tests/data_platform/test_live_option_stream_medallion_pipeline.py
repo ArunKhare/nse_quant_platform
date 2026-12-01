@@ -228,7 +228,8 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
             """
             SELECT source_capture_event_id, source_envelope_hash,
                    source_batch_fingerprint, source_first_job_id,
-                   source_recorded_at, target_batch_fingerprint, status
+                   source_recorded_at, source_ingest_sequence,
+                   source_batch_committed_at, target_batch_fingerprint, status
             FROM medallion_audit.option_stream_bronze_migrations
             """
         ).fetchone()
@@ -237,8 +238,10 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         assert migration[2] == source_fingerprint
         assert migration[3] == source_event[3]
         assert migration[4] == source_event[4]
-        assert migration[5] == source_fingerprint
-        assert migration[6] == "MIGRATED"
+        assert migration[5] is not None
+        assert migration[6] is not None
+        assert migration[7] == source_fingerprint
+        assert migration[8] == "MIGRATED"
         assert unified_event[4] != source_event[5]
         assert owner.execute(
             "SELECT count(*) FROM bronze.event_variants WHERE origin_kind='live_provider'"
