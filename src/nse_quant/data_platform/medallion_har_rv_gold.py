@@ -469,6 +469,11 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         raise HARRVGoldRejected("HAR_RV_GOLD_PAYLOAD_INVALID") from exc
     if (
         not isinstance(pin_rows, list) or len(pin_rows) != source_count
+        or any(
+            not isinstance(pin, list) or len(pin) != 11
+            or any(not isinstance(item, str) for item in pin)
+            for pin in pin_rows
+        )
         or _canonical(pin_rows) != pins or not isinstance(document, dict)
         or _canonical(document) != payload
         or document.get("version") != VERSION
@@ -489,13 +494,24 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or document["source"].get("complete_sessions") != session_count
         or document["daily_rv"].get("method") != HAR_RV_MEASURE
         or document["daily_rv"].get("observation_count") != daily_count
-        or len(document["daily_rv"].get("observations", [])) != daily_count
+        or not isinstance(document["daily_rv"].get("observations"), list)
+        or len(document["daily_rv"]["observations"]) != daily_count
+        or not isinstance(
+            document["daily_rv"].get("annualized_realized_volatility_21d"), (int, float)
+        )
+        or not math.isfinite(document["daily_rv"]["annualized_realized_volatility_21d"])
+        or document["daily_rv"]["annualized_realized_volatility_21d"] <= 0
         or daily_count != session_count - 1
         or daily_count < MINIMUM_DAILY_OBSERVATIONS
         or session_count != SESSION_COUNT
         or document["har_rv_forecast"].get("method") != HAR_RV_METHOD
         or document["har_rv_forecast"].get("version") != HAR_RV_VERSION
         or document["har_rv_forecast"].get("horizon_days") != HAR_RV_HORIZON_DAYS
+        or not isinstance(
+            document["har_rv_forecast"].get("forecast_annualized_volatility"), (int, float)
+        )
+        or not math.isfinite(document["har_rv_forecast"]["forecast_annualized_volatility"])
+        or document["har_rv_forecast"]["forecast_annualized_volatility"] <= 0
         or document["har_rv_forecast"].get("gate_eligible") is not False
         or document["har_rv_forecast"].get("diagnostic_only") is not True
     ):
