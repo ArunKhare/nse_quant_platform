@@ -99,6 +99,8 @@ uv run python scripts/migration/reconcile_medallion_source_families.py `
   --output .\data\reports\md02-source-family-reconciliation.json
 ```
 
+The first `--option-stream-source-bronze-db` argument must be the legacy live enriched option-stream Bronze paired with the supplied Silver/Gold sidecars; additional Bronze arguments (for example the historical import sidecar) are included in Bronze-only reconciliation. The analytics parity command checks every Silver revision against that first live Bronze database and the supplied legacy Silver/Gold stores.
+
 A PASS requires all supplied option-stream source events and native IV30 source observations/recordings to have exact target counterparts and accepted receipts. A partial source list is not full inventory acceptance. Both source databases must remain unchanged; compare the inventory and reconciliation report hashes and retain the JSON reports as migration evidence.
 
 ## 3. QA gates
