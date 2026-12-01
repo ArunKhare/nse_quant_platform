@@ -1,6 +1,6 @@
 # Option Stream Medallion Migration
 
-**Status:** Live enriched Bronze sidecar is imported by the unified Medallion owner; historical migration and sidecar retirement remain pending  
+**Status:** Live enriched and historical-import Bronze sidecars have bounded owner-managed import paths; QA, complete inventory parity, replay parity and sidecar retirement remain pending  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
@@ -335,19 +335,40 @@ git rev-parse HEAD
 
 ## Transitional database separation
 
-The historical importer currently requires separate source and Bronze database
-files:
+The historical importer still creates a dedicated historical Bronze
+sidecar as a staging artifact. A separate owner-managed import command now
+opens that database read-only and migrates its exact historical-import events
+into the unified `medallion.duckdb` through the same exclusive owner lock.
+It validates the historical migration ledger, source audit job and terminal
+audit history, payload/envelope identity, source batch fingerprint and
+historical provenance before appending. It records a separate durable
+historical migration receipt and builds the existing option-stream Silver and
+feature Gold contracts on the owner connection. Historical events retain
+`origin_kind='historical_import'`; they are never relabelled as live data or
+native raw option-chain observations.
 
-```text
---source-db   legacy nse_quant.duckdb, read-only
---bronze-db   transitional standalone Bronze database
+Run the owner-managed historical import in bounded batches:
+
+```powershell
+uv run python scripts/migration/import_historical_option_stream_bronze_to_owner.py `
+  --source-bronze-db .\data\medallion_bronze.duckdb `
+  --underlying NIFTY `
+  --start-date 2026-10-18 `
+  --end-date 2026-11-18 `
+  --max-batch 100 `
+  --code-revision (git rev-parse HEAD)
 ```
 
-This is a constraint of the existing migration utility, not the target
-architecture. Do not point it at the final `medallion.duckdb` until the
-importer is explicitly migrated to the single Medallion store-owner API and
-its target schema/transaction behavior is tested. The final target uses one
-`medallion.duckdb` with Bronze/Silver/Gold schemas and one writer owner.
+The source path is explicit because historical Bronze may be stored separately
+from the live enriched option-stream sidecar. The command writes only to the
+configured unified Medallion database. It does not modify or delete the source
+sidecar. Re-running the same date range validates durable target receipts and
+does not duplicate Bronze, Silver or Gold records.
+
+The original `migrate_option_stream_to_medallion.py` command remains the
+legacy-source-to-historical-Bronze staging step; do not use it with
+`medallion.duckdb` as its target. The new owner command is the only supported
+route from that historical Bronze staging file into the unified store.
 
 ## Bronze initialization
 
@@ -416,11 +437,11 @@ git diff --check
 
 ## Next step
 
-Complete QA for the live enriched Bronze owner migration, then reconcile the
-historical-import Bronze family and compare the complete sidecar event inventory
-against unified Bronze. Prove old/new Silver/Gold replay parity, restart
-recovery and rollback before stopping the transitional writer or retiring any
-sidecar.
+Run focused and full QA for both owner-managed Bronze migration paths. Then
+compare the complete live and historical source-sidecar inventories against
+unified Bronze, prove old/new Silver/Gold replay parity, validate restart and
+restore recovery, and rehearse rollback before stopping any transitional
+writer or retiring any sidecar.
 
 Do **not** derive target Silver directly from the legacy enriched
 `option_stream` table; that would bypass the target Bronze provenance boundary.
