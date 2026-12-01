@@ -152,7 +152,10 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
             quoted_schema = '"' + str(schema).replace('"', '""') + '"'
             quoted_table = '"' + str(table).replace('"', '""') + '"'
             quoted = quoted_schema + "." + quoted_table
-            count = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0]
+            count_row = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()
+            if count_row is None:
+                raise RuntimeError("INVENTORY_TABLE_COUNT_UNAVAILABLE")
+            count = count_row[0]
             columns = conn.execute(f"DESCRIBE SELECT * FROM {quoted}").fetchall()
             names = {str(row[0]).lower() for row in columns}
             time_column = next((name for name in TIME_COLUMNS if name in names), None)
@@ -426,9 +429,9 @@ def main(argv: list[str] | None = None) -> int:
     if _has_symlink_component(output):
         parser.error("Output path must not traverse symlink components")
     resolved_output = output.resolve()
-    database_paths = {path.resolve() for _family, path, _meta in databases}
+    resolved_database_paths = {path.resolve() for _family, path, _meta in databases}
     artifact_paths = [path.resolve() for _family, path, _meta in roots]
-    if resolved_output in database_paths or any(
+    if resolved_output in resolved_database_paths or any(
         root == resolved_output or root in resolved_output.parents
         for root in artifact_paths
     ):
