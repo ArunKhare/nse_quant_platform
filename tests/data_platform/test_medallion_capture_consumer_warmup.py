@@ -121,7 +121,7 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
         assert conn.execute('SELECT count(*) FROM "analytics_warmup"."checkpoints"').fetchone() == (0,)
         assert conn.execute(
             'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule"'
-        ).fetchall() == [("NIFTY", "WARMING")]
+        ).fetchall() == [("NIFTY", "INCOMPLETE_SOURCE_COVERAGE")]
     finally:
         conn.close()
 
@@ -135,7 +135,7 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     try:
         assert conn.execute(
             'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule" ORDER BY symbol'
-        ).fetchall() == [("NIFTY", "WARMING"), ("RELIANCE", "WARMING")]
+        ).fetchall() == [("NIFTY", "INCOMPLETE_SOURCE_COVERAGE"), ("RELIANCE", "INCOMPLETE_SOURCE_COVERAGE")]
     finally:
         conn.close()
 
