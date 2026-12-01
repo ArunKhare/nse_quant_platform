@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         code_revision=args.code_revision,
         actor=args.actor_id,
         poll_seconds=1.0,
+        enable_native_surface=False,
     )
     result = consumer.process_historical_option_stream_bronze(
         bronze_path=args.source_bronze_db,
