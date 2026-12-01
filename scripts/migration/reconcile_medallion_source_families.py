@@ -26,8 +26,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
+    raw_option_bronze_paths = [
+        path.expanduser() for path in args.option_stream_source_bronze_db
+    ]
+    if any(path.is_symlink() or not path.is_file() for path in raw_option_bronze_paths):
+        parser.error("Option-stream Bronze sources must be regular non-symlink files")
     option_bronze_paths = list(
-        dict.fromkeys(path.expanduser().resolve() for path in args.option_stream_source_bronze_db)
+        dict.fromkeys(path.resolve() for path in raw_option_bronze_paths)
     )
     sources = [
         *option_bronze_paths,
