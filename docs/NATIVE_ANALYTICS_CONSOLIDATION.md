@@ -122,7 +122,7 @@ are complete, causally available, quality-validated, exactly replayable and
 bound into the atomic context publication. This boundary does not authorize
 writer cutover, source deletion, sidecar retirement or live execution.
 
-### Native spot-feature Gold implementation (QA pending)
+### Native spot-feature Gold implementation (QA passed)
 
 `medallion_spot_features_gold.py` now defines the first native spot-feature
 Gold builder (`medallion-spot-features-gold@2`) with a version-checked schema. It reads only canonical `silver.market_candles_1m` provider
@@ -140,11 +140,36 @@ job IDs are retained in the immutable source manifest. Gold writes are owned
 by `MedallionCaptureConsumer`, use a durable bounded per-instrument schedule,
 and remain explicitly decision-ineligible.
 
-The first focused unit tests cover deterministic calculation and history
-rejection. This code has not yet been executed in the user's Windows
-environment; Ruff, mypy, focused pytest, full pytest and owner restart/replay
-acceptance remain pending. The builder is only the spot-feature family; it
-does not close MD-03 or authorize decision-context publication.
+The focused and full QA gates, including Ruff, mypy and pytest, were user-confirmed
+passed on 2026-12-01 after the replay datetime narrowing correction. The builder
+is only the spot-feature family; it does not close MD-03 or authorize
+decision-context publication.
+
+### Native multi-timeframe Gold implementation (QA pending)
+
+`medallion_multi_timeframe_gold.py` adds immutable native multi-timeframe
+feature publication from exact as-of `silver.market_candles_1m` revisions.
+The builder uses the existing NSE-session-anchored resampler and only the
+explicitly supplied `1m`, `15m` and/or `60m` intervals; it never infers or
+adds another timeframe. It requires 60, 16 and 61 completed buckets
+respectively, rejects incomplete session source grids, verifies the canonical
+source payload against its Silver projection, and pins source observation,
+revision, capture event/envelope, session/record, payload and receipt/recording
+clock/job identities. The artifact includes trend, relative change, momentum,
+SMA/EMA, ATR, RSI and latest completed-bar OHLCV summaries where the required
+history exists. Schema-version checks, immutable publication, integrity-checked
+reading and exact as-of replay are implemented. The original `as_of` clock is
+persisted separately from the maximum source knowledge clock so replay uses the
+same availability boundary.
+
+The Medallion owner initializes the Gold store and runs a bounded durable
+schedule using only the timeframe scopes explicitly configured under the
+existing `multi_timeframe_trend` warmup policies. No second writer or
+analytics database is introduced. Decision eligibility remains false. Focused
+regression tests cover publication/replay/idempotency, source-gap rejection,
+unsupported intervals and payload tampering. Local Windows Ruff, mypy, focused
+pytest, full pytest and owner restart acceptance remain pending; this tranche
+does not close MD-03 or authorize context publication.
 
 ## 4. Required unified Gold artifact contract
 
