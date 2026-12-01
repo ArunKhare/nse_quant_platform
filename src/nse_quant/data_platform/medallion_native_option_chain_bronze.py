@@ -82,6 +82,85 @@ def _verify_job(conn: Any, job_id: str, *, command: str, parent_job_id: str | No
     return row
 
 
+def _read_migrated_sidecar_recording(
+    conn: Any,
+    row: tuple[Any, ...],
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+) -> tuple[str, bytes]:
+    """Verify a legacy sidecar import using its immutable migration receipt."""
+    (
+        event_id, stored_envelope_hash, ingest_sequence, source, session_id,
+        source_record_id, received_at, recorded_at, exchange_ts, payload_value,
+        payload_hash, payload_format, origin_kind, envelope_json, batch_key, job_id,
+    ) = row
+    if (
+        source != "native_option_chain_snapshot_artifact"
+        or payload_format != CODEC_VERSION
+        or origin_kind not in {"live_provider", "historical_import"}
+        or not isinstance(payload_value, (bytes, bytearray))
+        or not isinstance(envelope_json, str)
+        or _sha(envelope_json.encode("utf-8")) != envelope_hash
+        or _sha(bytes(payload_value)) != payload_hash
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_CONTRACT_INVALID")
+    payload = bytes(payload_value)
+    try:
+        envelope = json.loads(envelope_json)
+        document = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_CODEC_REJECTED") from exc
+    snapshot = document.get("snapshot")
+    if not isinstance(snapshot, dict):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SNAPSHOT_REQUIRED")
+    expected_event_id = _sha(_canonical([source, session_id, source_record_id]))
+    if (
+        event_id != expected_event_id
+        or document.get("source_label") != source_label
+        or envelope.get("source") != source
+        or envelope.get("capture_session_id") != session_id
+        or envelope.get("source_record_id") != source_record_id
+        or envelope.get("payload_hash") != payload_hash
+        or envelope.get("payload_format") != payload_format
+        or envelope.get("origin_kind") != origin_kind
+        or envelope.get("instrument_ref") != f"{snapshot['underlying']}:{snapshot['expiry']}"
+        or _aware(received_at) != _aware(datetime.fromisoformat(str(snapshot["ts"])))
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_IDENTITY_MISMATCH")
+    receipts = conn.execute(
+        """
+        SELECT source_recording_fingerprint, target_batch_key,
+               target_batch_fingerprint, target_first_job_id, migration_job_id, status
+        FROM medallion_audit.native_iv30_bronze_migrations
+        WHERE source_capture_event_id=? AND source_envelope_hash=?
+        """,
+        [capture_event_id, envelope_hash],
+    ).fetchall()
+    if len(receipts) != 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_MISSING_OR_AMBIGUOUS")
+    fingerprint, receipt_batch_key, batch_fingerprint, target_job_id, migration_job_id, status = receipts[0]
+    if (
+        status != "MIGRATED"
+        or receipt_batch_key != batch_key
+        or target_job_id != job_id
+        or not isinstance(fingerprint, str)
+        or len(fingerprint) != 64
+        or _verify_job(conn, migration_job_id, command="migration.native_iv30_bronze@1", parent_job_id=None)[0]
+        != migration_job_id
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_INVALID")
+    batch = conn.execute(
+        "SELECT batch_fingerprint, job_id FROM bronze.ingest_batches WHERE batch_key=?",
+        [batch_key],
+    ).fetchall()
+    if batch != [(batch_fingerprint, job_id)]:
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_BATCH_RECEIPT_MISMATCH")
+    return fingerprint, payload
+
+
 def _read_recording_bytes_unchecked(
     conn: Any,
     *,
@@ -132,9 +211,19 @@ def _read_recording_bytes_unchecked(
         batch_key,
         child_job_id,
     ) = row
+    if stored_envelope_hash != envelope_hash:
+        raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_ENVELOPE_INVALID")
+    if source == "native_option_chain_snapshot_artifact":
+        return _read_migrated_sidecar_recording(
+            conn,
+            row,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+        )
     if (
-        stored_envelope_hash != envelope_hash
-        or source != SOURCE
+        source != SOURCE
         or not isinstance(session_id, str)
         or not session_id
         or not isinstance(source_record_id, str)
