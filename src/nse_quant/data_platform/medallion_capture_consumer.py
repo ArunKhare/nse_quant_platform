@@ -1321,7 +1321,7 @@ class MedallionCaptureConsumer:
             return []
         policies = [
             item for item in warmup.policies
-            if item.analytics_family == "realized_volatility"
+            if item.analytics_family == "realized_volatility" and item.timeframe == "1d"
         ]
         if not policies:
             return []
