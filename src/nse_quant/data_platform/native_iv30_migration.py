@@ -391,6 +391,8 @@ def migrate_native_iv30_sidecars(
         "source_silver_database_sha256": silver_sha,
         "bronze": bronze_result,
         "silver": surface_result,
+        "status": "PASS",
+        "source_files_unchanged": True,
         "sidecar_retirement_authorized": False,
         "writer_cutover_authorized": False,
         "decision_eligibility_asserted": False,
