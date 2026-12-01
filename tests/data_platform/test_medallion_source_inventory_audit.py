@@ -77,3 +77,18 @@ def test_inventory_includes_audit_command_and_event_state_summary(tmp_path: Path
         {"state": "RUNNING", "event_count": 1},
         {"state": "SUCCEEDED", "event_count": 2},
     ]
+
+def test_default_inventory_scope_includes_all_retained_and_operational_source_families() -> None:
+    from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED
+
+    assert {
+        "kite_capture_journal",
+        "immutable_market_state_snapshots",
+        "captured_rv",
+        "legacy_daily_rv_bronze",
+        "legacy_daily_rv_observations_bronze",
+        "legacy_underlying_iv_observations_bronze",
+        "option_stream_historical_bronze",
+        "native_iv30_bronze",
+        "native_iv30_silver",
+    }.issubset(set(DEFAULT_REQUIRED))
