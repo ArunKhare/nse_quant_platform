@@ -194,7 +194,7 @@ def build_inventory(
             continue
         try:
             entries.append(_inventory_database(family, path, metadata))
-        except duckdb.Error:
+        except (duckdb.Error, OSError):
             entries.append(
                 {
                     "family": family,
