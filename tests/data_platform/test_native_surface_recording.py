@@ -869,3 +869,67 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
     }
     assert envelope["result"]["batch_id"] == unified_result["batch_id"]
     assert envelope["result"]["decision_eligibility_asserted"] is False
+
+
+def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_case):
+    from nse_quant.data_platform.native_iv30_migration import migrate_native_iv30_sidecars
+
+    source_bronze_path, source_silver_path, pins, artifacts, policy = surface_case
+    source_bronze_sha = hashlib.sha256(source_bronze_path.read_bytes()).hexdigest()
+    source_silver_sha = hashlib.sha256(source_silver_path.read_bytes()).hexdigest()
+    with (
+        duckdb.connect(str(source_bronze_path), read_only=True) as source_bronze,
+        duckdb.connect(str(source_silver_path), read_only=True) as source_silver,
+    ):
+        source_rows = source_silver.execute(
+            "SELECT scope, digest FROM silver.s2_surface_variants"
+        ).fetchall()
+        assert len(source_rows) == 1
+        observation_id, surface_sha256 = source_rows[0]
+        source_result = surface.replay(
+            source_bronze,
+            source_silver,
+            observation_id=observation_id,
+            expected_sha256=surface_sha256,
+        )
+
+    target_path = source_bronze_path.parent / "unified_medallion.duckdb"
+    with duckdb.connect(str(target_path)) as target:
+        BronzeEventStore(target).initialize()
+        AuditLedger(target).initialize()
+        surface.initialize(
+            target,
+            actor_id="md02-migration-test",
+            code_revision=REVISION,
+            medallion_owner=True,
+        )
+        first = migrate_native_iv30_sidecars(
+            source_bronze_path,
+            source_silver_path,
+            target,
+            actor_id="md02-migration-test",
+            code_revision=REVISION,
+        )
+        assert first["bronze"]["source_event_count"] == 1
+        assert first["bronze"]["migrated_event_count"] == 1
+        assert first["silver"]["source_surface_count"] == 1
+        assert first["silver"]["migrated_surface_count"] == 1
+        assert first["decision_eligibility_asserted"] is False
+        target_result = surface.replay_medallion(
+            target,
+            observation_id=observation_id,
+            expected_sha256=surface_sha256,
+        )
+        assert target_result == source_result
+        second = migrate_native_iv30_sidecars(
+            source_bronze_path,
+            source_silver_path,
+            target,
+            actor_id="md02-migration-test",
+            code_revision=REVISION,
+        )
+        assert second["bronze"]["exact_retry_count"] == 1
+        assert second["silver"]["exact_retry_count"] == 1
+
+    assert hashlib.sha256(source_bronze_path.read_bytes()).hexdigest() == source_bronze_sha
+    assert hashlib.sha256(source_silver_path.read_bytes()).hexdigest() == source_silver_sha
