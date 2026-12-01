@@ -170,6 +170,20 @@ def _read_migrated_sidecar_recording(
         migration_job_id,
         status,
     ) = receipts[0]
+    if not isinstance(migration_job_id, str) or not isinstance(target_job_id, str):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_AUDIT_ID_INVALID")
+    migration_job = _verify_job(
+        conn,
+        migration_job_id,
+        command="migration.native_iv30_bronze@1",
+        parent_job_id=None,
+    )
+    target_job = _verify_job(
+        conn,
+        target_job_id,
+        command="migration.native_iv30_bronze@1",
+        parent_job_id=None,
+    )
     if (
         status != "MIGRATED"
         or receipt_batch_key != batch_key
@@ -179,13 +193,8 @@ def _read_migrated_sidecar_recording(
         or any(char not in "0123456789abcdef" for char in source_database_sha256)
         or not isinstance(fingerprint, str)
         or len(fingerprint) != 64
-        or _verify_job(
-            conn,
-            migration_job_id,
-            command="migration.native_iv30_bronze@1",
-            parent_job_id=None,
-        )[0]
-        != migration_job_id
+        or migration_job[0] != migration_job_id
+        or target_job[0] != target_job_id
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_INVALID")
     batch = conn.execute(
