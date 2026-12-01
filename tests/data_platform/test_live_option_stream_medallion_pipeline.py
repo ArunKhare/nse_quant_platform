@@ -275,8 +275,8 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         assert source_fingerprint_row is not None
         source_fingerprint = source_fingerprint_row[0]
 
-    with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
-        unified_event = owner.execute(
+    with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as medallion_reader:
+        unified_event = medallion_reader.execute(
             """
             SELECT capture_event_id, envelope_hash, payload, envelope_json, first_job_id, first_batch_key
             FROM bronze.event_variants
@@ -284,7 +284,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         ).fetchone()
         assert unified_event is not None
         assert unified_event[:4] == source_event[:4]
-        migration = owner.execute(
+        migration = medallion_reader.execute(
             """
             SELECT source_capture_event_id, source_envelope_hash,
                    source_batch_fingerprint, source_first_job_id,
@@ -306,12 +306,12 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         assert migration[9] is not None
         assert migration[10] == "MIGRATED"
         assert unified_event[5] != source_event[6]
-        assert owner.execute(
+        assert medallion_reader.execute(
             "SELECT count(*) FROM bronze.event_variants WHERE origin_kind='live_provider'"
         ).fetchone() == (1,)
-        assert owner.execute("SELECT count(*) FROM silver.option_stream_revisions").fetchone() == (1,)
-        assert owner.execute("SELECT count(*) FROM silver.option_stream_observations").fetchone() == (2,)
-        unified_revision = owner.execute(
+        assert medallion_reader.execute("SELECT count(*) FROM silver.option_stream_revisions").fetchone() == (1,)
+        assert medallion_reader.execute("SELECT count(*) FROM silver.option_stream_observations").fetchone() == (2,)
+        unified_revision = medallion_reader.execute(
             """
             SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
                    bronze_envelope_hash, bronze_recording_fingerprint,
@@ -330,7 +330,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
                 FROM silver.option_stream_revisions
                 """
             ).fetchone()
-            unified_observations = owner.execute(
+            unified_observations = medallion_reader.execute(
                 """
                 SELECT source_ordinal, bronze_snapshot_id, bronze_capture_event_id,
                        bronze_envelope_hash, bronze_recording_fingerprint,
@@ -354,7 +354,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
             ).fetchall()
         assert unified_revision == legacy_revision
         assert unified_observations == legacy_observations
-        unified_gold = owner.execute(
+        unified_gold = medallion_reader.execute(
             """
             SELECT feature_revision_id, silver_revision_id,
                    feature_context, feature_context_sha256
@@ -369,7 +369,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
                 FROM gold.option_chain_feature_sets
                 """
             ).fetchall()
-            unified_features = owner.execute(
+            unified_features = medallion_reader.execute(
                 """
                 SELECT feature_revision_id, feature_ordinal, feature_record
                 FROM gold.option_chain_feature_observations
@@ -398,14 +398,14 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         ] == [
             (row[0], row[1], without_audit_job(row[2])) for row in legacy_features
         ]
-        feature = owner.execute("SELECT feature_context FROM gold.option_chain_feature_sets").fetchone()
+        feature = medallion_reader.execute("SELECT feature_context FROM gold.option_chain_feature_sets").fetchone()
         assert feature is not None
         assert b'"silver_audit_verified":true' in feature[0]
         assert b'"decision_eligibility_asserted":false' in feature[0]
-        assert owner.execute(
+        assert medallion_reader.execute(
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'normalize.option_stream_silver@2'"
         ).fetchone() == (1,)
-        assert owner.execute(
+        assert medallion_reader.execute(
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'build.option_chain_features@1'"
         ).fetchone() == (1,)
 
