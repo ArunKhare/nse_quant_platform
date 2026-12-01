@@ -320,8 +320,8 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
             FROM silver.option_stream_revisions
             """
         ).fetchone()
-        with duckdb.connect(str(sidecar_silver_path), read_only=True) as legacy_silver:
-            legacy_revision = legacy_silver.execute(
+        with duckdb.connect(str(sidecar_silver_path), read_only=True) as legacy_silver_reader:
+            legacy_revision = legacy_silver_reader.execute(
                 """
                 SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
                        bronze_envelope_hash, bronze_recording_fingerprint,
@@ -341,7 +341,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
                 FROM silver.option_stream_observations ORDER BY source_ordinal
                 """
             ).fetchall()
-            legacy_observations = legacy_silver.execute(
+            legacy_observations = legacy_silver_reader.execute(
                 """
                 SELECT source_ordinal, bronze_snapshot_id, bronze_capture_event_id,
                        bronze_envelope_hash, bronze_recording_fingerprint,
