@@ -958,3 +958,44 @@ def test_owner_manages_bounded_black76_gold_build_on_existing_connection(tmp_pat
     assert receipt["status"] == "PUBLISHED"
     assert receipt["owner_managed"] is True
     assert receipt["decision_eligibility_asserted"] is False
+
+
+def test_owner_retrieves_black76_gold_with_exact_as_of_read_only_reader(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    calls: dict[str, object] = {}
+
+    def retrieve(conn, **kwargs):
+        calls["database_path"] = conn.execute(
+            "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+        ).fetchone()[0]
+        calls["readonly"] = conn.execute(
+            "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
+        ).fetchone()[0]
+        calls["kwargs"] = kwargs
+        return {
+            "status": "AVAILABLE",
+            "artifact": {"artifact_id": kwargs["artifact_id"]},
+            "artifact_sha256": kwargs["expected_sha256"],
+            "decision_eligibility_asserted": False,
+        }
+
+    monkeypatch.setattr(consumer_module, "retrieve_research_gold_black76", retrieve)
+    as_of = datetime(2026, 11, 30, 10, 1, tzinfo=UTC)
+    result = consumer.retrieve_research_black76_as_of(
+        artifact_id="a" * 64,
+        expected_sha256="b" * 64,
+        as_of=as_of,
+    )
+
+    assert Path(str(calls["database_path"])).resolve() == consumer.medallion_db
+    assert calls["readonly"] is True
+    assert calls["kwargs"] == {
+        "artifact_id": "a" * 64,
+        "expected_sha256": "b" * 64,
+        "as_of": as_of,
+    }
+    assert result["status"] == "AVAILABLE"
+    assert result["owner_managed"] is True
+    assert result["decision_eligibility_asserted"] is False
