@@ -40,7 +40,7 @@ consumer migration and Quack activation remain separate gates. See
 | 3 | RD-03 | Read-only Redis process-health visibility | Implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
-| 6 | MD-02 | Bronze preservation and unified store ingestion | Native option-chain owner-ingestion, exact-pinned unified Bronze reader, same-database S2 persistence/replay, reference normalizers/resolver, continuous owner-side recording, and native IV30 Quack owner/paper-loop integration are user-QA-accepted (2026-11-30); native option-chain Silver quote projection is implemented with focused QA pending; enriched option-stream source-family migration, provider-authority review and operational acceptance remain open |
+| 6 | MD-02 | Bronze preservation and unified store ingestion | Implementation and local QA user-confirmed complete (2026-12-01); MD2-03..MD2-06 acceptance runner added for full source inventory, Silver/Gold and native IV30 parity, audit lineage, and isolated backup/restore rehearsal; actual configured-source acceptance remains operator-run; no sidecar retirement or writer cutover authorized |
 | 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
@@ -88,28 +88,24 @@ branch status must be read from the implementation evidence above:
   unimplemented code tranche.
 - MD-01 durable direct-capture handoff and the continuous single-writer
   consumer are implemented; sustained operational acceptance remains pending.
-- MD-02 is in progress. The journal-to-owner-to-unified-Bronze native
-  option-chain ingestion and exact-pinned reader regressions were user-QA-
-  accepted on 2026-11-30. Same-database native surface persistence, exact
-  read-only replay, provider replay, immutable retry and resolver-backed
-  artifact persistence are also user-QA-accepted. Three dataset-specific
-  native surface reference normalizers (expiry calendar, risk-free rate,
-  matched forward), exact Bronze-to-Silver replay/quarantine regressions and
-  shared Silver lineage fixes are user-QA-accepted. The exact-pinned resolver
-  and continuous owner-side S2 recording are user-QA-accepted. Native IV30
-  Quack transport, owner serving lifecycle and paper-loop reader cutover are
-  also user-QA-accepted on 2026-11-30; live execution and decision eligibility
-  remain disabled. The native option-chain Silver quote projection is now
-  implemented, with focused/full QA pending. Enriched option-stream migration,
-  provider-authority review, sidecar writer retirement and sustained
-  operational acceptance remain open.
+- MD-02 implementation and local QA are complete; user-confirmed on
+  2026-12-01. The implementation includes exact-pinned native option-chain
+  ingestion/replay, S2 surface persistence, source-family migration, native
+  IV30 migration, and unified option-stream Bronze/Silver/Gold processing.
+  MD2-03..MD2-06 are the separate acceptance gates: complete source inventory,
+  Silver/Gold and native IV30 replay parity, migration/audit lineage, and
+  isolated backup/restore recovery. The acceptance runner is implemented;
+  execution against the actual configured source files and retained reports
+  remains an operator action. Sidecar retirement, writer cutover, decision
+  eligibility and live execution remain disabled.
 - MD-03 and all downstream evidence, decision-context, dashboard and
   market_data.duckdb retirement work remain gated on MD-02 source contracts
   and Silver/Gold publication.
 
-Thus the sequence is not being reset or silently reordered: completed RD/MD-01
-code is retained, P0 operational acceptance remains open, and the next code
-tranche continues MD-02 before MD-03.
+Thus the sequence is not being reset or silently reordered: completed
+RD/MD-01 and MD-02 implementation are retained, P0 operational acceptance
+remains separate, and MD-03 remains gated on MD2-03..MD2-06 source and recovery
+acceptance.
 
 ### Separate P0 migration and operational acceptance
 
