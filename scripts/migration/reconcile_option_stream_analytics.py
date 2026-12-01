@@ -206,7 +206,7 @@ def reconcile_option_stream_analytics(
             (
                 revision_id, snapshot_id, capture_event_id, envelope_hash,
                 recording_fingerprint, source_label, context_sha256,
-                observation_count, quarantined_count, _recorded_at, source_job_id,
+                observation_count, _quarantined_count, _recorded_at, source_job_id,
             ) = revision
             if not isinstance(source_job_id, str) or not _silver_job_verified(
                 source_silver,
@@ -217,7 +217,7 @@ def reconcile_option_stream_analytics(
                 silver_mismatches.append(f"{revision_id}:SOURCE_AUDIT")
                 continue
             try:
-                payload = read_bronze_payload(
+                _payload = read_bronze_payload(
                     source_bronze,
                     source_label=source_label,
                     snapshot_id=snapshot_id,
