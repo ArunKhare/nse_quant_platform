@@ -1221,6 +1221,57 @@ class MedallionCaptureConsumer:
         ):
             raise ValueError("BLACK76_NATIVE_SILVER_QUOTES_INCOMPLETE_OR_UNSAFE")
 
+        quote_rows = conn.execute(
+            """
+            SELECT source_ordinal, revision_id, underlying, expiry, snapshot_ts,
+                   tradingsymbol, instrument_token, strike, option_type, lot_size,
+                   ltp, bid, ask, volume, oi, exchange_ts, trade_ts, quote_received_at,
+                   publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_quotes
+            WHERE capture_event_id=? AND envelope_hash=?
+            ORDER BY source_ordinal
+            """,
+            [pin["capture_event_id"], pin["envelope_hash"]],
+        ).fetchall()
+        if len(quote_rows) != len(snapshot["quotes"]):
+            raise ValueError("BLACK76_NATIVE_SILVER_QUOTE_ROWS_MISSING")
+        for ordinal, (row, quote) in enumerate(zip(quote_rows, snapshot["quotes"], strict=True)):
+            instrument = quote["instrument"]
+            exchange_ts = (
+                datetime.fromisoformat(str(quote["exchange_ts"])).astimezone(UTC)
+                if quote["exchange_ts"] is not None
+                else None
+            )
+            trade_ts = (
+                datetime.fromisoformat(str(quote["trade_ts"])).astimezone(UTC)
+                if quote["trade_ts"] is not None
+                else None
+            )
+            quote_received_at = datetime.fromisoformat(str(quote["received_at"])).astimezone(UTC)
+            if (
+                row[0] != ordinal
+                or row[1] != revision_id
+                or row[2] != snapshot["underlying"]
+                or str(row[3]) != str(snapshot["expiry"])
+                or row[4] != source_clock
+                or row[5] != instrument["tradingsymbol"]
+                or row[6] != instrument["instrument_token"]
+                or row[7] != instrument["strike"]
+                or row[8] != instrument["option_type"]
+                or row[9] != instrument["lot_size"]
+                or row[10] != quote["ltp"]
+                or row[11] != quote["bid"]
+                or row[12] != quote["ask"]
+                or row[13] != quote["volume"]
+                or row[14] != quote["oi"]
+                or row[15] != exchange_ts
+                or row[16] != trade_ts
+                or row[17] != quote_received_at
+                or row[18] is not False
+                or row[19] is not False
+            ):
+                raise ValueError("BLACK76_NATIVE_SILVER_QUOTE_SOURCE_MISMATCH")
+
         receipts = conn.execute(
             """
             SELECT parent_job_id, job_id, lineage_sha256, source_snapshots,
