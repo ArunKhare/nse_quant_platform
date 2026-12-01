@@ -356,7 +356,7 @@ uv run python scripts/migration/import_historical_option_stream_bronze_to_owner.
   --start-date 2026-10-18 `
   --end-date 2026-11-18 `
   --max-batch 100 `
-  --code-revision (git rev-parse HEAD)
+  --code-revision $(git rev-parse HEAD)
 ```
 
 The source path is explicit because historical Bronze may be stored separately
