@@ -88,7 +88,10 @@ def _source_events(source: Any) -> list[tuple[Any, ...]]:
     ).fetchone()
     if tables != (1,):
         raise ValueError("NATIVE_IV30_SOURCE_BRONZE_SCHEMA_MISSING")
-    return source.execute(
+    total_rows = source.execute("SELECT count(*) FROM bronze.event_variants").fetchone()
+    if total_rows is None:
+        raise ValueError("NATIVE_IV30_SOURCE_BRONZE_COUNT_UNAVAILABLE")
+    rows = source.execute(
         """
         SELECT capture_event_id, envelope_hash, source, capture_session_id,
                source_record_id, received_at, recorded_at, exchange_ts,
@@ -100,6 +103,9 @@ def _source_events(source: Any) -> list[tuple[Any, ...]]:
         """,
         [SOURCE],
     ).fetchall()
+    if len(rows) != total_rows[0]:
+        raise ValueError("NATIVE_IV30_SOURCE_BRONZE_HAS_UNCLASSIFIED_EVENT_FAMILIES")
+    return rows
 
 
 def _surface_rows(source: Any) -> list[tuple[Any, ...]]:
