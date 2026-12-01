@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -7,24 +8,63 @@ from typing import Any
 import duckdb
 import pytest
 
-from scripts.migration.accept_medallion_migration import (
-    _json_digest,
-    accept,
-)
-from scripts.migration.inventory_medallion_sources import build_inventory
+from scripts.migration.accept_medallion_migration import _json_digest, accept
+from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED, build_inventory
 
 
-def _write_report(path: Path, report: dict[str, Any]) -> None:
-    report["report_sha256"] = _json_digest(report)
-    path.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+ARTIFACT_FAMILIES = {"kite_capture_journal", "immutable_market_state_snapshots"}
 
 
-def _reconciliation() -> dict[str, Any]:
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _complete_inventory(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Path]]:
+    databases: list[tuple[str, Path, dict[str, Any]]] = []
+    artifact_roots: list[tuple[str, Path, dict[str, Any]]] = []
+    paths: dict[str, Path] = {}
+    metadata = {
+        "owner": "test_owner",
+        "writer": "test_writer",
+        "readers": ["test_reader"],
+        "writer_lock_status": "NOT_HELD",
+    }
+    for family in DEFAULT_REQUIRED:
+        if family in ARTIFACT_FAMILIES:
+            root = tmp_path / family
+            root.mkdir()
+            (root / "segment.json").write_text('{"segment":1}', encoding="utf-8")
+            artifact_roots.append((family, root, dict(metadata)))
+            paths[family] = root
+            continue
+        database = tmp_path / f"{family}.duckdb"
+        with duckdb.connect(str(database)) as conn:
+            if family == "legacy_market_data":
+                conn.execute("CREATE SCHEMA bronze")
+                conn.execute("CREATE TABLE bronze.events (event_id VARCHAR, value INTEGER)")
+                conn.execute("INSERT INTO bronze.events VALUES ('event-1', 42), ('event-2', 84)")
+            else:
+                conn.execute("CREATE TABLE inventory_marker (family VARCHAR)")
+                conn.execute("INSERT INTO inventory_marker VALUES (?)", [family])
+        databases.append((family, database, dict(metadata)))
+        paths[family] = database
+    return build_inventory(databases, artifact_roots, DEFAULT_REQUIRED), paths
+
+
+def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
+    bronze_families = (
+        "option_stream_live_bronze",
+        "option_stream_historical_bronze",
+    )
     return {
         "schema_version": "medallion-source-family-reconciliation@1",
         "status": "PASS",
         "option_stream_bronze": {
             "status": "PASS",
+            "source_sidecars": [
+                {"path": str(paths[family].resolve()), "event_count": 1}
+                for family in bronze_families
+            ],
             "missing_in_unified": [],
             "source_target_mismatches": [],
             "migration_receipt_errors": [],
@@ -32,6 +72,9 @@ def _reconciliation() -> dict[str, Any]:
         },
         "option_stream_silver_gold": {
             "status": "PASS",
+            "source_bronze_database_sha256": _sha(paths["option_stream_live_bronze"]),
+            "source_silver_database_sha256": _sha(paths["option_stream_silver"]),
+            "source_gold_database_sha256": _sha(paths["option_stream_gold"]),
             "missing_silver_revisions": [],
             "missing_source_silver_revisions": [],
             "silver_replay_mismatches": [],
@@ -42,6 +85,9 @@ def _reconciliation() -> dict[str, Any]:
         },
         "native_iv30": {
             "status": "PASS",
+            "source_bronze_database_sha256": _sha(paths["native_iv30_bronze"]),
+            "source_silver_database_sha256": _sha(paths["native_iv30_silver"]),
+            "source_surface_record_count": 0,
             "missing_bronze_receipts": [],
             "bronze_replay_mismatches": [],
             "missing_surface_receipts": [],
@@ -54,47 +100,17 @@ def _reconciliation() -> dict[str, Any]:
     }
 
 
-def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Path) -> None:
-    source = tmp_path / "source.duckdb"
-    with duckdb.connect(str(source)) as conn:
-        conn.execute("CREATE SCHEMA bronze")
-        conn.execute("CREATE TABLE bronze.events (event_id VARCHAR, value INTEGER)")
-        conn.execute("INSERT INTO bronze.events VALUES ('event-1', 42), ('event-2', 84)")
+def _write_report(path: Path, report: dict[str, Any]) -> None:
+    report["report_sha256"] = _json_digest(report)
+    path.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
-    artifact_root = tmp_path / "capture-journal"
-    artifact_root.mkdir()
-    (artifact_root / "segment.json").write_text('{"segment":1}', encoding="utf-8")
-    inventory = build_inventory(
-        [
-            (
-                "source_family",
-                source,
-                {
-                    "owner": "source_owner",
-                    "writer": "source_writer",
-                    "readers": ["medallion_owner"],
-                    "writer_lock_status": "NOT_HELD",
-                },
-            )
-        ],
-        [
-            (
-                "capture_journal",
-                artifact_root,
-                {
-                    "owner": "kite_stream",
-                    "writer": "kite_stream",
-                    "readers": ["medallion_owner"],
-                    "writer_lock_status": "NOT_HELD",
-                },
-            )
-        ],
-        ("source_family", "capture_journal"),
-    )
+
+def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Path) -> None:
+    inventory, paths = _complete_inventory(tmp_path)
     inventory_path = tmp_path / "inventory.json"
     reconciliation_path = tmp_path / "reconciliation.json"
     _write_report(inventory_path, inventory)
-    _write_report(reconciliation_path, _reconciliation())
+    _write_report(reconciliation_path, _reconciliation(paths))
 
     report = accept(
         inventory_path,
@@ -114,7 +130,7 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
     database_restore = next(
         Path(item["restored_path"])
         for item in report["recovery_items"]
-        if item["kind"] == "duckdb"
+        if item["family"] == "legacy_market_data"
     )
     with duckdb.connect(str(database_restore), read_only=True) as conn:
         assert conn.execute("SELECT * FROM bronze.events ORDER BY event_id").fetchall() == [
@@ -124,7 +140,7 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
     artifact_restore = next(
         Path(item["restored_path"])
         for item in report["recovery_items"]
-        if item["kind"] == "artifact_root"
+        if item["family"] == "kite_capture_journal"
     )
     assert (artifact_restore / "segment.json").read_text(encoding="utf-8") == '{"segment":1}'
     assert report["sidecar_retirement_authorized"] is False
@@ -134,29 +150,10 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
 
 
 def test_acceptance_fails_closed_on_lineage_exceptions(tmp_path: Path) -> None:
-    source = tmp_path / "source.duckdb"
-    with duckdb.connect(str(source)) as conn:
-        conn.execute("CREATE TABLE events (event_id VARCHAR)")
-        conn.execute("INSERT INTO events VALUES ('event-1')")
-    inventory = build_inventory(
-        [
-            (
-                "source_family",
-                source,
-                {
-                    "owner": "source_owner",
-                    "writer": "source_writer",
-                    "readers": ["none"],
-                    "writer_lock_status": "NOT_HELD",
-                },
-            )
-        ],
-        [],
-        ("source_family",),
-    )
+    inventory, paths = _complete_inventory(tmp_path)
     inventory_path = tmp_path / "inventory.json"
     reconciliation_path = tmp_path / "reconciliation.json"
-    reconciliation = _reconciliation()
+    reconciliation = _reconciliation(paths)
     reconciliation["option_stream_bronze"]["migration_receipt_errors"] = [
         "MIGRATION_RECEIPT_MISSING:event-1"
     ]
