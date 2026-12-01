@@ -198,6 +198,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
 
     outcomes = consumer.run_once()
     option_outcome = next(item for item in outcomes if item["status"] == "OPTION_STREAM_PROCESSED")
+    assert option_outcome["bronze_migrated"] == 1
     assert option_outcome["silver_built"] == 1
     assert option_outcome["gold_built"] == 1
 
