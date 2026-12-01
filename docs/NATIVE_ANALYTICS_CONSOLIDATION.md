@@ -70,6 +70,58 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 
 The remaining MD-03 closure work is broader than this native Black-76 path: (1) the option-stream Gold feature contract explicitly does not publish a decision bundle; (2) native S2 surface recordings remain Silver evidence and are not part of a common Gold publication; (3) complete Gold coverage for the approved spot/candle, multi-timeframe, RV/HAR-RV, VRP and regime families is not yet demonstrated; and (4) there is no atomic published context binding all required Gold builds, regimes, evidence evaluations, policy/strategy versions, quality/freshness and market-as-of/knowledge-cutoff clocks for the decision loop and dashboard. Do not introduce another pricing kernel, writer, implicit latest-row selection or eligibility escalation.
 
+## 3.4 Legacy analytical retirement boundary — authoritative MD-03 rule
+
+The legacy analytical system is being retired. Historical migration is limited
+to source observations that cannot be reconstructed from the target capture
+path and have explicit provenance:
+
+- provider-captured market observations/candles required as Bronze/Silver
+  source history; and
+- RV observations captured at option-stream time, preserved as source
+  observations with their original event/as-of clocks, receipt/recording
+  clocks, provider/capture identity and exact payload lineage.
+
+No legacy-derived feature, indicator, regime, IV, VRP, or Gold bundle output is
+a migration input or an authoritative target artifact. In particular,
+`legacy_spot_features_gold.py`, `legacy_market_regimes_gold.py`,
+`legacy_spot_candles_gold.py`, `legacy_daily_rv_gold.py`,
+`legacy_underlying_iv_gold.py`, and `legacy_market_gold_bundle.py` are
+reference-only during the transition. Their persisted outputs are not copied
+into target Gold and the research-only legacy bundle is not a target
+decision-context dependency.
+
+The target calculation path is exclusively:
+
+```text
+approved provider source observations + option-stream-time RV captures
+    -> Bronze (immutable source payloads and capture lineage)
+    -> Silver (canonical validated provider observations/candles)
+    -> Gold (native, versioned calculations from exact Silver/source pins)
+    -> atomic point-in-time decision context
+```
+
+Spot candles, spot features, multi-timeframe features, daily RV/HAR-RV, IV30,
+VRP and market regimes are calculated by governed Medallion-native builders.
+A legacy formula may be inspected as historical reference, but its output,
+stored feature value, or regime label must not be treated as native truth.
+Any reused methodology must be re-expressed as a versioned native calculation
+with explicit inputs, availability clocks, quality rules and deterministic
+replay. Missing source history remains missing; no legacy Gold backfill,
+synthetic candle, interpolated feature or inferred regime may conceal it.
+
+The captured RV observations are retained as observations, not silently
+substituted for recalculated daily RV. A native RV build must distinguish
+captured RV inputs from independently recomputed RV outputs and pin both
+lineages where both are used. VRP may consume only the approved native,
+point-in-time IV30 and RV artifacts. Regime classification must consume
+versioned native Gold features and its explicit regime policy/version.
+
+Decision eligibility remains false until all required native Gold families
+are complete, causally available, quality-validated, exactly replayable and
+bound into the atomic context publication. This boundary does not authorize
+writer cutover, source deletion, sidecar retirement or live execution.
+
 ## 4. Required unified Gold artifact contract
 
 Each persisted analytics build must retain, at minimum:
