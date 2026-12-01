@@ -639,11 +639,18 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     margin = _finite(har_document.get("forecast_error_margin"), "HAR_RV_MARGIN", minimum=0.0)
     configured = _finite(policy_document.get("configured_minimum_vrp"), "CONFIGURED_MINIMUM", minimum=0.0)
     effective = configured + margin
-    if not math.isfinite(effective) or iv_value <= 0.0 or rv_value <= 0.0:
+    if not math.isfinite(effective) or iv_value <= 0.0 or iv_value >= 5.0 or rv_value <= 0.0:
         raise VRPGoldRejected("VRP_GOLD_SEMANTIC_INPUT_INVALID")
     vrp_value = _finite(gate_document.get("variance_risk_premium"), "VRP_VALUE")
     iv_surface_clock = _clock(iv30_document.get("surface_as_of"), "IV30_SURFACE_AS_OF")
     iv_available_clock = _clock(iv30_document.get("available_at"), "IV30_AVAILABLE_AT")
+    iv_source_clock = _clock(iv30_document.get("source_time"), "IV30_SOURCE_TIME")
+    iv_received_clock = _clock(iv30_document.get("received_at"), "IV30_RECEIVED_AT")
+    iv_lower_expiry = _clock(iv30_document.get("lower_expiry"), "IV30_LOWER_EXPIRY")
+    iv_upper_expiry = _clock(iv30_document.get("upper_expiry"), "IV30_UPPER_EXPIRY")
+    iv_upper_weight = _finite(
+        iv30_document.get("upper_weight"), "IV30_UPPER_WEIGHT", minimum=0.0
+    )
     har_market_clock = _clock(har_document.get("market_as_of"), "HAR_RV_MARKET_AS_OF")
     har_knowledge_clock = _clock(har_document.get("knowledge_cutoff"), "HAR_RV_KNOWLEDGE_CUTOFF")
     har_published_clock = _clock(har_document.get("published_at"), "HAR_RV_PUBLISHED_AT")
@@ -655,7 +662,13 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or not _pin(iv30_document.get("surface_sha256"))
         or not isinstance(iv30_document.get("recording_job_id"), str)
         or not iv30_document["recording_job_id"]
-        or iv_available_clock < iv_surface_clock
+        or iv_value >= 5.0
+        or not iv_source_clock <= iv_received_clock <= iv_surface_clock <= iv_available_clock <= as_of_clock
+        or (as_of_clock - iv_source_clock).total_seconds() > max_age
+        or (as_of_clock - iv_surface_clock).total_seconds() > max_age
+        or not iv_surface_clock < iv_lower_expiry <= iv_surface_clock + timedelta(days=30) <= iv_upper_expiry
+        or iv_upper_weight > 1.0
+        or not _pin(har_document.get("source_manifest_sha256"))
         or har_document.get("method") != HAR_RV_METHOD
         or har_document.get("version") != HAR_RV_VERSION
         or har_document.get("measure") != HAR_RV_MEASURE
