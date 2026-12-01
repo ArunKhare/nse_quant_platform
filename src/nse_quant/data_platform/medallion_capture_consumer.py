@@ -1201,8 +1201,10 @@ class MedallionCaptureConsumer:
         now: datetime | None = None,
     ) -> list[dict[str, object]]:
         """Publish bounded native MTF Gold builds for explicitly configured intervals."""
-        settings = self.warmup_settings
-        if settings is None or not bool(getattr(settings, "enabled", False)):
+        if self.warmup_settings is None:
+            return []
+        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        if not warmup.enabled:
             return []
         calendar = self.trading_calendar
         if calendar is None:
@@ -1210,7 +1212,7 @@ class MedallionCaptureConsumer:
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("MULTI_TIMEFRAME_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        policy_settings = list(getattr(settings, "policies"))
+        policy_settings = list(warmup.policies)
         timeframes = tuple(
             dict.fromkeys(
                 str(item.timeframe)
@@ -1220,12 +1222,12 @@ class MedallionCaptureConsumer:
         )
         if not timeframes:
             return []
-        interval_seconds = int(getattr(settings, "evaluation_interval_seconds"))
-        max_instruments = int(getattr(settings, "max_instruments_per_cycle"))
+        interval_seconds = warmup.evaluation_interval_seconds
+        max_instruments = warmup.max_instruments_per_cycle
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("MULTI_TIMEFRAME_GOLD_SCHEDULE_BOUNDS_INVALID")
         timeframe_key = ",".join(timeframes)
-        instruments = list(getattr(settings, "instruments"))
+        instruments = list(warmup.instruments)
         scheduled = {
             (str(row[0]), int(row[1]), str(row[2])): row[3]
             for row in conn.execute(
