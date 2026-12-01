@@ -834,6 +834,8 @@ class MedallionCaptureConsumer:
                     source_batch_fingerprint VARCHAR NOT NULL,
                     source_first_job_id VARCHAR NOT NULL,
                     source_recorded_at TIMESTAMPTZ NOT NULL,
+                    source_ingest_sequence BIGINT,
+                    source_batch_committed_at TIMESTAMPTZ,
                     target_batch_key VARCHAR NOT NULL,
                     target_batch_fingerprint VARCHAR NOT NULL,
                     target_first_job_id VARCHAR NOT NULL,
@@ -843,6 +845,14 @@ class MedallionCaptureConsumer:
                     PRIMARY KEY (source_capture_event_id, source_envelope_hash)
                 )
                 """
+            )
+            conn.execute(
+                "ALTER TABLE medallion_audit.option_stream_historical_bronze_migrations "
+                "ADD COLUMN IF NOT EXISTS source_ingest_sequence BIGINT"
+            )
+            conn.execute(
+                "ALTER TABLE medallion_audit.option_stream_historical_bronze_migrations "
+                "ADD COLUMN IF NOT EXISTS source_batch_committed_at TIMESTAMPTZ"
             )
             initialize_analytics_warmup_store(conn)
             rbi_session_freeze_store.initialize(conn)
@@ -1805,8 +1815,8 @@ class MedallionCaptureConsumer:
                         SELECT e.source, e.capture_session_id, e.source_record_id,
                                e.received_at, e.exchange_ts, e.payload_format,
                                e.origin_kind, e.envelope_json, e.first_batch_key,
-                               e.first_job_id, e.recorded_at, b.job_id,
-                               b.batch_fingerprint, b.input_file_hash,
+                               e.first_job_id, e.recorded_at, e.ingest_sequence, b.job_id,
+                               b.batch_fingerprint, b.committed_at, b.input_file_hash,
                                b.input_events, b.inserted_variants, b.exact_retries,
                                b.conflict_variants
                         FROM bronze.event_variants e
@@ -1822,9 +1832,10 @@ class MedallionCaptureConsumer:
                     (
                         source_name, capture_session_id, source_record_id, received_at,
                         exchange_ts, payload_format, origin_kind, envelope_json,
-                        source_batch_key, source_first_job_id, source_recorded_at,
-                        source_batch_job_id, batch_fingerprint, input_file_hash,
-                        input_events, inserted_variants, exact_retries, conflict_variants,
+                        source_batch_key, source_first_job_id, source_recorded_at, source_sequence,
+                        source_batch_job_id, batch_fingerprint, source_batch_committed_at,
+                        input_file_hash, input_events, inserted_variants, exact_retries,
+                        conflict_variants,
                     ) = metadata
                     if (
                         source_name != "legacy_option_stream_historical_import"
@@ -1842,14 +1853,14 @@ class MedallionCaptureConsumer:
                     source_label_hash = source_label.partition(":")[2]
                     source_audit = source.execute(
                         """
-                        SELECT command_name, scope_ref, config_hash, parent_job_id, code_revision
+                        SELECT command_name, scope_ref, config_hash, parent_job_id, code_revision, created_at
                         FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
                         """,
                         [source_first_job_id],
                     ).fetchall()
                     source_history = source.execute(
                         """
-                        SELECT event_index, state
+                        SELECT event_index, state, recorded_at
                         FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
                         """,
                         [source_first_job_id],
@@ -1886,6 +1897,13 @@ class MedallionCaptureConsumer:
                         or len(source_audit[0][4]) != 40
                         or [(row[0], row[1]) for row in source_history]
                         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+                        or not (
+                            source_audit[0][5]
+                            <= source_history[0][2]
+                            <= source_history[1][2]
+                            <= source_history[2][2]
+                            and received_at <= source_batch_committed_at <= source_history[2][2]
+                        )
                         or len(migration_ledger) != 1
                         or migration_ledger[0]
                         != (
@@ -1925,6 +1943,7 @@ class MedallionCaptureConsumer:
                         """
                         SELECT source_batch_key, source_batch_fingerprint,
                                source_first_job_id, source_recorded_at,
+                               source_ingest_sequence, source_batch_committed_at,
                                target_batch_key, target_batch_fingerprint,
                                target_first_job_id, migration_job_id, status
                         FROM medallion_audit.option_stream_historical_bronze_migrations
@@ -1996,6 +2015,7 @@ class MedallionCaptureConsumer:
                                 [
                                     capture_event_id, envelope_hash, source_batch_key,
                                     source_fingerprint, source_first_job_id, source_recorded_at,
+                                    source_sequence, source_batch_committed_at,
                                     target_rows[0][1], target_rows[0][2], target_rows[0][0],
                                     migration_job_id, "MIGRATED", datetime.now(UTC),
                                 ],
@@ -2007,9 +2027,11 @@ class MedallionCaptureConsumer:
                             or existing[1] != source_fingerprint
                             or existing[2] != source_first_job_id
                             or existing[3] != source_recorded_at
-                            or existing[4] != target_batch_key
-                            or existing[5] != source_fingerprint
-                            or existing[8] != "MIGRATED"
+                            or existing[4] != source_sequence
+                            or existing[5] != source_batch_committed_at
+                            or existing[6] != target_batch_key
+                            or existing[7] != source_fingerprint
+                            or existing[10] != "MIGRATED"
                         ):
                             raise ValueError("OPTION_STREAM_HISTORICAL_MIGRATION_RECEIPT_CONFLICT")
                         target_rows = conn.execute(
@@ -2026,9 +2048,9 @@ class MedallionCaptureConsumer:
                             len(target_rows) != 1
                             or bytes(target_rows[0][0]) != payload
                             or target_rows[0][1] != envelope_json
-                            or target_rows[0][2] != existing[4]
-                            or target_rows[0][3] != existing[6]
-                            or target_rows[0][4] != existing[5]
+                            or target_rows[0][2] != existing[6]
+                            or target_rows[0][3] != existing[8]
+                            or target_rows[0][4] != existing[7]
                         ):
                             raise ValueError("OPTION_STREAM_HISTORICAL_TARGET_REPLAY_MISMATCH")
                         bronze_skipped += 1
