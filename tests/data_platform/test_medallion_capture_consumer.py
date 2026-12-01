@@ -834,6 +834,16 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
         return {"exact_retry": False, "conflicted": False}
 
     monkeypatch.setattr(native_surface_recording, "persist_medallion", persist)
+    monkeypatch.setattr(
+        consumer,
+        "_publish_native_research_gold_black76_on_connection",
+        lambda *_args, **_kwargs: {
+            "status": "PUBLISHED",
+            "artifact_id": "d" * 64,
+            "artifact_sha256": "e" * 64,
+            "decision_eligibility_asserted": False,
+        },
+    )
 
     result = consumer._run_native_surface_recording_cycle(
         cast(Any, object()),
