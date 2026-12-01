@@ -61,6 +61,9 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
         conn.execute("CREATE TABLE bronze.events (event_id VARCHAR, value INTEGER)")
         conn.execute("INSERT INTO bronze.events VALUES ('event-1', 42), ('event-2', 84)")
 
+    artifact_root = tmp_path / "capture-journal"
+    artifact_root.mkdir()
+    (artifact_root / "segment.json").write_text('{"segment":1}', encoding="utf-8")
     inventory = build_inventory(
         [
             (
@@ -74,8 +77,19 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
                 },
             )
         ],
-        [],
-        ("source_family",),
+        [
+            (
+                "capture_journal",
+                artifact_root,
+                {
+                    "owner": "kite_stream",
+                    "writer": "kite_stream",
+                    "readers": ["medallion_owner"],
+                    "writer_lock_status": "NOT_HELD",
+                },
+            )
+        ],
+        ("source_family", "capture_journal"),
     )
     inventory_path = tmp_path / "inventory.json"
     reconciliation_path = tmp_path / "reconciliation.json"
@@ -97,12 +111,22 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
         "MD2-05": "PASS",
         "MD2-06": "PASS",
     }
-    restored = Path(report["recovery_items"][0]["restored_path"])
-    with duckdb.connect(str(restored), read_only=True) as conn:
+    database_restore = next(
+        Path(item["restored_path"])
+        for item in report["recovery_items"]
+        if item["kind"] == "duckdb"
+    )
+    with duckdb.connect(str(database_restore), read_only=True) as conn:
         assert conn.execute("SELECT * FROM bronze.events ORDER BY event_id").fetchall() == [
             ("event-1", 42),
             ("event-2", 84),
         ]
+    artifact_restore = next(
+        Path(item["restored_path"])
+        for item in report["recovery_items"]
+        if item["kind"] == "artifact_root"
+    )
+    assert (artifact_restore / "segment.json").read_text(encoding="utf-8") == '{"segment":1}'
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
