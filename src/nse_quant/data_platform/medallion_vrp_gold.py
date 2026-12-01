@@ -155,7 +155,7 @@ def _read_internal_iv30(
     if not _pin(observation_id) or not _pin(expected_sha256):
         raise VRPGoldRejected("VRP_EXACT_IV30_SURFACE_PINS_REQUIRED")
     try:
-        _recording, recording_job_id = native_surface_recording.read_recording_metadata_owner(
+        _, recording_job_id = native_surface_recording.read_recording_metadata_owner(
             conn,
             observation_id=observation_id,
             expected_sha256=expected_sha256,
@@ -639,6 +639,8 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     margin = _finite(har_document.get("forecast_error_margin"), "HAR_RV_MARGIN", minimum=0.0)
     configured = _finite(policy_document.get("configured_minimum_vrp"), "CONFIGURED_MINIMUM", minimum=0.0)
     effective = configured + margin
+    if not math.isfinite(effective) or iv_value <= 0.0 or rv_value <= 0.0:
+        raise VRPGoldRejected("VRP_GOLD_SEMANTIC_INPUT_INVALID")
     vrp_value = _finite(gate_document.get("variance_risk_premium"), "VRP_VALUE")
     iv_surface_clock = _clock(iv30_document.get("surface_as_of"), "IV30_SURFACE_AS_OF")
     iv_available_clock = _clock(iv30_document.get("available_at"), "IV30_AVAILABLE_AT")
