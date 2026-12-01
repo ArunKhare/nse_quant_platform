@@ -204,45 +204,48 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
     with duckdb.connect(str(bronze_path), read_only=True) as source:
         source_event = source.execute(
             """
-            SELECT capture_event_id, envelope_hash, payload, first_job_id,
-                   recorded_at, first_batch_key
+            SELECT capture_event_id, envelope_hash, payload, envelope_json,
+                   first_job_id, recorded_at, first_batch_key
             FROM bronze.event_variants
             """
         ).fetchone()
         assert source_event is not None
         source_fingerprint = source.execute(
             "SELECT batch_fingerprint FROM bronze.ingest_batches WHERE batch_key=?",
-            [source_event[5]],
+            [source_event[6]],
         ).fetchone()[0]
 
     with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
         unified_event = owner.execute(
             """
-            SELECT capture_event_id, envelope_hash, payload, first_job_id, first_batch_key
+            SELECT capture_event_id, envelope_hash, payload, envelope_json, first_job_id, first_batch_key
             FROM bronze.event_variants
             """
         ).fetchone()
         assert unified_event is not None
-        assert unified_event[:3] == source_event[:3]
+        assert unified_event[:4] == source_event[:4]
         migration = owner.execute(
             """
             SELECT source_capture_event_id, source_envelope_hash,
                    source_batch_fingerprint, source_first_job_id,
                    source_recorded_at, source_ingest_sequence,
-                   source_batch_committed_at, target_batch_fingerprint, status
+                   source_batch_committed_at, target_batch_fingerprint,
+                   target_first_job_id, migration_job_id, status
             FROM medallion_audit.option_stream_bronze_migrations
             """
         ).fetchone()
         assert migration is not None
         assert migration[:2] == source_event[:2]
         assert migration[2] == source_fingerprint
-        assert migration[3] == source_event[3]
-        assert migration[4] == source_event[4]
+        assert migration[3] == source_event[4]
+        assert migration[4] == source_event[5]
         assert migration[5] is not None
         assert migration[6] is not None
         assert migration[7] == source_fingerprint
-        assert migration[8] == "MIGRATED"
-        assert unified_event[4] != source_event[5]
+        assert migration[8] == unified_event[4]
+        assert migration[9] is not None
+        assert migration[10] == "MIGRATED"
+        assert unified_event[5] != source_event[6]
         assert owner.execute(
             "SELECT count(*) FROM bronze.event_variants WHERE origin_kind='live_provider'"
         ).fetchone() == (1,)
