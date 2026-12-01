@@ -1752,8 +1752,6 @@ class MedallionCaptureConsumer:
         try:
             from migration.build_option_stream_silver import (
                 BRONZE_PAYLOAD_FORMAT,
-                SILVER_COMMAND,
-                SILVER_VERSION,
                 bronze_snapshot_ids,
                 build_silver_snapshot,
                 read_bronze_payload,
@@ -1762,8 +1760,6 @@ class MedallionCaptureConsumer:
         except ModuleNotFoundError:
             from scripts.migration.build_option_stream_silver import (
                 BRONZE_PAYLOAD_FORMAT,
-                SILVER_COMMAND,
-                SILVER_VERSION,
                 bronze_snapshot_ids,
                 build_silver_snapshot,
                 read_bronze_payload,
@@ -1874,7 +1870,7 @@ class MedallionCaptureConsumer:
                         """,
                         [
                             underlying,
-                            datetime.fromisoformat(json.loads(payload)["snapshot"]["trading_date"]).date(),
+                            date.fromisoformat(json.loads(payload)["snapshot"]["trading_date"]),
                             received_at,
                             source_label,
                         ],
