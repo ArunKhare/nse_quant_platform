@@ -101,6 +101,12 @@ def _read_migrated_sidecar_recording(
         source != "native_option_chain_snapshot_artifact"
         or payload_format != CODEC_VERSION
         or origin_kind not in {"live_provider", "historical_import"}
+        or not isinstance(session_id, str)
+        or not session_id
+        or not isinstance(source_record_id, str)
+        or not source_record_id
+        or type(ingest_sequence) is not int
+        or ingest_sequence < 1
         or not isinstance(payload_value, (bytes, bytearray))
         or not isinstance(envelope_json, str)
         or _sha(envelope_json.encode("utf-8")) != envelope_hash
@@ -117,6 +123,13 @@ def _read_migrated_sidecar_recording(
     if not isinstance(snapshot, dict):
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SNAPSHOT_REQUIRED")
     expected_event_id = _sha(_canonical([source, session_id, source_record_id]))
+    if (
+        _canonical(envelope).decode("utf-8") != envelope_json
+        or envelope.get("envelope_version") != 1
+        or _aware(received_at) != _aware(datetime.fromisoformat(str(envelope["received_at"])))
+        or (exchange_ts is not None and _aware(exchange_ts) != _aware(datetime.fromisoformat(str(envelope["exchange_ts"]))))
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_ENVELOPE_CLOCK_MISMATCH")
     if (
         event_id != expected_event_id
         or document.get("source_label") != source_label
