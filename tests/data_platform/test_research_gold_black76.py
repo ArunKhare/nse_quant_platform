@@ -143,6 +143,45 @@ def test_build_and_replay_research_gold_black76_surface():
     assert result["decision_eligibility_asserted"] is False
 
 
+def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_as_of():
+    source_at = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
+    valuation_at = source_at + timedelta(seconds=30)
+    calendar, forwards, rates, observations = _evidence(source_at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": source_at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    source_sha = adapter._sha(adapter._canonical(source))
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    result = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=valuation_at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": valuation_at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    assert result["bundle"]["result"]["iv30"]["iv"] == pytest.approx(0.25)
+    assert result["evidence_pins"]["snapshot_ts"] == valuation_at.isoformat()
+    assert result["decision_eligibility_asserted"] is False
+
+
 def test_research_gold_black76_rejects_missing_original_quote_clock():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
