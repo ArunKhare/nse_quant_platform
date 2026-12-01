@@ -11,8 +11,14 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.live_option_stream_bronze import option_stream_bronze_path
+from nse_quant.data_platform.native_iv30_store import NativeIV30StorePaths
+from nse_quant.persistence.store_paths import OperationalStore, operational_store_path
+
 DEFAULT_REQUIRED = (
     "legacy_market_data",
+    "operational_market_data",
     "option_stream_live_bronze",
     "option_stream_historical_bronze",
     "option_stream_silver",
@@ -31,6 +37,55 @@ TIME_COLUMNS = (
     "event_ts", "exchange_ts", "received_at", "recorded_at", "created_at",
     "committed_at", "as_of", "timestamp", "ts", "session_date", "trading_date",
 )
+
+
+def configured_database_specs() -> list[tuple[str, Path]]:
+    """Resolve source paths that are explicitly governed by current application settings."""
+    settings = get_settings()
+    owner_db = Path(settings.medallion.root_path).expanduser() / "medallion.duckdb"
+    native_paths = NativeIV30StorePaths.from_settings(settings)
+    return [
+        ("legacy_market_data", Path(settings.storage.db_path).expanduser()),
+        (
+            "operational_market_data",
+            operational_store_path(
+                OperationalStore.MARKET_DATA,
+                base_path=Path(settings.storage.db_path),
+            ),
+        ),
+        ("option_stream_live_bronze", option_stream_bronze_path(settings)),
+        (
+            "option_stream_silver",
+            Path(settings.medallion.silver.root_path).expanduser()
+            / "option_stream"
+            / "option_stream_silver.duckdb",
+        ),
+        (
+            "option_stream_gold",
+            Path(settings.medallion.gold.root_path).expanduser()
+            / "option_stream"
+            / "option_stream_gold.duckdb",
+        ),
+        ("native_iv30_bronze", native_paths.bronze),
+        ("native_iv30_silver", native_paths.silver),
+        ("black76_gold", owner_db),
+        ("reference_data", owner_db),
+        (
+            "decisions",
+            operational_store_path(
+                OperationalStore.DECISIONS,
+                base_path=Path(settings.storage.db_path),
+            ),
+        ),
+        (
+            "paper_orders",
+            operational_store_path(
+                OperationalStore.PAPER_ORDERS,
+                base_path=Path(settings.storage.db_path),
+            ),
+        ),
+        ("other_analytics", Path(settings.storage.db_path).expanduser()),
+    ]
 
 
 def _sha(path: Path) -> str:
@@ -263,6 +318,7 @@ def build_inventory(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--discover-configured", action="store_true")
     parser.add_argument("--database", action="append", type=_assignment, default=[])
     parser.add_argument("--artifact-root", action="append", type=_assignment, default=[])
     parser.add_argument("--owner", action="append", type=_assignment, default=[])
@@ -286,7 +342,18 @@ def main(argv: list[str] | None = None) -> int:
                 [part.strip() for part in str(value).split(",") if part.strip()]
                 if key == "readers" else str(value)
             )
-    databases = [(family, path, metadata.get(family, {})) for family, path in args.database]
+    database_paths = list(args.database)
+    explicit_families = {family for family, _path in database_paths}
+    if args.discover_configured:
+        database_paths.extend(
+            (family, path)
+            for family, path in configured_database_specs()
+            if family not in explicit_families
+        )
+    databases = [
+        (family, path, metadata.get(family, {}))
+        for family, path in database_paths
+    ]
     roots = [(family, path, metadata.get(family, {})) for family, path in args.artifact_root]
     report = build_inventory(
         databases,
