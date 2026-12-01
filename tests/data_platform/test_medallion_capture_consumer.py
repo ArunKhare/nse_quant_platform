@@ -848,11 +848,6 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
     monkeypatch.setattr(native_surface_recording, "persist_medallion", persist)
     monkeypatch.setattr(
         consumer,
-        "_existing_native_research_gold_schedule_outcome",
-        lambda *_args, **_kwargs: None,
-    )
-    monkeypatch.setattr(
-        consumer,
         "_publish_native_research_gold_black76_on_connection",
         lambda *_args, **_kwargs: {
             "status": "PUBLISHED",
