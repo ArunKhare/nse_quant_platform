@@ -376,7 +376,7 @@ def migrate_native_iv30_sidecars(
         )
         if _sha_file(bronze_path) != bronze_sha or _sha_file(silver_path) != silver_sha:
             raise ValueError("NATIVE_IV30_SOURCE_CHANGED_DURING_MIGRATION")
-    return {
+    report = {
         "schema_version": "native-iv30-sidecar-migration@1",
         "source_bronze_database_sha256": bronze_sha,
         "source_silver_database_sha256": silver_sha,
@@ -386,6 +386,10 @@ def migrate_native_iv30_sidecars(
         "writer_cutover_authorized": False,
         "decision_eligibility_asserted": False,
     }
+    report["report_sha256"] = hashlib.sha256(
+        json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return report
 
 
 def reconcile_native_iv30_sidecars(
@@ -502,7 +506,7 @@ def reconcile_native_iv30_sidecars(
         and target_event_receipts == len(source_events)
         and target_surface_receipts == len(source_surfaces)
     )
-    return {
+    report = {
         "schema_version": "native-iv30-sidecar-reconciliation@1",
         "source_bronze_database_sha256": bronze_sha,
         "source_silver_database_sha256": silver_sha,
@@ -520,3 +524,7 @@ def reconcile_native_iv30_sidecars(
         "writer_cutover_authorized": False,
         "decision_eligibility_asserted": False,
     }
+    report["report_sha256"] = hashlib.sha256(
+        json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return report
