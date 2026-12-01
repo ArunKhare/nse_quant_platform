@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.analytics import internal_cm_iv30_contract
@@ -30,7 +30,6 @@ from nse_quant.research.variance_risk_premium import evaluate_variance_risk_prem
 
 VERSION = "medallion-vrp-gold@1"
 COMMAND = "medallion.publish_vrp_gold@1"
-TABLE = "vrp_builds"
 SCHEMA_VERSION = 1
 MAX_IV30_AGE_SECONDS = 300.0
 MAX_DAILY_CLOSE_AGE_DAYS = 5
@@ -218,7 +217,12 @@ def _build_document(
     max_iv30_age_seconds: float,
     max_daily_close_age_days: int,
 ) -> tuple[dict[str, Any], datetime, datetime, float]:
-    if not isinstance(underlying, str) or not underlying or underlying != underlying.strip() or underlying != underlying.upper():
+    if (
+        not isinstance(underlying, str)
+        or not underlying
+        or underlying != underlying.strip()
+        or underlying != underlying.upper()
+    ):
         raise VRPGoldRejected("VRP_UNDERLYING_INVALID")
     payload = har_rv_record.get("payload")
     if not isinstance(payload, dict):
@@ -295,7 +299,10 @@ def _build_document(
         implied_volatility_source="internal_cm",
         implied_volatility_is_30d_constant_maturity=True,
     )
-    if gate.details.get("estimator_gate_eligible") is not True or gate.details.get("implied_volatility_gate_eligible") is not True:
+    if (
+        gate.details.get("estimator_gate_eligible") is not True
+        or gate.details.get("implied_volatility_gate_eligible") is not True
+    ):
         raise VRPGoldRejected("VRP_EVALUATOR_INPUT_ELIGIBILITY_MISMATCH")
     if (
         iv30_metadata.get("source") != "internal_cm"
@@ -435,7 +442,6 @@ def publish_vrp_gold(
         iv30_recording_job_id=iv_recording_job_id,
         har_rv_record=har_record,
         as_of=cutoff,
-        evaluated_at=evaluated,
         configured_minimum_vrp=configured_minimum_vrp,
         max_iv30_age_seconds=max_age,
         max_daily_close_age_days=max_daily_close_age_days,
@@ -691,7 +697,10 @@ def replay_vrp_gold(
         code_revision=code_revision,
         _persist=False,
     )
-    if result.get("build_id") != build_id or result.get("payload_sha256") != stored["payload_sha256"]:
+    if (
+        result.get("build_id") != build_id
+        or result.get("payload_sha256") != stored["payload_sha256"]
+    ):
         raise VRPGoldRejected("VRP_EXACT_REPLAY_MISMATCH")
     return {
         "status": "REPLAYED",
