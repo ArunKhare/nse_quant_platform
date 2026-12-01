@@ -522,7 +522,7 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     ):
         raise HARRVGoldRejected("HAR_RV_GOLD_AUDIT_INVALID")
     audit_clocks = [
-        audit_job[6], audit_events[0][2], published_clock, audit_events[1][2], audit_events[2][2]
+        audit_job[6], audit_events[0][2], audit_events[1][2], published_clock, audit_events[2][2]
     ]
     if any(
         not isinstance(clock, datetime)
