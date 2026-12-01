@@ -140,6 +140,14 @@ def _assert_inventory_reconciliation_consistent(
     ):
         raise ValueError("MD2_NATIVE_IV30_RECONCILIATION_INVENTORY_HASH_MISMATCH")
 
+    owner = inspected_file("black76_gold")
+    if (
+        reconciliation.get("owner_database_path") != str(Path(str(owner["path"])).resolve())
+        or reconciliation.get("owner_database_sha256") != owner["file_sha256"]
+        or reconciliation.get("owner_stable_during_reconciliation") is not True
+    ):
+        raise ValueError("MD2_OWNER_RECONCILIATION_INVENTORY_HASH_MISMATCH")
+
 
 def _assert_reconciliation(report: dict[str, Any]) -> None:
     if report.get("status") != "PASS":
