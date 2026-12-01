@@ -111,7 +111,7 @@ def test_combined_reconciliation_rejects_duplicate_source_and_owner_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     paths = _paths(tmp_path)
-    paths[1] = paths[0]
+    paths[6] = paths[0]
     called = False
 
     def should_not_run(*_args):
@@ -123,3 +123,30 @@ def test_combined_reconciliation_rejects_duplicate_source_and_owner_paths(
     with pytest.raises(SystemExit):
         combined.main(_args(paths, tmp_path / "report.json"))
     assert called is False
+
+
+def test_combined_reconciliation_allows_shared_option_stream_bronze_database(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = _paths(tmp_path)
+    paths[1] = paths[0]
+    output = tmp_path / "shared-source-report.json"
+    captured: list[list[Path]] = []
+    monkeypatch.setattr(
+        combined.reconcile_option_stream_medallion,
+        "reconcile",
+        lambda source_paths, _owner: captured.append(source_paths) or {"status": "PASS"},
+    )
+    monkeypatch.setattr(
+        combined,
+        "reconcile_option_stream_analytics",
+        lambda *_args: {"status": "PASS"},
+    )
+    monkeypatch.setattr(
+        combined,
+        "reconcile_native_iv30_sidecars",
+        lambda *_args: {"status": "PASS"},
+    )
+    assert combined.main(_args(paths, output)) == 0
+    assert captured == [[paths[0].resolve()]]
