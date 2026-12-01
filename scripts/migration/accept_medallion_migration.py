@@ -36,6 +36,11 @@ def _load_report(path: Path, *, schema_version: str) -> dict[str, Any]:
     return value
 
 
+def _has_symlink_component(path: Path) -> bool:
+    candidate = path.expanduser()
+    return any(part.is_symlink() for part in (candidate, *candidate.parents))
+
+
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -45,7 +50,7 @@ def _file_sha256(path: Path) -> str:
 
 
 def _artifact_manifest(root: Path) -> list[dict[str, Any]]:
-    if root.is_symlink() or not root.is_dir():
+    if _has_symlink_component(root) or not root.is_dir():
         raise ValueError(f"ARTIFACT_ROOT_MISSING_OR_UNSAFE:{root}")
     result: list[dict[str, Any]] = []
     for item in sorted(root.rglob("*")):
@@ -152,7 +157,7 @@ def _copy_verified(
 ) -> dict[str, Any]:
     family = str(entry["family"])
     source = Path(str(entry["path"]))
-    if source.is_symlink():
+    if _has_symlink_component(source):
         raise ValueError(f"MD2_SOURCE_SYMLINK:{family}")
     if "tables" in entry:
         if not source.is_file() or _file_sha256(source) != entry.get("file_sha256"):
@@ -260,8 +265,17 @@ def accept(
     output = output_path.expanduser()
     if roots[0] == roots[1] or roots[0] in roots[1].parents or roots[1] in roots[0].parents:
         raise ValueError("MD2_RECOVERY_ROOTS_MUST_BE_SEPARATE")
-    if output.is_symlink():
-        raise ValueError("MD2_OUTPUT_MUST_NOT_BE_SYMLINK")
+    if _has_symlink_component(output):
+        raise ValueError("MD2_OUTPUT_MUST_NOT_TRAVERSE_SYMLINKS")
+    if output.resolve() in {inventory_path.resolve(), reconciliation_path.resolve()}:
+        raise ValueError("MD2_OUTPUT_MUST_NOT_OVERWRITE_INPUT_REPORT")
+    if any(
+        output.resolve() == root.resolve()
+        or output.resolve() in root.resolve().parents
+        or root.resolve() in output.resolve().parents
+        for root in roots
+    ):
+        raise ValueError("MD2_OUTPUT_MUST_BE_OUTSIDE_RECOVERY_ROOTS")
     for root in roots:
         if root.exists() and (root.is_symlink() or any(root.iterdir())):
             raise ValueError(f"MD2_RECOVERY_ROOT_MUST_BE_NEW_OR_EMPTY:{root}")
