@@ -184,7 +184,7 @@ def _migrate_bronze_event(
             raise ValueError("NATIVE_IV30_SOURCE_BATCH_MISSING")
         source_batch_fingerprint, source_batch_committed_at = source_batch[0]
         existing = target.execute(
-            f"SELECT source_database_sha256, source_recording_fingerprint, target_batch_key, status "
+            "SELECT source_database_sha256, source_recording_fingerprint, target_batch_key, status "
             f"FROM {BRONZE_RECEIPTS} WHERE source_capture_event_id=? AND source_envelope_hash=?",
             [event_id, envelope_hash],
         ).fetchall()
@@ -440,7 +440,8 @@ def reconcile_native_iv30_sidecars(
                 event_mismatches.append(event_id)
             receipt = owner.execute(
                 f"SELECT source_database_sha256, source_recording_fingerprint, status "
-                f"FROM {BRONZE_RECEIPTS} WHERE source_capture_event_id=? AND source_envelope_hash=?",
+                f"FROM {BRONZE_RECEIPTS} WHERE source_capture_event_id=? "
+                "AND source_envelope_hash=?",
                 [event_id, envelope_hash],
             ).fetchall()
             if receipt != [(bronze_sha, source_fingerprint, "MIGRATED")]:
