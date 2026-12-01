@@ -422,6 +422,22 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
     )
     assert not any(item["status"] == "OPTION_STREAM_PROCESSED" for item in restarted.run_once())
 
+    from scripts.migration.reconcile_option_stream_analytics import (
+        reconcile_option_stream_analytics,
+    )
+
+    parity = reconcile_option_stream_analytics(
+        bronze_path,
+        sidecar_silver_path,
+        sidecar_gold_path,
+        medallion_root / "medallion.duckdb",
+    )
+    assert parity["status"] == "PASS"
+    assert parity["source_silver_revision_count"] == 1
+    assert not parity["silver_replay_mismatches"]
+    assert not parity["gold_replay_mismatches"]
+    assert parity["decision_eligibility_asserted"] is False
+
 
 def test_option_stream_bronze_migration_respects_owner_batch_bound_and_resumes(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
