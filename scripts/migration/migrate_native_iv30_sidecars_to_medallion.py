@@ -58,7 +58,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     temporary.replace(output)
     print(json.dumps(report, sort_keys=True))
-    return 0 if report["bronze"]["migrated_event_count"] + report["bronze"]["exact_retry_count"] == report["bronze"]["source_event_count"] and report["silver"]["migrated_surface_count"] + report["silver"]["exact_retry_count"] == report["silver"]["source_surface_count"] else 2)
+    bronze_complete = (
+        report["bronze"]["migrated_event_count"] + report["bronze"]["exact_retry_count"]
+        == report["bronze"]["source_event_count"]
+    )
+    silver_complete = (
+        report["silver"]["migrated_surface_count"] + report["silver"]["exact_retry_count"]
+        == report["silver"]["source_surface_count"]
+    )
+    return 0 if bronze_complete and silver_complete else 2
 
 
 if __name__ == "__main__":
