@@ -84,6 +84,23 @@ def _patch_history(monkeypatch) -> None:
     monkeypatch.setattr(har_gold, "MINIMUM_DAILY_OBSERVATIONS", 2)
     monkeypatch.setattr(
         har_gold,
+        "calibrate_har_rv_forecast_errors",
+        lambda _values: {
+            "method": "rolling_origin_absolute_annualized_variance_error",
+            "version": har_gold.HAR_RV_CALIBRATION_VERSION,
+            "minimum_samples": har_gold.CALIBRATION_MINIMUM_SAMPLES,
+            "samples": 30,
+            "horizon_sessions": 21,
+            "error_quantile": 0.90,
+            "gate_margin_eligible": True,
+            "diagnostic_only": False,
+            "reason": None,
+            "absolute_error_p90": 0.012,
+            "mean_absolute_error": 0.008,
+        },
+    )
+    monkeypatch.setattr(
+        har_gold,
         "forecast_har_rv_30d",
         lambda _values: (
             0.2,
@@ -120,6 +137,8 @@ def test_har_rv_gold_publishes_native_daily_rv_and_replays(monkeypatch) -> None:
         assert isinstance(payload, dict)
         assert payload["daily_rv"]["observation_count"] == 2
         assert payload["har_rv_forecast"]["forecast_annualized_volatility"] == 0.2
+        assert payload["calibration"]["absolute_error_p90"] == 0.012
+        assert payload["calibration"]["gate_margin_eligible"] is True
         assert payload["source"]["legacy_captured_rv_used"] is False
         assert stored["source_row_count"] == 3 * 375
         replay = har_gold.replay_har_rv_gold(
