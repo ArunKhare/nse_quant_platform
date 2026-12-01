@@ -18,6 +18,7 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform import native_surface_recording
+from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED
 
 
 
@@ -74,6 +75,70 @@ def _artifact_manifest(root: Path) -> list[dict[str, Any]]:
 def _artifact_digest(manifest: list[dict[str, Any]]) -> str:
     payload = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(payload).hexdigest()
+
+
+def _assert_inventory_reconciliation_consistent(
+    inventory: dict[str, Any],
+    reconciliation: dict[str, Any],
+) -> None:
+    required = set(DEFAULT_REQUIRED)
+    declared_required = set(inventory.get("required_families", []))
+    if not required.issubset(declared_required):
+        raise ValueError("MD2_DEFAULT_SOURCE_FAMILY_SCOPE_REQUIRED")
+
+    entries = {
+        str(item["family"]): item
+        for item in inventory["databases_and_roots"]
+    }
+
+    def inspected_file(family: str) -> dict[str, Any]:
+        item = entries.get(family)
+        if (
+            not isinstance(item, dict)
+            or item.get("status") != "INSPECTED"
+            or not isinstance(item.get("file_sha256"), str)
+        ):
+            raise ValueError(f"MD2_RECONCILIATION_SOURCE_NOT_INVENTORIED:{family}")
+        return item
+
+    option_bronze = reconciliation["option_stream_bronze"]
+    source_sidecars = option_bronze.get("source_sidecars")
+    if not isinstance(source_sidecars, list):
+        raise ValueError("MD2_OPTION_STREAM_SOURCE_PATHS_MISSING")
+    expected_bronze_paths = {
+        str(Path(str(item["path"])).resolve())
+        for family, item in entries.items()
+        if family.startswith("option_stream_")
+        and family.endswith("_bronze")
+        and item.get("status") == "INSPECTED"
+    }
+    reconciled_bronze_paths = {
+        str(Path(str(item["path"])).resolve())
+        for item in source_sidecars
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    }
+    if not expected_bronze_paths or reconciled_bronze_paths != expected_bronze_paths:
+        raise ValueError("MD2_OPTION_STREAM_INVENTORY_RECONCILIATION_PATH_MISMATCH")
+
+    analytics = reconciliation["option_stream_silver_gold"]
+    live_bronze = inspected_file("option_stream_live_bronze")
+    silver = inspected_file("option_stream_silver")
+    gold = inspected_file("option_stream_gold")
+    if (
+        analytics.get("source_bronze_database_sha256") != live_bronze["file_sha256"]
+        or analytics.get("source_silver_database_sha256") != silver["file_sha256"]
+        or analytics.get("source_gold_database_sha256") != gold["file_sha256"]
+    ):
+        raise ValueError("MD2_OPTION_STREAM_RECONCILIATION_INVENTORY_HASH_MISMATCH")
+
+    native = reconciliation["native_iv30"]
+    native_bronze = inspected_file("native_iv30_bronze")
+    native_silver = inspected_file("native_iv30_silver")
+    if (
+        native.get("source_bronze_database_sha256") != native_bronze["file_sha256"]
+        or native.get("source_silver_database_sha256") != native_silver["file_sha256"]
+    ):
+        raise ValueError("MD2_NATIVE_IV30_RECONCILIATION_INVENTORY_HASH_MISMATCH")
 
 
 def _assert_reconciliation(report: dict[str, Any]) -> None:
@@ -272,6 +337,8 @@ def accept(
     )
     if inventory.get("source_scope_complete") is not True:
         raise ValueError("MD2_SOURCE_INVENTORY_INCOMPLETE")
+    if not set(DEFAULT_REQUIRED).issubset(set(inventory.get("required_families", []))):
+        raise ValueError("MD2_DEFAULT_SOURCE_FAMILY_SCOPE_REQUIRED")
     if any(
         inventory.get(field) != []
         for field in ("missing_required_families", "unresolved_families",
@@ -291,6 +358,7 @@ def accept(
             raise ValueError(f"MD2_SOURCE_WRITER_NOT_QUIESCENT:{entry.get('family')}")
 
     _assert_reconciliation(reconciliation)
+    _assert_inventory_reconciliation_consistent(inventory, reconciliation)
 
     roots = (backup_root.expanduser().resolve(), restore_root.expanduser().resolve())
     output = output_path.expanduser()
@@ -336,6 +404,18 @@ def accept(
     ]
     if not recovery:
         raise ValueError("MD2_RECOVERY_NO_SOURCES_VERIFIED")
+    expected_native_replays = reconciliation["native_iv30"].get(
+        "source_surface_record_count"
+    )
+    actual_native_replays = sum(
+        int(item["native_surface_replay_count"]) for item in recovery
+    )
+    if (
+        not isinstance(expected_native_replays, int)
+        or expected_native_replays < 0
+        or actual_native_replays != expected_native_replays
+    ):
+        raise ValueError("MD2_RESTORED_NATIVE_IV30_REPLAY_COUNT_MISMATCH")
 
     report: dict[str, Any] = {
         "schema_version": "medallion-migration-acceptance@1",
