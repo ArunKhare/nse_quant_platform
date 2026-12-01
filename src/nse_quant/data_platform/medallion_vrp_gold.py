@@ -100,8 +100,9 @@ def initialize_vrp_gold(conn: Any) -> None:
             as_of TIMESTAMPTZ NOT NULL,
             knowledge_cutoff TIMESTAMPTZ NOT NULL,
             evaluated_at TIMESTAMPTZ NOT NULL,
-            iv30_artifact_id VARCHAR NOT NULL,
-            iv30_artifact_sha256 VARCHAR NOT NULL,
+            iv30_observation_id VARCHAR NOT NULL,
+            iv30_surface_sha256 VARCHAR NOT NULL,
+            iv30_recording_job_id VARCHAR NOT NULL,
             har_rv_build_id VARCHAR NOT NULL,
             har_rv_payload_sha256 VARCHAR NOT NULL,
             configured_minimum_vrp DOUBLE NOT NULL,
@@ -117,8 +118,9 @@ def initialize_vrp_gold(conn: Any) -> None:
     )
     expected = (
         "build_id", "version", "underlying", "market_as_of", "as_of",
-        "knowledge_cutoff", "evaluated_at", "iv30_artifact_id",
-        "iv30_artifact_sha256", "har_rv_build_id", "har_rv_payload_sha256",
+        "knowledge_cutoff", "evaluated_at", "iv30_observation_id",
+        "iv30_surface_sha256", "iv30_recording_job_id", "har_rv_build_id",
+        "har_rv_payload_sha256",
         "configured_minimum_vrp", "effective_minimum_vrp", "payload",
         "payload_sha256", "job_id", "published_at", "publication_asserted",
         "decision_eligibility_asserted",
@@ -183,17 +185,18 @@ def _read_internal_iv30(
     surface_as_of = _clock(metadata.get("as_of"), "IV30_AS_OF")
     if recording_job_id != metadata.get("recording_job_id"):
         raise VRPGoldRejected("VRP_IV30_RECORDING_JOB_ID_MISMATCH")
-    return recording, result, surface_as_of, metadata
+    return result, surface_as_of, metadata, recording_job_id
 
 
 def _build_document(
     *,
     underlying: str,
-    iv30_document: dict[str, Any],
     iv30_result: dict[str, Any],
+    iv30_metadata: dict[str, Any],
     iv30_available_at: datetime,
-    iv30_artifact_id: str,
-    iv30_artifact_sha256: str,
+    iv30_observation_id: str,
+    iv30_surface_sha256: str,
+    iv30_recording_job_id: str,
     har_rv_record: dict[str, Any],
     as_of: datetime,
     evaluated_at: datetime,
@@ -276,20 +279,21 @@ def _build_document(
     )
     if gate.details.get("estimator_gate_eligible") is not True or gate.details.get("implied_volatility_gate_eligible") is not True:
         raise VRPGoldRejected("VRP_EVALUATOR_INPUT_ELIGIBILITY_MISMATCH")
-    iv_pins = iv30_document.get("evidence_pins")
-    if not isinstance(iv_pins, dict):
-        raise VRPGoldRejected("VRP_IV30_EVIDENCE_PINS_MISSING")
-    source_artifact_id = iv_pins.get("source_artifact_id")
-    source_artifact_sha = iv_pins.get("source_artifact_sha256")
-    if not _pin(source_artifact_id) or not _pin(source_artifact_sha):
-        raise VRPGoldRejected("VRP_IV30_NATIVE_SOURCE_PINS_INVALID")
+    if (
+        iv30_metadata.get("source") != "internal_cm"
+        or iv30_metadata.get("constant_maturity_30d") is not True
+        or iv30_metadata.get("observation_id") != iv30_observation_id
+        or iv30_metadata.get("surface_sha256") != iv30_surface_sha256
+        or iv30_metadata.get("recording_job_id") != iv30_recording_job_id
+    ):
+        raise VRPGoldRejected("VRP_IV30_NATIVE_RECORDING_METADATA_MISMATCH")
     har_build_id = har_rv_record.get("build_id")
     har_payload_sha = har_rv_record.get("payload_sha256")
     har_manifest_sha = har_rv_record.get("source_manifest_sha256")
     if not _pin(har_build_id) or not _pin(har_payload_sha) or not _pin(har_manifest_sha):
         raise VRPGoldRejected("VRP_HAR_RV_EXACT_PINS_INVALID")
     market_as_of = max(har_market_as_of, iv30_available_at)
-    knowledge_cutoff = max(har_knowledge_cutoff, _clock(iv_pins.get("snapshot_ts"), "IV30_SNAPSHOT"))
+    knowledge_cutoff = max(har_knowledge_cutoff, iv30_available_at)
     document = {
         "version": VERSION,
         "underlying": underlying,
@@ -303,18 +307,19 @@ def _build_document(
         },
         "iv30": {
             "source": "internal_cm",
-            "kernel": cm.VERSION,
+            "kernel": iv30_metadata["version"],
+            "basis": iv30_metadata["basis"],
             "days": 30,
             "iv": iv_value,
-            "artifact_id": iv30_artifact_id,
-            "artifact_sha256": iv30_artifact_sha256,
-            "source_artifact_id": source_artifact_id,
-            "source_artifact_sha256": source_artifact_sha,
-            "snapshot_ts": iv_pins["snapshot_ts"],
+            "observation_id": iv30_observation_id,
+            "surface_sha256": iv30_surface_sha256,
+            "recording_job_id": iv30_recording_job_id,
+            "source_time": iv30_metadata["source_time"],
+            "received_at": iv30_metadata["received_at"],
             "surface_as_of": iv30_available_at.isoformat(),
-            "calendar_sha256": iv_pins.get("calendar_sha256"),
-            "forward_sha256": iv_pins.get("forward_sha256"),
-            "rate_sha256": iv_pins.get("rate_sha256"),
+            "lower_expiry": iv30_metadata["lower_expiry"],
+            "upper_expiry": iv30_metadata["upper_expiry"],
+            "upper_weight": iv30_metadata["upper_weight"],
         },
         "har_rv": {
             "build_id": har_build_id,
@@ -352,8 +357,8 @@ def publish_vrp_gold(
     conn: Any,
     *,
     underlying: str,
-    iv30_artifact_id: str,
-    iv30_expected_sha256: str,
+    iv30_observation_id: str,
+    iv30_surface_sha256: str,
     har_rv_build_id: str,
     as_of: datetime,
     evaluated_at: datetime,
@@ -385,10 +390,10 @@ def publish_vrp_gold(
     ):
         raise VRPGoldRejected("VRP_AUDIT_IDENTITY_INVALID")
     initialize_vrp_gold(conn)
-    iv_document, iv_result, iv_available_at = _read_internal_iv30(
+    iv_result, iv_available_at, iv_metadata, iv_recording_job_id = _read_internal_iv30(
         conn,
-        artifact_id=iv30_artifact_id,
-        expected_sha256=iv30_expected_sha256,
+        observation_id=iv30_observation_id,
+        expected_sha256=iv30_surface_sha256,
         underlying=underlying,
         as_of=cutoff,
         max_age_seconds=max_age,
@@ -399,11 +404,12 @@ def publish_vrp_gold(
         raise VRPGoldRejected("VRP_HAR_RV_EXACT_RETRIEVAL_FAILED") from exc
     document, market_as_of, knowledge_cutoff, effective_minimum = _build_document(
         underlying=underlying,
-        iv30_document=iv_document,
         iv30_result=iv_result,
+        iv30_metadata=iv_metadata,
         iv30_available_at=iv_available_at,
-        iv30_artifact_id=iv30_artifact_id,
-        iv30_artifact_sha256=iv30_expected_sha256,
+        iv30_observation_id=iv30_observation_id,
+        iv30_surface_sha256=iv30_surface_sha256,
+        iv30_recording_job_id=iv_recording_job_id,
         har_rv_record=har_record,
         as_of=cutoff,
         evaluated_at=evaluated,
@@ -416,8 +422,9 @@ def publish_vrp_gold(
     har_payload_sha = str(har_record["payload_sha256"])
     build_id = _sha(_canonical([
         VERSION, underlying, cutoff.isoformat(), knowledge_cutoff.isoformat(),
-        iv30_artifact_id, iv30_expected_sha256, har_rv_build_id,
-        har_payload_sha, configured_minimum_vrp, max_age, max_daily_close_age_days,
+        iv30_observation_id, iv30_surface_sha256, iv_recording_job_id,
+        har_rv_build_id, har_payload_sha, configured_minimum_vrp,
+        max_age, max_daily_close_age_days,
         payload_sha,
     ]))
     if not _persist:
@@ -459,8 +466,9 @@ def publish_vrp_gold(
                 """,
                 [
                     build_id, VERSION, underlying, market_as_of, cutoff,
-                    knowledge_cutoff, evaluated, iv30_artifact_id,
-                    iv30_expected_sha256, har_rv_build_id, har_payload_sha,
+                    knowledge_cutoff, evaluated, iv30_observation_id,
+                    iv30_surface_sha256, iv_recording_job_id,
+                    har_rv_build_id, har_payload_sha,
                     configured_minimum_vrp, effective_minimum, payload,
                     payload_sha, job_id, datetime.now(UTC),
                 ],
@@ -540,8 +548,9 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     row = conn.execute(
         """
         SELECT version, underlying, market_as_of, as_of, knowledge_cutoff,
-               evaluated_at, iv30_artifact_id, iv30_artifact_sha256,
-               har_rv_build_id, har_rv_payload_sha256, configured_minimum_vrp,
+               evaluated_at, iv30_observation_id, iv30_surface_sha256,
+               iv30_recording_job_id, har_rv_build_id, har_rv_payload_sha256,
+               configured_minimum_vrp,
                effective_minimum_vrp, payload, payload_sha256, job_id,
                publication_asserted, decision_eligibility_asserted
         FROM "gold"."vrp_builds" WHERE build_id=?
@@ -552,7 +561,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         raise VRPGoldRejected("VRP_BUILD_NOT_FOUND")
     (
         version, underlying, market_as_of, as_of, knowledge_cutoff,
-        evaluated_at, iv_id, iv_sha, har_id, har_sha, configured_minimum,
+        evaluated_at, iv_id, iv_sha, iv_job, har_id, har_sha, configured_minimum,
         effective_minimum, raw_value, digest, job_id, publication, eligible,
     ) = row
     raw = bytes(raw_value)
@@ -580,8 +589,9 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or evaluated_clock < as_of_clock
         or document.get("publication_asserted") is not False
         or document.get("decision_eligibility_asserted") is not False
-        or document.get("iv30", {}).get("artifact_id") != iv_id
-        or document.get("iv30", {}).get("artifact_sha256") != iv_sha
+        or document.get("iv30", {}).get("observation_id") != iv_id
+        or document.get("iv30", {}).get("surface_sha256") != iv_sha
+        or document.get("iv30", {}).get("recording_job_id") != iv_job
         or document.get("har_rv", {}).get("build_id") != har_id
         or document.get("har_rv", {}).get("payload_sha256") != har_sha
         or document.get("gate", {}).get("configured_minimum_vrp") != configured_minimum
@@ -622,8 +632,9 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         "as_of": as_of_clock,
         "knowledge_cutoff": knowledge_clock,
         "evaluated_at": evaluated_clock,
-        "iv30_artifact_id": iv_id,
-        "iv30_artifact_sha256": iv_sha,
+        "iv30_observation_id": iv_id,
+        "iv30_surface_sha256": iv_sha,
+        "iv30_recording_job_id": iv_job,
         "har_rv_build_id": har_id,
         "har_rv_payload_sha256": har_sha,
         "job_id": job_id,
@@ -645,8 +656,8 @@ def replay_vrp_gold(
     result = publish_vrp_gold(
         conn,
         underlying=str(payload["underlying"]),
-        iv30_artifact_id=str(stored["iv30_artifact_id"]),
-        iv30_expected_sha256=str(stored["iv30_artifact_sha256"]),
+        iv30_observation_id=str(stored["iv30_observation_id"]),
+        iv30_surface_sha256=str(stored["iv30_surface_sha256"]),
         har_rv_build_id=str(stored["har_rv_build_id"]),
         as_of=_clock(stored["as_of"], "AS_OF"),
         evaluated_at=_clock(stored["evaluated_at"], "EVALUATED_AT"),
