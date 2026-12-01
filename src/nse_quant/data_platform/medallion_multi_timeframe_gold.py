@@ -160,8 +160,8 @@ def _features(bars: list[Any]) -> dict[str, object]:
         result["rsi_14"] = (
             100.0 if avg_gain > 0 else 50.0
         ) if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
-    for value in result.values():
-        if isinstance(value, float) and not math.isfinite(value):
+    for result_value in result.values():
+        if isinstance(result_value, float) and not math.isfinite(result_value):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_FEATURE_NONFINITE")
     return result
 
