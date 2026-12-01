@@ -1459,33 +1459,6 @@ class MedallionCaptureConsumer:
         digest = research_gold_black76._sha(research_gold_black76._canonical(artifact))
         return artifact, digest
 
-    def _existing_native_research_gold_schedule_outcome(
-        self,
-        conn: duckdb.DuckDBPyConnection,
-        *,
-        underlying: str,
-        source_snapshot_ts: datetime,
-    ) -> dict[str, Any] | None:
-        """Return a terminal durable publication receipt for restart-safe owner cycles."""
-        rows = conn.execute(
-            """
-            SELECT status, artifact_id, artifact_sha256
-            FROM medallion_audit.research_gold_black76_schedule
-            WHERE underlying=? AND source_snapshot_ts=?
-            """,
-            [underlying, source_snapshot_ts.astimezone(UTC)],
-        ).fetchall()
-        if len(rows) > 1:
-            raise ValueError("BLACK76_GOLD_SCHEDULE_IDENTITY_CONFLICT")
-        if not rows or rows[0][0] not in {"PUBLISHED", "EXACT_RETRY", "BLOCKED"}:
-            return None
-        return {
-            "status": "ALREADY_" + str(rows[0][0]),
-            "artifact_id": rows[0][1],
-            "artifact_sha256": rows[0][2],
-            "decision_eligibility_asserted": False,
-        }
-
     def _publish_native_research_gold_black76_on_connection(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -1497,23 +1470,37 @@ class MedallionCaptureConsumer:
     ) -> dict[str, Any]:
         """Build, replay and publish Black-76 Gold from exact owner-verified source pins."""
         source_snapshot_ts = datetime.fromisoformat(str(cohort["as_of"])).astimezone(UTC)
-        existing = self._existing_native_research_gold_schedule_outcome(
+        source_artifact, source_digest = self._build_native_research_source_artifact(
             conn,
-            underlying=underlying,
-            source_snapshot_ts=source_snapshot_ts,
+            cohort=cohort,
+            valuation_as_of=source_snapshot_ts,
         )
-        if existing is not None:
-            return existing
+        schedule = conn.execute(
+            """
+            SELECT status, source_artifact_id, source_artifact_sha256,
+                   artifact_id, artifact_sha256
+            FROM medallion_audit.research_gold_black76_schedule
+            WHERE underlying=? AND source_snapshot_ts=?
+            """,
+            [underlying, source_snapshot_ts],
+        ).fetchall()
+        if len(schedule) > 1:
+            raise ValueError("BLACK76_GOLD_SCHEDULE_IDENTITY_CONFLICT")
+        if (
+            schedule
+            and schedule[0][0] in {"PUBLISHED", "EXACT_RETRY", "BLOCKED"}
+            and schedule[0][1] == source_artifact["artifact_id"]
+            and schedule[0][2] == source_digest
+        ):
+            return {
+                "status": "ALREADY_" + str(schedule[0][0]),
+                "artifact_id": schedule[0][3],
+                "artifact_sha256": schedule[0][4],
+                "decision_eligibility_asserted": False,
+            }
 
-        source_artifact: dict[str, Any] | None = None
-        source_digest: str | None = None
         attempted_at = datetime.now(UTC)
         try:
-            source_artifact, source_digest = self._build_native_research_source_artifact(
-                conn,
-                cohort=cohort,
-                valuation_as_of=datetime.fromisoformat(str(policy["as_of"])),
-            )
             candidate = research_gold_black76.build_research_gold_black76_bundle(
                 source_artifact,
                 expected_source_sha256=source_digest,
@@ -1638,21 +1625,6 @@ class MedallionCaptureConsumer:
         snapshot_clock = datetime.fromisoformat(snapshot_at)
         if snapshot_clock.tzinfo is None or snapshot_clock.utcoffset() is None:
             raise ValueError("NATIVE_SURFACE_OWNER_SNAPSHOT_CLOCK_INVALID")
-        existing_gold = self._existing_native_research_gold_schedule_outcome(
-            conn,
-            underlying=underlying,
-            source_snapshot_ts=snapshot_clock,
-        )
-        if existing_gold is not None:
-            return {
-                "status": "SURFACE_RECORDED",
-                "underlying": underlying,
-                "session_id": session_day.isoformat(),
-                "snapshot_as_of": snapshot_at,
-                "research_gold_black76": existing_gold,
-                "replayed_existing_publication": True,
-                "decision_eligibility_asserted": False,
-            }
         calendar = self.trading_calendar
         if calendar is None:
             raise RuntimeError("NATIVE_SURFACE_OWNER_GOVERNED_CALENDAR_UNAVAILABLE")
