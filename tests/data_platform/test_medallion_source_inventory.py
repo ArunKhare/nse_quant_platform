@@ -24,10 +24,15 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
     assert partial["source_scope_complete"] is False
     assert partial["missing_required_families"] == ["native_iv30_bronze"]
 
+    native_bronze = tmp_path / "native_iv30_bronze.duckdb"
+    with duckdb.connect(str(native_bronze)) as conn:
+        conn.execute("CREATE SCHEMA bronze")
+        conn.execute("CREATE TABLE bronze.option_chain (received_at TIMESTAMP, payload BLOB)")
+
     complete = build_inventory(
         [
             ("legacy_market_data", database, {"owner": "legacy", "writer": "legacy_ingestor"}),
-            ("native_iv30_bronze", database, {"owner": "native_iv30", "writer": "native_iv30"}),
+            ("native_iv30_bronze", native_bronze, {"owner": "native_iv30", "writer": "native_iv30"}),
         ],
         [],
         ("legacy_market_data", "native_iv30_bronze"),
