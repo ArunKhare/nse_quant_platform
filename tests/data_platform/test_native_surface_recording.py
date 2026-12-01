@@ -875,6 +875,7 @@ def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_ca
     from nse_quant.data_platform.native_iv30_migration import migrate_native_iv30_sidecars
 
     source_bronze_path, source_silver_path, pins, artifacts, policy = surface_case
+    _record(source_bronze_path, source_silver_path, pins, artifacts, policy)
     source_bronze_sha = hashlib.sha256(source_bronze_path.read_bytes()).hexdigest()
     source_silver_sha = hashlib.sha256(source_silver_path.read_bytes()).hexdigest()
     with (
