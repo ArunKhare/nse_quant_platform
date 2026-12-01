@@ -145,7 +145,7 @@ def test_build_and_replay_research_gold_black76_surface():
 
 def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_as_of():
     source_at = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
-    valuation_at = source_at + timedelta(seconds=30)
+    valuation_at = source_at + timedelta(seconds=15)
     calendar, forwards, rates, observations = _evidence(source_at)
     source = {
         "version": "research_option_chain_observations@1",
