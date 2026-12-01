@@ -128,10 +128,11 @@ inventory and combined reconciliation reports and then performs an isolated
 backup/restore rehearsal. It does not write to any inventoried source or to the
 unified Medallion database.
 
-- **MD2-03 — source inventory:** requires every declared/default-required
-  family to be inspected or explicitly confirmed absent, with ownership metadata,
-  quiescent writer-lock declarations and a valid inventory report hash. It
-  rechecks every source file/artifact-root manifest against the inventory.
+- **MD2-03 — source inventory:** requires every default-required family to be
+  inspected or explicitly confirmed absent, with ownership metadata, quiescent
+  writer-lock declarations and a valid inventory report hash. It rechecks
+  every source file/artifact-root manifest and binds the parity reports to the
+  exact option-stream, native IV30 and unified-owner file hashes/paths.
 - **MD2-04 — replay parity:** requires the combined report to show PASS for
   option-stream Silver/Gold semantic parity and native IV30 exact surface replay.
 - **MD2-05 — source/audit lineage:** requires no missing/mismatched Bronze
@@ -140,8 +141,9 @@ unified Medallion database.
 - **MD2-06 — recovery/rollback rehearsal:** copies every inspected database and
   artifact root into a new backup root, restores each into a separate new root,
   verifies exact file/tree hashes, and opens restored DuckDB files read-only to
-  compare schema/table identity and row counts. Source hashes/manifests are
-  checked again after the copy.
+  compare schema/table identity and row counts. The restored unified owner also
+  replays every retained native S2 surface pin when present. Source
+  hashes/manifests are checked again after the copy.
 
 Run after the inventory and combined reconciliation commands above have
 completed successfully and while all source writers and the Medallion owner
@@ -179,9 +181,12 @@ git diff --check
 
 The new regression tests cover native IV30 Bronze/Silver migration, source-store immutability, exact target surface replay and idempotent rerun; source inventory completeness; and option-stream Silver/Gold semantic parity between the legacy sidecar calculation and the unified owner. Audit job IDs and wall-clock recording timestamps are intentionally treated as new target provenance, not as market-result parity fields.
 
-## 4. Closure gates that remain operational
+## 4. Post-implementation acceptance and operational gates
 
-Implementation of migration tooling does not mean the operator's production files have been migrated or reconciled. MD-02 closes only after:
+The MD-02 implementation tranche and local QA are user-confirmed complete.
+The following operator-run checks are the MD2-03..MD2-06 acceptance evidence
+and the remaining prerequisites for any later cutover; they do not reopen the
+completed implementation scope:
 1. The complete source-family inventory is supplied, inspected and reviewed; all discovered source paths, tables, row/date ranges, owners, writers and readers are accounted for.
 2. The native IV30 migration command completes against the actual configured sidecars and unified owner DB; its report is retained.
 3. The combined option-stream/native IV30 reconciliation report returns PASS against every actual sidecar; all old/new surface and Silver/Gold parity results are reviewed.
