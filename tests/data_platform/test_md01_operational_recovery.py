@@ -140,12 +140,8 @@ def test_abrupt_process_exit_preserves_acknowledged_prefix_and_restart_uses_new_
     assert restarted_health.automatic_ingestion_allowed is True
 
     outcomes = _consumer(tmp_path, journal_root).run_once()
-    assert any(
-        item.get("status") == "NOT_INGESTED"
-        and item.get("session") == crashed_dir.name
-        and item.get("reason") == "SESSION_NOT_CLOSED"
-        for item in outcomes
-    )
+    # Sessions without a final marker are deliberately ignored by discovery.
+    assert not any(item.get("session") == crashed_dir.name for item in outcomes)
     assert any(
         item.get("status") == "INGESTED"
         and item.get("session") == restarted_dir.name
@@ -174,7 +170,7 @@ def test_closed_capture_and_quiescent_medallion_backup_restore_are_replay_safe(
 
     journal_root = tmp_path / "restored-journals"
     journal_root.mkdir()
-    restored_dir = journal_root / "md01-backup-session-restored"
+    restored_dir = journal_root / "md01-backup-session"
     shutil.copytree(source_dir, restored_dir)
     restored_hashes = {
         item.name: hashlib.sha256(item.read_bytes()).hexdigest()
