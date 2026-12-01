@@ -239,6 +239,10 @@ def reconcile_option_stream_analytics(
                 or _sha(bytes(source_context)) != source_context_sha
                 or _sha(bytes(target_context)) != target_context_sha
                 or source_feature_id != target_feature_id
+                or b'"silver_audit_verified":true' not in bytes(source_context)
+                or b'"silver_audit_verified":true' not in bytes(target_context)
+                or b'"decision_eligibility_asserted":false' not in bytes(source_context)
+                or b'"decision_eligibility_asserted":false' not in bytes(target_context)
                 or _normalized_feature(source_context) != _normalized_feature(target_context)
             ):
                 gold_mismatches.append(revision_id)
@@ -282,7 +286,10 @@ def reconcile_option_stream_analytics(
             ):
                 gold_mismatches.append(f"{revision_id}:FEATURES")
 
-    source_stable = all(_sha_file(path) == digest for path, digest in zip(resolved[:3], source_hashes, strict=True))
+    source_stable = all(
+        _sha_file(path) == digest
+        for path, digest in zip(resolved[:3], source_hashes, strict=True)
+    )
     complete = (
         source_stable
         and bool(revisions)
