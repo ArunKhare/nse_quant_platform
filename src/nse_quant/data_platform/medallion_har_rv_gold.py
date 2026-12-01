@@ -87,7 +87,7 @@ def initialize_har_rv_gold(conn: Any) -> None:
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
     versions = conn.execute(
-        'SELECT version, definition FROM "gold"."har_rv_schema_versions"'
+        'SELECT version, definition FROM "gold"."har_rv_schema_versions_v2"'
     ).fetchall()
     if versions and versions != [(2, VERSION)]:
         raise HARRVGoldRejected("HAR_RV_GOLD_SCHEMA_UNSUPPORTED")
@@ -128,9 +128,9 @@ def initialize_har_rv_gold(conn: Any) -> None:
     if actual != expected:
         raise HARRVGoldRejected("HAR_RV_GOLD_SCHEMA_UNSUPPORTED")
     if not versions:
-        if conn.execute('SELECT 1 FROM "gold"."har_rv_builds" LIMIT 1').fetchone():
+        if conn.execute('SELECT 1 FROM "gold"."har_rv_builds_v2" LIMIT 1').fetchone():
             raise HARRVGoldRejected("HAR_RV_GOLD_PARTIAL_SCHEMA_NOT_ADOPTABLE")
-        conn.execute('INSERT INTO "gold"."har_rv_schema_versions" VALUES (2, ?)', [VERSION])
+        conn.execute('INSERT INTO "gold"."har_rv_schema_versions_v2" VALUES (2, ?)', [VERSION])
 
 
 def publish_har_rv_gold(
@@ -417,7 +417,7 @@ def publish_har_rv_gold(
         }
     existing = conn.execute(
         'SELECT payload_sha256, source_manifest_sha256 '
-        'FROM "gold"."har_rv_builds" WHERE build_id=?',
+        'FROM "gold"."har_rv_builds_v2" WHERE build_id=?',
         [build_id],
     ).fetchone()
     if existing is not None:
@@ -438,7 +438,7 @@ def publish_har_rv_gold(
         conn.execute("BEGIN TRANSACTION")
         try:
             conn.execute(
-                'INSERT INTO "gold"."har_rv_builds" '
+                'INSERT INTO "gold"."har_rv_builds_v2" '
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
                 [
                     build_id, VERSION, symbol, instrument_token, market_as_of, cutoff,
@@ -471,7 +471,7 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
                source_pins, payload, payload_sha256, source_row_count,
                daily_observation_count, complete_session_count, job_id,
                decision_eligibility_asserted
-        FROM "gold"."har_rv_builds" WHERE build_id=?
+        FROM "gold"."har_rv_builds_v2" WHERE build_id=?
         """, [build_id],
     ).fetchone()
     if row is None:
