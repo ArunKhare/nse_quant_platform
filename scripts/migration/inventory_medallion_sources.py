@@ -170,20 +170,21 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         ("medallion_audit", "jobs") in table_names
         and ("medallion_audit", "job_events") in table_names
     ):
-        command_rows = conn.execute(
-            """
-            SELECT command_name, count(*), min(created_at), max(created_at)
-            FROM medallion_audit.jobs
-            GROUP BY command_name ORDER BY command_name
-            """
-        ).fetchall()
-        state_rows = conn.execute(
-            """
-            SELECT state, count(*)
-            FROM medallion_audit.job_events
-            GROUP BY state ORDER BY state
-            """
-        ).fetchall()
+        with duckdb.connect(str(resolved), read_only=True) as audit_conn:
+            command_rows = audit_conn.execute(
+                """
+                SELECT command_name, count(*), min(created_at), max(created_at)
+                FROM medallion_audit.jobs
+                GROUP BY command_name ORDER BY command_name
+                """
+            ).fetchall()
+            state_rows = audit_conn.execute(
+                """
+                SELECT state, count(*)
+                FROM medallion_audit.job_events
+                GROUP BY state ORDER BY state
+                """
+            ).fetchall()
         audit_summary = {
             "status": "INSPECTED",
             "job_count": sum(row[1] for row in command_rows),
