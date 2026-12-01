@@ -362,6 +362,20 @@ def migrate_native_iv30_sidecars(
         raise ValueError("NATIVE_IV30_TARGET_MUST_BE_DISTINCT_FROM_SIDECARS")
     target_store = BronzeEventStore(target)
     target_store.verify_target()
+    required_tables = target.execute(
+        """
+        SELECT table_schema, table_name
+        FROM information_schema.tables
+        WHERE (table_schema='silver' AND table_name='s2_surface_variants')
+           OR (table_schema='medallion_audit' AND table_name IN ('jobs', 'job_events'))
+        """
+    ).fetchall()
+    if set(required_tables) != {
+        ("silver", "s2_surface_variants"),
+        ("medallion_audit", "jobs"),
+        ("medallion_audit", "job_events"),
+    }:
+        raise ValueError("NATIVE_IV30_UNIFIED_OWNER_SCHEMA_NOT_INITIALIZED")
     _ensure_receipts(target)
     bronze_sha = _sha_file(bronze_path)
     silver_sha = _sha_file(silver_path)
