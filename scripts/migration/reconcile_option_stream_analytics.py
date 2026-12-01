@@ -298,15 +298,14 @@ def reconcile_option_stream_analytics(
             ):
                 gold_mismatches.append(f"{revision_id}:FEATURES")
 
-        source_gold_orphans = source_gold.execute(
-            """
-            SELECT count(*) FROM gold.option_chain_feature_sets f
-            WHERE NOT EXISTS (
-                SELECT 1 FROM silver.option_stream_revisions r
-                WHERE r.revision_id=f.silver_revision_id
-            )
-            """
-        ).fetchone()[0]
+        source_revision_ids = {row[0] for row in revisions}
+        source_gold_revision_ids = source_gold.execute(
+            "SELECT silver_revision_id FROM gold.option_chain_feature_sets"
+        ).fetchall()
+        source_gold_orphans = sum(
+            revision_id not in source_revision_ids
+            for (revision_id,) in source_gold_revision_ids
+        )
     source_stable = all(
         _sha_file(path) == digest
         for path, digest in zip(resolved[:3], source_hashes, strict=True)
