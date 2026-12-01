@@ -1,0 +1,121 @@
+# MD-02 — Bronze source preservation and sidecar consolidation
+
+**Implementation status (2026-12-01):** the owner-managed option-stream imports, native IV30 sidecar importer, exact replay reconciliation, and read-only source-family inventory tooling are implemented on this branch. Local Windows QA and execution against the operator's actual data roots are still required. This document does not authorize sidecar retirement, writer cutover, or decision eligibility.
+
+## 1. Scope and ownership
+
+MD-02 preserves and migrates existing Bronze source families and their migration contracts into the single `medallion.duckdb` owner. It does not change `kite_stream` as sole live market-data writer, `paper_loop` as decision/paper-order owner, or the Bronze → Silver → Gold separation. Existing sources remain immutable/read-only throughout the migration.
+
+Included families:
+- Live and historical enriched option-stream Bronze, with their original derived/legacy provenance.
+- Native option-chain snapshot Bronze and audited native S2 surface Silver.
+- Legacy `market_data.duckdb`, immutable market-state snapshots/manifests, captured RV, reference data, Black-76 artifacts, other analytics, decisions and paper orders for inventory and explicit classification.
+
+Do not migrate calculated option-stream IV/Greeks as pristine native observations. Do not migrate calculated features/regimes as Bronze. Preserve ambiguous or provenance-limited material as explicitly labelled legacy evidence or quarantine it.
+
+## 2. Implemented components
+
+### 2.1 Read-only source-family inventory
+
+`scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, and operator-declared owner/writer/readers. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared and inspected. Ownership is operator-declared, not inferred from database metadata.
+
+Default required family keys: `legacy_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
+
+Example (replace every path with the actual resolved path from the active configuration; repeat for all required families):
+
+```powershell
+uv run python scripts/migration/inventory_medallion_sources.py `
+  --database legacy_market_data=.\data\market_data.duckdb `
+  --database option_stream_live_bronze=.\data\bronze\option_stream\option_stream_bronze.duckdb `
+  --database option_stream_historical_bronze=.\data\staging\option_stream_historical.duckdb `
+  --database option_stream_silver_gold=.\data\analytics\option_stream_silver.duckdb `
+  --database native_iv30_bronze=.\data\bronze\native_iv30\option_chain_bronze.duckdb `
+  --database native_iv30_silver=.\data\silver\native_iv30\surface_silver.duckdb `
+  --database black76_gold=.\data\medallion\medallion.duckdb `
+  --artifact-root immutable_market_state_snapshots=.\data\market_state `
+  --database captured_rv=.\data\captured_rv.duckdb `
+  --database reference_data=.\data\silver\reference_data.duckdb `
+  --database decisions=.\data\decisions.duckdb `
+  --database paper_orders=.\data\paper_orders.duckdb `
+  --database other_analytics=.\data\analytics\legacy_analytics.duckdb `
+  --owner legacy_market_data=legacy_market_data_owner `
+  --writer legacy_market_data=legacy_market_data_writer `
+  --readers legacy_market_data=paper_loop,dashboard,research `
+  --output .\data\reports\md02-source-inventory.json
+```
+
+The command intentionally does not guess paths or claim that one inventory is exhaustive. If a family is stored in a shared database, declare its physical path under each logical family key and document the table subset/ownership in the operator evidence. Add additional `--required-family` entries for any discovered family not covered by the defaults.
+
+### 2.2 Native IV30 Bronze/Silver sidecar migration
+
+`src/nse_quant/data_platform/native_iv30_migration.py` and `scripts/migration/migrate_native_iv30_sidecars_to_medallion.py` migrate the dedicated native snapshot Bronze and `silver.s2_surface_variants` into the existing unified owner database.
+
+Bronze migration:
+- Opens source Bronze read-only and validates every native snapshot through the original `native_option_chain_snapshot_bronze.read_recording_bytes` contract, including source payload, event/envelope identity, source batch, input artifact, audit job history and recording fingerprint.
+- Reconstructs the original `BronzeEvent` and requires identical `capture_event_id`, `envelope_hash`, envelope JSON and payload bytes.
+- Appends through `BronzeEventStore` using a deterministic migration batch key and owner audit job.
+- Preserves source database hash, source recording fingerprint, source batch/job identity, source `recorded_at`, source ingest sequence and source batch commit clock in `medallion_audit.native_iv30_bronze_migrations`.
+- Creates a receipt-backed native Bronze read path. It does not falsely classify historical sidecar snapshots as live capture-journal sessions.
+
+Silver migration:
+- Opens the source S2 Silver database read-only and validates each immutable observation/digest/job.
+- Replays the source surface against source Bronze before import.
+- Rebuilds the same canonical body under the unified owner connection using the exact migrated Bronze pins and original calendar, forward, rate and optional RBI session-freeze artifacts.
+- Persists the immutable observation in unified `silver.s2_surface_variants`, retaining the observation ID and digest, with a new unified audit job and source-to-target receipt.
+- Replays the migrated surface against unified Bronze/Silver and requires semantic result parity before reporting success.
+
+Run only after a completed source inventory and while the normal Medallion owner is stopped. The command acquires the same OS owner lock; it fails rather than writing concurrently with a running owner:
+
+```powershell
+uv run python scripts/migration/migrate_native_iv30_sidecars_to_medallion.py `
+  --source-bronze-db .\data\bronze\native_iv30\option_chain_bronze.duckdb `
+  --source-silver-db .\data\silver\native_iv30\surface_silver.duckdb `
+  --owner-db .\data\medallion\medallion.duckdb `
+  --actor md02-native-iv30-migration `
+  --code-revision <40-character-git-sha> `
+  --output .\data\reports\md02-native-iv30-migration.json
+```
+
+The source files are never opened writable. A changed source hash, missing audit, conflicting target identity, missing migration receipt, or failed replay aborts the tranche. A rerun is idempotent when source files and their hashes are unchanged.
+
+### 2.3 Cross-family reconciliation
+
+`scripts/migration/reconcile_medallion_source_families.py` combines the existing read-only option-stream Bronze reconciliation with the native IV30 source/target reconciliation. It compares exact Bronze event/envelope/payload identities, migration receipts, source clocks, native recording fingerprints, and old/new S2 surface replay results.
+
+```powershell
+uv run python scripts/migration/reconcile_medallion_source_families.py `
+  --option-stream-source-bronze-db .\data\bronze\option_stream\option_stream_bronze.duckdb `
+  --option-stream-source-bronze-db .\data\staging\option_stream_historical.duckdb `
+  --native-iv30-source-bronze-db .\data\bronze\native_iv30\option_chain_bronze.duckdb `
+  --native-iv30-source-silver-db .\data\silver\native_iv30\surface_silver.duckdb `
+  --owner-db .\data\medallion\medallion.duckdb `
+  --output .\data\reports\md02-source-family-reconciliation.json
+```
+
+A PASS requires all supplied option-stream source events and native IV30 source observations/recordings to have exact target counterparts and accepted receipts. A partial source list is not full inventory acceptance. Both source databases must remain unchanged; compare the inventory and reconciliation report hashes and retain the JSON reports as migration evidence.
+
+## 3. QA gates
+
+Run on the supported Windows environment from the repository root:
+
+```powershell
+uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py -q
+uv run ruff check src/nse_quant/data_platform/native_iv30_migration.py src/nse_quant/data_platform/medallion_native_option_chain_bronze.py scripts/migration/inventory_medallion_sources.py scripts/migration/migrate_native_iv30_sidecars_to_medallion.py scripts/migration/reconcile_medallion_source_families.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_live_option_stream_medallion_pipeline.py
+uv run mypy
+uv run pytest -q
+git diff --check
+```
+
+The new regression tests cover native IV30 Bronze/Silver migration, source-store immutability, exact target surface replay and idempotent rerun; source inventory completeness; and option-stream Silver/Gold semantic parity between the legacy sidecar calculation and the unified owner. Audit job IDs and wall-clock recording timestamps are intentionally treated as new target provenance, not as market-result parity fields.
+
+## 4. Closure gates that remain operational
+
+Implementation of migration tooling does not mean the operator's production files have been migrated or reconciled. MD-02 closes only after:
+1. The complete source-family inventory is supplied, inspected and reviewed; all discovered source paths, tables, row/date ranges, owners, writers and readers are accounted for.
+2. The native IV30 migration command completes against the actual configured sidecars and unified owner DB; its report is retained.
+3. The combined option-stream/native IV30 reconciliation report returns PASS against every actual sidecar; all old/new surface and Silver/Gold parity results are reviewed.
+4. The full repository quality gates pass on the operator's Windows environment.
+5. Quiescent backup/restore and rollback rehearsal are completed with exact file hashes, source retention and owner replay evidence.
+6. The sustained multi-day operational acceptance is reviewed where it is a prerequisite to the next cutover stage.
+
+No sidecar is deleted or redirected by these tools. `sidecar_retirement_authorized=false`, `writer_cutover_authorized=false` and `decision_eligibility_asserted=false` remain invariant. The separate MD-01 soak/backup acceptance and MD-03 Gold/publication work are not silently closed by MD-02.
