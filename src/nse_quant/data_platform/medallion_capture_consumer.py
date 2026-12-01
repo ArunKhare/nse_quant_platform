@@ -46,17 +46,6 @@ from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
 from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
-from nse_quant.data_platform.option_stream_gold import (
-    initialize_option_chain_gold,
-    register_option_chain_gold_contract,
-)
-
-from nse_quant.data_platform.research_gold_black76_store import (
-    initialize_research_gold_black76_store,
-    publish_research_gold_black76,
-    retrieve_research_gold_black76,
-)
-
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
@@ -77,6 +66,15 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 from nse_quant.data_platform.native_surface_quack import NativeSurfaceSnapshotPublisher, serve_native_surface_snapshot
 from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
 from nse_quant.data_platform.native_surface_reference_resolver import SilverAssessmentPin
+from nse_quant.data_platform.option_stream_gold import (
+    initialize_option_chain_gold,
+    register_option_chain_gold_contract,
+)
+from nse_quant.data_platform.research_gold_black76_store import (
+    initialize_research_gold_black76_store,
+    publish_research_gold_black76,
+    retrieve_research_gold_black76,
+)
 from nse_quant.market_data.native_surface_reference_providers import (
     KiteMatchedFuturesForwardProvider,
     build_nse_expiry_calendar_provider,
@@ -574,9 +572,7 @@ class MedallionCaptureConsumer:
                         parent_job_id=receipt_row[0],
                     )
                     replay_status = (
-                        "SILVER_REPLAYED"
-                        if native_silver.get("status") != "FAILED"
-                        else "SILVER_RETRY_PENDING"
+                        "SILVER_REPLAYED" if native_silver.get("status") != "FAILED" else "SILVER_RETRY_PENDING"
                     )
                     outcomes.append(
                         {
@@ -1335,15 +1331,21 @@ class MedallionCaptureConsumer:
                         envelope_hash=envelope_hash,
                         recording_fingerprint=recording_fingerprint,
                     )
-                    silver_exists = conn.execute(
-                        "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                        [revision_id],
-                    ).fetchone() is not None
-                    if silver_exists:
-                        gold_exists = conn.execute(
-                            "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                    silver_exists = (
+                        conn.execute(
+                            "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
                             [revision_id],
-                        ).fetchone() is not None
+                        ).fetchone()
+                        is not None
+                    )
+                    if silver_exists:
+                        gold_exists = (
+                            conn.execute(
+                                "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                                [revision_id],
+                            ).fetchone()
+                            is not None
+                        )
                         if gold_exists:
                             continue
                         revision_ids.append(revision_id)
@@ -1484,12 +1486,14 @@ class MedallionCaptureConsumer:
                             if option_stream_outcome["silver_built"] or option_stream_outcome["gold_built"]:
                                 outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
                         except Exception as exc:
-                            outcomes.append({
-                                "status": "OPTION_STREAM_FAILED",
-                                "error_type": type(exc).__name__,
-                                "reason": str(exc)[:512],
-                                "decision_eligibility_asserted": False,
-                            })
+                            outcomes.append(
+                                {
+                                    "status": "OPTION_STREAM_FAILED",
+                                    "error_type": type(exc).__name__,
+                                    "reason": str(exc)[:512],
+                                    "decision_eligibility_asserted": False,
+                                }
+                            )
                     current_day = datetime.now(IST).date()
                     if native_retry_day != current_day:
                         native_retry_day = current_day
@@ -1645,8 +1649,6 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         kite_forward_provider=kite_forward_provider,
         native_surface_quack_settings=native_quack,
         option_stream_bronze_db=(
-            Path(settings.bronze.root_path).expanduser()
-            / "option_stream"
-            / "option_stream_bronze.duckdb"
+            Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
         ),
     )
