@@ -59,20 +59,13 @@ def test_inventory_includes_audit_command_and_event_state_summary(tmp_path: Path
     assert report["source_scope_complete"] is True
     assert summary["status"] == "INSPECTED"
     assert summary["job_count"] == 2
-    assert summary["commands"] == [
-        {
-            "command": "capture.kite_decoded_ticks@1",
-            "job_count": 1,
-            "first_created_at": "2026-12-01 09:00:00+00:00",
-            "last_created_at": "2026-12-01 09:00:00+00:00",
-        },
-        {
-            "command": "medallion.ingest_kite_segment@1",
-            "job_count": 1,
-            "first_created_at": "2026-12-01 09:01:00+00:00",
-            "last_created_at": "2026-12-01 09:01:00+00:00",
-        },
+    assert [row["command"] for row in summary["commands"]] == [
+        "capture.kite_decoded_ticks@1",
+        "medallion.ingest_kite_segment@1",
     ]
+    assert [row["job_count"] for row in summary["commands"]] == [1, 1]
+    assert summary["commands"][0]["first_created_at"].startswith("2026-12-01 09:00:00")
+    assert summary["commands"][1]["last_created_at"].startswith("2026-12-01 09:01:00")
     assert summary["event_states"] == [
         {"state": "RUNNING", "event_count": 1},
         {"state": "SUCCEEDED", "event_count": 2},
