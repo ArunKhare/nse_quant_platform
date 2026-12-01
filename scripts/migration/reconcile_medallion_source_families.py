@@ -1,0 +1,70 @@
+"""Run the independent option-stream and native IV30 migration acceptance checks."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from scripts.migration import reconcile_option_stream_medallion
+from nse_quant.data_platform.native_iv30_migration import reconcile_native_iv30_sidecars
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--option-stream-source-bronze-db", type=Path, action="append", required=True)
+    parser.add_argument("--native-iv30-source-bronze-db", type=Path, required=True)
+    parser.add_argument("--native-iv30-source-silver-db", type=Path, required=True)
+    parser.add_argument("--owner-db", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+
+    sources = [
+        *[path.expanduser() for path in args.option_stream_source_bronze_db],
+        args.native_iv30_source_bronze_db.expanduser(),
+        args.native_iv30_source_silver_db.expanduser(),
+        args.owner_db.expanduser(),
+    ]
+    if any(path.is_symlink() or not path.is_file() for path in sources):
+        parser.error("Every source and owner database must exist as a regular non-symlink file")
+    resolved = [path.resolve() for path in sources]
+    if len(set(resolved)) != len(resolved):
+        parser.error("Every source database and the unified owner database must be distinct")
+    output = args.output.expanduser()
+    if output.is_symlink() or output.resolve() in set(resolved):
+        parser.error("Output must be a separate non-symlink path")
+
+    owner_path = args.owner_db.expanduser().resolve()
+    option_report = reconcile_option_stream_medallion.reconcile(
+        [path.expanduser().resolve() for path in args.option_stream_source_bronze_db],
+        owner_path,
+    )
+    native_report = reconcile_native_iv30_sidecars(
+        args.native_iv30_source_bronze_db.expanduser().resolve(),
+        args.native_iv30_source_silver_db.expanduser().resolve(),
+        owner_path,
+    )
+    report: dict[str, Any] = {
+        "schema_version": "medallion-source-family-reconciliation@1",
+        "option_stream": option_report,
+        "native_iv30": native_report,
+        "status": (
+            "PASS"
+            if option_report.get("status") == "PASS" and native_report.get("status") == "PASS"
+            else "FAIL"
+        ),
+        "sidecar_retirement_authorized": False,
+        "writer_cutover_authorized": False,
+        "decision_eligibility_asserted": False,
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(output.name + ".tmp")
+    temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(output)
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["status"] == "PASS" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
