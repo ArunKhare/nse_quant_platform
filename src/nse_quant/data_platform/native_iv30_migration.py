@@ -17,11 +17,11 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform import medallion_native_option_chain_bronze as medallion_bronze
+from nse_quant.data_platform import native_option_chain_snapshot_bronze as snapshot_bronze
+from nse_quant.data_platform import native_surface_recording as surface
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
-from nse_quant.data_platform import native_option_chain_snapshot_bronze as snapshot_bronze
-from nse_quant.data_platform import medallion_native_option_chain_bronze as medallion_bronze
-from nse_quant.data_platform import native_surface_recording as surface
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot, snapshot_id
 
 MIGRATION_COMMAND = "migration.native_iv30_bronze@1"
@@ -263,7 +263,6 @@ def _migrate_surface_records(
     for observation_id, digest, body_value, source_job_id in rows:
         if not isinstance(body_value, (bytes, bytearray)):
             raise ValueError("NATIVE_IV30_SOURCE_SURFACE_BODY_INVALID")
-        body = bytes(body_value)
         document, verified_job = surface.read_recording_metadata(
             source_silver,
             observation_id=observation_id,
@@ -472,6 +471,8 @@ def reconcile_native_iv30_sidecars(
                     "WHERE source_observation_id=? AND source_surface_sha256=?",
                     [observation_id, digest],
                 ).fetchall()
+                if not target_receipt:
+                    missing_surfaces.append(observation_id)
                 if (
                     source_result != target_result
                     or target_metadata.get("version") != surface.VERSION
