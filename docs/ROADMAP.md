@@ -1,6 +1,6 @@
 # Roadmap
 
-## Current architecture programme — status and sequence (2026-11-30)
+## Current architecture programme — status and sequence (2026-12-01)
 
 ### Target persistence topology
 
@@ -41,7 +41,7 @@ consumer migration and Quack activation remain separate gates. See
 | 4 | RD-04 | Redis recovery visibility | Background-only reconnect, bounded backoff and worker diagnostics implemented; target-environment QA/tests confirmed 2026-11-30 |
 | 5 | MD-01 | Durable direct-capture handoff | Capture-side and continuous single-writer consumer code QA accepted (user-confirmed 2026-11-30); sustained operational acceptance remains separate |
 | 6 | MD-02 | Bronze preservation and unified store ingestion | Implementation and local QA user-confirmed complete (2026-12-01); MD2-03..MD2-06 acceptance runner added for full source inventory, Silver/Gold and native IV30 parity, audit lineage, and isolated backup/restore rehearsal; actual configured-source acceptance remains operator-run; no sidecar retirement or writer cutover authorized |
-| 7 | MD-03 | Silver/Gold processing and publication | Versioned normalization, continuous analytics and point-in-time publication; pending |
+| 7 | MD-03 | Silver/Gold processing and publication | Substantial implementation present; not complete against the full continuous Gold/publication contract. See the MD-03 reconciliation below. |
 | 8 | PT-01 | Data-root portability | Audit all paths and subprocess inheritance |
 | 9 | TF-01 | Canonical candle policy | Enforce provider 1m source and completed-bar resampling everywhere |
 | 10 | EV-01 | Evidence-path safety | Audit writers and enforce isolated destinations |
@@ -98,14 +98,26 @@ branch status must be read from the implementation evidence above:
   execution against the actual configured source files and retained reports
   remains an operator action. Sidecar retirement, writer cutover, decision
   eligibility and live execution remain disabled.
-- MD-03 and all downstream evidence, decision-context, dashboard and
-  market_data.duckdb retirement work remain gated on MD-02 source contracts
-  and Silver/Gold publication.
+- MD-03 is no longer accurately described as wholly pending. The owner now
+  builds option-stream Silver/Gold outputs, records native option-chain Silver,
+  runs governed reference-data normalization and supports exact-pinned
+  Black-76 Gold artifact publication/retrieval. However, the option-chain Gold
+  builder explicitly does not publish a decision bundle; native IV30 surface
+  recordings remain Silver artifacts; and the Black-76 Gold build is an
+  explicit owner operation rather than a continuously scheduled, restart-safe
+  publication workflow. MD-03 is therefore substantially implemented but not
+  complete against the approved continuous analytics and point-in-time
+  publication contract.
+- MD2-03..MD2-06 remain separate MD-02 source/replay/lineage/recovery
+  acceptance gates. Their acceptance runner exists, but operator execution
+  against actual configured sources is not evidenced here. These gates do not
+  erase the MD-03 code already implemented and do not by themselves authorize
+  consumer cutover.
 
 Thus the sequence is not being reset or silently reordered: completed
 RD/MD-01 and MD-02 implementation are retained, P0 operational acceptance
-remains separate, and MD-03 remains gated on MD2-03..MD2-06 source and recovery
-acceptance.
+remains separate, and the MD-03 implementation already present is recognized
+without claiming the remaining publication and consumer contracts complete.
 
 ### Separate P0 migration and operational acceptance
 
@@ -140,12 +152,39 @@ cutoff. The paper loop and dashboard consume the same context. The dashboard
 is read-only and displays the actual evaluation and policy impact; it does not
 recalculate evidence.
 
-After the Medallion and decision contracts are accepted, the remaining
-product work is the Evidence Registry/Policy Framework, Decision Evidence
-Bundle integration, Decision Intelligence Dashboard and evidence calibration
-research. Correlated evidence and incremental predictive value must be
-evaluated before observational items are promoted to active decision roles.
+Implementation exists across several of these areas; the remaining work is
+integration and acceptance rather than starting each area from zero. The
+item-level reconciliation below distinguishes implemented foundations from
+end-to-end decision-context completion. Correlated evidence and incremental
+predictive value must be evaluated before observational items are promoted to
+active decision roles.
 
+
+### Roadmap items 9–17 — implementation reconciliation (2026-12-01)
+
+The numbers and names below retain the existing roadmap labels. Status is
+based on the current branch implementation, not on whether an earlier plan
+called the item planned or open.
+
+| Item | Existing roadmap work | Reconciled status | Implementation evidence and remaining boundary |
+|---:|---|---|---|
+| 9 | Evidence Registry and Policy Framework | Partial | `EvidencePolicy` and `EvidencePluginRunner` provide configured plugin modes and fault-contained evaluation. A central immutable, versioned evidence-definition registry, strategy-versioned role resolution and persisted policy-evaluation snapshots are not established by these components. |
+| 10 | Decision Evidence Bundle | Partial — FS4 complete | FS4 availability-aware Gold retrieval, lineage-pinned bundles and exact replay are implemented. The broader atomic context binding Gold builds, regimes, evidence evaluation IDs, strategy/policy versions, quality/freshness, market-as-of and knowledge cutoff is not yet the common published contract consumed by all clients. |
+| 11 | Decision-loop migration to published Gold | Partial | The paper loop has published market-state and native-IV30 serving paths, but `DecisionLoop` still uses the legacy `FeatureStore`/feature-building path and `run_paper_loop.py` retains `market_data_store_path`. It does not consume one complete published Gold decision context as its sole analytical input. |
+| 12 | Legacy `market_data.duckdb` retirement | Not authorized; blocked by item 11 and migration acceptance | Keep the compatibility store and its references until every reader/writer is inventoried, consumers are cut over, exact replay/parity and recovery/rollback are accepted. No deletion or writer redirection is authorized. |
+| 13 | Data-root and candle policy | Partial | `TRADING_DATA_ROOT` rebases Parquet and Medallion roots; provider 1m intake and session-aware completed-bar resampling exist. Full path/subprocess audit, durable restart cursor, common live/offline resampling and governed official-calendar update process remain. |
+| 14 | Remaining MD-01–03, PT-01/TF-01 and EV-01 | Reconcile by existing labels; not a new workstream | MD-01 implementation and local QA are user-confirmed; operational recovery/multi-day acceptance remains. MD-02 implementation and local QA are user-confirmed; MD2-03..MD2-06 source/replay/lineage/recovery acceptance remains operator-run. MD-03 has substantial Silver/Gold and native analytics implementation but the continuous publication contract is incomplete. PT-01 and TF-01 are partial; EV-01 remains open for full writer/destination audit and collision protection. |
+| 15 | Decision Intelligence Dashboard | Partial | The existing Dash operations console and live-snapshot visibility are implemented. The target read-only dashboard consuming the same published Gold decision context and policy/evidence evaluations as `paper_loop` is not demonstrated. |
+| 16 | Documentation and governance | Ongoing | Charter, migration contracts, implementation plans and roadmap exist. Their status statements and acceptance distinctions are being reconciled; keep the requirement crosswalk and source-of-truth hierarchy current. |
+| 17 | Evidence calibration and research | Partial | Evidence plugins, experiments, walk-forward validation, robustness and regime-review foundations exist. Formal evidence-family calibration, correlation/double-counting analysis and incremental predictive-value acceptance remain. |
+
+**MD-03 completion test:** the existing code is meaningful implementation, not
+a blank workstream. It is not marked complete because the option-chain Gold
+module explicitly disclaims publication, the native surface path records
+Silver/Quack rather than a unified decision-ready Gold context, and the
+Black-76 Gold publication API is invoked with caller-supplied exact artifacts
+rather than a complete continuously scheduled and restart-safe source-to-
+publication workflow. No eligibility or live-trading authority is implied.
 
 ## Milestone 1 — Paper decision loop
 
