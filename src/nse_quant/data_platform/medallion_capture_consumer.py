@@ -1303,10 +1303,14 @@ class MedallionCaptureConsumer:
             build_silver_snapshot,
             live_bronze_snapshot_ids,
             read_bronze_payload,
+            revision_id_for,
         )
 
         pending: list[tuple[tuple[str, str, str, str, str], bytes]] = []
+        revision_ids: list[str] = []
         candidate_count = 0
+        batch_count = 0
+        silver_skipped = 0
         if source_path.is_file():
             with duckdb.connect(str(source_path), read_only=True) as bronze:
                 BronzeEventStore(bronze).verify_target()
@@ -1314,21 +1318,41 @@ class MedallionCaptureConsumer:
                 candidate_count = len(candidates)
                 for pins in candidates:
                     source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
-                    payload = read_bronze_payload(
-                        bronze,
-                        source_label=source_label,
+                    revision_id = revision_id_for(
                         snapshot_id=snapshot_id,
                         capture_event_id=capture_event_id,
                         envelope_hash=envelope_hash,
-                        expected_recording_fingerprint=recording_fingerprint,
+                        recording_fingerprint=recording_fingerprint,
                     )
-                    pending.append((pins, payload))
-                    if len(pending) >= max_silver_batch:
+                    silver_exists = conn.execute(
+                        "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
+                        [revision_id],
+                    ).fetchone() is not None
+                    if silver_exists:
+                        gold_exists = conn.execute(
+                            "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                            [revision_id],
+                        ).fetchone() is not None
+                        if gold_exists:
+                            continue
+                        revision_ids.append(revision_id)
+                        silver_skipped += 1
+                        batch_count += 1
+                    else:
+                        payload = read_bronze_payload(
+                            bronze,
+                            source_label=source_label,
+                            snapshot_id=snapshot_id,
+                            capture_event_id=capture_event_id,
+                            envelope_hash=envelope_hash,
+                            expected_recording_fingerprint=recording_fingerprint,
+                        )
+                        pending.append((pins, payload))
+                        batch_count += 1
+                    if batch_count >= max_silver_batch:
                         break
 
         silver_built = 0
-        silver_skipped = 0
-        revision_ids: list[str] = []
         for pins, payload in pending:
             source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
             result = build_silver_snapshot(
@@ -1362,7 +1386,7 @@ class MedallionCaptureConsumer:
             gold_built = int(gold_receipt["built"])
         return {
             "bronze_candidates": candidate_count,
-            "silver_batch": len(pending),
+            "silver_batch": batch_count,
             "silver_built": silver_built,
             "silver_skipped": silver_skipped,
             "gold_built": gold_built,
