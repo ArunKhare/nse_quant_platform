@@ -491,7 +491,15 @@ uv run mypy src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_qu
 
 After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 
-### 6.2 MD-02 — native option-chain source handoff (partial)
+### 6.2 MD-02 — native option-chain source handoff
+
+**Current status (2026-12-01):** the MD-02 implementation tranche, including
+native option-chain handoff, source-family migration and native IV30
+consolidation, is complete with user-confirmed local QA. The detailed bullets
+below retain the historical implementation sequence; they are not a statement
+that MD-02 remains partial. MD2-03..MD2-06 source inventory, parity, lineage
+and recovery acceptance is tracked in
+`docs/MD02_COMPLETION_TRANCHE.md`.
 
 **Implemented in this tranche:**
 
@@ -555,12 +563,13 @@ After focused QA, run the repository-wide Ruff, mypy and pytest gates.
 - [x] Reader rejects tampered payloads and missing/ambiguous session or batch
   receipts; focused and full QA user-confirmed 2026-11-30.
 
-This is a partial MD-02 implementation, not completion of the broader
-source-family migration or operational acceptance. The standalone stores
-remain transitional and are not approved for retirement.
+Historical implementation checkpoint: this sub-tranche was partial
+when first recorded. It has since been incorporated into the completed MD-02
+implementation baseline. The standalone stores remain transitional and are
+not approved for retirement.
 
 
-### Native option-chain Silver projection — implementation; QA pending
+### Native option-chain Silver projection — implementation; user-QA accepted 2026-12-01
 
 The Medallion owner now projects `native-option-chain-snapshot@1` observations
 from committed capture sessions into versioned
@@ -851,7 +860,7 @@ initial source policy, paper-loop serving and sidecar retirement remain
 separate gates.
 
 
-### Native IV30 Quack snapshot transport — implemented; QA pending
+### Native IV30 Quack snapshot transport — implemented; user-QA accepted 2026-12-01
 
 Implemented the exact receipt codec, owner-connection replay publisher,
 single-slot Quack authorization query and paper-side freshness-validating
@@ -860,7 +869,7 @@ the following section. The complete integration remains subject to focused
 and full local QA plus real cross-process service acceptance. Eligibility
 remains false and live execution remains disabled.
 
-### Native IV30 Quack owner lifecycle and paper-loop cutover — implementation; QA pending
+### Native IV30 Quack owner lifecycle and paper-loop cutover — implemented; user-QA accepted 2026-12-01
 
 The Medallion continuous owner now initializes the dedicated
 `native_surface_iv30_slot` on its existing unified Medallion writer
