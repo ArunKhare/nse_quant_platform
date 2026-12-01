@@ -1357,6 +1357,7 @@ class MedallionCaptureConsumer:
                     ).fetchone()
                     if existing_receipt is not None:
                         if existing_receipt[0] == "CONFLICTED":
+                            bronze_conflicted += 1
                             continue
                         if existing_receipt[0] not in {"MIGRATED", "EXACT_RETRY"}:
                             raise ValueError("OPTION_STREAM_BRONZE_MIGRATION_STATUS_INVALID")
@@ -1415,6 +1416,7 @@ class MedallionCaptureConsumer:
         target_ledger = AuditLedger(conn)
         bronze_migrated = 0
         bronze_skipped = 0
+        bronze_conflicted = 0
         silver_built = 0
         silver_skipped = 0
         gold_built = 0
@@ -1646,6 +1648,7 @@ class MedallionCaptureConsumer:
             "bronze_candidates": candidate_count,
             "bronze_migrated": bronze_migrated,
             "bronze_skipped": bronze_skipped,
+            "bronze_conflicted": bronze_conflicted,
             "silver_batch": batch_count,
             "silver_built": silver_built,
             "silver_skipped": silver_skipped,
@@ -1683,7 +1686,12 @@ class MedallionCaptureConsumer:
                         conn,
                         bronze_path=self.option_stream_bronze_db,
                     )
-                    if option_stream_outcome["silver_built"] or option_stream_outcome["gold_built"]:
+                    if (
+                        option_stream_outcome["bronze_migrated"]
+                        or option_stream_outcome["bronze_conflicted"]
+                        or option_stream_outcome["silver_built"]
+                        or option_stream_outcome["gold_built"]
+                    ):
                         outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
                 return outcomes
             finally:
