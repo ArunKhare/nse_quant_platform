@@ -148,7 +148,7 @@ def _read_internal_iv30(
     underlying: str,
     as_of: datetime,
     max_age_seconds: float,
-) -> tuple[dict[str, Any], dict[str, Any], datetime, str]:
+) -> tuple[dict[str, Any], datetime, dict[str, Any], str]:
     """Replay the exact native Silver recording against retained Bronze on owner connection."""
     if not _pin(observation_id) or not _pin(expected_sha256):
         raise VRPGoldRejected("VRP_EXACT_IV30_SURFACE_PINS_REQUIRED")
