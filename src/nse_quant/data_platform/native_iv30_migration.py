@@ -299,7 +299,7 @@ def _migrate_surface_records(
         )
         if receipt.get("conflicted") is not False:
             raise ValueError("NATIVE_IV30_TARGET_SURFACE_CONFLICTED")
-        replayed = surface.replay_medallion(
+        replayed = surface.replay_medallion_owner(
             target,
             observation_id=observation_id,
             expected_sha256=digest,
