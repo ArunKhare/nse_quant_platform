@@ -48,13 +48,13 @@ from nse_quant.data_platform.medallion_market_candles import (
     initialize_market_candles_silver,
     normalize_historical_candle_session,
 )
-from nse_quant.data_platform.medallion_spot_features_gold import (
-    initialize_spot_features_gold,
-    publish_spot_features_gold,
-)
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
+)
+from nse_quant.data_platform.medallion_spot_features_gold import (
+    initialize_spot_features_gold,
+    publish_spot_features_gold,
 )
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import duckdb
 import pytest
 
 from nse_quant.data_platform.medallion_spot_features_gold import (
@@ -9,6 +10,7 @@ from nse_quant.data_platform.medallion_spot_features_gold import (
     SpotFeaturesGoldRejected,
     VERSION,
     _derive_features,
+    initialize_spot_features_gold,
 )
 
 
@@ -47,3 +49,17 @@ def test_native_spot_features_are_deterministic_and_versioned() -> None:
 def test_native_spot_features_reject_insufficient_history() -> None:
     with pytest.raises(SpotFeaturesGoldRejected, match="SPOT_FEATURE_HISTORY_INSUFFICIENT"):
         _derive_features(_bars(49))
+
+
+
+def test_native_spot_feature_gold_schema_is_versioned_and_idempotent() -> None:
+    with duckdb.connect(":memory:") as conn:
+        initialize_spot_features_gold(conn)
+        initialize_spot_features_gold(conn)
+        versions = conn.execute(
+            'SELECT version, definition FROM "gold"."spot_feature_schema_versions"'
+        ).fetchall()
+        assert versions == [(1, VERSION)]
+        assert conn.execute(
+            'SELECT count(*) FROM "gold"."spot_feature_builds"'
+        ).fetchone() == (0,)

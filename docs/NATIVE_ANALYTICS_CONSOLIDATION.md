@@ -129,9 +129,10 @@ Gold builder. It reads only canonical `silver.market_candles_1m` provider
 revisions, selects revisions recorded by the market-as-of/knowledge-cutoff,
 requires 50 complete regular NSE sessions, and refuses to publish when any
 selected session has a missing, duplicate or out-of-grid minute. It derives
-versioned daily SMA-20/SMA-50, EMA-20, five-session momentum, annualized
-21-session realized volatility, ATR-14, RSI-14, daily range, volume ratio and a volume-weighted typical-price
-proxy. The immutable reader validates payload/manifest hashes and build identity;
+versioned daily SMA-20/SMA-50, SMA-seeded EMA-20, five-session momentum,
+annualized sample-standard-deviation 21-session realized volatility, Wilder
+ATR-14 and RSI-14, daily range, current volume versus the prior 20-session
+average, and a volume-weighted typical-price proxy (not trade VWAP). The immutable reader validates payload/manifest hashes and build identity;
 its replay path recomputes the exact as-of Silver view without publishing a new
 artifact. Exact Bronze capture event/envelope/session/source-record identity,
 Silver revision/payload identity, source receipt/recording clocks and source
