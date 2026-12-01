@@ -637,6 +637,9 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     )
     if max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS:
         raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
+    max_daily_age = policy_document.get("max_daily_close_age_days")
+    if type(max_daily_age) is not int or not 1 <= max_daily_age <= 30:
+        raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     iv_value = _finite(iv30_document.get("iv"), "IV30", minimum=0.0)
     rv_value = _finite(
         har_document.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0
@@ -709,6 +712,12 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
             vrp_value, iv_value**2 - rv_value**2, rel_tol=1e-12, abs_tol=1e-15
         )
         or not math.isclose(
+            _finite(gate_document.get("implied_volatility"), "GATE_IMPLIED_VOLATILITY"),
+            iv_value,
+            rel_tol=1e-12,
+            abs_tol=1e-15,
+        )
+        or not math.isclose(
             _finite(
                 gate_document.get("expected_realized_variance"),
                 "EXPECTED_REALIZED_VARIANCE",
@@ -737,6 +746,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or gate_document["details"].get("implied_volatility_is_30d_constant_maturity") is not True
         or iv_available_clock > as_of_clock
         or har_published_clock > as_of_clock
+        or (as_of_clock - har_market_clock).total_seconds() > max_daily_age * 86400
         or max(har_knowledge_clock, har_published_clock, iv_available_clock) != knowledge_clock
         or max(har_market_clock, iv_surface_clock) != market_clock
     ):
