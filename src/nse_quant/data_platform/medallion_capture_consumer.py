@@ -1360,7 +1360,9 @@ class MedallionCaptureConsumer:
                     )
                     existing_receipt = conn.execute(
                         """
-                        SELECT status FROM medallion_audit.option_stream_bronze_migrations
+                        SELECT status, target_batch_key, target_batch_fingerprint,
+                               target_first_job_id
+                        FROM medallion_audit.option_stream_bronze_migrations
                         WHERE source_capture_event_id=? AND source_envelope_hash=?
                         """,
                         [capture_event_id, envelope_hash],
@@ -1371,6 +1373,27 @@ class MedallionCaptureConsumer:
                             continue
                         if existing_receipt[0] not in {"MIGRATED", "EXACT_RETRY"}:
                             raise ValueError("OPTION_STREAM_BRONZE_MIGRATION_STATUS_INVALID")
+                        target_pin = conn.execute(
+                            """
+                            SELECT e.payload_hash, e.envelope_hash, e.envelope_json,
+                                   e.first_batch_key, e.first_job_id, b.batch_fingerprint
+                            FROM bronze.event_variants e
+                            JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+                            WHERE e.capture_event_id=? AND e.envelope_hash=?
+                            LIMIT 2
+                            """,
+                            [capture_event_id, envelope_hash],
+                        ).fetchall()
+                        if (
+                            len(target_pin) != 1
+                            or target_pin[0][0] != snapshot_id
+                            or target_pin[0][1] != envelope_hash
+                            or native_snapshot_sha256(target_pin[0][2].encode()) != envelope_hash
+                            or target_pin[0][3] != existing_receipt[1]
+                            or target_pin[0][4] != existing_receipt[3]
+                            or target_pin[0][5] != existing_receipt[2]
+                        ):
+                            raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_RECEIPT_REPLAY_MISMATCH")
                         silver_exists = conn.execute(
                             "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
                             [revision_id],
