@@ -86,6 +86,11 @@ def configured_database_specs() -> list[tuple[str, Path]]:
     ]
 
 
+def _has_symlink_component(path: Path) -> bool:
+    candidate = path.expanduser()
+    return any(part.is_symlink() for part in (candidate, *candidate.parents))
+
+
 def _sha(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -104,7 +109,7 @@ def _assignment(value: str) -> tuple[str, Path]:
 
 
 def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> dict[str, Any]:
-    if path.is_symlink():
+    if _has_symlink_component(path):
         return {"family": family, "path": str(path), "status": "REJECTED_SYMLINK"}
     if not path.is_file():
         return {"family": family, "path": str(path), "status": "MISSING"}
@@ -223,7 +228,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
 
 
 def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) -> dict[str, Any]:
-    if path.is_symlink() or not path.is_dir():
+    if _has_symlink_component(path) or not path.is_dir():
         return {"family": family, "path": str(path), "status": "MISSING_OR_UNSAFE"}
     files = []
     unstable = False
@@ -276,7 +281,7 @@ def build_inventory(
     entries = []
     for family, path, metadata in databases:
         if family in absent_set:
-            if path.exists() or path.is_symlink():
+            if path.exists() or _has_symlink_component(path):
                 raise ValueError("CONFIRMED_ABSENT_SOURCE_PATH_EXISTS")
             entries.append(
                 {
@@ -406,8 +411,8 @@ def main(argv: list[str] | None = None) -> int:
         tuple(args.confirmed_absent_family),
     )
     output = args.output.expanduser()
-    if output.is_symlink():
-        parser.error("Output path must not be a symlink")
+    if _has_symlink_component(output):
+        parser.error("Output path must not traverse symlink components")
     resolved_output = output.resolve()
     database_paths = {path.resolve() for _family, path, _meta in databases}
     artifact_paths = [path.resolve() for _family, path, _meta in roots]
