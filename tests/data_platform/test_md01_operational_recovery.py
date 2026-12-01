@@ -144,7 +144,7 @@ def test_abrupt_process_exit_preserves_acknowledged_prefix_and_restart_uses_new_
     assert not any(item.get("session") == crashed_dir.name for item in outcomes)
     assert any(
         item.get("status") == "INGESTED"
-        and item.get("session") == restarted_dir.name
+        and item.get("session_id") == "md01-restarted-session"
         for item in outcomes
     )
 
