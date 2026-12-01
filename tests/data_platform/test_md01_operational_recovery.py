@@ -9,7 +9,6 @@ from a filesystem copy and consumed by the single Medallion owner.
 from __future__ import annotations
 
 import hashlib
-import json
 import multiprocessing
 import os
 import shutil
