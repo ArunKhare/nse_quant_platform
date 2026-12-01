@@ -123,21 +123,29 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
     if path.is_symlink() or not path.is_dir():
         return {"family": family, "path": str(path), "status": "MISSING_OR_UNSAFE"}
     files = []
+    unstable = False
     for item in sorted(path.rglob("*")):
         if item.is_symlink():
             raise ValueError(f"ARTIFACT_ROOT_CONTAINS_SYMLINK:{item}")
         if item.is_file():
+            before = item.stat()
+            digest = _sha(item)
+            after = item.stat()
+            unstable |= (
+                before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns
+            )
             files.append(
                 {
                     "relative_path": item.relative_to(path).as_posix(),
-                    "size_bytes": item.stat().st_size,
-                    "sha256": _sha(item),
+                    "size_bytes": before.st_size,
+                    "sha256": digest,
                 }
             )
     return {
         "family": family,
         "path": str(path.resolve()),
-        "status": "INSPECTED",
+        "status": "UNSTABLE_OBSERVATION" if unstable else "INSPECTED",
         "owner": metadata.get("owner"),
         "writer": metadata.get("writer"),
         "readers": metadata.get("readers", []),
@@ -177,7 +185,7 @@ def build_inventory(
         family for family, item in by_family.items()
         if item["status"] != "INSPECTED"
     )
-    return {
+    report = {
         "schema_version": "medallion-source-inventory@1",
         "observed_at": datetime.now(UTC).isoformat(),
         "required_families": list(required_families),
@@ -192,6 +200,10 @@ def build_inventory(
         "writer_cutover_authorized": False,
         "decision_eligibility_asserted": False,
     }
+    report["report_sha256"] = hashlib.sha256(
+        json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
