@@ -464,11 +464,24 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or knowledge_clock > as_of_clock or market_clock > as_of_clock
         or evaluation_clock < as_of_clock
         or document.get("decision_eligibility_asserted") is not False
-        or document.get("source", {}).get("manifest_sha256") != manifest
-        or document.get("source", {}).get("legacy_captured_rv_used") is not False
-        or document.get("daily_rv", {}).get("observation_count") != daily_count
-        or len(document.get("daily_rv", {}).get("observations", [])) != daily_count
-        or document.get("har_rv_forecast", {}).get("gate_eligible") is not False
+        or not isinstance(document.get("source"), dict)
+        or not isinstance(document.get("daily_rv"), dict)
+        or not isinstance(document.get("har_rv_forecast"), dict)
+        or document["source"].get("manifest_sha256") != manifest
+        or document["source"].get("legacy_captured_rv_used") is not False
+        or document["source"].get("source_row_count") != source_count
+        or document["source"].get("complete_sessions") != session_count
+        or document["daily_rv"].get("method") != HAR_RV_MEASURE
+        or document["daily_rv"].get("observation_count") != daily_count
+        or len(document["daily_rv"].get("observations", [])) != daily_count
+        or daily_count != session_count - 1
+        or daily_count < MINIMUM_DAILY_OBSERVATIONS
+        or session_count != SESSION_COUNT
+        or document["har_rv_forecast"].get("method") != HAR_RV_METHOD
+        or document["har_rv_forecast"].get("version") != HAR_RV_VERSION
+        or document["har_rv_forecast"].get("horizon_days") != HAR_RV_HORIZON_DAYS
+        or document["har_rv_forecast"].get("gate_eligible") is not False
+        or document["har_rv_forecast"].get("diagnostic_only") is not True
     ):
         raise HARRVGoldRejected("HAR_RV_GOLD_CONTEXT_MISMATCH")
     expected_id = _sha(_canonical([
