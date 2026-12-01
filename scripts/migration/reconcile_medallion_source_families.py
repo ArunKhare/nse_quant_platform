@@ -13,6 +13,14 @@ from scripts.migration import reconcile_option_stream_medallion
 from scripts.migration.reconcile_option_stream_analytics import reconcile_option_stream_analytics
 
 
+def _sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -52,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("Output must be a separate non-symlink path")
 
     owner_path = args.owner_db.expanduser().resolve()
+    owner_sha_before = _sha_file(owner_path)
     option_report = reconcile_option_stream_medallion.reconcile(
         option_bronze_paths,
         owner_path,
@@ -67,16 +76,22 @@ def main(argv: list[str] | None = None) -> int:
         args.native_iv30_source_silver_db.expanduser().resolve(),
         owner_path,
     )
+    owner_sha_after = _sha_file(owner_path)
+    owner_stable = owner_sha_before == owner_sha_after
     report: dict[str, Any] = {
         "schema_version": "medallion-source-family-reconciliation@1",
         "option_stream_bronze": option_report,
         "option_stream_silver_gold": option_analytics_report,
         "native_iv30": native_report,
+        "owner_database_path": str(owner_path),
+        "owner_database_sha256": owner_sha_after,
+        "owner_stable_during_reconciliation": owner_stable,
         "status": (
             "PASS"
             if option_report.get("status") == "PASS"
             and option_analytics_report.get("status") == "PASS"
             and native_report.get("status") == "PASS"
+            and owner_stable
             else "FAIL"
         ),
         "sidecar_retirement_authorized": False,
