@@ -316,6 +316,13 @@ Migration is performed from closed, verified source snapshots into a new/staged 
 5. Reject conflicting identities, missing pins, broken lineage or unverifiable audit state.
 6. Retain the original stores unchanged until migration and replay acceptance.
 
+MD-02 implementation utilities are documented in
+`docs/MD02_COMPLETION_TRANCHE.md`: explicit read-only source-family inventory,
+owner-locked native IV30 Bronze/Silver sidecar migration, and combined
+option-stream/native IV30 source reconciliation. These tools implement the
+migration contract but do not authorize production cutover. Execute them only
+against the reviewed, operator-supplied source paths and retain their reports.
+
 ### Phase 4 — Build Silver and Gold
 
 1. Normalize migrated Bronze observations through the approved versioned Silver builders.
