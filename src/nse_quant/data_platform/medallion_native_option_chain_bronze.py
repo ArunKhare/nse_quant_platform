@@ -139,7 +139,10 @@ def _read_migrated_sidecar_recording(
         or envelope.get("payload_hash") != payload_hash
         or envelope.get("payload_format") != payload_format
         or envelope.get("origin_kind") != origin_kind
-        or envelope.get("instrument_ref") != f"{snapshot['underlying']}:{snapshot['expiry']}"
+        or envelope.get("instrument_ref") not in (
+            None,
+            f"{snapshot['underlying']}:{snapshot['expiry']}",
+        )
         or _aware(received_at) != _aware(datetime.fromisoformat(str(snapshot["ts"])))
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_IDENTITY_MISMATCH")
