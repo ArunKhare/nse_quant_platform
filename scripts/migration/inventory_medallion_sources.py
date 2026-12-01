@@ -190,18 +190,17 @@ def build_inventory(
         if item["status"] != "INSPECTED"
     )
     ownership_fields = ("owner", "writer", "readers", "writer_lock_status")
+    metadata_by_family = {
+        family: metadata for family, _path, metadata in databases + artifact_roots
+    }
     missing_ownership = sorted(
         family
         for family in required_families
         if family in by_family
         and any(
-            metadata.get(field) in (None, "", [])
+            metadata_by_family[family].get(field) in (None, "", [])
             for field in ownership_fields
         )
-        for metadata in [next(
-            meta for declared_family, _path, meta in databases + artifact_roots
-            if declared_family == family
-        )]
     )
     report = {
         "schema_version": "medallion-source-inventory@1",
