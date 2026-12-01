@@ -1154,6 +1154,121 @@ class MedallionCaptureConsumer:
         )
         return result
 
+    def _verify_native_silver_projection(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        pin: dict[str, str],
+        payload: bytes,
+        snapshot: dict[str, Any],
+        recording_fingerprint: str,
+    ) -> tuple[str, str]:
+        """Require the exact Bronze snapshot to have a successful source-linked Silver projection."""
+        rows = conn.execute(
+            """
+            SELECT revision_id, payload_hash, recording_fingerprint, source_label,
+                   source_payload, capture_session_id, snapshot_ts, underlying,
+                   expiry, job_id, publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_chain_snapshots
+            WHERE capture_event_id=? AND envelope_hash=?
+            """,
+            [pin["capture_event_id"], pin["envelope_hash"]],
+        ).fetchall()
+        if len(rows) != 1:
+            raise ValueError("BLACK76_NATIVE_SILVER_SNAPSHOT_MISSING_OR_AMBIGUOUS")
+        (
+            revision_id,
+            payload_hash,
+            silver_fingerprint,
+            source_label,
+            silver_payload,
+            capture_session_id,
+            snapshot_ts,
+            underlying,
+            expiry,
+            job_id,
+            publication_asserted,
+            decision_eligibility_asserted,
+        ) = rows[0]
+        source_clock = datetime.fromisoformat(str(snapshot["ts"])).astimezone(UTC)
+        if (
+            payload_hash != pin["snapshot_id"]
+            or silver_fingerprint != recording_fingerprint
+            or source_label != pin["source_label"]
+            or bytes(silver_payload) != payload
+            or snapshot_ts != source_clock
+            or underlying != snapshot["underlying"]
+            or str(expiry) != str(snapshot["expiry"])
+            or publication_asserted is not False
+            or decision_eligibility_asserted is not False
+        ):
+            raise ValueError("BLACK76_NATIVE_SILVER_SNAPSHOT_LINEAGE_MISMATCH")
+
+        quote_counts = conn.execute(
+            """
+            SELECT count(*), count(DISTINCT revision_id),
+                   sum(CASE WHEN publication_asserted OR decision_eligibility_asserted THEN 1 ELSE 0 END)
+            FROM silver.native_option_quotes
+            WHERE capture_event_id=? AND envelope_hash=?
+            """,
+            [pin["capture_event_id"], pin["envelope_hash"]],
+        ).fetchone()
+        if (
+            quote_counts is None
+            or quote_counts[0] != len(snapshot["quotes"])
+            or quote_counts[1] != 1
+            or (quote_counts[2] or 0) != 0
+        ):
+            raise ValueError("BLACK76_NATIVE_SILVER_QUOTES_INCOMPLETE_OR_UNSAFE")
+
+        receipts = conn.execute(
+            """
+            SELECT parent_job_id, job_id, lineage_sha256, source_snapshots,
+                   source_observations, publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_chain_session_receipts
+            WHERE capture_session_id=?
+            """,
+            [capture_session_id],
+        ).fetchall()
+        if len(receipts) != 1:
+            raise ValueError("BLACK76_NATIVE_SILVER_SESSION_RECEIPT_MISSING")
+        parent_job_id, receipt_job_id, lineage_sha256, source_snapshots, source_observations, published, eligible = (
+            receipts[0]
+        )
+        if (
+            receipt_job_id != job_id
+            or type(source_snapshots) is not int
+            or source_snapshots < 1
+            or type(source_observations) is not int
+            or source_observations < len(snapshot["quotes"])
+            or published is not False
+            or eligible is not False
+        ):
+            raise ValueError("BLACK76_NATIVE_SILVER_SESSION_RECEIPT_INVALID")
+        jobs = conn.execute(
+            """
+            SELECT command_name, parent_job_id, config_hash
+            FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
+            """,
+            [job_id],
+        ).fetchall()
+        events = conn.execute(
+            """
+            SELECT event_index, state
+            FROM medallion_audit.job_events
+            WHERE job_id=? ORDER BY event_index
+            """,
+            [job_id],
+        ).fetchall()
+        if (
+            len(jobs) != 1
+            or jobs[0] != ("medallion.normalize_native_option_chain@2", parent_job_id, lineage_sha256)
+            or [(row[0], row[1]) for row in events]
+            != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+        ):
+            raise ValueError("BLACK76_NATIVE_SILVER_AUDIT_INVALID")
+        return str(revision_id), str(job_id)
+
     def _build_native_research_source_artifact(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -1206,6 +1321,13 @@ class MedallionCaptureConsumer:
                 or not isinstance(snapshot.get("quotes"), list)
             ):
                 raise ValueError("BLACK76_NATIVE_SOURCE_SNAPSHOT_MISMATCH")
+            silver_revision_id, silver_job_id = self._verify_native_silver_projection(
+                conn,
+                pin=pin,
+                payload=payload,
+                snapshot=snapshot,
+                recording_fingerprint=fingerprint,
+            )
             retained_pins.append(
                 {
                     "source_label": pin["source_label"],
@@ -1213,6 +1335,8 @@ class MedallionCaptureConsumer:
                     "capture_event_id": pin["capture_event_id"],
                     "envelope_hash": pin["envelope_hash"],
                     "recording_fingerprint": fingerprint,
+                    "silver_revision_id": silver_revision_id,
+                    "silver_job_id": silver_job_id,
                 }
             )
             for quote in snapshot["quotes"]:
