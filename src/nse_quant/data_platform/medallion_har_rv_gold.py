@@ -487,6 +487,50 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     knowledge_clock = _aware(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
     evaluation_clock = _aware(evaluated_at, "EVALUATED_AT")
     published_clock = _aware(published_at, "PUBLISHED_AT")
+
+    audit_jobs = conn.execute(
+        """
+        SELECT command_name, actor_id, scope_ref, code_revision,
+               config_hash, parent_job_id, created_at
+        FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    audit_events = conn.execute(
+        """
+        SELECT event_index, state, recorded_at, reason_code
+        FROM medallion_audit.job_events
+        WHERE job_id=? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    if len(audit_jobs) != 1:
+        raise HARRVGoldRejected("HAR_RV_GOLD_AUDIT_INVALID")
+    audit_job = audit_jobs[0]
+    if (
+        audit_job[0] != COMMAND
+        or not isinstance(audit_job[1], str)
+        or not audit_job[1]
+        or audit_job[2] != f"NSE:{symbol}:{market_clock.astimezone(UTC).isoformat()}"
+        or not isinstance(audit_job[3], str)
+        or not audit_job[3]
+        or audit_job[4] != manifest
+        or audit_job[5] is not None
+        or [
+            (event[0], event[1], event[3]) for event in audit_events
+        ] != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+    ):
+        raise HARRVGoldRejected("HAR_RV_GOLD_AUDIT_INVALID")
+    audit_clocks = [
+        audit_job[6], audit_events[0][2], published_clock, audit_events[1][2], audit_events[2][2]
+    ]
+    if any(
+        not isinstance(clock, datetime)
+        or clock.tzinfo is None
+        or clock.utcoffset() is None
+        for clock in audit_clocks
+    ) or audit_clocks != sorted(audit_clocks):
+        raise HARRVGoldRejected("HAR_RV_GOLD_AUDIT_CLOCK_INVALID")
     if (
         version != VERSION or eligible is not False
         or _sha(pins) != manifest or _sha(payload) != payload_sha
@@ -548,7 +592,8 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or document["calibration"].get("version") != HAR_RV_CALIBRATION_VERSION
         or document["calibration"].get("gate_margin_eligible") is not True
         or document["calibration"].get("diagnostic_only") is not False
-        or document["calibration"].get("samples", 0) < CALIBRATION_MINIMUM_SAMPLES
+        or type(document["calibration"].get("samples")) is not int
+        or document["calibration"]["samples"] < CALIBRATION_MINIMUM_SAMPLES
         or not isinstance(document["calibration"].get("absolute_error_p90"), (int, float))
         or isinstance(document["calibration"].get("absolute_error_p90"), bool)
         or not math.isfinite(float(document["calibration"]["absolute_error_p90"]))
