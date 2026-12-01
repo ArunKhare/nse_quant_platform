@@ -76,6 +76,7 @@ def initialize_multi_timeframe_gold(conn: Any) -> None:
             instrument_token BIGINT NOT NULL,
             timeframes VARCHAR NOT NULL,
             market_as_of TIMESTAMPTZ NOT NULL,
+            as_of TIMESTAMPTZ NOT NULL,
             knowledge_cutoff TIMESTAMPTZ NOT NULL,
             evaluated_at TIMESTAMPTZ NOT NULL,
             source_manifest_sha256 VARCHAR NOT NULL,
@@ -91,7 +92,7 @@ def initialize_multi_timeframe_gold(conn: Any) -> None:
     )
     expected = (
         "build_id", "version", "symbol", "instrument_token", "timeframes",
-        "market_as_of", "knowledge_cutoff", "evaluated_at",
+        "market_as_of", "as_of", "knowledge_cutoff", "evaluated_at",
         "source_manifest_sha256", "source_pins", "payload", "payload_sha256",
         "source_row_count", "job_id", "published_at", "decision_eligibility_asserted",
     )
@@ -387,10 +388,10 @@ def publish_multi_timeframe_gold(
         conn.execute("BEGIN TRANSACTION")
         try:
             conn.execute(
-                'INSERT INTO "gold"."multi_timeframe_builds" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
+                'INSERT INTO "gold"."multi_timeframe_builds" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
                 [
                     build_id, VERSION, symbol, instrument_token, timeframe_key,
-                    market_as_of, knowledge_cutoff, evaluated, manifest_sha,
+                    market_as_of, cutoff, knowledge_cutoff, evaluated, manifest_sha,
                     pins_bytes, payload, payload_sha, len(source_pins), job_id, datetime.now(UTC),
                 ],
             )
@@ -413,7 +414,7 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     row = conn.execute(
         """
         SELECT version, symbol, instrument_token, timeframes, market_as_of,
-               knowledge_cutoff, evaluated_at, source_manifest_sha256,
+               as_of, knowledge_cutoff, evaluated_at, source_manifest_sha256,
                source_pins, payload, payload_sha256, source_row_count, job_id,
                decision_eligibility_asserted
         FROM "gold"."multi_timeframe_builds" WHERE build_id=?
@@ -422,12 +423,13 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     if row is None:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_BUILD_NOT_FOUND")
     (
-        version, symbol, token, timeframe_key, market_as_of, knowledge_cutoff,
+        version, symbol, token, timeframe_key, market_as_of, as_of, knowledge_cutoff,
         evaluated_at, manifest, pins_value, payload_value, payload_sha, count,
         job_id, eligible,
     ) = row
     pins, payload = bytes(pins_value), bytes(payload_value)
     market_clock = _aware(market_as_of, "MARKET_AS_OF")
+    as_of_clock = _aware(as_of, "AS_OF")
     knowledge_clock = _aware(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
     evaluation_clock = _aware(evaluated_at, "EVALUATED_AT")
     if (
@@ -464,7 +466,8 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         "build_id": build_id, "payload": document, "payload_sha256": payload_sha,
         "source_manifest_sha256": manifest, "source_pins": pin_rows,
         "source_row_count": count, "market_as_of": market_clock,
-        "knowledge_cutoff": knowledge_clock, "evaluated_at": evaluation_clock,
+        "as_of": as_of_clock, "knowledge_cutoff": knowledge_clock,
+        "evaluated_at": evaluation_clock,
         "job_id": job_id, "decision_eligibility_asserted": False,
     }
 
@@ -477,7 +480,7 @@ def replay_multi_timeframe_gold(
     document = stored["payload"]
     if not isinstance(document, dict):
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_CONTEXT_INVALID")
-    as_of = _aware(stored["knowledge_cutoff"], "KNOWLEDGE_CUTOFF")
+    as_of = _aware(stored["as_of"], "AS_OF")
     evaluated = _aware(stored["evaluated_at"], "EVALUATED_AT")
     result = publish_multi_timeframe_gold(
         conn, symbol=str(document["instrument"]).removeprefix("NSE:"),
