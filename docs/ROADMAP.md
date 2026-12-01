@@ -98,16 +98,18 @@ branch status must be read from the implementation evidence above:
   execution against the actual configured source files and retained reports
   remains an operator action. Sidecar retirement, writer cutover, decision
   eligibility and live execution remain disabled.
-- MD-03 is no longer accurately described as wholly pending. The owner now
-  builds option-stream Silver/Gold outputs, records native option-chain Silver,
-  runs governed reference-data normalization and supports exact-pinned
-  Black-76 Gold artifact publication/retrieval. However, the option-chain Gold
-  builder explicitly does not publish a decision bundle; native IV30 surface
-  recordings remain Silver artifacts; and the Black-76 Gold build is an
-  explicit owner operation rather than a continuously scheduled, restart-safe
-  publication workflow. MD-03 is therefore substantially implemented but not
-  complete against the approved continuous analytics and point-in-time
-  publication contract.
+- MD-03 is substantially implemented. The Medallion owner now resolves
+  exact native option-chain Bronze recordings, constructs the source-pinned
+  Research Gold observation artifact, combines it with the exact calendar,
+  matched-forward and frozen-rate evidence already resolved by the owner, and
+  publishes/replays Black-76 Gold through the same writer connection. A
+  durable per-underlying/source-snapshot schedule records publication,
+  idempotent retries and fail-closed blocks across restarts. The option-stream
+  Gold feature builder still does not publish a decision bundle, native S2
+  surface recordings remain Silver evidence, and complete Gold coverage for
+  spot/candles, multi-timeframe features, RV/HAR-RV, VRP and regimes plus the
+  atomic common published context are not yet demonstrated. MD-03 must not be
+  marked complete until those existing contract requirements are covered.
 - MD2-03..MD2-06 remain separate MD-02 source/replay/lineage/recovery
   acceptance gates. Their acceptance runner exists, but operator execution
   against actual configured sources is not evidenced here. These gates do not
