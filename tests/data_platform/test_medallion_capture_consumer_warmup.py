@@ -134,8 +134,12 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
     try:
         assert conn.execute(
-            'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule" ORDER BY symbol'
-        ).fetchall() == [("NIFTY", "INCOMPLETE_SOURCE_COVERAGE"), ("RELIANCE", "INCOMPLETE_SOURCE_COVERAGE")]
+            'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule" '
+            'ORDER BY symbol'
+        ).fetchall() == [
+            ("NIFTY", "INCOMPLETE_SOURCE_COVERAGE"),
+            ("RELIANCE", "INCOMPLETE_SOURCE_COVERAGE"),
+        ]
     finally:
         conn.close()
 
