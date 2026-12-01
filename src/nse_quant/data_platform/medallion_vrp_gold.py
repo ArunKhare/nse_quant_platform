@@ -632,6 +632,11 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         for item in (iv30_document, har_document, gate_document, policy_document)
     ):
         raise VRPGoldRejected("VRP_GOLD_SEMANTIC_DOCUMENT_INVALID")
+    max_age = _finite(
+        policy_document.get("max_iv30_age_seconds"), "IV30_MAX_AGE", minimum=0.0
+    )
+    if max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS:
+        raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     iv_value = _finite(iv30_document.get("iv"), "IV30", minimum=0.0)
     rv_value = _finite(
         har_document.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0
