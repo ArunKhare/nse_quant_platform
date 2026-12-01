@@ -350,9 +350,7 @@ def publish_multi_timeframe_gold(
         "version": VERSION, "instrument": f"NSE:{symbol}",
         "instrument_token": instrument_token, "timeframes": list(timeframes),
         "market_as_of": market_as_of.isoformat(),
-        "as_of": cutoff.isoformat(),
         "knowledge_cutoff": knowledge_cutoff.isoformat(),
-        "evaluated_at": evaluated.isoformat(),
         "source_interval": "1m", "source_manifest_sha256": manifest_sha,
         "timeframes_features": results, "decision_eligibility_asserted": False,
     })
@@ -360,7 +358,7 @@ def publish_multi_timeframe_gold(
     timeframe_key = ",".join(timeframes)
     build_id = _sha(_canonical([
         VERSION, symbol, instrument_token, timeframe_key, market_as_of.isoformat(),
-        cutoff.isoformat(), knowledge_cutoff.isoformat(), manifest_sha, payload_sha,
+        knowledge_cutoff.isoformat(), manifest_sha, payload_sha,
     ]))
     if not _persist:
         return {
@@ -452,9 +450,7 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or document.get("instrument_token") != token
         or document.get("timeframes") != timeframe_key.split(",")
         or document.get("market_as_of") != market_clock.astimezone(UTC).isoformat()
-        or document.get("as_of") != as_of_clock.astimezone(UTC).isoformat()
         or document.get("knowledge_cutoff") != knowledge_clock.astimezone(UTC).isoformat()
-        or document.get("evaluated_at") != evaluation_clock.astimezone(UTC).isoformat()
         or knowledge_clock > as_of_clock
         or market_clock > as_of_clock
         or evaluation_clock < as_of_clock
@@ -465,8 +461,7 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_CONTEXT_MISMATCH")
     expected_id = _sha(_canonical([
         VERSION, symbol, token, timeframe_key, market_clock.astimezone(UTC).isoformat(),
-        as_of_clock.astimezone(UTC).isoformat(), knowledge_clock.astimezone(UTC).isoformat(),
-        manifest, payload_sha,
+        knowledge_clock.astimezone(UTC).isoformat(), manifest, payload_sha,
     ]))
     if expected_id != build_id:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_BUILD_ID_MISMATCH")
