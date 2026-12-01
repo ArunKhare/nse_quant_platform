@@ -28,7 +28,8 @@ uv run python scripts/migration/inventory_medallion_sources.py `
   --database legacy_market_data=.\data\market_data.duckdb `
   --database option_stream_live_bronze=.\data\bronze\option_stream\option_stream_bronze.duckdb `
   --database option_stream_historical_bronze=.\data\staging\option_stream_historical.duckdb `
-  --database option_stream_silver_gold=.\data\analytics\option_stream_silver.duckdb `
+  --database option_stream_silver=.\data\silver\option_stream\option_stream_silver.duckdb `
+  --database option_stream_gold=.\data\gold\option_stream\option_stream_gold.duckdb `
   --database native_iv30_bronze=.\data\bronze\native_iv30\option_chain_bronze.duckdb `
   --database native_iv30_silver=.\data\silver\native_iv30\surface_silver.duckdb `
   --database black76_gold=.\data\medallion\medallion.duckdb `
@@ -90,6 +91,8 @@ The source files are never opened writable. A changed source hash, missing audit
 uv run python scripts/migration/reconcile_medallion_source_families.py `
   --option-stream-source-bronze-db .\data\bronze\option_stream\option_stream_bronze.duckdb `
   --option-stream-source-bronze-db .\data\staging\option_stream_historical.duckdb `
+  --option-stream-source-silver-db .\data\silver\option_stream\option_stream_silver.duckdb `
+  --option-stream-source-gold-db .\data\gold\option_stream\option_stream_gold.duckdb `
   --native-iv30-source-bronze-db .\data\bronze\native_iv30\option_chain_bronze.duckdb `
   --native-iv30-source-silver-db .\data\silver\native_iv30\surface_silver.duckdb `
   --owner-db .\data\medallion\medallion.duckdb `
