@@ -65,6 +65,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         "writer": metadata.get("writer"),
         "readers": metadata.get("readers", []),
         "ownership_evidence": metadata.get("ownership_evidence", "OPERATOR_DECLARED"),
+        "writer_lock_status": metadata.get("writer_lock_status"),
         "schemas": [],
         "tables": [],
     }
@@ -152,6 +153,7 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
         "writer": metadata.get("writer"),
         "readers": metadata.get("readers", []),
         "ownership_evidence": metadata.get("ownership_evidence", "OPERATOR_DECLARED"),
+        "writer_lock_status": metadata.get("writer_lock_status"),
         "file_count": len(files),
         "total_bytes": sum(item["size_bytes"] for item in files),
         "files": files,
@@ -187,6 +189,20 @@ def build_inventory(
         family for family, item in by_family.items()
         if item["status"] != "INSPECTED"
     )
+    ownership_fields = ("owner", "writer", "readers", "writer_lock_status")
+    missing_ownership = sorted(
+        family
+        for family in required_families
+        if family in by_family
+        and any(
+            metadata.get(field) in (None, "", [])
+            for field in ownership_fields
+        )
+        for metadata in [next(
+            meta for declared_family, _path, meta in databases + artifact_roots
+            if declared_family == family
+        )]
+    )
     report = {
         "schema_version": "medallion-source-inventory@1",
         "observed_at": datetime.now(UTC).isoformat(),
@@ -194,7 +210,8 @@ def build_inventory(
         "declared_families": sorted(declared),
         "missing_required_families": missing,
         "unresolved_families": unresolved,
-        "source_scope_complete": not missing and not unresolved,
+        "missing_ownership_metadata_families": missing_ownership,
+        "source_scope_complete": not missing and not unresolved and not missing_ownership,
         "ownership_is_operator_declared": True,
         "databases_and_roots": entries,
         "migration_authorization": False,
@@ -215,12 +232,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owner", action="append", type=_assignment, default=[])
     parser.add_argument("--writer", action="append", type=_assignment, default=[])
     parser.add_argument("--readers", action="append", type=_assignment, default=[])
+    parser.add_argument("--writer-lock-status", action="append", type=_assignment, default=[])
     parser.add_argument("--required-family", action="append", default=None)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
     metadata: dict[str, dict[str, Any]] = {}
-    for key, values in (("owner", args.owner), ("writer", args.writer), ("readers", args.readers)):
+    for key, values in (
+        ("owner", args.owner),
+        ("writer", args.writer),
+        ("readers", args.readers),
+        ("writer_lock_status", args.writer_lock_status),
+    ):
         for family, value in values:
             metadata.setdefault(family, {})[key] = (
                 [part.strip() for part in str(value).split(",") if part.strip()]
