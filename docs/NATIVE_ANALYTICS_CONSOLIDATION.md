@@ -259,14 +259,31 @@ No parallel implementation. Complete and validate each stage before advancing:
 1. **Warmup foundation and owner integration:** deterministic policy/evaluator,
    Medallion-owned durable checkpoints, HAR-RV and multi-timeframe source
    adapters, explicit scope/policy configuration, and bounded owner execution
-   are implemented. Owner-runtime QA remains pending.
-2. **Native IV30 reader migration:** implement a unified Bronze reader over journal-imported native observations, retaining exact capture session, segment, acknowledgement, event, envelope, codec, source-label and payload-hash pins. Adapt audited native Silver recording to the single `medallion.duckdb` owner without weakening replay, conflict, audit or fail-closed invariants.
-2. **Native IV30 cutover:** rebuild a new Silver recording from unified Bronze, verify exact replay against the current dedicated-store result, switch the paper-loop provider to the unified exact-pin reader, and only then disable the dedicated native Bronze/Silver writers. Keep the old files read-only for rollback/retention.
-3. **Option-stream source consolidation:** the live Silver/Gold calculations now run inside the single Medallion owner on one connection. Next migrate the enriched Bronze source under its existing derived/legacy provenance contract, then prove sidecar replay parity and rollback before retirement.
-4. **Black-76 Gold scheduling:** the immutable writer/reader and owner-managed bounded build/retrieval are implemented. Next wire exact source-artifact retrieval and exact reference evidence resolution from governed unified Silver, then add durable cadence/cursor recovery.
-5. **Analytics inventory completion:** reconcile every RV/HAR-RV, VRP, skew/term, regime, spot/multi-timeframe and contract-Greek writer/reader against the unified Gold dataset registry.
-6. **Publication and consumers:** publish atomic point-in-time Gold context; migrate paper-loop and dashboard readers to the same published context. Decisions DB records consumed pins; it does not duplicate Gold analytics.
-7. **Retirement:** retire standalone analytics stores only after path/table/row inventory, rebuilt artifact reconciliation, consumer cutover, rollback acceptance and operator-approved retention.
+   are implemented. Retain its separate owner-runtime acceptance gates.
+2. **Native IV30 Bronze/Silver sidecar consolidation:** the receipt-backed
+   Bronze importer, exact-pin replay compatibility, immutable S2 surface
+   import, and old/new surface parity checks are implemented. Run them against
+   the inventoried operator sidecars and retain the migration/reconciliation
+   reports. A provider configuration change or writer cutover is a separate
+   approved operation.
+3. **Option-stream source consolidation:** live and historical enriched Bronze
+   import paths, same-owner Silver/Gold processing, legacy-vs-unified semantic
+   parity tests, and read-only reconciliation are implemented. Run the
+   combined reconciliation against every actual live and historical sidecar.
+   Do not run the standalone compatibility worker concurrently with the owner.
+4. **Black-76 Gold scheduling:** the immutable writer/reader and owner-managed
+   bounded build/retrieval are implemented. Next wire exact source-artifact
+   retrieval and exact reference evidence resolution from governed unified
+   Silver, then add durable cadence/cursor recovery.
+5. **Analytics inventory completion:** reconcile every RV/HAR-RV, VRP, skew/term,
+   regime, spot/multi-timeframe and contract-Greek writer/reader against the
+   unified Gold dataset registry.
+6. **Publication and consumers:** publish atomic point-in-time Gold context;
+   migrate paper-loop and dashboard readers to the same published context.
+   Decisions DB records consumed pins; it does not duplicate Gold analytics.
+7. **Retirement:** retire standalone analytics stores only after path/table/row
+   inventory, rebuilt artifact reconciliation, consumer cutover, rollback
+   acceptance and operator-approved retention.
 
 ## 7. Acceptance gates
 
