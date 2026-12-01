@@ -1738,7 +1738,12 @@ class MedallionCaptureConsumer:
                                 conn,
                                 bronze_path=self.option_stream_bronze_db,
                             )
-                            if option_stream_outcome["silver_built"] or option_stream_outcome["gold_built"]:
+                            if (
+                                option_stream_outcome["bronze_migrated"]
+                                or option_stream_outcome["bronze_conflicted"]
+                                or option_stream_outcome["silver_built"]
+                                or option_stream_outcome["gold_built"]
+                            ):
                                 outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
                         except Exception as exc:
                             outcomes.append(
