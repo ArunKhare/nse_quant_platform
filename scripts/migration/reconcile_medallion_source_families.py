@@ -26,8 +26,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
+    option_bronze_paths = list(
+        dict.fromkeys(path.expanduser().resolve() for path in args.option_stream_source_bronze_db)
+    )
     sources = [
-        *[path.expanduser() for path in args.option_stream_source_bronze_db],
+        *option_bronze_paths,
         args.option_stream_source_silver_db.expanduser(),
         args.option_stream_source_gold_db.expanduser(),
         args.native_iv30_source_bronze_db.expanduser(),
@@ -45,11 +48,11 @@ def main(argv: list[str] | None = None) -> int:
 
     owner_path = args.owner_db.expanduser().resolve()
     option_report = reconcile_option_stream_medallion.reconcile(
-        [path.expanduser().resolve() for path in args.option_stream_source_bronze_db],
+        option_bronze_paths,
         owner_path,
     )
     option_analytics_report = reconcile_option_stream_analytics(
-        args.option_stream_source_bronze_db[0].expanduser().resolve(),
+        option_bronze_paths[0],
         args.option_stream_source_silver_db.expanduser().resolve(),
         args.option_stream_source_gold_db.expanduser().resolve(),
         owner_path,
