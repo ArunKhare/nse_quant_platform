@@ -211,10 +211,12 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
             """
         ).fetchone()
         assert source_event is not None
-        source_fingerprint = source.execute(
+        source_fingerprint_row = source.execute(
             "SELECT batch_fingerprint FROM bronze.ingest_batches WHERE batch_key=?",
             [source_event[6]],
-        ).fetchone()[0]
+        ).fetchone()
+        assert source_fingerprint_row is not None
+        source_fingerprint = source_fingerprint_row[0]
 
     with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
         unified_event = owner.execute(
