@@ -122,6 +122,27 @@ are complete, causally available, quality-validated, exactly replayable and
 bound into the atomic context publication. This boundary does not authorize
 writer cutover, source deletion, sidecar retirement or live execution.
 
+### Native spot-feature Gold implementation (QA pending)
+
+`medallion_spot_features_gold.py` now defines the first native spot-feature
+Gold builder. It reads only canonical `silver.market_candles_1m` provider
+revisions, selects revisions recorded by the market-as-of/knowledge-cutoff,
+requires 50 complete regular NSE sessions, and refuses to publish when any
+selected session has a missing, duplicate or out-of-grid minute. It derives
+versioned daily SMA-20/SMA-50, EMA-20, five-session momentum, annualized
+21-session realized volatility, ATR-14, RSI-14, daily range, volume ratio and
+VWAP. Exact Bronze capture event/envelope/session/source-record identity,
+Silver revision/payload identity, source receipt/recording clocks and source
+job IDs are retained in the immutable source manifest. Gold writes are owned
+by `MedallionCaptureConsumer`, use a durable bounded per-instrument schedule,
+and remain explicitly decision-ineligible.
+
+The first focused unit tests cover deterministic calculation and history
+rejection. This code has not yet been executed in the user's Windows
+environment; Ruff, mypy, focused pytest, full pytest and owner restart/replay
+acceptance remain pending. The builder is only the spot-feature family; it
+does not close MD-03 or authorize decision-context publication.
+
 ## 4. Required unified Gold artifact contract
 
 Each persisted analytics build must retain, at minimum:

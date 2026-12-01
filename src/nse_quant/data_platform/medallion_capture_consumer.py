@@ -44,7 +44,14 @@ from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
-from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
+from nse_quant.data_platform.medallion_market_candles import (
+    initialize_market_candles_silver,
+    normalize_historical_candle_session,
+)
+from nse_quant.data_platform.medallion_spot_features_gold import (
+    initialize_spot_features_gold,
+    publish_spot_features_gold,
+)
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
@@ -781,6 +788,21 @@ class MedallionCaptureConsumer:
                 medallion_owner=True,
             )
             medallion_native_option_chain_silver.initialize_native_option_chain_silver(conn)
+            initialize_market_candles_silver(conn)
+            initialize_spot_features_gold(conn)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.spot_features_gold_schedule (
+                    symbol VARCHAR NOT NULL,
+                    instrument_token BIGINT NOT NULL,
+                    last_attempt_at TIMESTAMPTZ NOT NULL,
+                    last_status VARCHAR NOT NULL,
+                    last_build_id VARCHAR,
+                    last_error VARCHAR,
+                    PRIMARY KEY (symbol, instrument_token)
+                )
+                """
+            )
             # MD-03 starts by placing the existing immutable Black-76 Gold
             # artifact store under the single Medallion writer. Build scheduling
             # and publication remain separate, versioned work.
@@ -1055,6 +1077,101 @@ class MedallionCaptureConsumer:
         except BaseException:
             silver.close()
             raise
+
+    def _run_spot_features_gold_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+        max_instruments: int = 10,
+        interval_seconds: int = 900,
+    ) -> list[dict[str, object]]:
+        """Publish due native spot-feature Gold builds from canonical Silver candles."""
+        calendar = self.trading_calendar
+        if calendar is None:
+            return []
+        if max_instruments <= 0 or interval_seconds <= 0:
+            raise ValueError("SPOT_FEATURE_GOLD_SCHEDULE_BOUNDS_INVALID")
+        captured_at = now or datetime.now(UTC)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("SPOT_FEATURE_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
+        initialize_market_candles_silver(conn)
+        initialize_spot_features_gold(conn)
+        instruments = conn.execute(
+            """
+            SELECT symbol, instrument_token
+            FROM "silver"."market_candles_1m"
+            WHERE "interval" = '1m'
+              AND source = 'kite_rest_historical'
+              AND origin_kind = 'historical_import'
+            GROUP BY symbol, instrument_token
+            ORDER BY symbol, instrument_token
+            """
+        ).fetchall()
+        scheduled = {
+            (str(row[0]), int(row[1])): row[2]
+            for row in conn.execute(
+                """
+                SELECT symbol, instrument_token, last_attempt_at
+                FROM medallion_audit.spot_features_gold_schedule
+                """
+            ).fetchall()
+        }
+        due = [
+            (str(symbol), int(token))
+            for symbol, token in instruments
+            if scheduled.get((str(symbol), int(token))) is None
+            or (captured_at - scheduled[(str(symbol), int(token))]).total_seconds() >= interval_seconds
+        ][:max_instruments]
+        outcomes: list[dict[str, object]] = []
+        for symbol, token in due:
+            try:
+                result = publish_spot_features_gold(
+                    conn,
+                    symbol=symbol,
+                    instrument_token=token,
+                    as_of=captured_at,
+                    evaluated_at=datetime.now(UTC),
+                    calendar=calendar,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+                status = str(result.get("status", "FAILED"))
+                build_id = result.get("build_id")
+                error = result.get("reason")
+                outcome: dict[str, object] = {
+                    "family": "spot_features",
+                    "symbol": symbol,
+                    "instrument_token": token,
+                    **result,
+                }
+            except Exception as exc:
+                status = "FAILED"
+                build_id = None
+                error = f"{type(exc).__name__}:{str(exc)[:512]}"
+                outcome = {
+                    "family": "spot_features",
+                    "symbol": symbol,
+                    "instrument_token": token,
+                    "status": status,
+                    "reason": error,
+                    "decision_eligibility_asserted": False,
+                }
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.spot_features_gold_schedule
+                    (symbol, instrument_token, last_attempt_at, last_status, last_build_id, last_error)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (symbol, instrument_token) DO UPDATE SET
+                    last_attempt_at = excluded.last_attempt_at,
+                    last_status = excluded.last_status,
+                    last_build_id = excluded.last_build_id,
+                    last_error = excluded.last_error
+                """,
+                [symbol, token, captured_at, status, build_id, error],
+            )
+            outcomes.append(outcome)
+        return outcomes
 
     def _run_rbi_reference_data_cycle(
         self,
@@ -2644,6 +2761,7 @@ class MedallionCaptureConsumer:
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                 outcomes.extend(self._run_warmup_cycle(conn))
+                outcomes.extend(self._run_spot_features_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
                     option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
                         conn,
@@ -2695,6 +2813,15 @@ class MedallionCaptureConsumer:
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
+                    try:
+                        outcomes.extend(self._run_spot_features_gold_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append({
+                            "status": "SPOT_FEATURES_GOLD_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        })
                     if self.option_stream_bronze_db is not None:
                         try:
                             option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
