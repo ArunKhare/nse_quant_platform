@@ -79,7 +79,9 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
             "WHERE table_catalog=current_database() ORDER BY table_schema, table_name"
         ).fetchall()
         for schema, table, table_type in tables:
-            quoted = '"' + str(schema).replace('"', '""') + '"."' + str(table).replace('"', '""') + '"'
+            quoted_schema = '"' + str(schema).replace('"', '""') + '"'
+            quoted_table = '"' + str(table).replace('"', '""') + '"'
+            quoted = quoted_schema + "." + quoted_table
             count = conn.execute(f"SELECT count(*) FROM {quoted}").fetchone()[0]
             columns = conn.execute(f"DESCRIBE SELECT * FROM {quoted}").fetchall()
             names = {str(row[0]).lower() for row in columns}
