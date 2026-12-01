@@ -32,12 +32,16 @@ def _record(event_id: str, origin: str) -> dict[str, Any]:
         "recorded_at": "2026-11-30T10:00:01+00:00",
         "ingest_sequence": 1,
         "batch_committed_at": "2026-11-30T10:00:02+00:00",
+        "first_batch_key": "target-batch",
+        "first_job_id": "target-job",
     }
 
 
 def _receipt(record: dict[str, Any]) -> dict[str, Any]:
     return {
         "source_batch_fingerprint": record["batch_fingerprint"],
+        "target_batch_key": record["first_batch_key"],
+        "target_first_job_id": record["first_job_id"],
         "target_batch_fingerprint": record["batch_fingerprint"],
         "status": "MIGRATED",
         "source_recorded_at": record["recorded_at"],
