@@ -1,0 +1,322 @@
+"""Read-only semantic replay parity for legacy option-stream Silver/Gold sidecars."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.option_stream_gold import _verify_silver_audit
+from scripts.migration.build_option_stream_silver import read_bronze_payload
+
+REVISION_COLUMNS = (
+    "revision_id",
+    "bronze_snapshot_id",
+    "bronze_capture_event_id",
+    "bronze_envelope_hash",
+    "bronze_recording_fingerprint",
+    "bronze_source_label",
+    "context_sha256",
+    "observation_count",
+    "quarantined_count",
+)
+OBSERVATION_COLUMNS = (
+    "source_ordinal",
+    "bronze_snapshot_id",
+    "bronze_capture_event_id",
+    "bronze_envelope_hash",
+    "bronze_recording_fingerprint",
+    "bronze_source_label",
+    "ts",
+    "underlying",
+    "expiry",
+    "strike",
+    "option_type",
+    "tradingsymbol",
+    "instrument_token",
+    "lot_size",
+    "spot",
+    "ltp",
+    "bid",
+    "ask",
+    "volume",
+    "oi",
+    "iv",
+    "delta",
+    "gamma",
+    "vega",
+    "theta",
+    "quote_status",
+    "payload_json",
+    "quality_status",
+    "quality_reason",
+)
+
+
+def _sha(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _gold_job_verified(
+    conn: Any,
+    *,
+    feature_revision_id: str,
+    feature_context_sha256: str,
+    job_id: str,
+) -> bool:
+    jobs = conn.execute(
+        "SELECT command_name, scope_ref, config_hash, parent_job_id "
+        "FROM medallion_audit.jobs WHERE job_id=?",
+        [job_id],
+    ).fetchall()
+    history = conn.execute(
+        "SELECT event_index, state FROM medallion_audit.job_events "
+        "WHERE job_id=? ORDER BY event_index",
+        [job_id],
+    ).fetchall()
+    return (
+        jobs
+        == [(
+            "build.option_chain_features@1",
+            "sha256:" + feature_revision_id,
+            feature_context_sha256,
+            None,
+        )]
+        and [(row[0], row[1]) for row in history]
+        == [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+    )
+
+
+def _normalized_feature(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, (bytes, bytearray)):
+        raise ValueError("OPTION_STREAM_FEATURE_CONTEXT_INVALID")
+    value = json.loads(bytes(raw))
+    if not isinstance(value, dict):
+        raise ValueError("OPTION_STREAM_FEATURE_CONTEXT_INVALID")
+    value.pop("silver_audit_job_id", None)
+    return value
+
+
+def _revision_rows(conn: Any) -> list[tuple[Any, ...]]:
+    columns = ", ".join(REVISION_COLUMNS) + ", recorded_at, job_id"
+    return conn.execute(
+        f"SELECT {columns} FROM silver.option_stream_revisions ORDER BY revision_id"
+    ).fetchall()
+
+
+def _observations(conn: Any, revision_id: str) -> list[tuple[Any, ...]]:
+    columns = ", ".join(OBSERVATION_COLUMNS)
+    return conn.execute(
+        f"SELECT {columns} FROM silver.option_stream_observations "
+        "WHERE revision_id=? ORDER BY source_ordinal",
+        [revision_id],
+    ).fetchall()
+
+
+def _feature_set(conn: Any, revision_id: str) -> tuple[Any, ...] | None:
+    rows = conn.execute(
+        """
+        SELECT feature_revision_id, silver_revision_id, feature_context,
+               feature_context_sha256
+        FROM gold.option_chain_feature_sets
+        WHERE silver_revision_id=?
+        """,
+        [revision_id],
+    ).fetchall()
+    if len(rows) > 1:
+        raise ValueError("OPTION_STREAM_GOLD_REVISION_CONFLICT")
+    return rows[0] if rows else None
+
+
+def _feature_observations(conn: Any, feature_revision_id: str) -> list[tuple[Any, ...]]:
+    return conn.execute(
+        """
+        SELECT feature_ordinal, feature_record
+        FROM gold.option_chain_feature_observations
+        WHERE feature_revision_id=?
+        ORDER BY feature_ordinal
+        """,
+        [feature_revision_id],
+    ).fetchall()
+
+
+def reconcile_option_stream_analytics(
+    source_bronze_path: Path,
+    source_silver_path: Path,
+    source_gold_path: Path,
+    owner_db_path: Path,
+) -> dict[str, Any]:
+    """Compare all audited legacy Silver/Gold revisions with exact unified results."""
+    paths = (source_bronze_path, source_silver_path, source_gold_path, owner_db_path)
+    if any(path.is_symlink() or not path.is_file() for path in paths):
+        raise ValueError("OPTION_STREAM_PARITY_DATABASE_MISSING_OR_UNSAFE")
+    resolved = tuple(path.resolve() for path in paths)
+    if len(set(resolved)) != 4:
+        raise ValueError("OPTION_STREAM_PARITY_DATABASES_MUST_BE_DISTINCT")
+    source_hashes = [_sha_file(path) for path in resolved[:3]]
+    missing_silver: list[str] = []
+    silver_mismatches: list[str] = []
+    missing_gold: list[str] = []
+    gold_mismatches: list[str] = []
+    with (
+        duckdb.connect(str(resolved[0]), read_only=True) as source_bronze,
+        duckdb.connect(str(resolved[1]), read_only=True) as source_silver,
+        duckdb.connect(str(resolved[2]), read_only=True) as source_gold,
+        duckdb.connect(str(resolved[3]), read_only=True) as owner,
+    ):
+        BronzeEventStore(source_bronze).verify_target()
+        BronzeEventStore(owner).verify_target()
+        revisions = _revision_rows(source_silver)
+        target_revisions = {row[0]: row for row in _revision_rows(owner)}
+        for revision in revisions:
+            (
+                revision_id, snapshot_id, capture_event_id, envelope_hash,
+                recording_fingerprint, source_label, context_sha256,
+                observation_count, quarantined_count, _recorded_at, source_job_id,
+            ) = revision
+            if not isinstance(source_job_id, str) or not _verify_silver_audit(
+                source_silver,
+                job_id=source_job_id,
+                revision_id=revision_id,
+                context_sha256=context_sha256,
+            ):
+                silver_mismatches.append(f"{revision_id}:SOURCE_AUDIT")
+                continue
+            try:
+                payload = read_bronze_payload(
+                    source_bronze,
+                    source_label=source_label,
+                    snapshot_id=snapshot_id,
+                    capture_event_id=capture_event_id,
+                    envelope_hash=envelope_hash,
+                    expected_recording_fingerprint=recording_fingerprint,
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                silver_mismatches.append(f"{revision_id}:BRONZE:{type(exc).__name__}")
+                continue
+            target_revision = target_revisions.get(revision_id)
+            if target_revision is None:
+                missing_silver.append(revision_id)
+                continue
+            if tuple(target_revision[: len(REVISION_COLUMNS)]) != tuple(
+                revision[: len(REVISION_COLUMNS)]
+            ):
+                silver_mismatches.append(revision_id)
+                continue
+            source_observations = _observations(source_silver, revision_id)
+            target_observations = _observations(owner, revision_id)
+            if (
+                len(source_observations) != observation_count
+                or len(target_observations) != observation_count
+                or source_observations != target_observations
+            ):
+                silver_mismatches.append(f"{revision_id}:OBSERVATIONS")
+                continue
+            target_job_id = target_revision[-1]
+            if not isinstance(target_job_id, str) or not _verify_silver_audit(
+                owner,
+                job_id=target_job_id,
+                revision_id=revision_id,
+                context_sha256=context_sha256,
+            ):
+                silver_mismatches.append(f"{revision_id}:TARGET_AUDIT")
+                continue
+
+            source_feature = _feature_set(source_gold, revision_id)
+            target_feature = _feature_set(owner, revision_id)
+            if source_feature is None or target_feature is None:
+                missing_gold.append(revision_id)
+                continue
+            source_feature_id, source_silver_id, source_context, source_context_sha = source_feature
+            target_feature_id, target_silver_id, target_context, target_context_sha = target_feature
+            if (
+                source_silver_id != revision_id
+                or target_silver_id != revision_id
+                or _sha(bytes(source_context)) != source_context_sha
+                or _sha(bytes(target_context)) != target_context_sha
+                or source_feature_id != target_feature_id
+                or _normalized_feature(source_context) != _normalized_feature(target_context)
+            ):
+                gold_mismatches.append(revision_id)
+                continue
+            source_attempts = source_gold.execute(
+                "SELECT job_id FROM gold.option_chain_feature_attempts WHERE feature_revision_id=?",
+                [source_feature_id],
+            ).fetchall()
+            target_attempts = owner.execute(
+                "SELECT job_id FROM gold.option_chain_feature_attempts WHERE feature_revision_id=?",
+                [target_feature_id],
+            ).fetchall()
+            if (
+                len(source_attempts) != 1
+                or len(target_attempts) != 1
+                or not _gold_job_verified(
+                    source_gold,
+                    feature_revision_id=source_feature_id,
+                    feature_context_sha256=source_context_sha,
+                    job_id=source_attempts[0][0],
+                )
+                or not _gold_job_verified(
+                    owner,
+                    feature_revision_id=target_feature_id,
+                    feature_context_sha256=target_context_sha,
+                    job_id=target_attempts[0][0],
+                )
+            ):
+                gold_mismatches.append(f"{revision_id}:AUDIT")
+                continue
+            source_features = _feature_observations(source_gold, source_feature_id)
+            target_features = _feature_observations(owner, target_feature_id)
+            if (
+                len(source_features) != len(target_features)
+                or [
+                    (row[0], _normalized_feature(row[1])) for row in source_features
+                ]
+                != [
+                    (row[0], _normalized_feature(row[1])) for row in target_features
+                ]
+            ):
+                gold_mismatches.append(f"{revision_id}:FEATURES")
+
+    source_stable = all(_sha_file(path) == digest for path, digest in zip(resolved[:3], source_hashes, strict=True))
+    complete = (
+        source_stable
+        and bool(revisions)
+        and not missing_silver
+        and not silver_mismatches
+        and not missing_gold
+        and not gold_mismatches
+    )
+    report = {
+        "schema_version": "option-stream-silver-gold-reconciliation@1",
+        "source_bronze_database_sha256": source_hashes[0],
+        "source_silver_database_sha256": source_hashes[1],
+        "source_gold_database_sha256": source_hashes[2],
+        "source_silver_revision_count": len(revisions),
+        "target_silver_revision_count": len(target_revisions),
+        "missing_silver_revisions": sorted(missing_silver),
+        "silver_replay_mismatches": sorted(silver_mismatches),
+        "missing_gold_revisions": sorted(missing_gold),
+        "gold_replay_mismatches": sorted(gold_mismatches),
+        "source_files_stable": source_stable,
+        "status": "PASS" if complete else "FAIL",
+        "sidecar_retirement_authorized": False,
+        "writer_cutover_authorized": False,
+        "decision_eligibility_asserted": False,
+    }
+    report["report_sha256"] = hashlib.sha256(
+        json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return report
+
+
+def _sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
