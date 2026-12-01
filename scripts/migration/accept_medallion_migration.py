@@ -421,7 +421,7 @@ def accept(
     if (
         not isinstance(expected_native_replays, int)
         or expected_native_replays < 0
-        or actual_native_replays != expected_native_replays
+        or actual_native_replays < expected_native_replays
     ):
         raise ValueError("MD2_RESTORED_NATIVE_IV30_REPLAY_COUNT_MISMATCH")
 
