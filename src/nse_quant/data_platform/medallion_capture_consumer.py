@@ -1906,7 +1906,10 @@ class MedallionCaptureConsumer:
                             <= source_history[0][2]
                             <= source_history[1][2]
                             <= source_history[2][2]
-                            and received_at <= source_batch_committed_at <= source_history[2][2]
+                            and received_at <= source_recorded_at <= source_batch_committed_at
+                            <= source_history[2][2]
+                            and source_sequence is not None
+                            and source_sequence > 0
                         )
                         or len(migration_ledger) != 1
                         or migration_ledger[0]
