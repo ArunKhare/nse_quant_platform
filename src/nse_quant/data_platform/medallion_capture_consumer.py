@@ -785,6 +785,24 @@ class MedallionCaptureConsumer:
             # artifact store under the single Medallion writer. Build scheduling
             # and publication remain separate, versioned work.
             initialize_research_gold_black76_store(conn)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.research_gold_black76_schedule (
+                    underlying VARCHAR NOT NULL,
+                    source_snapshot_ts TIMESTAMPTZ NOT NULL,
+                    source_artifact_id VARCHAR NOT NULL,
+                    source_artifact_sha256 VARCHAR NOT NULL,
+                    artifact_id VARCHAR,
+                    artifact_sha256 VARCHAR,
+                    status VARCHAR NOT NULL,
+                    attempted_at TIMESTAMPTZ NOT NULL,
+                    completed_at TIMESTAMPTZ,
+                    error_type VARCHAR,
+                    error_message VARCHAR,
+                    PRIMARY KEY (underlying, source_snapshot_ts)
+                )
+                """
+            )
             # Option-stream Silver and feature Gold are now initialized in the
             # same database owned by this process. Source Bronze remains a
             # separate append-only input and is read-only during each batch.
@@ -1136,6 +1154,270 @@ class MedallionCaptureConsumer:
         )
         return result
 
+    def _build_native_research_source_artifact(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        cohort: dict[str, object],
+        valuation_as_of: datetime,
+    ) -> tuple[dict[str, Any], str]:
+        """Create a source-pinned Research Gold input from exact native Bronze snapshots."""
+        underlying = cohort.get("underlying")
+        source_as_of = datetime.fromisoformat(str(cohort["as_of"]))
+        if (
+            not isinstance(underlying, str)
+            or not underlying
+            or source_as_of.tzinfo is None
+            or source_as_of.utcoffset() is None
+            or valuation_as_of.tzinfo is None
+            or valuation_as_of.utcoffset() is None
+            or source_as_of.astimezone(UTC) > valuation_as_of.astimezone(UTC)
+        ):
+            raise ValueError("BLACK76_NATIVE_SOURCE_COHORT_CLOCK_INVALID")
+        raw_pins = cohort.get("pins")
+        if not isinstance(raw_pins, list) or not raw_pins:
+            raise ValueError("BLACK76_NATIVE_SOURCE_PINS_REQUIRED")
+
+        observations: list[dict[str, Any]] = []
+        retained_pins: list[dict[str, str]] = []
+        source_quote_count = 0
+        excluded_quote_count = 0
+        for raw_pin in raw_pins:
+            if not isinstance(raw_pin, dict):
+                raise ValueError("BLACK76_NATIVE_SOURCE_PIN_INVALID")
+            pin = cast(dict[str, str], raw_pin)
+            fingerprint, payload = medallion_native_option_chain_bronze.read_recording_owner(
+                conn,
+                source_label=pin["source_label"],
+                snapshot_id=pin["snapshot_id"],
+                capture_event_id=pin["capture_event_id"],
+                envelope_hash=pin["envelope_hash"],
+            )
+            if fingerprint != pin["expected_recording_fingerprint"]:
+                raise ValueError("BLACK76_NATIVE_SOURCE_RECORDING_FINGERPRINT_MISMATCH")
+            decoded = replay_snapshot(payload, expected_snapshot_id=pin["snapshot_id"])
+            snapshot = decoded.get("snapshot")
+            if (
+                not isinstance(snapshot, dict)
+                or snapshot.get("underlying") != underlying
+                or datetime.fromisoformat(str(snapshot["ts"])).astimezone(UTC)
+                != source_as_of.astimezone(UTC)
+                or snapshot.get("is_market_open") is not True
+                or not isinstance(snapshot.get("quotes"), list)
+            ):
+                raise ValueError("BLACK76_NATIVE_SOURCE_SNAPSHOT_MISMATCH")
+            retained_pins.append(
+                {
+                    "source_label": pin["source_label"],
+                    "snapshot_id": pin["snapshot_id"],
+                    "capture_event_id": pin["capture_event_id"],
+                    "envelope_hash": pin["envelope_hash"],
+                    "recording_fingerprint": fingerprint,
+                }
+            )
+            for quote in snapshot["quotes"]:
+                source_quote_count += 1
+                if not isinstance(quote, dict) or not isinstance(quote.get("instrument"), dict):
+                    raise ValueError("BLACK76_NATIVE_SOURCE_QUOTE_SCHEMA_INVALID")
+                instrument = quote["instrument"]
+                bid = quote.get("bid")
+                ask = quote.get("ask")
+                if (
+                    type(bid) not in (int, float)
+                    or type(ask) not in (int, float)
+                    or bid <= 0
+                    or ask <= 0
+                ):
+                    excluded_quote_count += 1
+                    continue
+                payload_json = json.dumps(
+                    quote,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+                observations.append(
+                    {
+                        "ts": source_as_of.isoformat(),
+                        "underlying": underlying,
+                        "expiry": str(instrument["expiry"]),
+                        "instrument_token": int(instrument["instrument_token"]),
+                        "strike": float(instrument["strike"]),
+                        "option_type": str(instrument["option_type"]),
+                        "bid": bid,
+                        "ask": ask,
+                        "quality_status": "VALID",
+                        "payload_json": payload_json,
+                    }
+                )
+        if not observations:
+            raise ValueError("BLACK76_NATIVE_SOURCE_HAS_NO_TWO_SIDED_QUOTES")
+        source_pins = {
+            "version": "native-option-chain-snapshot@1",
+            "underlying": underlying,
+            "source_as_of": source_as_of.astimezone(UTC).isoformat(),
+            "snapshots": retained_pins,
+        }
+        source_version = research_gold_black76.SOURCE_VERSION
+        artifact_id = research_gold_black76._sha(
+            research_gold_black76._canonical([source_version, source_pins])
+        )
+        artifact: dict[str, Any] = {
+            "version": source_version,
+            "artifact_id": artifact_id,
+            "available_at": source_as_of.astimezone(UTC).isoformat(),
+            "underlying": underlying,
+            "observations": observations,
+            "source_pins": source_pins,
+            "source_quote_count": source_quote_count,
+            "included_quote_count": len(observations),
+            "excluded_quote_count": excluded_quote_count,
+            "decision_eligibility_asserted": False,
+        }
+        digest = research_gold_black76._sha(research_gold_black76._canonical(artifact))
+        return artifact, digest
+
+    def _publish_native_research_gold_black76_on_connection(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        underlying: str,
+        cohort: dict[str, object],
+        artifacts: dict[str, tuple[bytes, str]],
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Build, replay and publish Black-76 Gold from exact owner-verified source pins."""
+        source_snapshot_ts = datetime.fromisoformat(str(cohort["as_of"])).astimezone(UTC)
+        schedule = conn.execute(
+            """
+            SELECT status, artifact_id, artifact_sha256
+            FROM medallion_audit.research_gold_black76_schedule
+            WHERE underlying=? AND source_snapshot_ts=?
+            """,
+            [underlying, source_snapshot_ts],
+        ).fetchall()
+        if len(schedule) > 1:
+            raise ValueError("BLACK76_GOLD_SCHEDULE_IDENTITY_CONFLICT")
+        if schedule and schedule[0][0] in {"PUBLISHED", "EXACT_RETRY", "BLOCKED"}:
+            return {
+                "status": "ALREADY_" + str(schedule[0][0]),
+                "artifact_id": schedule[0][1],
+                "artifact_sha256": schedule[0][2],
+                "decision_eligibility_asserted": False,
+            }
+
+        source_artifact: dict[str, Any] | None = None
+        source_digest: str | None = None
+        attempted_at = datetime.now(UTC)
+        try:
+            source_artifact, source_digest = self._build_native_research_source_artifact(
+                conn,
+                cohort=cohort,
+                valuation_as_of=datetime.fromisoformat(str(policy["as_of"])),
+            )
+            candidate = research_gold_black76.build_research_gold_black76_bundle(
+                source_artifact,
+                expected_source_sha256=source_digest,
+                snapshot_ts=datetime.fromisoformat(str(policy["as_of"])),
+                calendar_artifact=artifacts["calendar"][0],
+                calendar_sha256=artifacts["calendar"][1],
+                forward_artifact=artifacts["forward"][0],
+                forward_sha256=artifacts["forward"][1],
+                rate_artifact=artifacts["rate"][0],
+                rate_sha256=artifacts["rate"][1],
+                policy=policy,
+            )
+            receipt = publish_research_gold_black76(
+                conn,
+                candidate,
+                source_artifact=source_artifact,
+                expected_source_sha256=source_digest,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+            )
+            status = str(receipt["status"])
+            if status not in {"PUBLISHED", "EXACT_RETRY"}:
+                raise ValueError("BLACK76_GOLD_PUBLICATION_STATUS_INVALID")
+            if receipt.get("decision_eligibility_asserted") is not False:
+                raise ValueError("BLACK76_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+            completed_at = datetime.now(UTC)
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.research_gold_black76_schedule
+                    (underlying, source_snapshot_ts, source_artifact_id, source_artifact_sha256,
+                     artifact_id, artifact_sha256, status, attempted_at, completed_at,
+                     error_type, error_message)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+                ON CONFLICT (underlying, source_snapshot_ts) DO UPDATE SET
+                    source_artifact_id=excluded.source_artifact_id,
+                    source_artifact_sha256=excluded.source_artifact_sha256,
+                    artifact_id=excluded.artifact_id,
+                    artifact_sha256=excluded.artifact_sha256,
+                    status=excluded.status,
+                    attempted_at=excluded.attempted_at,
+                    completed_at=excluded.completed_at,
+                    error_type=NULL,
+                    error_message=NULL
+                """,
+                [
+                    underlying, source_snapshot_ts, source_artifact["artifact_id"], source_digest,
+                    receipt["artifact_id"], receipt["artifact_sha256"], status,
+                    attempted_at, completed_at,
+                ],
+            )
+            return {
+                **receipt,
+                "source_artifact_id": source_artifact["artifact_id"],
+                "source_artifact_sha256": source_digest,
+                "owner_managed": True,
+                "decision_eligibility_asserted": False,
+            }
+        except (ValueError, TypeError, KeyError) as exc:
+            status = "BLOCKED"
+            error_type = type(exc).__name__
+            error_message = str(exc)[:512]
+        except Exception as exc:
+            status = "FAILED"
+            error_type = type(exc).__name__
+            error_message = str(exc)[:512]
+
+        completed_at = datetime.now(UTC) if status == "BLOCKED" else None
+        fallback_id = (
+            str(source_artifact["artifact_id"])
+            if source_artifact is not None
+            else research_gold_black76._sha(
+                research_gold_black76._canonical(["native-source-unavailable", underlying, source_snapshot_ts.isoformat()])
+            )
+        )
+        fallback_digest = source_digest or fallback_id
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.research_gold_black76_schedule
+                (underlying, source_snapshot_ts, source_artifact_id, source_artifact_sha256,
+                 artifact_id, artifact_sha256, status, attempted_at, completed_at,
+                 error_type, error_message)
+            VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)
+            ON CONFLICT (underlying, source_snapshot_ts) DO UPDATE SET
+                source_artifact_id=excluded.source_artifact_id,
+                source_artifact_sha256=excluded.source_artifact_sha256,
+                status=excluded.status,
+                attempted_at=excluded.attempted_at,
+                completed_at=excluded.completed_at,
+                error_type=excluded.error_type,
+                error_message=excluded.error_message
+            """,
+            [
+                underlying, source_snapshot_ts, fallback_id, fallback_digest,
+                status, attempted_at, completed_at, error_type, error_message,
+            ],
+        )
+        return {
+            "status": status,
+            "error_type": error_type,
+            "reason": error_message,
+            "decision_eligibility_asserted": False,
+        }
+
     def _run_native_surface_recording_cycle(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -1314,6 +1596,13 @@ class MedallionCaptureConsumer:
                 observation_id=observation_id,
                 expected_sha256=expected_sha256,
             )
+        black76_outcome = self._publish_native_research_gold_black76_on_connection(
+            conn,
+            underlying=underlying,
+            cohort=cohort,
+            artifacts=artifacts,
+            policy=policy,
+        )
         document = json.loads(expected)
         surface_result = document["bundle"]["result"]
         if surface_result.get("decision_eligibility_asserted") is not False:
@@ -1337,6 +1626,7 @@ class MedallionCaptureConsumer:
             "conflicted": receipt["conflicted"],
             "quack_published": quack_receipt_sha256 is not None,
             "quack_receipt_sha256": quack_receipt_sha256,
+            "research_gold_black76": black76_outcome,
             "decision_eligibility_asserted": False,
         }
 
@@ -2323,7 +2613,16 @@ class MedallionCaptureConsumer:
                                     }
                                 outcomes.append(surface_outcome)
                                 if surface_outcome.get("status") == "SURFACE_RECORDED":
-                                    last_surface_snapshot_at[underlying] = str(surface_outcome["snapshot_as_of"])
+                                    gold_outcome = surface_outcome.get("research_gold_black76")
+                                    if isinstance(gold_outcome, dict) and gold_outcome.get("status") in {
+                                        "PUBLISHED",
+                                        "EXACT_RETRY",
+                                        "ALREADY_PUBLISHED",
+                                        "ALREADY_EXACT_RETRY",
+                                        "BLOCKED",
+                                        "ALREADY_BLOCKED",
+                                    }:
+                                        last_surface_snapshot_at[underlying] = str(surface_outcome["snapshot_as_of"])
                             next_surface_retry_at = time.monotonic() + 30.0
                     for outcome in outcomes:
                         outcome_identity = str(
