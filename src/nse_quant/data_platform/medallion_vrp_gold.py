@@ -212,7 +212,6 @@ def _build_document(
     iv30_recording_job_id: str,
     har_rv_record: dict[str, Any],
     as_of: datetime,
-    evaluated_at: datetime,
     configured_minimum_vrp: float,
     max_iv30_age_seconds: float,
     max_daily_close_age_days: int,
