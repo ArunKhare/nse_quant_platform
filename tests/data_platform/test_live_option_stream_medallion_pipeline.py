@@ -12,14 +12,13 @@ from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshots,
 )
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
-from nse_quant.data_platform.option_stream_history_migration import (
-    OptionStreamSnapshot,
-    migrate_option_stream_snapshot,
-)
-from scripts.migration.migrate_option_stream_to_medallion import ensure_ledger, record_result
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
+)
+from nse_quant.data_platform.option_stream_history_migration import (
+    OptionStreamSnapshot,
+    migrate_option_stream_snapshot,
 )
 from scripts.migration.build_option_stream_silver import (
     build_silver_snapshot,
@@ -27,6 +26,7 @@ from scripts.migration.build_option_stream_silver import (
     live_bronze_snapshot_ids,
     read_bronze_payload,
 )
+from scripts.migration.migrate_option_stream_to_medallion import ensure_ledger, record_result
 
 AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "b" * 40
@@ -177,7 +177,6 @@ def test_live_option_stream_flows_bronze_to_expiry_scoped_silver_and_gold(tmp_pa
                 assert b'"decision_eligibility_asserted":false' in feature_context
 
 
-
 def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     preserve_live_option_stream_snapshots(
@@ -259,25 +258,17 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         assert owner.execute(
             "SELECT count(*) FROM bronze.event_variants WHERE origin_kind='live_provider'"
         ).fetchone() == (1,)
-        assert owner.execute(
-            "SELECT count(*) FROM silver.option_stream_revisions"
-        ).fetchone() == (1,)
-        assert owner.execute(
-            "SELECT count(*) FROM silver.option_stream_observations"
-        ).fetchone() == (2,)
-        feature = owner.execute(
-            "SELECT feature_context FROM gold.option_chain_feature_sets"
-        ).fetchone()
+        assert owner.execute("SELECT count(*) FROM silver.option_stream_revisions").fetchone() == (1,)
+        assert owner.execute("SELECT count(*) FROM silver.option_stream_observations").fetchone() == (2,)
+        feature = owner.execute("SELECT feature_context FROM gold.option_chain_feature_sets").fetchone()
         assert feature is not None
         assert b'"silver_audit_verified":true' in feature[0]
         assert b'"decision_eligibility_asserted":false' in feature[0]
         assert owner.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name = 'normalize.option_stream_silver@2'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'normalize.option_stream_silver@2'"
         ).fetchone() == (1,)
         assert owner.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name = 'build.option_chain_features@1'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'build.option_chain_features@1'"
         ).fetchone() == (1,)
 
     # A restarted owner sees the durable Silver/Gold identities and performs no
@@ -292,7 +283,6 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         option_stream_bronze_db=bronze_path,
     )
     assert not any(item["status"] == "OPTION_STREAM_PROCESSED" for item in restarted.run_once())
-
 
 
 def test_option_stream_bronze_migration_respects_owner_batch_bound_and_resumes(tmp_path: Path) -> None:
@@ -345,15 +335,9 @@ def test_option_stream_bronze_migration_respects_owner_batch_bound_and_resumes(t
         assert owner.execute(
             "SELECT count(*) FROM bronze.event_variants WHERE source='kite_live_option_stream'"
         ).fetchone() == (2,)
-        assert owner.execute(
-            "SELECT count(*) FROM medallion_audit.option_stream_bronze_migrations"
-        ).fetchone() == (2,)
-        assert owner.execute(
-            "SELECT count(*) FROM silver.option_stream_revisions"
-        ).fetchone() == (2,)
-        assert owner.execute(
-            "SELECT count(*) FROM gold.option_chain_feature_sets"
-        ).fetchone() == (2,)
+        assert owner.execute("SELECT count(*) FROM medallion_audit.option_stream_bronze_migrations").fetchone() == (2,)
+        assert owner.execute("SELECT count(*) FROM silver.option_stream_revisions").fetchone() == (2,)
+        assert owner.execute("SELECT count(*) FROM gold.option_chain_feature_sets").fetchone() == (2,)
 
 
 def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_path: Path) -> None:
@@ -446,15 +430,9 @@ def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_pa
             source_receipt["recording_fingerprint"],
             "MIGRATED",
         )
-        assert owner.execute(
-            "SELECT count(*) FROM silver.option_stream_revisions"
-        ).fetchone() == (1,)
-        assert owner.execute(
-            "SELECT count(*) FROM gold.option_chain_feature_sets"
-        ).fetchone() == (1,)
-        feature = owner.execute(
-            "SELECT feature_context FROM gold.option_chain_feature_sets"
-        ).fetchone()
+        assert owner.execute("SELECT count(*) FROM silver.option_stream_revisions").fetchone() == (1,)
+        assert owner.execute("SELECT count(*) FROM gold.option_chain_feature_sets").fetchone() == (1,)
+        feature = owner.execute("SELECT feature_context FROM gold.option_chain_feature_sets").fetchone()
         assert feature is not None
         assert b'"decision_eligibility_asserted":false' in feature[0]
 
@@ -470,4 +448,3 @@ def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_pa
     assert replay["bronze_skipped"] == 1
     assert replay["silver_built"] == 0
     assert replay["gold_built"] == 0
-
