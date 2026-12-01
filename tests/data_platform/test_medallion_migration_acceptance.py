@@ -11,7 +11,6 @@ import pytest
 from scripts.migration.accept_medallion_migration import _json_digest, accept
 from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED, build_inventory
 
-
 ARTIFACT_FAMILIES = {"kite_capture_journal", "immutable_market_state_snapshots"}
 
 
@@ -61,10 +60,7 @@ def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
         "status": "PASS",
         "option_stream_bronze": {
             "status": "PASS",
-            "source_sidecars": [
-                {"path": str(paths[family].resolve()), "event_count": 1}
-                for family in bronze_families
-            ],
+            "source_sidecars": [{"path": str(paths[family].resolve()), "event_count": 1} for family in bronze_families],
             "missing_in_unified": [],
             "source_target_mismatches": [],
             "migration_receipt_errors": [],
@@ -131,9 +127,7 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
         "MD2-06": "PASS",
     }
     database_restore = next(
-        Path(item["restored_path"])
-        for item in report["recovery_items"]
-        if item["family"] == "legacy_market_data"
+        Path(item["restored_path"]) for item in report["recovery_items"] if item["family"] == "legacy_market_data"
     )
     with duckdb.connect(str(database_restore), read_only=True) as conn:
         assert conn.execute("SELECT * FROM bronze.events ORDER BY event_id").fetchall() == [
@@ -141,9 +135,7 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
             ("event-2", 84),
         ]
     artifact_restore = next(
-        Path(item["restored_path"])
-        for item in report["recovery_items"]
-        if item["family"] == "kite_capture_journal"
+        Path(item["restored_path"]) for item in report["recovery_items"] if item["family"] == "kite_capture_journal"
     )
     assert (artifact_restore / "segment.json").read_text(encoding="utf-8") == '{"segment":1}'
     assert report["sidecar_retirement_authorized"] is False
@@ -175,9 +167,7 @@ def test_acceptance_fails_closed_on_lineage_exceptions(tmp_path: Path) -> None:
     inventory_path = tmp_path / "inventory.json"
     reconciliation_path = tmp_path / "reconciliation.json"
     reconciliation = _reconciliation(paths)
-    reconciliation["option_stream_bronze"]["migration_receipt_errors"] = [
-        "MIGRATION_RECEIPT_MISSING:event-1"
-    ]
+    reconciliation["option_stream_bronze"]["migration_receipt_errors"] = ["MIGRATION_RECEIPT_MISSING:event-1"]
     _write_report(inventory_path, inventory)
     _write_report(reconciliation_path, reconciliation)
 
