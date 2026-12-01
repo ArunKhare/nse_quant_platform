@@ -250,6 +250,7 @@ def _build_document(
     as_of: datetime,
     evaluated_at: datetime,
     configured_minimum_vrp: float,
+    max_iv30_age_seconds: float,
     max_daily_close_age_days: int,
 ) -> tuple[dict[str, Any], datetime, datetime, float]:
     if not isinstance(underlying, str) or not underlying or underlying != underlying.strip() or underlying != underlying.upper():
@@ -348,7 +349,7 @@ def _build_document(
         "as_of": as_of.isoformat(),
         "knowledge_cutoff": knowledge_cutoff.isoformat(),
         "policy": {
-            "max_iv30_age_seconds": MAX_IV30_AGE_SECONDS,
+            "max_iv30_age_seconds": max_iv30_age_seconds,
             "max_daily_close_age_days": max_daily_close_age_days,
             "configured_minimum_vrp": configured_minimum,
         },
@@ -423,6 +424,9 @@ def publish_vrp_gold(
     if type(max_daily_close_age_days) is not int or max_daily_close_age_days < 1:
         raise VRPGoldRejected("VRP_DAILY_CLOSE_AGE_POLICY_INVALID")
     max_age = _finite(max_iv30_age_seconds, "IV30_MAX_AGE", minimum=0.0)
+    configured_minimum_vrp = _finite(
+        configured_minimum_vrp, "CONFIGURED_MINIMUM", minimum=0.0
+    )
     if max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS:
         raise VRPGoldRejected("VRP_IV30_MAX_AGE_POLICY_INVALID")
     if (
@@ -456,6 +460,7 @@ def publish_vrp_gold(
         as_of=cutoff,
         evaluated_at=evaluated,
         configured_minimum_vrp=configured_minimum_vrp,
+        max_iv30_age_seconds=max_age,
         max_daily_close_age_days=max_daily_close_age_days,
     )
     payload = _canonical(document)
