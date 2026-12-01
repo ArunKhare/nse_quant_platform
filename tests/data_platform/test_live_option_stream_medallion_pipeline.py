@@ -201,7 +201,48 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
     assert option_outcome["silver_built"] == 1
     assert option_outcome["gold_built"] == 1
 
+    with duckdb.connect(str(bronze_path), read_only=True) as source:
+        source_event = source.execute(
+            """
+            SELECT capture_event_id, envelope_hash, payload, first_job_id,
+                   recorded_at, first_batch_key
+            FROM bronze.event_variants
+            """
+        ).fetchone()
+        assert source_event is not None
+        source_fingerprint = source.execute(
+            "SELECT batch_fingerprint FROM bronze.ingest_batches WHERE batch_key=?",
+            [source_event[5]],
+        ).fetchone()[0]
+
     with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
+        unified_event = owner.execute(
+            """
+            SELECT capture_event_id, envelope_hash, payload, first_job_id, first_batch_key
+            FROM bronze.event_variants
+            """
+        ).fetchone()
+        assert unified_event is not None
+        assert unified_event[:3] == source_event[:3]
+        migration = owner.execute(
+            """
+            SELECT source_capture_event_id, source_envelope_hash,
+                   source_batch_fingerprint, source_first_job_id,
+                   source_recorded_at, target_batch_fingerprint, status
+            FROM medallion_audit.option_stream_bronze_migrations
+            """
+        ).fetchone()
+        assert migration is not None
+        assert migration[:2] == source_event[:2]
+        assert migration[2] == source_fingerprint
+        assert migration[3] == source_event[3]
+        assert migration[4] == source_event[4]
+        assert migration[5] == source_fingerprint
+        assert migration[6] == "MIGRATED"
+        assert unified_event[4] != source_event[5]
+        assert owner.execute(
+            "SELECT count(*) FROM bronze.event_variants WHERE origin_kind='live_provider'"
+        ).fetchone() == (1,)
         assert owner.execute(
             "SELECT count(*) FROM silver.option_stream_revisions"
         ).fetchone() == (1,)
