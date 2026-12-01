@@ -196,6 +196,13 @@ def _migrate_bronze_event(
             exact_retries += 1
             continue
         batch_key = f"native-iv30:{event_id}:{envelope_hash}"
+        existing_target = target.execute(
+            "SELECT envelope_hash, first_batch_key FROM bronze.event_variants "
+            "WHERE capture_event_id=?",
+            [event_id],
+        ).fetchall()
+        if existing_target and existing_target != [(envelope_hash, batch_key)]:
+            raise ValueError("NATIVE_IV30_TARGET_EVENT_ALREADY_OWNED_BY_ANOTHER_BATCH")
         job = ledger.plan_job(
             command_name=MIGRATION_COMMAND,
             actor_id=actor_id,
@@ -216,13 +223,20 @@ def _migrate_bronze_event(
                 job_id=job,
                 max_events=1,
             )
+            target_batch = target.execute(
+                "SELECT batch_fingerprint, job_id FROM bronze.ingest_batches WHERE batch_key=?",
+                [batch_key],
+            ).fetchall()
+            if len(target_batch) != 1 or target_batch[0][0] != receipt.batch_fingerprint:
+                raise ValueError("NATIVE_IV30_TARGET_BATCH_RECEIPT_INVALID")
+            target_first_job_id = target_batch[0][1]
             target.execute(
                 f"INSERT INTO {BRONZE_RECEIPTS} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     source_database_sha256, event_id, envelope_hash, fingerprint,
                     source_batch_key, source_batch_fingerprint, source_job_id,
                     recorded_at, source_sequence, source_batch_committed_at,
-                    batch_key, receipt.batch_fingerprint, job, job, "MIGRATED",
+                    batch_key, receipt.batch_fingerprint, target_first_job_id, job, "MIGRATED",
                     datetime.now(UTC),
                 ],
             )
