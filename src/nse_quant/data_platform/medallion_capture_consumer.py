@@ -49,6 +49,7 @@ from nse_quant.data_platform.medallion_market_silver import normalize_kite_sessi
 from nse_quant.data_platform.research_gold_black76_store import (
     initialize_research_gold_black76_store,
     publish_research_gold_black76,
+    retrieve_research_gold_black76,
 )
 
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
@@ -914,6 +915,40 @@ class MedallionCaptureConsumer:
                 }
             finally:
                 conn.close()
+
+    def retrieve_research_black76_as_of(
+        self,
+        *,
+        artifact_id: str,
+        expected_sha256: str,
+        as_of: datetime,
+    ) -> dict[str, Any]:
+        """Retrieve one exact Black-76 Gold artifact at an explicit point in time.
+
+        The owner lock serializes retrieval against owner-managed publication.
+        The writer connection is closed before opening the read-only Gold reader;
+        the store rechecks the immutable digest, publication audit, canonical
+        bundle replay and availability timestamp. Retrieval never grants
+        decision eligibility.
+        """
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            conn.close()
+            reader: duckdb.DuckDBPyConnection | None = None
+            try:
+                reader = duckdb.connect(str(self.medallion_db), read_only=True)
+                result = retrieve_research_gold_black76(
+                    reader,
+                    artifact_id=artifact_id,
+                    expected_sha256=expected_sha256,
+                    as_of=as_of,
+                )
+                if result.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("BLACK76_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+                return {**result, "owner_managed": True}
+            finally:
+                if reader is not None:
+                    reader.close()
 
     def _open_reference_silver(self) -> duckdb.DuckDBPyConnection:
         """Open and initialize the separate reference-data Silver database."""
