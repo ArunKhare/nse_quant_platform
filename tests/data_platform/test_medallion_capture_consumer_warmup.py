@@ -88,7 +88,7 @@ def _consumer(
         medallion_db=root / "medallion.duckdb",
         manifest_root=root / "manifests" / "capture_ingestion",
         actor="medallion_store_owner",
-        code_revision="warmup-test-owner",
+        code_revision="a".ljust(40, "0"),
         poll_seconds=0.01,
         warmup_settings=warmup_settings,
         trading_calendar=NSETradingCalendar(),
