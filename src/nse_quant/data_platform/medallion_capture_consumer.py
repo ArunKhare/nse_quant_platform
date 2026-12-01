@@ -1587,6 +1587,7 @@ class MedallionCaptureConsumer:
                         ],
                     )
                 if status == "CONFLICTED":
+                    bronze_conflicted += 1
                     continue
 
             if conn.execute(
