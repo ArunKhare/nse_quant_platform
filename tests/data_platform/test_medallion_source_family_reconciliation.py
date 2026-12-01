@@ -71,6 +71,9 @@ def test_combined_reconciliation_requires_all_family_checks_and_hashes_report(
     assert report["option_stream_bronze"]["matched_event_count"] == 10
     assert report["option_stream_silver_gold"]["matched_revision_count"] == 4
     assert report["native_iv30"]["source_surface_record_count"] == 2
+    assert report["owner_database_path"] == str(paths[6].resolve())
+    assert report["owner_database_sha256"] == hashlib.sha256(paths[6].read_bytes()).hexdigest()
+    assert report["owner_stable_during_reconciliation"] is True
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
@@ -104,6 +107,39 @@ def test_combined_reconciliation_fails_when_any_family_fails(
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["status"] == "FAIL"
     assert report["option_stream_silver_gold"]["gold_mismatches"] == ["revision-1"]
+
+
+def test_combined_reconciliation_fails_if_owner_changes_during_reconciliation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths = _paths(tmp_path)
+
+    def mutate_owner(*_args):
+        paths[6].write_bytes(b"owner changed during reconciliation")
+        return {"status": "PASS"}
+
+    monkeypatch.setattr(
+        combined.reconcile_option_stream_medallion,
+        "reconcile",
+        mutate_owner,
+    )
+    monkeypatch.setattr(
+        combined,
+        "reconcile_option_stream_analytics",
+        lambda *_args: {"status": "PASS"},
+    )
+    monkeypatch.setattr(
+        combined,
+        "reconcile_native_iv30_sidecars",
+        lambda *_args: {"status": "PASS"},
+    )
+
+    output = tmp_path / "owner-drift-report.json"
+    assert combined.main(_args(paths, output)) == 2
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert report["owner_stable_during_reconciliation"] is False
+    assert report["status"] == "FAIL"
 
 
 def test_combined_reconciliation_rejects_duplicate_source_and_owner_paths(
