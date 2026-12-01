@@ -64,6 +64,24 @@ def _sha(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def _silver_job_verified(
+    conn: Any,
+    *,
+    job_id: str,
+    revision_id: str,
+    context_sha256: str,
+) -> bool:
+    try:
+        return _verify_silver_audit(
+            conn,
+            job_id=job_id,
+            revision_id=revision_id,
+            context_sha256=context_sha256,
+        )
+    except (ValueError, duckdb.Error):
+        return False
+
+
 def _gold_job_verified(
     conn: Any,
     *,
@@ -190,7 +208,7 @@ def reconcile_option_stream_analytics(
                 recording_fingerprint, source_label, context_sha256,
                 observation_count, quarantined_count, _recorded_at, source_job_id,
             ) = revision
-            if not isinstance(source_job_id, str) or not _verify_silver_audit(
+            if not isinstance(source_job_id, str) or not _silver_job_verified(
                 source_silver,
                 job_id=source_job_id,
                 revision_id=revision_id,
@@ -229,7 +247,7 @@ def reconcile_option_stream_analytics(
                 silver_mismatches.append(f"{revision_id}:OBSERVATIONS")
                 continue
             target_job_id = target_revision[-1]
-            if not isinstance(target_job_id, str) or not _verify_silver_audit(
+            if not isinstance(target_job_id, str) or not _silver_job_verified(
                 owner,
                 job_id=target_job_id,
                 revision_id=revision_id,
@@ -267,22 +285,25 @@ def reconcile_option_stream_analytics(
                 "SELECT job_id FROM gold.option_chain_feature_attempts WHERE feature_revision_id=?",
                 [target_feature_id],
             ).fetchall()
-            if (
-                len(source_attempts) != 1
-                or len(target_attempts) != 1
-                or not _gold_job_verified(
+            source_gold_verified = any(
+                _gold_job_verified(
                     source_gold,
                     feature_revision_id=source_feature_id,
                     feature_context_sha256=source_context_sha,
-                    job_id=source_attempts[0][0],
+                    job_id=attempt[0],
                 )
-                or not _gold_job_verified(
+                for attempt in source_attempts
+            )
+            target_gold_verified = any(
+                _gold_job_verified(
                     owner,
                     feature_revision_id=target_feature_id,
                     feature_context_sha256=target_context_sha,
-                    job_id=target_attempts[0][0],
+                    job_id=attempt[0],
                 )
-            ):
+                for attempt in target_attempts
+            )
+            if not source_gold_verified or not target_gold_verified:
                 gold_mismatches.append(f"{revision_id}:AUDIT")
                 continue
             source_features = _feature_observations(source_gold, source_feature_id)
