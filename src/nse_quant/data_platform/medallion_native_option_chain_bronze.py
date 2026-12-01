@@ -132,7 +132,7 @@ def _read_migrated_sidecar_recording(
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_IDENTITY_MISMATCH")
     receipts = conn.execute(
         """
-        SELECT source_recording_fingerprint, target_batch_key,
+        SELECT source_database_sha256, source_recording_fingerprint, target_batch_key,
                target_batch_fingerprint, target_first_job_id, migration_job_id, status
         FROM medallion_audit.native_iv30_bronze_migrations
         WHERE source_capture_event_id=? AND source_envelope_hash=?
@@ -141,11 +141,14 @@ def _read_migrated_sidecar_recording(
     ).fetchall()
     if len(receipts) != 1:
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_MISSING_OR_AMBIGUOUS")
-    fingerprint, receipt_batch_key, batch_fingerprint, target_job_id, migration_job_id, status = receipts[0]
+    source_database_sha256, fingerprint, receipt_batch_key, batch_fingerprint, target_job_id, migration_job_id, status = receipts[0]
     if (
         status != "MIGRATED"
         or receipt_batch_key != batch_key
         or target_job_id != job_id
+        or not isinstance(source_database_sha256, str)
+        or len(source_database_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in source_database_sha256)
         or not isinstance(fingerprint, str)
         or len(fingerprint) != 64
         or _verify_job(conn, migration_job_id, command="migration.native_iv30_bronze@1", parent_job_id=None)[0]
