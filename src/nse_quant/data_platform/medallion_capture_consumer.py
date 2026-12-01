@@ -46,6 +46,11 @@ from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
 from nse_quant.data_platform.medallion_market_candles import normalize_historical_candle_session
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
+from nse_quant.data_platform.option_stream_gold import (
+    initialize_option_chain_gold,
+    register_option_chain_gold_contract,
+)
+
 from nse_quant.data_platform.research_gold_black76_store import (
     initialize_research_gold_black76_store,
     publish_research_gold_black76,
@@ -779,6 +784,14 @@ class MedallionCaptureConsumer:
             # artifact store under the single Medallion writer. Build scheduling
             # and publication remain separate, versioned work.
             initialize_research_gold_black76_store(conn)
+            # Option-stream Silver and feature Gold are now initialized in the
+            # same database owned by this process. Source Bronze remains a
+            # separate append-only input and is read-only during each batch.
+            from scripts.migration.build_option_stream_silver import ensure_silver
+
+            ensure_silver(conn)
+            initialize_option_chain_gold(conn)
+            register_option_chain_gold_contract(conn)
             initialize_analytics_warmup_store(conn)
             rbi_session_freeze_store.initialize(conn)
             rbi_session_freeze_store.verify_all(conn)
@@ -1264,6 +1277,111 @@ class MedallionCaptureConsumer:
             "quack_receipt_sha256": quack_receipt_sha256,
             "decision_eligibility_asserted": False,
         }
+
+    def process_live_option_stream_bronze(
+        self,
+        *,
+        bronze_path: Path,
+        max_silver_batch: int = 100,
+    ) -> dict[str, int]:
+        """Normalize a bounded exact-pinned option-stream Bronze batch under owner lock.
+
+        The source Bronze database is opened read-only only while pins and payload
+        bytes are copied. Silver normalization and Gold feature publication both
+        use the unified owner connection. Silver revision identities and Gold
+        idempotency keys remain those of the existing governed pipeline.
+        """
+        if not 1 <= max_silver_batch <= 500:
+            raise ValueError("OPTION_STREAM_OWNER_BATCH_BOUND")
+        source_path = bronze_path.expanduser().resolve()
+        if source_path.is_symlink() or source_path == self.medallion_db:
+            raise ValueError("OPTION_STREAM_BRONZE_PATH_INVALID")
+        from scripts.migration.build_option_stream_silver import (
+            already_built,
+            build_silver_snapshot,
+            live_bronze_snapshot_ids,
+            read_bronze_payload,
+            revision_id_for,
+        )
+
+        pending: list[tuple[tuple[str, str, str, str, str], bytes]] = []
+        candidate_count = 0
+        if source_path.is_file():
+            with duckdb.connect(str(source_path), read_only=True) as bronze:
+                BronzeEventStore(bronze).verify_target()
+                candidates = live_bronze_snapshot_ids(bronze)
+                candidate_count = len(candidates)
+                for pins in candidates:
+                    source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
+                    revision_id = revision_id_for(
+                        snapshot_id=snapshot_id,
+                        capture_event_id=capture_event_id,
+                        envelope_hash=envelope_hash,
+                        recording_fingerprint=recording_fingerprint,
+                    )
+                    # The check is repeated under the owner lock before reading;
+                    # this owner is the only writer of the unified Silver tables.
+                    if already_built_for_owner(revision_id):
+                        continue
+                    payload = read_bronze_payload(
+                        bronze,
+                        source_label=source_label,
+                        snapshot_id=snapshot_id,
+                        capture_event_id=capture_event_id,
+                        envelope_hash=envelope_hash,
+                        expected_recording_fingerprint=recording_fingerprint,
+                    )
+                    pending.append((pins, payload))
+                    if len(pending) >= max_silver_batch:
+                        break
+
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                # Re-check exact revision presence after acquiring the owner lock.
+                silver_built = 0
+                silver_skipped = 0
+                revision_ids: list[str] = []
+                for pins, payload in pending:
+                    source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
+                    result = build_silver_snapshot(
+                        None,
+                        conn,
+                        source_label=source_label,
+                        snapshot_id=snapshot_id,
+                        capture_event_id=capture_event_id,
+                        envelope_hash=envelope_hash,
+                        recording_fingerprint=recording_fingerprint,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                        payload=payload,
+                    )
+                    revision_ids.append(str(result["revision_id"]))
+                    if result["status"] == "SKIPPED":
+                        silver_skipped += 1
+                    else:
+                        silver_built += 1
+                gold_built = 0
+                if revision_ids:
+                    from nse_quant.data_platform.option_stream_gold import build_option_chain_features
+
+                    gold_receipt = build_option_chain_features(
+                        conn,
+                        conn,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                        revision_ids=revision_ids,
+                    )
+                    gold_built = int(gold_receipt["built"])
+                return {
+                    "bronze_candidates": candidate_count,
+                    "silver_batch": len(pending),
+                    "silver_built": silver_built,
+                    "silver_skipped": silver_skipped,
+                    "gold_built": gold_built,
+                }
+            finally:
+                conn.close()
 
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
