@@ -157,10 +157,14 @@ def _validate_database(path: Path, expected_tables: list[dict[str, Any]]) -> int
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema='silver' AND table_name='s2_surface_variants'"
         ).fetchone()
-        if surface_table is None:
+        bronze_table = conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='bronze' AND table_name='event_variants'"
+        ).fetchone()
+        if surface_table is None or bronze_table is None:
             raise ValueError("RESTORED_NATIVE_SURFACE_CATALOG_UNAVAILABLE")
         replay_count = 0
-        if surface_table[0]:
+        if surface_table[0] and bronze_table[0]:
             pins = conn.execute(
                 "SELECT scope, digest FROM silver.s2_surface_variants ORDER BY scope, digest"
             ).fetchall()
