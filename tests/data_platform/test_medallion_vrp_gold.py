@@ -47,6 +47,8 @@ def _inputs(as_of: datetime):
         "as_of": (as_of - timedelta(seconds=5)).isoformat(),
         "market_as_of": (as_of - timedelta(days=1)).isoformat(),
         "knowledge_cutoff": (as_of - timedelta(seconds=5)).isoformat(),
+        "evaluated_at": (as_of - timedelta(seconds=4)).isoformat(),
+        "published_at": (as_of - timedelta(seconds=2)).isoformat(),
         "har_rv_forecast": {
             "method": HAR_RV_METHOD,
             "version": HAR_RV_VERSION,
@@ -71,6 +73,8 @@ def _inputs(as_of: datetime):
         "as_of": datetime.fromisoformat(har_payload["as_of"]),
         "market_as_of": datetime.fromisoformat(har_payload["market_as_of"]),
         "knowledge_cutoff": datetime.fromisoformat(har_payload["knowledge_cutoff"]),
+        "evaluated_at": datetime.fromisoformat(har_payload["evaluated_at"]),
+        "published_at": datetime.fromisoformat(har_payload["published_at"]),
     }
     return recording, iv_result, har_record
 
@@ -90,6 +94,14 @@ def _patch_sources(monkeypatch, recording, iv_result, har_record) -> None:
         vrp_gold,
         "read_har_rv_gold",
         lambda _conn, build_id: har_record,
+    )
+
+
+def _initialize_test_conn(conn, as_of: datetime) -> None:
+    AuditLedger(conn).initialize()
+    conn.execute(
+        "INSERT INTO medallion_audit.job_events VALUES (?, 3, 'SUCCEEDED', ?, NULL)",
+        ["6" * 64, as_of - timedelta(seconds=20)],
     )
 
 
@@ -114,7 +126,7 @@ def test_native_vrp_gold_publishes_from_exact_internal_iv30_and_calibrated_har(m
     _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
-        AuditLedger(conn).initialize()
+        _initialize_test_conn(conn, as_of)
         result = _publish(conn, as_of)
         assert result["status"] == "PUBLISHED"
         assert result["gate_available"] is True
