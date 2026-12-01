@@ -41,15 +41,14 @@ def main(argv: list[str] | None = None) -> int:
         actor=args.actor,
         code_revision=args.code_revision,
     )
-    with owner._owner_lock():
-        with duckdb.connect(str(resolved_owner)) as target:
-            report = migrate_native_iv30_sidecars(
-                resolved_sources[0],
-                resolved_sources[1],
-                target,
-                actor_id=args.actor,
-                code_revision=args.code_revision,
-            )
+    with owner._owner_lock(), duckdb.connect(str(resolved_owner)) as target:
+        report = migrate_native_iv30_sidecars(
+            resolved_sources[0],
+            resolved_sources[1],
+            target,
+            actor_id=args.actor,
+            code_revision=args.code_revision,
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     temporary.write_text(
