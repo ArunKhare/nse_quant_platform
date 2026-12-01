@@ -60,6 +60,10 @@ from nse_quant.data_platform.medallion_multi_timeframe_gold import (
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
+from nse_quant.data_platform.medallion_vrp_gold import (
+    initialize_vrp_gold,
+    publish_vrp_gold,
+)
 from nse_quant.data_platform.medallion_spot_features_gold import (
     initialize_spot_features_gold,
     publish_spot_features_gold,
@@ -802,6 +806,7 @@ class MedallionCaptureConsumer:
             initialize_spot_features_gold(conn)
             initialize_multi_timeframe_gold(conn)
             initialize_har_rv_gold(conn)
+            initialize_vrp_gold(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.har_rv_gold_schedule (
@@ -1011,6 +1016,52 @@ class MedallionCaptureConsumer:
                 return self._replay_rbi_session_rate_freeze_on_owner_connection(
                     conn, underlying=underlying, session_id=session_id
                 )
+            finally:
+                conn.close()
+
+    def build_and_publish_native_vrp(
+        self,
+        *,
+        underlying: str,
+        iv30_artifact_id: str,
+        iv30_expected_sha256: str,
+        har_rv_build_id: str,
+        as_of: datetime,
+        configured_minimum_vrp: float,
+        max_iv30_age_seconds: float = 300.0,
+        max_daily_close_age_days: int = 5,
+    ) -> dict[str, Any]:
+        """Publish VRP from explicit immutable IV30 and calibrated HAR-RV Gold pins.
+
+        No latest-row lookup is performed. The caller supplies both immutable
+        artifact identities; the owner verifies them, evaluates the existing
+        VRP kernel and writes one immutable Gold artifact on its sole connection.
+        """
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                receipt = publish_vrp_gold(
+                    conn,
+                    underlying=underlying,
+                    iv30_artifact_id=iv30_artifact_id,
+                    iv30_expected_sha256=iv30_expected_sha256,
+                    har_rv_build_id=har_rv_build_id,
+                    as_of=as_of,
+                    evaluated_at=datetime.now(UTC),
+                    configured_minimum_vrp=configured_minimum_vrp,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    max_iv30_age_seconds=max_iv30_age_seconds,
+                    max_daily_close_age_days=max_daily_close_age_days,
+                )
+                if receipt.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("VRP_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+                return {
+                    **receipt,
+                    "analytics_version": "medallion-vrp-gold@1",
+                    "owner_managed": True,
+                    "decision_eligibility_asserted": False,
+                }
             finally:
                 conn.close()
 
