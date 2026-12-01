@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.data_platform.native_iv30_migration import reconcile_native_iv30_sidecars
+from scripts.migration.reconcile_option_stream_analytics import reconcile_option_stream_analytics
 from scripts.migration import reconcile_option_stream_medallion
 
 
@@ -17,6 +18,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--option-stream-source-bronze-db", type=Path, action="append", required=True
     )
+    parser.add_argument("--option-stream-source-silver-db", type=Path, required=True)
+    parser.add_argument("--option-stream-source-gold-db", type=Path, required=True)
     parser.add_argument("--native-iv30-source-bronze-db", type=Path, required=True)
     parser.add_argument("--native-iv30-source-silver-db", type=Path, required=True)
     parser.add_argument("--owner-db", type=Path, required=True)
@@ -25,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sources = [
         *[path.expanduser() for path in args.option_stream_source_bronze_db],
+        args.option_stream_source_silver_db.expanduser(),
+        args.option_stream_source_gold_db.expanduser(),
         args.native_iv30_source_bronze_db.expanduser(),
         args.native_iv30_source_silver_db.expanduser(),
         args.owner_db.expanduser(),
@@ -43,6 +48,12 @@ def main(argv: list[str] | None = None) -> int:
         [path.expanduser().resolve() for path in args.option_stream_source_bronze_db],
         owner_path,
     )
+    option_analytics_report = reconcile_option_stream_analytics(
+        args.option_stream_source_bronze_db[0].expanduser().resolve(),
+        args.option_stream_source_silver_db.expanduser().resolve(),
+        args.option_stream_source_gold_db.expanduser().resolve(),
+        owner_path,
+    )
     native_report = reconcile_native_iv30_sidecars(
         args.native_iv30_source_bronze_db.expanduser().resolve(),
         args.native_iv30_source_silver_db.expanduser().resolve(),
@@ -50,11 +61,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     report: dict[str, Any] = {
         "schema_version": "medallion-source-family-reconciliation@1",
-        "option_stream": option_report,
+        "option_stream_bronze": option_report,
+        "option_stream_silver_gold": option_analytics_report,
         "native_iv30": native_report,
         "status": (
             "PASS"
-            if option_report.get("status") == "PASS" and native_report.get("status") == "PASS"
+            if option_report.get("status") == "PASS"
+            and option_analytics_report.get("status") == "PASS"
+            and native_report.get("status") == "PASS"
             else "FAIL"
         ),
         "sidecar_retirement_authorized": False,
