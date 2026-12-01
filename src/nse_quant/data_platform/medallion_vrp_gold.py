@@ -499,10 +499,10 @@ def _verify_audit(
     conn: Any,
     *,
     job_id: str,
-    build_id: str,
     underlying: str,
     as_of: datetime,
     digest: str,
+    published_at: datetime,
 ) -> None:
     jobs = conn.execute(
         """
@@ -520,20 +520,22 @@ def _verify_audit(
         """,
         [job_id],
     ).fetchall()
+    if len(jobs) != 1:
+        raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_INVALID")
+    job = jobs[0]
     if (
-        len(jobs) != 1
-        or jobs[0][:5] != (
-            COMMAND, f"NSE:{underlying}:{as_of.isoformat()}",
-            jobs[0][2], digest, None,
-        )
-        or not isinstance(jobs[0][2], str)
-        or len(jobs[0][2]) != 40
-        or any(character not in "0123456789abcdef" for character in jobs[0][2])
+        job[0] != COMMAND
+        or job[1] != f"NSE:{underlying}:{as_of.isoformat()}"
+        or not isinstance(job[2], str)
+        or len(job[2]) != 40
+        or any(character not in "0123456789abcdef" for character in job[2])
+        or job[3] != digest
+        or job[4] is not None
         or [(row[0], row[1], row[3]) for row in events]
         != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
     ):
         raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_INVALID")
-    clocks = [jobs[0][5], *(row[2] for row in events)]
+    clocks = [job[5], events[0][2], published_at, events[1][2], events[2][2]]
     if any(
         not isinstance(value, datetime)
         or value.tzinfo is None
@@ -552,7 +554,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
                evaluated_at, iv30_observation_id, iv30_surface_sha256,
                iv30_recording_job_id, har_rv_build_id, har_rv_payload_sha256,
                configured_minimum_vrp,
-               effective_minimum_vrp, payload, payload_sha256, job_id,
+               effective_minimum_vrp, payload, payload_sha256, job_id, published_at,
                publication_asserted, decision_eligibility_asserted
         FROM "gold"."vrp_builds" WHERE build_id=?
         """,
@@ -563,7 +565,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     (
         version, underlying, market_as_of, as_of, knowledge_cutoff,
         evaluated_at, iv_id, iv_sha, iv_job, har_id, har_sha, configured_minimum,
-        effective_minimum, raw_value, digest, job_id, publication, eligible,
+        effective_minimum, raw_value, digest, job_id, published_at, publication, eligible,
     ) = row
     raw = bytes(raw_value)
     if (
@@ -623,6 +625,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         underlying=underlying,
         as_of=as_of_clock,
         digest=digest,
+        published_at=_clock(published_at, "PUBLISHED_AT"),
     )
     return {
         "build_id": build_id,
