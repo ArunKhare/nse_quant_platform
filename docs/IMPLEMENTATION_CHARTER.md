@@ -811,9 +811,12 @@ Implementation order is sequential:
    and a separate single-writer consumer that verifies and ingests completed
    sessions into the unified `medallion.duckdb`. Capture-side and
    continuous-owner focused Windows QA plus repository quality gates were
-   user-confirmed as passed on 2026-11-30. Sustained crash/restart, multi-day
+   user-confirmed as passed on 2026-11-30. On 2026-12-01, isolated process-crash /
+   fresh-session recovery and quiescent backup/restore regression coverage was
+   added in `tests/data_platform/test_md01_operational_recovery.py`; local Windows
+   execution remains pending. Sustained real-process crash/restart, multi-day
    operation and filesystem/backup restoration remain separate operational
-   acceptance gates. MD-02 covers the broader Bronze source-family preservation and migration
+   acceptance gates. See `docs/MD01_OPERATIONAL_ACCEPTANCE.md`. MD-02 covers the broader Bronze source-family preservation and migration
    contracts. As of 2026-12-01, bounded live and historical enriched
    option-stream Bronze imports, unified option-stream Silver/Gold owner
    processing, and read-only option-stream Bronze inventory reconciliation
