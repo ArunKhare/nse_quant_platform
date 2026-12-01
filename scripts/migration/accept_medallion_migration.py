@@ -21,7 +21,6 @@ from nse_quant.data_platform import native_surface_recording
 from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED
 
 
-
 def _json_digest(value: dict[str, Any]) -> str:
     unsigned = dict(value)
     unsigned.pop("report_sha256", None)
@@ -350,11 +349,12 @@ def accept(
         raise ValueError("MD2_SOURCE_INVENTORY_INCOMPLETE")
     if not set(DEFAULT_REQUIRED).issubset(set(inventory.get("required_families", []))):
         raise ValueError("MD2_DEFAULT_SOURCE_FAMILY_SCOPE_REQUIRED")
-    if any(
-        inventory.get(field) != []
-        for field in ("missing_required_families", "unresolved_families",
-                      "missing_ownership_metadata_families")
-    ):
+    open_inventory_fields = (
+        "missing_required_families",
+        "unresolved_families",
+        "missing_ownership_metadata_families",
+    )
+    if any(inventory.get(field) != [] for field in open_inventory_fields):
         raise ValueError("MD2_SOURCE_INVENTORY_HAS_OPEN_ITEMS")
 
     entries = inventory.get("databases_and_roots")
@@ -395,7 +395,7 @@ def accept(
             raise ValueError(f"MD2_RECOVERY_ROOT_MUST_BE_NEW_OR_EMPTY:{root}")
         root.mkdir(parents=True, exist_ok=True)
     for entry in entries:
-        if entry.get("status") in {"INSPECTED"}:
+        if entry.get("status") == "INSPECTED":
             source = Path(str(entry["path"])).resolve()
             for root in (*roots, output.resolve()):
                 if root == source or source in root.parents or root in source.parents:
@@ -455,8 +455,8 @@ def accept(
             "MD2-06": {
                 "status": "PASS",
                 "detail": (
-                    "Isolated backups restored and verified by hash, DuckDB schema "
-                    "and row counts."
+                    "Isolated backups restored; hashes, DuckDB schema/row counts and "
+                    "retained native S2 replay verified."
                 ),
             },
         },
