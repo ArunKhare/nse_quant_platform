@@ -180,13 +180,14 @@ called the item planned or open.
 | 16 | Documentation and governance | Ongoing | Charter, migration contracts, implementation plans and roadmap exist. Their status statements and acceptance distinctions are being reconciled; keep the requirement crosswalk and source-of-truth hierarchy current. |
 | 17 | Evidence calibration and research | Partial | Evidence plugins, experiments, walk-forward validation, robustness and regime-review foundations exist. Formal evidence-family calibration, correlation/double-counting analysis and incremental predictive-value acceptance remain. |
 
-**MD-03 completion test:** the existing code is meaningful implementation, not
-a blank workstream. It is not marked complete because the option-chain Gold
-module explicitly disclaims publication, the native surface path records
-Silver/Quack rather than a unified decision-ready Gold context, and the
-Black-76 Gold publication API is invoked with caller-supplied exact artifacts
-rather than a complete continuously scheduled and restart-safe source-to-
-publication workflow. No eligibility or live-trading authority is implied.
+**MD-03 completion test:** the native option-chain-to-Black-76 Gold path now
+has owner-managed exact source/reference resolution, continuous owner-cycle
+invocation, durable publication receipts, idempotent replay and restart-safe
+status. The remaining MD-03 closure criteria are complete Gold coverage for
+the approved analytics families and one atomic, point-in-time published
+feature/evidence context. The option-chain feature Gold and native S2 Silver
+records are not substitutes for that common context. No eligibility or
+live-trading authority is implied.
 
 ## Milestone 1 — Paper decision loop
 
