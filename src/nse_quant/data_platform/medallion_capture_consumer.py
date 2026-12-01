@@ -2091,6 +2091,8 @@ class MedallionCaptureConsumer:
                         silver_built += 1
                     if len(processed_revision_ids) >= max_silver_batch:
                         break
+        else:
+            raise FileNotFoundError("OPTION_STREAM_HISTORICAL_BRONZE_SOURCE_NOT_FOUND")
 
         if processed_revision_ids:
             from nse_quant.data_platform.option_stream_gold import build_option_chain_features
