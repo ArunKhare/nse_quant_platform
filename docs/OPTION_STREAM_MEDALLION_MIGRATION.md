@@ -1,6 +1,6 @@
 # Option Stream Medallion Migration
 
-**Status:** Live enriched and historical-import Bronze sidecars have bounded owner-managed import paths; a read-only Bronze inventory reconciliation gate is implemented; operator QA, Silver/Gold replay parity, restore/rollback acceptance and sidecar retirement remain pending  
+**Status (2026-12-01):** Live and historical enriched option-stream Bronze imports and the read-only Bronze inventory reconciliation utility are implemented; user-confirmed focused QA passed. Running reconciliation against the complete production source inventory, Silver/Gold replay parity, backup/restore, rollback acceptance and sidecar retirement remain pending  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
@@ -194,10 +194,7 @@ not a calculated analytics dataset. It does not add IV/Greeks, Gold, decision
 context or eligibility. Both publication and decision-eligibility assertions
 remain false.
 
-The next MD-02 work is to reconcile and migrate the separate enriched
-`option_stream` artifact family without treating its calculated fields as
-raw observations, then design the governed Silver/Gold transformations and
-historical consolidation under the same owner.
+The enriched `option_stream` artifact family now has bounded live and historical Bronze import paths under the unified Medallion owner. Its original contract, origin, payload/envelope identity and audit provenance are retained; calculated IV/Greeks are not reclassified as raw observations. Existing Silver/Gold transformations run on the same owner connection. Focused QA for these paths has been user-confirmed passed. Remaining MD-02 work is full-source inventory/reconciliation, native-IV30 historical sidecar consolidation and cross-store replay/rollback acceptance.
 
 ## Enriched option-stream artifact contract
 
