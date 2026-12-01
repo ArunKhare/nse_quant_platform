@@ -1,6 +1,6 @@
 # Option Stream Medallion Migration
 
-**Status (2026-12-01):** Live and historical enriched option-stream Bronze imports and the read-only Bronze inventory reconciliation utility are implemented; user-confirmed focused QA passed. Running reconciliation against the complete production source inventory, Silver/Gold replay parity, backup/restore, rollback acceptance and sidecar retirement remain pending  
+**Status (2026-12-01):** Live and historical enriched option-stream Bronze imports and read-only Bronze reconciliation are implemented; regression coverage now compares legacy-sidecar and unified-owner Silver/Gold semantics. User-confirmed QA passed for prior import/reconciliation tranches; the new consolidated MD-02 tests and actual production source reconciliation still require local Windows execution. Backup/restore, rollback acceptance and sidecar retirement remain pending. See `docs/MD02_COMPLETION_TRANCHE.md`.  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
@@ -194,7 +194,7 @@ not a calculated analytics dataset. It does not add IV/Greeks, Gold, decision
 context or eligibility. Both publication and decision-eligibility assertions
 remain false.
 
-The enriched `option_stream` artifact family now has bounded live and historical Bronze import paths under the unified Medallion owner. Its original contract, origin, payload/envelope identity and audit provenance are retained; calculated IV/Greeks are not reclassified as raw observations. Existing Silver/Gold transformations run on the same owner connection. Focused QA for these paths has been user-confirmed passed. Remaining MD-02 work is full-source inventory/reconciliation, native-IV30 historical sidecar consolidation and cross-store replay/rollback acceptance.
+The enriched `option_stream` artifact family now has bounded live and historical Bronze import paths under the unified Medallion owner. Its original contract, origin, payload/envelope identity and audit provenance are retained; calculated IV/Greeks are not reclassified as raw observations. Existing Silver/Gold transformations run on the same owner connection. A regression test independently builds legacy sidecar Silver/Gold from the exact source Bronze payload and compares normalized Silver rows, feature IDs and Gold feature values with the unified owner; audit job IDs and wall-clock recording timestamps remain target-specific provenance. The user must run the new parity test locally and reconcile every actual sidecar. Full source inventory, native IV30 migration, backup/restore and rollback acceptance remain MD-02 gates.
 
 ## Enriched option-stream artifact contract
 
