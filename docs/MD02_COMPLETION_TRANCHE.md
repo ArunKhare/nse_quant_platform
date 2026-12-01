@@ -101,12 +101,31 @@ The first `--option-stream-source-bronze-db` argument must be the legacy live en
 
 A PASS requires all supplied option-stream source events and native IV30 source observations/recordings to have exact target counterparts and accepted receipts. A partial source list is not full inventory acceptance. All supplied source databases must remain unchanged; compare the inventory and reconciliation report hashes and retain the JSON reports as migration evidence.
 
+### 2.4 Retained legacy RV/IV Bronze families
+
+The inventory separately requires `legacy_daily_rv_bronze`,
+`legacy_daily_rv_observations_bronze` and
+`legacy_underlying_iv_observations_bronze`. These are retained legacy SQL-table
+snapshots with `legacy_snapshot` origin, not native provider observations.
+Their existing source contracts and dedicated Bronze audit chains must remain
+inspectable and unchanged. MD-02 does not relabel these payloads as native RV,
+native IV30, provider-captured evidence or decision-eligible inputs.
+
+There is deliberately no generic import into unified Bronze for these three
+families in this tranche: the retained snapshots have different field
+semantics and do not prove provider availability, economic validity, sampling
+semantics or a canonical volatility methodology. A future import requires a
+separate field-level mapping, an explicit legacy-evidence dataset contract and
+an exact source-to-target replay test. The `captured_rv` family is inventoried
+independently; if it contains actual live-stream captured RV, its units, window,
+as-of clocks, calculation identity and source lineage must be reviewed before
+an import adapter is approved.
 ## 3. QA gates
 
 Run on the supported Windows environment from the repository root:
 
 ```powershell
-uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py -q
+uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_legacy_daily_rv_bronze_native.py tests/data_platform/test_legacy_daily_rv_observations_bronze.py tests/data_platform/test_legacy_underlying_iv_observations_bronze.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py -q
 uv run ruff check src/nse_quant/data_platform/native_iv30_migration.py src/nse_quant/data_platform/medallion_native_option_chain_bronze.py scripts/migration/inventory_medallion_sources.py scripts/migration/migrate_native_iv30_sidecars_to_medallion.py scripts/migration/reconcile_medallion_source_families.py scripts/migration/reconcile_option_stream_analytics.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py
 uv run mypy
 uv run pytest -q
