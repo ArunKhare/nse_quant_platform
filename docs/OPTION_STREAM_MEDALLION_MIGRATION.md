@@ -341,9 +341,10 @@ opens that database read-only and migrates its exact historical-import events
 into the unified `medallion.duckdb` through the same exclusive owner lock.
 It validates the historical migration ledger, source audit job and terminal
 audit history, payload/envelope identity, source batch fingerprint and
-historical provenance before appending. It records a separate durable
-historical migration receipt and builds the existing option-stream Silver and
-feature Gold contracts on the owner connection. Historical events retain
+historical provenance before appending. Its durable historical migration
+receipt also preserves the source event recorded-at clock, ingest sequence and
+source batch commit clock. It then builds the existing option-stream Silver
+and feature Gold contracts on the owner connection. Historical events retain
 `origin_kind='historical_import'`; they are never relabelled as live data or
 native raw option-chain observations.
 
