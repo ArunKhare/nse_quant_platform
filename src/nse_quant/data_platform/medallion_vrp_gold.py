@@ -642,7 +642,11 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         har_document.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0
     )
     margin = _finite(har_document.get("forecast_error_margin"), "HAR_RV_MARGIN", minimum=0.0)
-    configured = _finite(policy_document.get("configured_minimum_vrp"), "CONFIGURED_MINIMUM", minimum=0.0)
+    configured = _finite(
+        policy_document.get("configured_minimum_vrp"),
+        "CONFIGURED_MINIMUM",
+        minimum=0.0,
+    )
     effective = configured + margin
     if not math.isfinite(effective) or iv_value <= 0.0 or iv_value >= 5.0 or rv_value <= 0.0:
         raise VRPGoldRejected("VRP_GOLD_SEMANTIC_INPUT_INVALID")
@@ -721,10 +725,13 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or gate_document["details"].get("configured_minimum_vrp") != configured
         or gate_document["details"].get("expected_realized_volatility_method") != HAR_RV_METHOD
         or gate_document["details"].get("expected_realized_volatility_version") != HAR_RV_VERSION
-        or gate_document["details"].get("expected_realized_volatility_horizon_days") != HAR_RV_HORIZON_DAYS
+        or gate_document["details"].get("expected_realized_volatility_horizon_days")
+        != HAR_RV_HORIZON_DAYS
         or gate_document["details"].get("expected_realized_volatility_measure") != HAR_RV_MEASURE
-        or gate_document["details"].get("expected_realized_volatility_calibration_version") != HAR_RV_CALIBRATION_VERSION
-        or gate_document["details"].get("expected_realized_volatility_calibration_samples") != har_document.get("calibration_samples")
+        or gate_document["details"].get("expected_realized_volatility_calibration_version")
+        != HAR_RV_CALIBRATION_VERSION
+        or gate_document["details"].get("expected_realized_volatility_calibration_samples")
+        != har_document.get("calibration_samples")
         or gate_document["details"].get("expected_realized_volatility_calibration_margin") != margin
         or gate_document["details"].get("implied_volatility_source") != "internal_cm"
         or gate_document["details"].get("implied_volatility_is_30d_constant_maturity") is not True
