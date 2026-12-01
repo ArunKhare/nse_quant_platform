@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nse_quant.analytics import internal_cm_iv30_contract
@@ -668,10 +668,21 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or not isinstance(iv30_document.get("recording_job_id"), str)
         or not iv30_document["recording_job_id"]
         or iv_value >= 5.0
-        or not iv_source_clock <= iv_received_clock <= iv_surface_clock <= iv_available_clock <= as_of_clock
+        or not (
+            iv_source_clock
+            <= iv_received_clock
+            <= iv_surface_clock
+            <= iv_available_clock
+            <= as_of_clock
+        )
         or (as_of_clock - iv_source_clock).total_seconds() > max_age
         or (as_of_clock - iv_surface_clock).total_seconds() > max_age
-        or not iv_surface_clock < iv_lower_expiry <= iv_surface_clock + timedelta(days=30) <= iv_upper_expiry
+        or not (
+            iv_surface_clock
+            < iv_lower_expiry
+            <= iv_surface_clock + timedelta(days=30)
+            <= iv_upper_expiry
+        )
         or iv_upper_weight > 1.0
         or not _pin(har_document.get("source_manifest_sha256"))
         or har_document.get("method") != HAR_RV_METHOD
@@ -681,13 +692,23 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or har_document.get("calibration_version") != HAR_RV_CALIBRATION_VERSION
         or type(har_document.get("calibration_samples")) is not int
         or har_document["calibration_samples"] < CALIBRATION_MINIMUM_SAMPLES
-        or not math.isclose(effective, _finite(gate_document.get("effective_minimum_vrp"), "EFFECTIVE_MINIMUM"), rel_tol=0.0, abs_tol=1e-12)
+        or not math.isclose(
+            effective,
+            _finite(gate_document.get("effective_minimum_vrp"), "EFFECTIVE_MINIMUM"),
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        )
         or gate_document.get("calculation_version") != VRP_CALCULATION_VERSION
         or gate_document.get("available") is not True
         or type(gate_document.get("passed")) is not bool
-        or not math.isclose(vrp_value, iv_value**2 - rv_value**2, rel_tol=1e-12, abs_tol=1e-15)
         or not math.isclose(
-            _finite(gate_document.get("expected_realized_variance"), "EXPECTED_REALIZED_VARIANCE"),
+            vrp_value, iv_value**2 - rv_value**2, rel_tol=1e-12, abs_tol=1e-15
+        )
+        or not math.isclose(
+            _finite(
+                gate_document.get("expected_realized_variance"),
+                "EXPECTED_REALIZED_VARIANCE",
+            ),
             rv_value**2,
             rel_tol=1e-12,
             abs_tol=1e-15,
