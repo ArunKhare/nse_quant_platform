@@ -281,7 +281,12 @@ def _build_document(
     if not math.isfinite(effective_minimum):
         raise VRPGoldRejected("VRP_EFFECTIVE_MINIMUM_NONFINITE")
     iv_value = _finite(iv30_result.get("iv30", {}).get("iv"), "IV30", minimum=0.0)
-    if iv_value <= 0.0:
+    if iv_value <= 0.0 or not math.isclose(
+        iv_value,
+        _finite(iv30_metadata.get("iv"), "IV30_METADATA", minimum=0.0),
+        rel_tol=0.0,
+        abs_tol=1e-12,
+    ):
         raise VRPGoldRejected("VRP_IV30_VALUE_INVALID")
 
     gate = evaluate_variance_risk_premium(
@@ -406,7 +411,10 @@ def publish_vrp_gold(
     evaluated = _clock(evaluated_at, "EVALUATED_AT")
     if evaluated < cutoff:
         raise VRPGoldRejected("VRP_EVALUATION_PRECEDES_AS_OF")
-    if type(max_daily_close_age_days) is not int or max_daily_close_age_days < 1:
+    if (
+        type(max_daily_close_age_days) is not int
+        or not 1 <= max_daily_close_age_days <= 30
+    ):
         raise VRPGoldRejected("VRP_DAILY_CLOSE_AGE_POLICY_INVALID")
     max_age = _finite(max_iv30_age_seconds, "IV30_MAX_AGE", minimum=0.0)
     configured_minimum_vrp = _finite(
@@ -668,6 +676,17 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or gate_document["details"].get("estimator_gate_eligible") is not True
         or gate_document["details"].get("implied_volatility_gate_eligible") is not True
         or gate_document["details"].get("calibration_margin_applied") is not True
+        or gate_document["details"].get("minimum_vrp") != effective
+        or gate_document["details"].get("configured_minimum_vrp") != configured
+        or gate_document["details"].get("expected_realized_volatility_method") != HAR_RV_METHOD
+        or gate_document["details"].get("expected_realized_volatility_version") != HAR_RV_VERSION
+        or gate_document["details"].get("expected_realized_volatility_horizon_days") != HAR_RV_HORIZON_DAYS
+        or gate_document["details"].get("expected_realized_volatility_measure") != HAR_RV_MEASURE
+        or gate_document["details"].get("expected_realized_volatility_calibration_version") != HAR_RV_CALIBRATION_VERSION
+        or gate_document["details"].get("expected_realized_volatility_calibration_samples") != har_document.get("calibration_samples")
+        or gate_document["details"].get("expected_realized_volatility_calibration_margin") != margin
+        or gate_document["details"].get("implied_volatility_source") != "internal_cm"
+        or gate_document["details"].get("implied_volatility_is_30d_constant_maturity") is not True
         or iv_available_clock > as_of_clock
         or har_published_clock > as_of_clock
         or max(har_knowledge_clock, har_published_clock, iv_available_clock) != knowledge_clock
@@ -702,7 +721,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     max_daily_age = policy.get("max_daily_close_age_days")
     if (
         max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS
-        or type(max_daily_age) is not int or max_daily_age < 1
+        or type(max_daily_age) is not int or not 1 <= max_daily_age <= 30
     ):
         raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     expected_id = _sha(_canonical([
