@@ -49,12 +49,12 @@ from nse_quant.data_platform.medallion_market_candles import (
     normalize_historical_candle_session,
 )
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
-from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
-    evaluate_medallion_multi_timeframe_warmup,
-)
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     initialize_multi_timeframe_gold,
     publish_multi_timeframe_gold,
+)
+from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
+    evaluate_medallion_multi_timeframe_warmup,
 )
 from nse_quant.data_platform.medallion_spot_features_gold import (
     initialize_spot_features_gold,
@@ -2928,10 +2928,18 @@ class MedallionCaptureConsumer:
                     outcomes.extend(self._run_warmup_cycle(conn))
                     try:
                         outcomes.extend(self._run_spot_features_gold_cycle(conn))
-                        outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
                     except Exception as exc:
                         outcomes.append({
                             "status": "SPOT_FEATURES_GOLD_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        })
+                    try:
+                        outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append({
+                            "status": "MULTI_TIMEFRAME_GOLD_FAILED",
                             "error_type": type(exc).__name__,
                             "reason": str(exc)[:512],
                             "decision_eligibility_asserted": False,
