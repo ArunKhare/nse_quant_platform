@@ -17,9 +17,10 @@ from zoneinfo import ZoneInfo
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 
-VERSION = "medallion-spot-features-gold@1"
-COMMAND = "medallion.publish_spot_features_gold@1"
+VERSION = "medallion-spot-features-gold@2"
+COMMAND = "medallion.publish_spot_features_gold@2"
 IST = ZoneInfo("Asia/Kolkata")
 REQUIRED_SESSIONS = 50
 LOOKBACK_CALENDAR_DAYS = 220
@@ -148,7 +149,7 @@ def initialize_spot_features_gold(conn: Any) -> None:
     versions = conn.execute(
         'SELECT version, definition FROM "gold"."spot_feature_schema_versions"'
     ).fetchall()
-    if versions and versions != [(1, VERSION)]:
+    if versions and versions != [(2, VERSION)]:
         raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_SCHEMA_UNSUPPORTED")
     conn.execute(
         """
@@ -173,11 +174,24 @@ def initialize_spot_features_gold(conn: Any) -> None:
         )
         """
     )
+    expected_columns = (
+        "build_id", "version", "symbol", "instrument_token", "session_date",
+        "market_as_of", "as_of", "evaluated_at", "source_manifest_sha256",
+        "source_pins", "payload", "payload_sha256", "source_row_count",
+        "daily_session_count", "job_id", "published_at",
+        "decision_eligibility_asserted",
+    )
+    actual_columns = tuple(
+        str(row[1])
+        for row in conn.execute("PRAGMA table_info('gold.spot_feature_builds')").fetchall()
+    )
+    if actual_columns != expected_columns:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_SCHEMA_UNSUPPORTED")
     if not versions:
         if conn.execute('SELECT 1 FROM "gold"."spot_feature_builds" LIMIT 1').fetchone():
             raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_PARTIAL_SCHEMA_NOT_ADOPTABLE")
         conn.execute(
-            'INSERT INTO "gold"."spot_feature_schema_versions" VALUES (1, ?)',
+            'INSERT INTO "gold"."spot_feature_schema_versions" VALUES (2, ?)',
             [VERSION],
         )
 
@@ -299,8 +313,15 @@ def publish_spot_features_gold(
         instant = candle_ts.astimezone(UTC)
         day = instant.astimezone(IST).date()
         o, h, l, c = (_finite(opened), _finite(high), _finite(low), _finite(close))
+        source_candle_ts = (
+            normalize_kite_rest_timestamp(source_document.get("date"), field="date")
+            if isinstance(source_document, dict)
+            else None
+        )
         if (
             not isinstance(source_document, dict)
+            or source_candle_ts is None
+            or source_candle_ts.astimezone(UTC) != instant
             or source_document.get("symbol") != symbol
             or source_document.get("instrument_token") != instrument_token
             or source_document.get("interval") != "1m"

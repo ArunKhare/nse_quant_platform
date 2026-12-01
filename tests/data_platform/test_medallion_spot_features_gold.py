@@ -34,7 +34,7 @@ def test_native_spot_features_are_deterministic_and_versioned() -> None:
     first = _derive_features(bars)
     second = _derive_features(bars)
 
-    assert VERSION == "medallion-spot-features-gold@1"
+    assert VERSION == "medallion-spot-features-gold@2"
     assert first == second
     assert first["close"] == 150.0
     assert first["sma_20"] == pytest.approx(140.5)
@@ -59,7 +59,26 @@ def test_native_spot_feature_gold_schema_is_versioned_and_idempotent() -> None:
         versions = conn.execute(
             'SELECT version, definition FROM "gold"."spot_feature_schema_versions"'
         ).fetchall()
-        assert versions == [(1, VERSION)]
+        assert versions == [(2, VERSION)]
         assert conn.execute(
             'SELECT count(*) FROM "gold"."spot_feature_builds"'
         ).fetchone() == (0,)
+
+
+
+def test_native_spot_feature_gold_rejects_an_unrecognized_schema_version() -> None:
+    with duckdb.connect(":memory:") as conn:
+        conn.execute('CREATE SCHEMA "gold"')
+        conn.execute(
+            'CREATE TABLE "gold"."spot_feature_schema_versions" '
+            '(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)'
+        )
+        conn.execute(
+            'INSERT INTO "gold"."spot_feature_schema_versions" VALUES (1, ?)',
+            ["medallion-spot-features-gold@1"],
+        )
+        with pytest.raises(
+            SpotFeaturesGoldRejected,
+            match="SPOT_FEATURE_GOLD_SCHEMA_UNSUPPORTED",
+        ):
+            initialize_spot_features_gold(conn)

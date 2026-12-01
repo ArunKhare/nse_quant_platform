@@ -125,7 +125,7 @@ writer cutover, source deletion, sidecar retirement or live execution.
 ### Native spot-feature Gold implementation (QA pending)
 
 `medallion_spot_features_gold.py` now defines the first native spot-feature
-Gold builder. It reads only canonical `silver.market_candles_1m` provider
+Gold builder (`medallion-spot-features-gold@2`) with a version-checked schema. It reads only canonical `silver.market_candles_1m` provider
 revisions, selects revisions recorded by the market-as-of/knowledge-cutoff,
 requires 50 complete regular NSE sessions, and refuses to publish when any
 selected session has a missing, duplicate or out-of-grid minute. It derives
