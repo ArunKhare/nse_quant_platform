@@ -33,6 +33,7 @@ EVENT_FIELDS = (
     "payload_format",
     "origin_kind",
     "envelope_json",
+    "payload_sha256",
     "batch_fingerprint",
 )
 
@@ -58,7 +59,7 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
                    e.capture_session_id, e.source_record_id, e.received_at,
                    e.exchange_ts, e.payload_format, e.origin_kind, e.envelope_json,
                    e.payload, b.batch_fingerprint, e.recorded_at, e.ingest_sequence,
-                   b.committed_at
+                   b.committed_at, e.first_batch_key, e.first_job_id
             FROM bronze.event_variants e
             JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
             WHERE (e.source=? AND e.payload_format=? AND e.origin_kind='live_provider')
@@ -88,6 +89,8 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
             "ingest_sequence": row[14],
             "batch_committed_at": row[15].isoformat() if row[15] is not None else None,
         }
+        if record["payload_hash"] != record["payload_sha256"]:
+            raise ValueError(f"SOURCE_BRONZE_PAYLOAD_HASH_INVALID:{key[0]}:{key[1]}")
         previous = inventory.get(key)
         if previous is not None and previous != record:
             raise ValueError(f"SOURCE_SIDE_CAR_DUPLICATE_CONFLICT:{key[0]}:{key[1]}")
@@ -130,7 +133,8 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
             for row in conn.execute(
                 f"SELECT source_capture_event_id, source_envelope_hash, "
                 "source_batch_fingerprint, target_batch_fingerprint, status, "
-                "source_recorded_at, source_ingest_sequence, source_batch_committed_at "
+                "source_recorded_at, source_ingest_sequence, source_batch_committed_at, "
+                "target_batch_key, target_first_job_id "
                 f"FROM medallion_audit.{table}"
             ).fetchall():
                 key = (str(row[0]), str(row[1]))
@@ -143,6 +147,8 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
                     "source_recorded_at": row[5].isoformat() if row[5] is not None else None,
                     "source_ingest_sequence": row[6],
                     "source_batch_committed_at": row[7].isoformat() if row[7] is not None else None,
+                    "target_batch_key": row[8],
+                    "target_first_job_id": row[9],
                 }
     target: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
@@ -164,6 +170,8 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
             "recorded_at": row[13].isoformat() if row[13] is not None else None,
             "ingest_sequence": row[14],
             "batch_committed_at": row[15].isoformat() if row[15] is not None else None,
+            "first_batch_key": row[16],
+            "first_job_id": row[17],
         }
     return target, receipts
 
@@ -207,6 +215,10 @@ def reconcile(source_paths: list[Path], owner_path: Path) -> dict[str, Any]:
                 receipt_errors.append(f"SOURCE_FINGERPRINT_RECEIPT_MISMATCH:{label}")
             if receipt["target_batch_fingerprint"] != source["batch_fingerprint"]:
                 receipt_errors.append(f"TARGET_FINGERPRINT_RECEIPT_MISMATCH:{label}")
+            if receipt["target_batch_key"] != target["first_batch_key"]:
+                receipt_errors.append(f"TARGET_BATCH_KEY_RECEIPT_MISMATCH:{label}")
+            if receipt["target_first_job_id"] != target["first_job_id"]:
+                receipt_errors.append(f"TARGET_FIRST_JOB_RECEIPT_MISMATCH:{label}")
             for receipt_field, source_field in (
                 ("source_recorded_at", "recorded_at"),
                 ("source_ingest_sequence", "ingest_sequence"),
