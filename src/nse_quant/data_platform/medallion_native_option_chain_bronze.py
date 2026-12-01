@@ -127,7 +127,11 @@ def _read_migrated_sidecar_recording(
         _canonical(envelope).decode("utf-8") != envelope_json
         or envelope.get("envelope_version") != 1
         or _aware(received_at) != _aware(datetime.fromisoformat(str(envelope["received_at"])))
-        or (exchange_ts is not None and _aware(exchange_ts) != _aware(datetime.fromisoformat(str(envelope["exchange_ts"]))))
+        or (
+            exchange_ts is not None
+            and _aware(exchange_ts)
+            != _aware(datetime.fromisoformat(str(envelope["exchange_ts"])))
+        )
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_ENVELOPE_CLOCK_MISMATCH")
     if (
@@ -157,7 +161,15 @@ def _read_migrated_sidecar_recording(
     ).fetchall()
     if len(receipts) != 1:
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_MISSING_OR_AMBIGUOUS")
-    source_database_sha256, fingerprint, receipt_batch_key, batch_fingerprint, target_job_id, migration_job_id, status = receipts[0]
+    (
+        source_database_sha256,
+        fingerprint,
+        receipt_batch_key,
+        batch_fingerprint,
+        target_job_id,
+        migration_job_id,
+        status,
+    ) = receipts[0]
     if (
         status != "MIGRATED"
         or receipt_batch_key != batch_key
@@ -167,7 +179,12 @@ def _read_migrated_sidecar_recording(
         or any(char not in "0123456789abcdef" for char in source_database_sha256)
         or not isinstance(fingerprint, str)
         or len(fingerprint) != 64
-        or _verify_job(conn, migration_job_id, command="migration.native_iv30_bronze@1", parent_job_id=None)[0]
+        or _verify_job(
+            conn,
+            migration_job_id,
+            command="migration.native_iv30_bronze@1",
+            parent_job_id=None,
+        )[0]
         != migration_job_id
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_INVALID")
