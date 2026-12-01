@@ -872,7 +872,10 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
 
 
 def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_case):
-    from nse_quant.data_platform.native_iv30_migration import migrate_native_iv30_sidecars
+    from nse_quant.data_platform.native_iv30_migration import (
+        migrate_native_iv30_sidecars,
+        reconcile_native_iv30_sidecars,
+    )
 
     source_bronze_path, source_silver_path, pins, artifacts, policy = surface_case
     _record(source_bronze_path, source_silver_path, pins, artifacts, policy)
@@ -931,6 +934,17 @@ def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_ca
         )
         assert second["bronze"]["exact_retry_count"] == 4
         assert second["silver"]["exact_retry_count"] == 1
+
+    reconciliation = reconcile_native_iv30_sidecars(
+        source_bronze_path,
+        source_silver_path,
+        target_path,
+    )
+    assert reconciliation["status"] == "PASS"
+    assert reconciliation["source_bronze_event_count"] == 4
+    assert reconciliation["source_surface_record_count"] == 1
+    assert reconciliation["sidecar_retirement_authorized"] is False
+    assert reconciliation["report_sha256"]
 
     assert hashlib.sha256(source_bronze_path.read_bytes()).hexdigest() == source_bronze_sha
     assert hashlib.sha256(source_silver_path.read_bytes()).hexdigest() == source_silver_sha
