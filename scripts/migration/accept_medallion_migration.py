@@ -29,7 +29,7 @@ def _json_digest(value: dict[str, Any]) -> str:
 
 
 def _load_report(path: Path, *, schema_version: str) -> dict[str, Any]:
-    if path.is_symlink() or not path.is_file():
+    if _has_symlink_component(path) or not path.is_file():
         raise ValueError(f"ACCEPTANCE_REPORT_MISSING_OR_UNSAFE:{path}")
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or value.get("schema_version") != schema_version:
@@ -90,8 +90,10 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
     option_bronze = report.get("option_stream_bronze")
     option_analytics = report.get("option_stream_silver_gold")
     native = report.get("native_iv30")
-    if not all(isinstance(item, dict) and item.get("status") == "PASS"
-               for item in (option_bronze, option_analytics, native)):
+    if not all(
+        isinstance(item, dict) and item.get("status") == "PASS"
+        for item in (option_bronze, option_analytics, native)
+    ):
         raise ValueError("MD2_REQUIRED_RECONCILIATION_FAMILY_MISSING_OR_FAILED")
 
     empty_fields = {
@@ -285,7 +287,7 @@ def accept(
 
     _assert_reconciliation(reconciliation)
 
-    roots = (backup_root.expanduser(), restore_root.expanduser())
+    roots = (backup_root.expanduser().resolve(), restore_root.expanduser().resolve())
     output = output_path.expanduser()
     if roots[0] == roots[1] or roots[0] in roots[1].parents or roots[1] in roots[0].parents:
         raise ValueError("MD2_RECOVERY_ROOTS_MUST_BE_SEPARATE")
@@ -336,10 +338,31 @@ def accept(
         "source_inventory_sha256": inventory["report_sha256"],
         "source_reconciliation_sha256": reconciliation["report_sha256"],
         "gates": {
-            "MD2-03": {"status": "PASS", "detail": "Complete, hashed, quiescent source inventory; source hashes rechecked during recovery."},
-            "MD2-04": {"status": "PASS", "detail": "Option-stream Silver/Gold and native IV30 replay parity accepted."},
-            "MD2-05": {"status": "PASS", "detail": "Bronze migration receipts, Silver/Gold replay and native IV30 audit lineage have no reported exceptions."},
-            "MD2-06": {"status": "PASS", "detail": "Isolated backups restored and verified by hash, DuckDB schema and row counts."},
+            "MD2-03": {
+                "status": "PASS",
+                "detail": (
+                    "Complete, hashed, quiescent source inventory; source hashes "
+                    "rechecked during recovery."
+                ),
+            },
+            "MD2-04": {
+                "status": "PASS",
+                "detail": "Option-stream Silver/Gold and native IV30 replay parity accepted.",
+            },
+            "MD2-05": {
+                "status": "PASS",
+                "detail": (
+                    "Bronze migration receipts, Silver/Gold replay and native IV30 "
+                    "audit lineage have no reported exceptions."
+                ),
+            },
+            "MD2-06": {
+                "status": "PASS",
+                "detail": (
+                    "Isolated backups restored and verified by hash, DuckDB schema "
+                    "and row counts."
+                ),
+            },
         },
         "recovery_items": recovery,
         "status": "PASS",
