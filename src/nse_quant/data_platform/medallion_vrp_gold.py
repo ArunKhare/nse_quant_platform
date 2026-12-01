@@ -535,7 +535,7 @@ def _verify_audit(
         != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
     ):
         raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_INVALID")
-    clocks = [job[5], events[0][2], published_at, events[1][2], events[2][2]]
+    clocks = [job[5], events[0][2], events[1][2], published_at, events[2][2]]
     if any(
         not isinstance(value, datetime)
         or value.tzinfo is None
