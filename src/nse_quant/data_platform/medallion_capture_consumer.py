@@ -1786,10 +1786,11 @@ class MedallionCaptureConsumer:
         if source_path.is_file():
             with duckdb.connect(str(source_path), read_only=True) as source:
                 BronzeEventStore(source).verify_target()
-                if not source.execute(
+                ledger_table_row = source.execute(
                     "SELECT count(*) FROM information_schema.tables "
                     "WHERE table_schema='medallion_audit' AND table_name='option_stream_migration'"
-                ).fetchone()[0]:
+                ).fetchone()
+                if ledger_table_row is None or not ledger_table_row[0]:
                     raise ValueError("OPTION_STREAM_HISTORICAL_MIGRATION_LEDGER_MISSING")
                 pins_list = bronze_snapshot_ids(
                     source,
@@ -1887,7 +1888,9 @@ class MedallionCaptureConsumer:
                         ],
                     ).fetchall()
                     if (
-                        not source_label_hash
+                        not source_label.startswith("legacy_option_stream_historical_import:")
+                        or len(source_label_hash) != 64
+                        or any(character not in "0123456789abcdef" for character in source_label_hash)
                         or len(source_audit) != 1
                         or source_audit[0][0] != "migrate.legacy_option_stream_to_bronze@1"
                         or source_audit[0][1] != "sha256:" + source_label_hash
@@ -1895,6 +1898,7 @@ class MedallionCaptureConsumer:
                         or source_audit[0][3] is not None
                         or not isinstance(source_audit[0][4], str)
                         or len(source_audit[0][4]) != 40
+                        or any(character not in "0123456789abcdef" for character in source_audit[0][4])
                         or [(row[0], row[1]) for row in source_history]
                         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
                         or not (
@@ -2369,7 +2373,12 @@ def configured_consumer(
             max_quote_age=timedelta(seconds=settings.native_surface.max_forward_quote_age_seconds),
         )
     native_quack = configured.native_surface_quack if enable_native_surface else None
-    if native_quack is not None and native_quack.enabled and configured.quack.enabled and native_quack.port == configured.quack.port:
+    if (
+        native_quack is not None
+        and native_quack.enabled
+        and configured.quack.enabled
+        and native_quack.port == configured.quack.port
+    ):
         raise ValueError("Native surface and market-state Quack services require distinct loopback ports")
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
