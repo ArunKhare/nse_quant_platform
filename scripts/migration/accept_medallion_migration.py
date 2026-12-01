@@ -17,6 +17,9 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform import native_surface_recording
+
+
 
 def _json_digest(value: dict[str, Any]) -> str:
     unsigned = dict(value)
@@ -125,7 +128,7 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
         raise ValueError("MD2_OPTION_STREAM_GOLD_ORPHANS_PRESENT")
 
 
-def _validate_database(path: Path, expected_tables: list[dict[str, Any]]) -> None:
+def _validate_database(path: Path, expected_tables: list[dict[str, Any]]) -> int:
     with duckdb.connect(str(path), read_only=True) as conn:
         actual = conn.execute(
             "SELECT table_schema, table_name, table_type "
@@ -148,6 +151,25 @@ def _validate_database(path: Path, expected_tables: list[dict[str, Any]]) -> Non
                 raise ValueError(
                     f"RESTORED_DATABASE_ROW_COUNT_MISMATCH:{row['schema']}.{row['table']}"
                 )
+        surface_table = conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='silver' AND table_name='s2_surface_variants'"
+        ).fetchone()
+        if surface_table is None:
+            raise ValueError("RESTORED_NATIVE_SURFACE_CATALOG_UNAVAILABLE")
+        replay_count = 0
+        if surface_table[0]:
+            pins = conn.execute(
+                "SELECT scope, digest FROM silver.s2_surface_variants ORDER BY scope, digest"
+            ).fetchall()
+            for observation_id, digest in pins:
+                native_surface_recording.replay_medallion_owner(
+                    conn,
+                    observation_id=str(observation_id),
+                    expected_sha256=str(digest),
+                )
+                replay_count += 1
+        return replay_count
 
 
 def _copy_verified(
@@ -189,11 +211,12 @@ def _copy_verified(
         shutil.copy2(backup_path, restored_path)
         if _file_sha256(restored_path) != entry["file_sha256"]:
             raise ValueError(f"MD2_RESTORE_HASH_MISMATCH:{family}")
-        _validate_database(restored_path, entry["tables"])
+        native_surface_replay_count = _validate_database(restored_path, entry["tables"])
         backup_hash = entry["file_sha256"]
         restored_hash = _file_sha256(restored_path)
         item_count = len(entry["tables"])
     else:
+        native_surface_replay_count = 0
         shutil.copytree(source, backup_path)
         backup_manifest = _artifact_manifest(backup_path)
         if backup_manifest != expected_manifest:
@@ -222,6 +245,7 @@ def _copy_verified(
         "backup_sha256": backup_hash,
         "restored_sha256": restored_hash,
         "verified_item_count": item_count,
+        "native_surface_replay_count": native_surface_replay_count,
         "status": "PASS",
     }
 
@@ -267,6 +291,8 @@ def accept(
         raise ValueError("MD2_RECOVERY_ROOTS_MUST_BE_SEPARATE")
     if _has_symlink_component(output):
         raise ValueError("MD2_OUTPUT_MUST_NOT_TRAVERSE_SYMLINKS")
+    if output.exists():
+        raise ValueError("MD2_OUTPUT_ALREADY_EXISTS")
     if output.resolve() in {inventory_path.resolve(), reconciliation_path.resolve()}:
         raise ValueError("MD2_OUTPUT_MUST_NOT_OVERWRITE_INPUT_REPORT")
     if any(
@@ -277,7 +303,9 @@ def accept(
     ):
         raise ValueError("MD2_OUTPUT_MUST_BE_OUTSIDE_RECOVERY_ROOTS")
     for root in roots:
-        if root.exists() and (root.is_symlink() or any(root.iterdir())):
+        if _has_symlink_component(root):
+            raise ValueError(f"MD2_RECOVERY_ROOT_MUST_NOT_TRAVERSE_SYMLINKS:{root}")
+        if root.exists() and any(root.iterdir()):
             raise ValueError(f"MD2_RECOVERY_ROOT_MUST_BE_NEW_OR_EMPTY:{root}")
         root.mkdir(parents=True, exist_ok=True)
     for entry in entries:
@@ -287,6 +315,13 @@ def accept(
                 if root == source or source in root.parents or root in source.parents:
                     raise ValueError(f"MD2_RECOVERY_PATH_OVERLAPS_SOURCE:{entry['family']}")
 
+    family_dirs = [
+        str(entry["family"]).replace("/", "_").replace("\\\\", "_")
+        for entry in entries
+        if entry.get("status") == "INSPECTED"
+    ]
+    if len(family_dirs) != len(set(family_dirs)):
+        raise ValueError("MD2_RECOVERY_FAMILY_DIRECTORY_COLLISION")
     recovery = [
         _copy_verified(entry, roots[0], roots[1])
         for entry in entries
