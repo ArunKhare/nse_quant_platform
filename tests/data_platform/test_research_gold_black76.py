@@ -179,6 +179,11 @@ def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_a
     )
     assert result["bundle"]["result"]["iv30"]["iv"] == pytest.approx(0.25)
     assert result["evidence_pins"]["snapshot_ts"] == valuation_at.isoformat()
+    replayed = adapter.replay_research_gold_black76_bundle(
+        result,
+        expected_sha256=adapter._sha(adapter._canonical(result)),
+    )
+    assert replayed["iv30"]["iv"] == pytest.approx(0.25)
     assert result["decision_eligibility_asserted"] is False
 
 
