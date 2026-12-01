@@ -1293,15 +1293,16 @@ class MedallionCaptureConsumer:
         """
         if not 1 <= max_silver_batch <= 500:
             raise ValueError("OPTION_STREAM_OWNER_BATCH_BOUND")
-        source_path = bronze_path.expanduser().resolve()
-        if source_path.is_symlink() or source_path == self.medallion_db:
+        requested_path = bronze_path.expanduser()
+        if requested_path.is_symlink():
+            raise ValueError("OPTION_STREAM_BRONZE_PATH_INVALID")
+        source_path = requested_path.resolve()
+        if source_path == self.medallion_db:
             raise ValueError("OPTION_STREAM_BRONZE_PATH_INVALID")
         from scripts.migration.build_option_stream_silver import (
-            already_built,
             build_silver_snapshot,
             live_bronze_snapshot_ids,
             read_bronze_payload,
-            revision_id_for,
         )
 
         pending: list[tuple[tuple[str, str, str, str, str], bytes]] = []
@@ -1313,16 +1314,6 @@ class MedallionCaptureConsumer:
                 candidate_count = len(candidates)
                 for pins in candidates:
                     source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
-                    revision_id = revision_id_for(
-                        snapshot_id=snapshot_id,
-                        capture_event_id=capture_event_id,
-                        envelope_hash=envelope_hash,
-                        recording_fingerprint=recording_fingerprint,
-                    )
-                    # The check is repeated under the owner lock before reading;
-                    # this owner is the only writer of the unified Silver tables.
-                    if already_built_for_owner(revision_id):
-                        continue
                     payload = read_bronze_payload(
                         bronze,
                         source_label=source_label,
