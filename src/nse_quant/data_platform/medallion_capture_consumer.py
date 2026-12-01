@@ -1923,8 +1923,10 @@ class MedallionCaptureConsumer:
                     )
                     existing = conn.execute(
                         """
-                        SELECT target_batch_key, target_batch_fingerprint,
-                               target_first_job_id, status
+                        SELECT source_batch_key, source_batch_fingerprint,
+                               source_first_job_id, source_recorded_at,
+                               target_batch_key, target_batch_fingerprint,
+                               target_first_job_id, migration_job_id, status
                         FROM medallion_audit.option_stream_historical_bronze_migrations
                         WHERE source_capture_event_id=? AND source_envelope_hash=?
                         """,
@@ -2000,7 +2002,15 @@ class MedallionCaptureConsumer:
                             )
                         bronze_migrated += 1
                     else:
-                        if existing[0] != target_batch_key or existing[1] != source_fingerprint or existing[3] != "MIGRATED":
+                        if (
+                            existing[0] != source_batch_key
+                            or existing[1] != source_fingerprint
+                            or existing[2] != source_first_job_id
+                            or existing[3] != source_recorded_at
+                            or existing[4] != target_batch_key
+                            or existing[5] != source_fingerprint
+                            or existing[8] != "MIGRATED"
+                        ):
                             raise ValueError("OPTION_STREAM_HISTORICAL_MIGRATION_RECEIPT_CONFLICT")
                         target_rows = conn.execute(
                             """
@@ -2016,9 +2026,9 @@ class MedallionCaptureConsumer:
                             len(target_rows) != 1
                             or bytes(target_rows[0][0]) != payload
                             or target_rows[0][1] != envelope_json
-                            or target_rows[0][2] != existing[0]
-                            or target_rows[0][3] != existing[2]
-                            or target_rows[0][4] != existing[1]
+                            or target_rows[0][2] != existing[4]
+                            or target_rows[0][3] != existing[6]
+                            or target_rows[0][4] != existing[5]
                         ):
                             raise ValueError("OPTION_STREAM_HISTORICAL_TARGET_REPLAY_MISMATCH")
                         bronze_skipped += 1
