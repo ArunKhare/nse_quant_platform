@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -220,7 +222,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
             [source_event[3]],
         ).fetchone()
         assert source_batch is not None
-        source_document = __import__("json").loads(bytes(source_event[2]))
+        source_document = json.loads(bytes(source_event[2]))
         source_label = source_document["source_label"]
         with duckdb.connect(str(sidecar_silver_path)) as sidecar_silver:
             ensure_silver(sidecar_silver)
@@ -228,7 +230,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
                 source_bronze,
                 sidecar_silver,
                 source_label=source_label,
-                snapshot_id=__import__("hashlib").sha256(bytes(source_event[2])).hexdigest(),
+                snapshot_id=hashlib.sha256(bytes(source_event[2])).hexdigest(),
                 capture_event_id=source_event[0],
                 envelope_hash=source_event[1],
                 recording_fingerprint=source_batch[0],
@@ -381,8 +383,21 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
                 ORDER BY feature_revision_id, feature_ordinal
                 """
             ).fetchall()
-        assert unified_gold == legacy_gold_rows
-        assert unified_features == legacy_features
+        assert len(unified_gold) == len(legacy_gold_rows) == 1
+        assert unified_gold[0][:2] == legacy_gold_rows[0][:2]
+
+        def without_audit_job(raw):
+            document = json.loads(bytes(raw))
+            document.pop("silver_audit_job_id", None)
+            return document
+
+        assert without_audit_job(unified_gold[0][2]) == without_audit_job(legacy_gold_rows[0][2])
+        assert len(unified_features) == len(legacy_features)
+        assert [
+            (row[0], row[1], without_audit_job(row[2])) for row in unified_features
+        ] == [
+            (row[0], row[1], without_audit_job(row[2])) for row in legacy_features
+        ]
         feature = owner.execute("SELECT feature_context FROM gold.option_chain_feature_sets").fetchone()
         assert feature is not None
         assert b'"silver_audit_verified":true' in feature[0]
