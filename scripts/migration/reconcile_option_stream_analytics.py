@@ -217,7 +217,7 @@ def reconcile_option_stream_analytics(
                 silver_mismatches.append(f"{revision_id}:SOURCE_AUDIT")
                 continue
             try:
-                _payload = read_bronze_payload(
+                read_bronze_payload(
                     source_bronze,
                     source_label=source_label,
                     snapshot_id=snapshot_id,
