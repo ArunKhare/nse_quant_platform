@@ -187,6 +187,7 @@ def _copy_verified(
     source = Path(str(entry["path"]))
     if _has_symlink_component(source):
         raise ValueError(f"MD2_SOURCE_SYMLINK:{family}")
+    expected_manifest: list[dict[str, Any]] | None
     if "tables" in entry:
         if not source.is_file() or _file_sha256(source) != entry.get("file_sha256"):
             raise ValueError(f"MD2_SOURCE_CHANGED_SINCE_INVENTORY:{family}")
@@ -399,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
             args.restore_root,
             args.output,
         )
-    except (OSError, ValueError, duckdb.Error, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, duckdb.Error) as exc:
         parser.exit(2, f"MD2_ACCEPTANCE_FAILED:{exc}\n")
     print(json.dumps(report, sort_keys=True))
     return 0
