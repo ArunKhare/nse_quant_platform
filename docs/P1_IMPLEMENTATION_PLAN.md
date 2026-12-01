@@ -683,7 +683,7 @@ constructs the Research Gold source artifact directly from owner-verified native
 Bronze pins, resolves exact calendar/forward/frozen-rate artifacts in the same
 owner cycle, and publishes Black-76 Gold through the existing audited store. Before building, the owner
 requires the exact Bronze payload to match its audited Silver snapshot
-projection, verifies the Silver quote count/revision and successful normalization
+projection, verifies every normalized Silver quote row against the retained Bronze payload, the Silver quote count/revision and successful normalization
 audit, and pins the Silver revision/job alongside the Bronze recording pins.
 A durable schedule keyed by underlying and source snapshot records PUBLISHED,
 EXACT_RETRY, BLOCKED or retryable FAILED state; exact retries do not create a
