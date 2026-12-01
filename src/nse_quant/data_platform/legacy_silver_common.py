@@ -59,9 +59,24 @@ def separate(source: Any, target: Any) -> None:
 
 
 def readonly(connection: Any) -> None:
-    if connection.execute(
-        "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
-    ).fetchall() != [(True,)]:
+    database_files = {
+        str(row[2])
+        for row in connection.execute("PRAGMA database_list").fetchall()
+        if row[1] == connection.execute("SELECT current_database()").fetchone()[0]
+        and row[2]
+    }
+    if len(database_files) != 1:
+        raise Rejected("READONLY_SILVER_READER_REQUIRED")
+    database_file = Path(next(iter(database_files))).resolve()
+    database_rows = connection.execute(
+        "SELECT path, readonly FROM duckdb_databases()"
+    ).fetchall()
+    matching = [
+        readonly
+        for path, readonly in database_rows
+        if path and Path(str(path)).resolve() == database_file
+    ]
+    if matching != [True]:
         raise Rejected("READONLY_SILVER_READER_REQUIRED")
 
 
