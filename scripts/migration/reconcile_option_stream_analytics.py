@@ -11,7 +11,10 @@ import duckdb
 
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.option_stream_gold import _verify_silver_audit
-from scripts.migration.build_option_stream_silver import read_bronze_payload
+from scripts.migration.build_option_stream_silver import (
+    live_bronze_snapshot_ids,
+    read_bronze_payload,
+)
 
 REVISION_COLUMNS = (
     "revision_id",
@@ -159,6 +162,7 @@ def reconcile_option_stream_analytics(
         raise ValueError("OPTION_STREAM_PARITY_DATABASES_MUST_BE_DISTINCT")
     source_hashes = [_sha_file(path) for path in resolved[:3]]
     missing_silver: list[str] = []
+    missing_source_silver: list[str] = []
     silver_mismatches: list[str] = []
     missing_gold: list[str] = []
     gold_mismatches: list[str] = []
@@ -172,6 +176,14 @@ def reconcile_option_stream_analytics(
         BronzeEventStore(owner).verify_target()
         revisions = _revision_rows(source_silver)
         target_revisions = {row[0]: row for row in _revision_rows(owner)}
+        revision_pins = {
+            (row[5], row[1], row[2], row[3], row[4])
+            for row in revisions
+        }
+        source_candidates = live_bronze_snapshot_ids(source_bronze)
+        for pins in source_candidates:
+            if tuple(pins) not in revision_pins:
+                missing_source_silver.append(":".join(pins))
         for revision in revisions:
             (
                 revision_id, snapshot_id, capture_event_id, envelope_hash,
@@ -286,6 +298,15 @@ def reconcile_option_stream_analytics(
             ):
                 gold_mismatches.append(f"{revision_id}:FEATURES")
 
+    source_gold_orphans = source_gold.execute(
+        """
+        SELECT count(*) FROM gold.option_chain_feature_sets f
+        WHERE NOT EXISTS (
+            SELECT 1 FROM silver.option_stream_revisions r
+            WHERE r.revision_id=f.silver_revision_id
+        )
+        """
+    ).fetchone()[0]
     source_stable = all(
         _sha_file(path) == digest
         for path, digest in zip(resolved[:3], source_hashes, strict=True)
@@ -294,18 +315,23 @@ def reconcile_option_stream_analytics(
         source_stable
         and bool(revisions)
         and not missing_silver
+        and not missing_source_silver
         and not silver_mismatches
         and not missing_gold
         and not gold_mismatches
+        and source_gold_orphans == 0
     )
     report = {
         "schema_version": "option-stream-silver-gold-reconciliation@1",
         "source_bronze_database_sha256": source_hashes[0],
         "source_silver_database_sha256": source_hashes[1],
         "source_gold_database_sha256": source_hashes[2],
+        "source_live_bronze_candidate_count": len(source_candidates),
         "source_silver_revision_count": len(revisions),
         "target_silver_revision_count": len(target_revisions),
         "missing_silver_revisions": sorted(missing_silver),
+        "missing_source_silver_revisions": sorted(missing_source_silver),
+        "source_gold_orphan_count": source_gold_orphans,
         "silver_replay_mismatches": sorted(silver_mismatches),
         "missing_gold_revisions": sorted(missing_gold),
         "gold_replay_mismatches": sorted(gold_mismatches),
