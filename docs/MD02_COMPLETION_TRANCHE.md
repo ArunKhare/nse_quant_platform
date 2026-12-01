@@ -159,10 +159,12 @@ uv run python scripts/migration/accept_medallion_migration.py `
 ```
 
 The backup and restore roots must be new or empty, separate from each other,
-and outside all inventoried source paths. The runner refuses pre-existing
-family destinations, symlink traversal, report-hash mismatch, incomplete
-inventory, active writer-lock declarations, source drift, parity/lineage
-exceptions, or restored schema/row-count differences. Preserve the resulting
+and outside all inventoried source paths. DuckDB files with a sibling `.wal`
+file are rejected until the owner is stopped and the database is checkpointed.
+The runner refuses pre-existing family destinations, symlink traversal,
+report-hash mismatch, incomplete inventory, active writer-lock declarations,
+source drift, parity/lineage exceptions, or restored schema/row-count
+differences. Preserve the resulting
 acceptance report and its `report_sha256` with the inventory, migration and
 reconciliation evidence. A PASS is migration/recovery acceptance only; it does
 not authorize cutover, sidecar deletion, decision eligibility or live trading.
