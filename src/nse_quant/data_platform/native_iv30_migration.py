@@ -354,7 +354,10 @@ def migrate_native_iv30_sidecars(
     silver_path = source_silver_path.resolve()
     if bronze_path == silver_path:
         raise ValueError("NATIVE_IV30_SOURCE_DATABASES_MUST_BE_DISTINCT")
-    target_path = Path(target.execute("PRAGMA database_list").fetchone()[1]).resolve()
+    database_row = target.execute("PRAGMA database_list").fetchone()
+    if database_row is None or not isinstance(database_row[2], str) or not database_row[2]:
+        raise ValueError("NATIVE_IV30_TARGET_MUST_BE_FILE_BACKED")
+    target_path = Path(database_row[2]).resolve()
     if target_path in (bronze_path, silver_path):
         raise ValueError("NATIVE_IV30_TARGET_MUST_BE_DISTINCT_FROM_SIDECARS")
     target_store = BronzeEventStore(target)
