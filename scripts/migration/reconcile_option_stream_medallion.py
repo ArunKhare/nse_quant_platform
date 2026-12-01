@@ -249,14 +249,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owner-db", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    resolved_sources = [path.expanduser().resolve() for path in args.source_bronze_db]
-    owner_path = args.owner_db.expanduser().resolve()
+    requested_sources = [path.expanduser() for path in args.source_bronze_db]
+    requested_owner = args.owner_db.expanduser()
+    if any(path.is_symlink() for path in requested_sources) or requested_owner.is_symlink():
+        parser.error("Database paths must not be symlinks")
+    resolved_sources = [path.resolve() for path in requested_sources]
+    owner_path = requested_owner.resolve()
     if owner_path in resolved_sources or len(set(resolved_sources)) != len(resolved_sources):
         parser.error("Source sidecars must be unique and distinct from --owner-db")
-    report = reconcile(resolved_sources, owner_path)
     output = args.output.expanduser()
-    if output.exists() and output.is_symlink():
+    if output.is_symlink():
         parser.error("--output must not be a symlink")
+    if output.resolve() in {*resolved_sources, owner_path}:
+        parser.error("--output must be distinct from every database path")
+    report = reconcile(resolved_sources, owner_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, sort_keys=True), flush=True)
