@@ -1,6 +1,6 @@
 # Native Analytics Storage Reconciliation
 
-**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold (QA passed), native multi-timeframe Gold (QA passed), and a newly implemented owner-scheduled daily RV/HAR-RV Gold tranche (QA pending). The broader MD-03 contract remains open for VRP, native regimes and atomic common point-in-time publication. No sidecar retirement or writer cutover is authorized.  
+**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold (QA passed), native multi-timeframe Gold (QA passed), and calibrated HAR-RV Gold v2 plus exact-pinned native VRP Gold (implementation committed; QA pending). The broader MD-03 contract remains open for native regimes and atomic common point-in-time publication. No sidecar retirement or writer cutover is authorized.  
 **Branch:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
@@ -171,36 +171,80 @@ unsupported intervals and payload tampering. The user confirmed focused and
 full QA/tests passed on 2026-12-01. This tranche does not close MD-03 or
 authorize context publication.
 
-### Native daily RV / HAR-RV Gold implementation (QA pending)
+### Native calibrated daily RV / HAR-RV Gold implementation (QA pending)
 
-`medallion_har_rv_gold.py` adds immutable daily realized-variance observations
-and a 30-calendar-day HAR-RV forecast from exact-as-of canonical
-`silver.market_candles_1m` revisions. It reuses the existing
-`har_realized_volatility.py` calculation kernel: 5-minute intraday squared
-log returns plus the squared overnight return, with a 252-session HAR training
-window, 22-observation history requirement and 21-session forecast horizon.
-The builder requires 275 complete regular NSE sessions to establish the
-overnight predecessor and 274 daily RV observations. No incomplete session,
-missing minute, duplicate timestamp, future candle, late receipt/recording,
-invalid source projection or unavailable HAR model is published.
+`medallion_har_rv_gold.py` now publishes
+`medallion-har-rv-gold@2` in separate immutable v2 schema/build tables,
+leaving the earlier v1 artifacts and schema untouched. It recomputes daily
+realized variance from exact-as-of canonical `silver.market_candles_1m`
+revisions using the existing methodology: 5-minute intraday squared log
+returns plus the squared overnight return. The 252-session HAR model forecasts
+30-calendar-day / 21-session annualized realized volatility.
 
-The immutable Gold artifact stores the daily realized-variance series, the
-21-session annualized realized-volatility measure, the HAR forecast and model
+The v2 build requires 325 complete regular NSE sessions: one predecessor
+session for the first overnight return and 324 daily RV observations. This
+provides 30 chronological rolling-origin forecast-error calibration samples
+after the 252-session training window, 22-observation HAR history and
+21-session forecast horizon. The existing calibration kernel and
+`har_rv_30d_calibration_v1` version are reused; its 90th-percentile absolute
+annualized-variance forecast error is retained as the conservative VRP margin.
+Insufficient source coverage, an unavailable forecast, or ineligible
+calibration fails closed and does not publish a calibrated artifact.
+
+The immutable Gold artifact retains the daily RV series, 21-session
+annualized realized-volatility measure, HAR forecast and calibration
 diagnostics, exact per-minute Silver source/revision/capture/payload/receipt/
-recording/job pins, source manifest and separate market-as-of, as-of,
-knowledge-cutoff and evaluation clocks. The reader checks schema, payload and
-manifest integrity; exact replay rebuilds the same source view and forecast.
-Legacy captured daily-RV snapshots are not inputs and are explicitly marked
-unused: they remain provenance-only observations, not native volatility truth.
+recording/job pins, source manifest, and separate market-as-of, as-of,
+knowledge-cutoff, evaluation and publication clocks. Exact replay and reader
+integrity checks remain mandatory. Legacy captured RV is never substituted
+for recalculated native RV and remains provenance-only.
 
-The Medallion owner initializes the Gold schema and executes a bounded durable
-schedule for instruments governed by the existing `realized_volatility / 1d`
-warmup policy. The schedule shares the existing owner connection and writer;
-no new database, writer or calculation kernel is introduced. The forecast and
-all Gold outputs remain diagnostic and decision-ineligible. Focused builder
-and owner-restart tests have been added. Local Windows Ruff, mypy, focused
-pytest and full pytest are pending; this tranche does not close MD-03 or
-authorize VRP consumption or atomic context publication.
+The owner schedule remains bounded by the existing `realized_volatility / 1d`
+instrument policy and the same unified Medallion writer. No new database,
+writer or calculation kernel is introduced. The calibrated HAR forecast itself
+remains diagnostic-only; VRP may use it only after the separate calibration
+gate passes. Local Windows Ruff, mypy, focused pytest and full pytest are
+pending for this v2 extension.
+
+### Native VRP Gold implementation (QA pending)
+
+`medallion_vrp_gold.py` publishes immutable
+`medallion-vrp-gold@1` artifacts in unified `gold.vrp_builds`. The owner API
+`build_and_publish_native_vrp` requires explicit exact pins for the native
+Silver IV30 observation ID/SHA-256 and the calibrated HAR-RV Gold build ID.
+It does not discover a latest surface or latest HAR build.
+
+The IV30 input is read through
+`native_surface_recording.read_recording_metadata_owner` and replayed with
+`replay_medallion_owner` against retained Bronze on the existing owner
+connection. The existing `resolve_replayed_internal_iv30` contract verifies
+`internal_cm`, Black-76 kernel identity, exactly 30-day constant maturity,
+causal source/receipt/surface clocks, expiry interpolation bracket, market
+reference lineage and the 300-second freshness limit. The recording's
+successful audit-event clock is also required to be no later than VRP as-of.
+India VIX, near-expiry ATM IV and unpinned Research Gold candidates are not
+accepted as substitutes.
+
+The RV input must be the exact calibrated HAR-RV v2 build for the same
+underlying. The builder checks the HAR method/version/horizon/measure,
+30-sample walk-forward calibration eligibility, forecast-error margin,
+daily-close freshness and source/publication availability clocks. It reuses
+`evaluate_variance_risk_premium` without changing the existing formula,
+strict threshold comparison or calibration-margin rule. The effective
+minimum VRP is the configured minimum plus the calibrated 90th-percentile
+forecast-error margin.
+
+Each immutable VRP record stores both exact input pins, source/recording
+identity, model/calibration versions, policy, IV/RV values, VRP and gate
+diagnostics, market-as-of, knowledge-cutoff, evaluation and publication
+clocks, payload digest and audit job. Reader integrity, publication-audit
+verification, idempotency and exact replay are implemented. A passing
+`gate_passed` is an evidence result only: `publication_asserted=false` and
+`decision_eligibility_asserted=false` remain mandatory. This tranche does not
+publish an atomic decision context, change paper-loop consumption, authorize
+execution, or close MD-03. Local Windows Ruff, mypy, focused pytest and full
+pytest remain pending.
+
 
 ## 4. Required unified Gold artifact contract
 
