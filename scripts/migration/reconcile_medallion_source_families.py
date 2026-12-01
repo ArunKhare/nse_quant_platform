@@ -7,13 +7,15 @@ import json
 from pathlib import Path
 from typing import Any
 
-from scripts.migration import reconcile_option_stream_medallion
 from nse_quant.data_platform.native_iv30_migration import reconcile_native_iv30_sidecars
+from scripts.migration import reconcile_option_stream_medallion
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--option-stream-source-bronze-db", type=Path, action="append", required=True)
+    parser.add_argument(
+        "--option-stream-source-bronze-db", type=Path, action="append", required=True
+    )
     parser.add_argument("--native-iv30-source-bronze-db", type=Path, required=True)
     parser.add_argument("--native-iv30-source-silver-db", type=Path, required=True)
     parser.add_argument("--owner-db", type=Path, required=True)
