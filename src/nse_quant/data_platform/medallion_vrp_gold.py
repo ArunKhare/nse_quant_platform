@@ -26,7 +26,10 @@ from nse_quant.research.har_realized_volatility import (
     HAR_RV_METHOD,
     HAR_RV_VERSION,
 )
-from nse_quant.research.variance_risk_premium import evaluate_variance_risk_premium
+from nse_quant.research.variance_risk_premium import (
+    VRP_CALCULATION_VERSION,
+    evaluate_variance_risk_premium,
+)
 
 VERSION = "medallion-vrp-gold@1"
 COMMAND = "medallion.publish_vrp_gold@1"
@@ -299,7 +302,9 @@ def _build_document(
         implied_volatility_is_30d_constant_maturity=True,
     )
     if (
-        gate.details.get("estimator_gate_eligible") is not True
+        gate.calculation_version != VRP_CALCULATION_VERSION
+        or gate.available is not True
+        or gate.details.get("estimator_gate_eligible") is not True
         or gate.details.get("implied_volatility_gate_eligible") is not True
     ):
         raise VRPGoldRejected("VRP_EVALUATOR_INPUT_ELIGIBILITY_MISMATCH")
@@ -359,6 +364,8 @@ def _build_document(
             "calibration_samples": int(calibration["samples"]),
             "forecast_error_margin": forecast_error_margin,
             "market_as_of": har_market_as_of.isoformat(),
+            "knowledge_cutoff": har_knowledge_cutoff.isoformat(),
+            "published_at": har_published_at.isoformat(),
         },
         "gate": {
             "calculation_version": gate.calculation_version,
@@ -608,6 +615,65 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     as_of_clock = _clock(as_of, "AS_OF")
     knowledge_clock = _clock(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
     evaluated_clock = _clock(evaluated_at, "EVALUATED_AT")
+    iv30_document = document.get("iv30")
+    har_document = document.get("har_rv")
+    gate_document = document.get("gate")
+    policy_document = document.get("policy")
+    if not all(
+        isinstance(item, dict)
+        for item in (iv30_document, har_document, gate_document, policy_document)
+    ):
+        raise VRPGoldRejected("VRP_GOLD_SEMANTIC_DOCUMENT_INVALID")
+    iv_value = _finite(iv30_document.get("iv"), "IV30", minimum=0.0)
+    rv_value = _finite(
+        har_document.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0
+    )
+    margin = _finite(har_document.get("forecast_error_margin"), "HAR_RV_MARGIN", minimum=0.0)
+    configured = _finite(policy_document.get("configured_minimum_vrp"), "CONFIGURED_MINIMUM", minimum=0.0)
+    effective = configured + margin
+    vrp_value = _finite(gate_document.get("variance_risk_premium"), "VRP_VALUE")
+    iv_surface_clock = _clock(iv30_document.get("surface_as_of"), "IV30_SURFACE_AS_OF")
+    iv_available_clock = _clock(iv30_document.get("available_at"), "IV30_AVAILABLE_AT")
+    har_market_clock = _clock(har_document.get("market_as_of"), "HAR_RV_MARKET_AS_OF")
+    har_knowledge_clock = _clock(har_document.get("knowledge_cutoff"), "HAR_RV_KNOWLEDGE_CUTOFF")
+    har_published_clock = _clock(har_document.get("published_at"), "HAR_RV_PUBLISHED_AT")
+    if (
+        iv30_document.get("source") != "internal_cm"
+        or iv30_document.get("kernel") != internal_cm_iv30_contract.SURFACE_VERSION
+        or iv30_document.get("days") != 30
+        or not _pin(iv30_document.get("observation_id"))
+        or not _pin(iv30_document.get("surface_sha256"))
+        or not isinstance(iv30_document.get("recording_job_id"), str)
+        or not iv30_document["recording_job_id"]
+        or iv_available_clock < iv_surface_clock
+        or har_document.get("method") != HAR_RV_METHOD
+        or har_document.get("version") != HAR_RV_VERSION
+        or har_document.get("measure") != HAR_RV_MEASURE
+        or har_document.get("horizon_days") != HAR_RV_HORIZON_DAYS
+        or har_document.get("calibration_version") != HAR_RV_CALIBRATION_VERSION
+        or type(har_document.get("calibration_samples")) is not int
+        or har_document["calibration_samples"] < CALIBRATION_MINIMUM_SAMPLES
+        or not math.isclose(effective, _finite(gate_document.get("effective_minimum_vrp"), "EFFECTIVE_MINIMUM"), rel_tol=0.0, abs_tol=1e-12)
+        or gate_document.get("calculation_version") != VRP_CALCULATION_VERSION
+        or gate_document.get("available") is not True
+        or type(gate_document.get("passed")) is not bool
+        or not math.isclose(vrp_value, iv_value**2 - rv_value**2, rel_tol=1e-12, abs_tol=1e-15)
+        or not math.isclose(
+            _finite(gate_document.get("expected_realized_variance"), "EXPECTED_REALIZED_VARIANCE"),
+            rv_value**2,
+            rel_tol=1e-12,
+            abs_tol=1e-15,
+        )
+        or not isinstance(gate_document.get("details"), dict)
+        or gate_document["details"].get("estimator_gate_eligible") is not True
+        or gate_document["details"].get("implied_volatility_gate_eligible") is not True
+        or gate_document["details"].get("calibration_margin_applied") is not True
+        or iv_available_clock > as_of_clock
+        or har_published_clock > as_of_clock
+        or max(har_knowledge_clock, har_published_clock, iv_available_clock) != knowledge_clock
+        or max(har_market_clock, iv_surface_clock) != market_clock
+    ):
+        raise VRPGoldRejected("VRP_GOLD_SEMANTIC_CONTEXT_MISMATCH")
     if (
         _canonical(document) != raw
         or document.get("version") != VERSION
