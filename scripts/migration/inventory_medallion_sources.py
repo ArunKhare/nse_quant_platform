@@ -258,6 +258,14 @@ def main(argv: list[str] | None = None) -> int:
     output = args.output.expanduser()
     if output.is_symlink():
         parser.error("Output path must not be a symlink")
+    resolved_output = output.resolve()
+    database_paths = {path.resolve() for _family, path, _meta in databases}
+    artifact_paths = [path.resolve() for _family, path, _meta in roots]
+    if resolved_output in database_paths or any(
+        root == resolved_output or root in resolved_output.parents
+        for root in artifact_paths
+    ):
+        parser.error("Output must be outside every inventoried database and artifact root")
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
