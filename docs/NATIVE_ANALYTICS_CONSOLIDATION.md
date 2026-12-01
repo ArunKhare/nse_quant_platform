@@ -272,7 +272,8 @@ No parallel implementation. Complete and validate each stage before advancing:
 - No latest-row lookup, source fallback, pin relaxation, audit bypass or eligibility escalation.
 - Exact retries are idempotent; conflicting immutable variants remain visible and quarantined.
 - Restart/recovery and partial-session replay are covered.
-- Gold builds pin all exact inputs, kernel/config versions and point-in-time clocks.\n- Warmup is evaluated from validated Silver/source evidence without a Gold dependency; checkpoint restoration verifies exact policy and source pins.
+- Gold builds pin all exact inputs, kernel/config versions and point-in-time clocks.
+- Warmup is evaluated from validated Silver/source evidence without a Gold dependency; checkpoint restoration verifies exact policy and source pins.
 - Publication is atomic and independent from calculation completion.
 - Paper-loop and dashboard read only published point-in-time context; decisions record consumed IDs/hashes.
 - Focused tests, Ruff, mypy and full pytest pass on the user's Windows environment; live operational acceptance remains separate.
