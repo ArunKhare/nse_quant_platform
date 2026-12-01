@@ -1,6 +1,6 @@
 # Native Analytics Storage Reconciliation
 
-**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 now includes owner-managed source resolution and scheduled Black-76 Gold publication from exact native Bronze snapshots, with exact calendar/forward/frozen-rate pins, durable per-snapshot status, idempotent publication and fail-closed retry/block behavior. The broader MD-03 contract remains open for complete Gold coverage across the approved analytics families and atomic common point-in-time publication. No sidecar retirement or writer cutover is authorized.  
+**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold (QA passed), native multi-timeframe Gold (QA passed), and a newly implemented owner-scheduled daily RV/HAR-RV Gold tranche (QA pending). The broader MD-03 contract remains open for VRP, native regimes and atomic common point-in-time publication. No sidecar retirement or writer cutover is authorized.  
 **Branch:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
@@ -145,7 +145,7 @@ passed on 2026-12-01 after the replay datetime narrowing correction. The builder
 is only the spot-feature family; it does not close MD-03 or authorize
 decision-context publication.
 
-### Native multi-timeframe Gold implementation (QA pending)
+### Native multi-timeframe Gold implementation (QA passed)
 
 `medallion_multi_timeframe_gold.py` adds immutable native multi-timeframe
 feature publication from exact as-of `silver.market_candles_1m` revisions.
@@ -167,9 +167,40 @@ schedule using only the timeframe scopes explicitly configured under the
 existing `multi_timeframe_trend` warmup policies. No second writer or
 analytics database is introduced. Decision eligibility remains false. Focused
 regression tests cover publication/replay/idempotency, source-gap rejection,
-unsupported intervals and payload tampering. Local Windows Ruff, mypy, focused
-pytest, full pytest and owner restart acceptance remain pending; this tranche
-does not close MD-03 or authorize context publication.
+unsupported intervals and payload tampering. The user confirmed focused and
+full QA/tests passed on 2026-12-01. This tranche does not close MD-03 or
+authorize context publication.
+
+### Native daily RV / HAR-RV Gold implementation (QA pending)
+
+`medallion_har_rv_gold.py` adds immutable daily realized-variance observations
+and a 30-calendar-day HAR-RV forecast from exact-as-of canonical
+`silver.market_candles_1m` revisions. It reuses the existing
+`har_realized_volatility.py` calculation kernel: 5-minute intraday squared
+log returns plus the squared overnight return, with a 252-session HAR training
+window, 22-observation history requirement and 21-session forecast horizon.
+The builder requires 275 complete regular NSE sessions to establish the
+overnight predecessor and 274 daily RV observations. No incomplete session,
+missing minute, duplicate timestamp, future candle, late receipt/recording,
+invalid source projection or unavailable HAR model is published.
+
+The immutable Gold artifact stores the daily realized-variance series, the
+21-session annualized realized-volatility measure, the HAR forecast and model
+diagnostics, exact per-minute Silver source/revision/capture/payload/receipt/
+recording/job pins, source manifest and separate market-as-of, as-of,
+knowledge-cutoff and evaluation clocks. The reader checks schema, payload and
+manifest integrity; exact replay rebuilds the same source view and forecast.
+Legacy captured daily-RV snapshots are not inputs and are explicitly marked
+unused: they remain provenance-only observations, not native volatility truth.
+
+The Medallion owner initializes the Gold schema and executes a bounded durable
+schedule for instruments governed by the existing `realized_volatility / 1d`
+warmup policy. The schedule shares the existing owner connection and writer;
+no new database, writer or calculation kernel is introduced. The forecast and
+all Gold outputs remain diagnostic and decision-ineligible. Focused builder
+and owner-restart tests have been added. Local Windows Ruff, mypy, focused
+pytest and full pytest are pending; this tranche does not close MD-03 or
+authorize VRP consumption or atomic context publication.
 
 ## 4. Required unified Gold artifact contract
 
