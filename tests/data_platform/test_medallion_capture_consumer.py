@@ -999,3 +999,162 @@ def test_owner_retrieves_black76_gold_with_exact_as_of_read_only_reader(tmp_path
     assert result["status"] == "AVAILABLE"
     assert result["owner_managed"] is True
     assert result["decision_eligibility_asserted"] is False
+
+def test_owner_builds_research_source_from_exact_native_bronze_pins(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    consumer = _consumer(tmp_path, journal_root)
+    snapshot_at = "2026-11-30T10:00:00+00:00"
+    source_label = f"kite_live_option_chain:session:{snapshot_at}:2026-12-03"
+    payload = make_snapshot(
+        source_label,
+        {
+            "ts": snapshot_at,
+            "underlying": "NIFTY",
+            "spot": 25000.0,
+            "expiry": "2026-12-03",
+            "is_market_open": True,
+            "quotes": [
+                {
+                    "instrument": {
+                        "tradingsymbol": "NIFTY26DEC25000CE",
+                        "instrument_token": 101,
+                        "underlying": "NIFTY",
+                        "expiry": "2026-12-03",
+                        "strike": 25000.0,
+                        "option_type": "CE",
+                        "lot_size": 75,
+                    },
+                    "ltp": 100.0,
+                    "bid": 99.0,
+                    "ask": 101.0,
+                    "volume": 100,
+                    "oi": 1000,
+                    "exchange_ts": snapshot_at,
+                    "trade_ts": snapshot_at,
+                    "received_at": snapshot_at,
+                }
+            ],
+        },
+    )
+    snapshot_id = hashlib.sha256(payload).hexdigest()
+    pin = {
+        "source_label": source_label,
+        "snapshot_id": snapshot_id,
+        "capture_event_id": "2" * 64,
+        "envelope_hash": "3" * 64,
+        "expected_recording_fingerprint": "4" * 64,
+    }
+    monkeypatch.setattr(
+        consumer_module.medallion_native_option_chain_bronze,
+        "read_recording_owner",
+        lambda *_args, **_kwargs: ("4" * 64, payload),
+    )
+
+    artifact, digest = consumer._build_native_research_source_artifact(
+        cast(Any, object()),
+        cohort={
+            "underlying": "NIFTY",
+            "as_of": snapshot_at,
+            "pins": [pin],
+        },
+        valuation_as_of=datetime(2026, 11, 30, 10, 0, 30, tzinfo=UTC),
+    )
+
+    assert artifact["version"] == "research_option_chain_observations@1"
+    assert artifact["available_at"] == snapshot_at
+    assert artifact["decision_eligibility_asserted"] is False
+    assert artifact["source_pins"]["snapshots"][0]["recording_fingerprint"] == "4" * 64
+    assert artifact["source_quote_count"] == 1
+    assert artifact["included_quote_count"] == 1
+    assert artifact["observations"][0]["ts"] == snapshot_at
+    assert artifact["observations"][0]["instrument_token"] == 101
+    assert json.loads(artifact["observations"][0]["payload_json"])["bid"] == 99.0
+    assert digest == consumer_module.research_gold_black76._sha(
+        consumer_module.research_gold_black76._canonical(artifact)
+    )
+
+
+def test_owner_black76_gold_schedule_is_durable_and_idempotent(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    conn, _store, _ledger = consumer._open_store()
+    try:
+        source_artifact = {
+            "version": "research_option_chain_observations@1",
+            "artifact_id": "a" * 64,
+            "decision_eligibility_asserted": False,
+        }
+        monkeypatch.setattr(
+            consumer,
+            "_build_native_research_source_artifact",
+            lambda *_args, **_kwargs: (source_artifact, "b" * 64),
+        )
+        build_calls: list[dict[str, Any]] = []
+
+        def build(_source, **kwargs):
+            build_calls.append(kwargs)
+            return {"artifact_id": "c" * 64, "decision_eligibility_asserted": False}
+
+        def publish(_conn, document, **_kwargs):
+            return {
+                "status": "PUBLISHED",
+                "artifact_id": document["artifact_id"],
+                "artifact_sha256": "d" * 64,
+                "decision_eligibility_asserted": False,
+            }
+
+        monkeypatch.setattr(
+            consumer_module.research_gold_black76,
+            "build_research_gold_black76_bundle",
+            build,
+        )
+        monkeypatch.setattr(consumer_module, "publish_research_gold_black76", publish)
+        cohort = {
+            "as_of": "2026-11-30T10:00:00+00:00",
+            "pins": [],
+        }
+        artifacts = {
+            "calendar": (b"calendar", "e" * 64),
+            "forward": (b"forward", "f" * 64),
+            "rate": (b"rate", "1" * 64),
+        }
+        policy = {
+            "as_of": "2026-11-30T10:00:30+00:00",
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": "black76-test-kernel",
+            "delta": "forward",
+        }
+
+        first = consumer._publish_native_research_gold_black76_on_connection(
+            conn,
+            underlying="NIFTY",
+            cohort=cohort,
+            artifacts=artifacts,
+            policy=policy,
+        )
+        second = consumer._publish_native_research_gold_black76_on_connection(
+            conn,
+            underlying="NIFTY",
+            cohort=cohort,
+            artifacts=artifacts,
+            policy=policy,
+        )
+
+        assert first["status"] == "PUBLISHED"
+        assert first["decision_eligibility_asserted"] is False
+        assert second["status"] == "ALREADY_PUBLISHED"
+        assert len(build_calls) == 1
+        schedule = conn.execute(
+            """
+            SELECT source_artifact_id, source_artifact_sha256, artifact_id,
+                   artifact_sha256, status
+            FROM medallion_audit.research_gold_black76_schedule
+            WHERE underlying='NIFTY'
+            """
+        ).fetchone()
+        assert schedule == ("a" * 64, "b" * 64, "c" * 64, "d" * 64, "PUBLISHED")
+    finally:
+        conn.close()
+
