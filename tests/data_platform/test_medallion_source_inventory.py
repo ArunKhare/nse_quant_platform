@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import duckdb
+from pathlib import Path
 
 from scripts.migration.inventory_medallion_sources import build_inventory
 
@@ -32,7 +31,11 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
     complete = build_inventory(
         [
             ("legacy_market_data", database, {"owner": "legacy", "writer": "legacy_ingestor"}),
-            ("native_iv30_bronze", native_bronze, {"owner": "native_iv30", "writer": "native_iv30"}),
+            (
+                "native_iv30_bronze",
+                native_bronze,
+                {"owner": "native_iv30", "writer": "native_iv30"},
+            ),
         ],
         [],
         ("legacy_market_data", "native_iv30_bronze"),
