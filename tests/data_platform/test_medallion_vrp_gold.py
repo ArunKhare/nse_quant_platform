@@ -1,18 +1,12 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime, timedelta
 
 import duckdb
 import pytest
 
 from nse_quant.analytics import constant_maturity_inputs as cm
-from nse_quant.data_platform import (
-    medallion_vrp_gold as vrp_gold,
-    research_gold_black76,
-    research_gold_black76_store,
-)
+from nse_quant.data_platform import medallion_vrp_gold as vrp_gold
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.research.har_realized_volatility import (
     HAR_RV_CALIBRATION_VERSION,
@@ -22,28 +16,11 @@ from nse_quant.research.har_realized_volatility import (
 )
 
 
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _inputs(as_of: datetime) -> tuple[dict[str, object], str, dict[str, object], dict[str, object]]:
+def _inputs(as_of: datetime):
     surface_as_of = as_of - timedelta(seconds=30)
     source_time = surface_as_of - timedelta(seconds=10)
-    iv_document: dict[str, object] = {
-        "version": research_gold_black76.VERSION,
-        "artifact_id": "a" * 64,
-        "evidence_pins": {
-            "source_artifact_id": "b" * 64,
-            "source_artifact_sha256": "c" * 64,
-            "calendar_sha256": "d" * 64,
-            "forward_sha256": "e" * 64,
-            "rate_sha256": "f" * 64,
-            "snapshot_ts": surface_as_of.isoformat(),
-        },
-        "decision_eligibility_asserted": False,
-    }
-    iv_digest = _sha(research_gold_black76._canonical(iv_document))
-    iv_result: dict[str, object] = {
+    recording = {"version": "native-s2-surface-recording@1"}
+    iv_result = {
         "underlying": "NIFTY",
         "version": cm.VERSION,
         "iv_source": "internal_cm",
@@ -63,7 +40,7 @@ def _inputs(as_of: datetime) -> tuple[dict[str, object], str, dict[str, object],
         "forward_reference_ids": ["2" * 64],
         "used_tokens": [12345, 12346],
     }
-    har_payload: dict[str, object] = {
+    har_payload = {
         "version": "medallion-har-rv-gold@2",
         "instrument": "NSE:NIFTY",
         "decision_eligibility_asserted": False,
@@ -86,28 +63,28 @@ def _inputs(as_of: datetime) -> tuple[dict[str, object], str, dict[str, object],
             "absolute_error_p90": 0.01,
         },
     }
-    har_record: dict[str, object] = {
+    har_record = {
         "build_id": "3" * 64,
         "payload": har_payload,
         "payload_sha256": "4" * 64,
         "source_manifest_sha256": "5" * 64,
-        "as_of": datetime.fromisoformat(str(har_payload["as_of"])),
-        "market_as_of": datetime.fromisoformat(str(har_payload["market_as_of"])),
-        "knowledge_cutoff": datetime.fromisoformat(str(har_payload["knowledge_cutoff"])),
+        "as_of": datetime.fromisoformat(har_payload["as_of"]),
+        "market_as_of": datetime.fromisoformat(har_payload["market_as_of"]),
+        "knowledge_cutoff": datetime.fromisoformat(har_payload["knowledge_cutoff"]),
     }
-    return iv_document, iv_digest, iv_result, har_record
+    return recording, iv_result, har_record
 
 
-def _patch_sources(monkeypatch, iv_result, har_record) -> None:
+def _patch_sources(monkeypatch, recording, iv_result, har_record) -> None:
     monkeypatch.setattr(
-        vrp_gold.research_gold_black76,
-        "replay_research_gold_black76_bundle",
-        lambda _document, expected_sha256: iv_result,
+        vrp_gold.native_surface_recording,
+        "read_recording_metadata_owner",
+        lambda _conn, observation_id, expected_sha256: (recording, "6" * 64),
     )
     monkeypatch.setattr(
-        vrp_gold.research_gold_black76_store,
-        "_verify_audit",
-        lambda *_args, **_kwargs: None,
+        vrp_gold.native_surface_recording,
+        "replay_medallion_owner",
+        lambda _conn, observation_id, expected_sha256: iv_result,
     )
     monkeypatch.setattr(
         vrp_gold,
@@ -116,47 +93,29 @@ def _patch_sources(monkeypatch, iv_result, har_record) -> None:
     )
 
 
-def _seed_iv_table(conn, iv_document, iv_digest, as_of):
-    conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
-    conn.execute(
-        """
-        CREATE TABLE gold.research_black76_surface_artifacts (
-            artifact_id VARCHAR, artifact_sha256 VARCHAR, payload BLOB,
-            available_at TIMESTAMPTZ, recorded_at TIMESTAMPTZ, job_id VARCHAR
-        )
-        """
-    )
-    available = datetime.fromisoformat(iv_document["evidence_pins"]["snapshot_ts"])
-    conn.execute(
-        "INSERT INTO gold.research_black76_surface_artifacts VALUES (?, ?, ?, ?, ?, ?)",
-        [
-            iv_document["artifact_id"], iv_digest,
-            research_gold_black76._canonical(iv_document), available,
-            as_of - timedelta(seconds=1), "6" * 64,
-        ],
+def _publish(conn, as_of: datetime):
+    return vrp_gold.publish_vrp_gold(
+        conn,
+        underlying="NIFTY",
+        iv30_observation_id="a" * 64,
+        iv30_surface_sha256="b" * 64,
+        har_rv_build_id="3" * 64,
+        as_of=as_of,
+        evaluated_at=as_of + timedelta(seconds=1),
+        configured_minimum_vrp=0.0,
+        actor_id="test-owner",
+        code_revision="a" * 40,
     )
 
 
 def test_native_vrp_gold_publishes_from_exact_internal_iv30_and_calibrated_har(monkeypatch) -> None:
     as_of = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-    iv_document, iv_digest, iv_result, har_record = _inputs(as_of)
-    _patch_sources(monkeypatch, iv_result, har_record)
+    recording, iv_result, har_record = _inputs(as_of)
+    _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
         AuditLedger(conn).initialize()
-        _seed_iv_table(conn, iv_document, iv_digest, as_of)
-        result = vrp_gold.publish_vrp_gold(
-            conn,
-            underlying="NIFTY",
-            iv30_artifact_id=str(iv_document["artifact_id"]),
-            iv30_expected_sha256=iv_digest,
-            har_rv_build_id=str(har_record["build_id"]),
-            as_of=as_of,
-            evaluated_at=as_of + timedelta(seconds=1),
-            configured_minimum_vrp=0.0,
-            actor_id="test-owner",
-            code_revision="a" * 40,
-        )
+        result = _publish(conn, as_of)
         assert result["status"] == "PUBLISHED"
         assert result["gate_available"] is True
         assert result["gate_passed"] is True
@@ -166,100 +125,54 @@ def test_native_vrp_gold_publishes_from_exact_internal_iv30_and_calibrated_har(m
         build_id = str(result["build_id"])
         stored = vrp_gold.read_vrp_gold(conn, build_id=build_id)
         assert stored["payload"]["iv30"]["source"] == "internal_cm"
+        assert stored["payload"]["iv30"]["observation_id"] == "a" * 64
         assert stored["payload"]["har_rv"]["calibration_samples"] == 30
         assert stored["payload"]["gate"]["passed"] is True
         replay = vrp_gold.replay_vrp_gold(
             conn, build_id=build_id, actor_id="test-owner", code_revision="a" * 40
         )
         assert replay["status"] == "REPLAYED"
-        assert vrp_gold.publish_vrp_gold(
-            conn,
-            underlying="NIFTY",
-            iv30_artifact_id=str(iv_document["artifact_id"]),
-            iv30_expected_sha256=iv_digest,
-            har_rv_build_id=str(har_record["build_id"]),
-            as_of=as_of,
-            evaluated_at=as_of + timedelta(seconds=1),
-            configured_minimum_vrp=0.0,
-            actor_id="test-owner",
-            code_revision="a" * 40,
-        )["status"] == "ALREADY_PUBLISHED"
+        assert _publish(conn, as_of)["status"] == "ALREADY_PUBLISHED"
     finally:
         conn.close()
 
 
 def test_native_vrp_gold_rejects_india_vix_or_non_internal_iv_source(monkeypatch) -> None:
     as_of = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-    iv_document, iv_digest, iv_result, har_record = _inputs(as_of)
+    recording, iv_result, har_record = _inputs(as_of)
     iv_result["iv_source"] = "india_vix"
-    _patch_sources(monkeypatch, iv_result, har_record)
+    _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
         AuditLedger(conn).initialize()
-        _seed_iv_table(conn, iv_document, iv_digest, as_of)
-        with pytest.raises(vrp_gold.VRPGoldRejected, match="SOURCE_OR_UNDERLYING"):
-            vrp_gold.publish_vrp_gold(
-                conn,
-                underlying="NIFTY",
-                iv30_artifact_id=str(iv_document["artifact_id"]),
-                iv30_expected_sha256=iv_digest,
-                har_rv_build_id=str(har_record["build_id"]),
-                as_of=as_of,
-                evaluated_at=as_of + timedelta(seconds=1),
-                configured_minimum_vrp=0.0,
-                actor_id="test-owner",
-                code_revision="a" * 40,
-            )
+        with pytest.raises(vrp_gold.VRPGoldRejected, match="INELIGIBLE"):
+            _publish(conn, as_of)
     finally:
         conn.close()
 
 
 def test_native_vrp_gold_rejects_uncalibrated_har_forecast(monkeypatch) -> None:
     as_of = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-    iv_document, iv_digest, iv_result, har_record = _inputs(as_of)
+    recording, iv_result, har_record = _inputs(as_of)
     har_record["payload"]["calibration"]["gate_margin_eligible"] = False
-    _patch_sources(monkeypatch, iv_result, har_record)
+    _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
         AuditLedger(conn).initialize()
-        _seed_iv_table(conn, iv_document, iv_digest, as_of)
         with pytest.raises(vrp_gold.VRPGoldRejected, match="CALIBRATION_NOT_ELIGIBLE"):
-            vrp_gold.publish_vrp_gold(
-                conn,
-                underlying="NIFTY",
-                iv30_artifact_id=str(iv_document["artifact_id"]),
-                iv30_expected_sha256=iv_digest,
-                har_rv_build_id=str(har_record["build_id"]),
-                as_of=as_of,
-                evaluated_at=as_of + timedelta(seconds=1),
-                configured_minimum_vrp=0.0,
-                actor_id="test-owner",
-                code_revision="a" * 40,
-            )
+            _publish(conn, as_of)
     finally:
         conn.close()
 
 
 def test_native_vrp_gold_reader_rejects_payload_tampering(monkeypatch) -> None:
     as_of = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
-    iv_document, iv_digest, iv_result, har_record = _inputs(as_of)
-    _patch_sources(monkeypatch, iv_result, har_record)
+    recording, iv_result, har_record = _inputs(as_of)
+    _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
         AuditLedger(conn).initialize()
-        _seed_iv_table(conn, iv_document, iv_digest, as_of)
-        result = vrp_gold.publish_vrp_gold(
-            conn,
-            underlying="NIFTY",
-            iv30_artifact_id=str(iv_document["artifact_id"]),
-            iv30_expected_sha256=iv_digest,
-            har_rv_build_id=str(har_record["build_id"]),
-            as_of=as_of,
-            evaluated_at=as_of + timedelta(seconds=1),
-            configured_minimum_vrp=0.0,
-            actor_id="test-owner",
-            code_revision="a" * 40,
-        )
+        result = _publish(conn, as_of)
         conn.execute(
             'UPDATE "gold"."vrp_builds" SET payload=? WHERE build_id=?',
             [b"{}", result["build_id"]],
