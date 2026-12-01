@@ -19,32 +19,24 @@ Do not migrate calculated option-stream IV/Greeks as pristine native observation
 
 `scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, and operator-declared owner, writer, readers and writer-lock status. Every required family must include all four ownership fields; use an explicit `readers=none` when no reader exists and a truthful lock state such as `NOT_HELD`, `HELD` or `NOT_APPLICABLE`. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared, inspected and has complete ownership metadata. Ownership and lock state are operator-declared, not inferred from database metadata.
 
-Default required family keys: `legacy_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver` and `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
+Default required family keys: `legacy_market_data`, `operational_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver` and `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
 
 Example (replace every path with the actual resolved path from the active configuration; repeat for all required families):
 
 ```powershell
 uv run python scripts/migration/inventory_medallion_sources.py `
-  --database legacy_market_data=.\data\market_data.duckdb `
-  --database option_stream_live_bronze=.\data\bronze\option_stream\option_stream_bronze.duckdb `
+  --discover-configured `
   --database option_stream_historical_bronze=.\data\staging\option_stream_historical.duckdb `
-  --database option_stream_silver=.\data\silver\option_stream\option_stream_silver.duckdb `
-  --database option_stream_gold=.\data\gold\option_stream\option_stream_gold.duckdb `
-  --database native_iv30_bronze=.\data\bronze\native_iv30\option_chain_bronze.duckdb `
-  --database native_iv30_silver=.\data\silver\native_iv30\surface_silver.duckdb `
-  --database black76_gold=.\data\medallion\medallion.duckdb `
   --artifact-root immutable_market_state_snapshots=.\data\market_state `
   --database captured_rv=.\data\captured_rv.duckdb `
-  --database reference_data=.\data\silver\reference_data.duckdb `
-  --database decisions=.\data\decisions.duckdb `
-  --database paper_orders=.\data\paper_orders.duckdb `
-  --database other_analytics=.\data\analytics\legacy_analytics.duckdb `
   --owner legacy_market_data=legacy_market_data_owner `
   --writer legacy_market_data=legacy_market_data_writer `
   --readers legacy_market_data=paper_loop,dashboard,research `
   --writer-lock-status legacy_market_data=NOT_HELD `
   --output .\data\reports\md02-source-inventory.json
 ```
+
+`--discover-configured` resolves the legacy monolith, operational stores (honoring `TRADING_DATA_ROOT`), option-stream live Bronze/Silver/Gold, native IV30 Bronze/Silver, the unified Medallion database and the known reference-data location from active settings. Historical option-stream staging, immutable market-state artifacts, captured-RV sources and other analytics sidecars remain explicit inputs. A manually supplied `--database FAMILY=PATH` overrides the configured path for that family.
 
 If the legacy `market_data.duckdb` file is genuinely absent after checking the resolved data root and all configured readers/writers, pass `--confirmed-absent-family legacy_market_data` with its expected resolved path declared. The report records `NO_SOURCE_ROWS_CONFIRMED`; a missing path without this explicit operator confirmation remains unresolved. An existing empty database is inventoried normally with zero row counts.
 
