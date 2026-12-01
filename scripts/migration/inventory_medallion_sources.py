@@ -47,7 +47,17 @@ def configured_database_specs() -> list[tuple[str, Path]]:
     """Resolve source paths that are explicitly governed by current application settings."""
     settings = get_settings()
     owner_db = Path(settings.medallion.root_path).expanduser() / "medallion.duckdb"
-    native_paths = NativeIV30StorePaths.from_settings(settings)
+    NativeIV30StorePaths.from_settings(settings)
+    native_bronze = (
+        Path(settings.medallion.bronze.root_path).expanduser()
+        / "native_iv30"
+        / "option_chain_bronze.duckdb"
+    )
+    native_silver = (
+        Path(settings.medallion.silver.root_path).expanduser()
+        / "native_iv30"
+        / "surface_silver.duckdb"
+    )
     return [
         ("legacy_market_data", Path(settings.storage.db_path).expanduser()),
         (
@@ -67,8 +77,8 @@ def configured_database_specs() -> list[tuple[str, Path]]:
             / "option_stream"
             / "option_stream_gold.duckdb",
         ),
-        ("native_iv30_bronze", native_paths.bronze),
-        ("native_iv30_silver", native_paths.silver),
+        ("native_iv30_bronze", native_bronze),
+        ("native_iv30_silver", native_silver),
         ("black76_gold", owner_db),
         (
             "reference_data",
