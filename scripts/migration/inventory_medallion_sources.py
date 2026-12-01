@@ -108,6 +108,14 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                     "columns": [str(row[0]) for row in columns],
                 }
             )
+    after_stat = resolved.stat()
+    after_sha = _sha(resolved)
+    if (
+        after_stat.st_size != result["file_size_bytes"]
+        or after_sha != result["file_sha256"]
+    ):
+        result["status"] = "UNSTABLE_OBSERVATION"
+        result["file_sha256_after"] = after_sha
     return result
 
 
@@ -149,13 +157,20 @@ def build_inventory(
     duplicates = sorted({family for family in declared if declared.count(family) > 1})
     if duplicates:
         raise ValueError("DUPLICATE_SOURCE_FAMILY:" + ",".join(duplicates))
-    entries = [
-        _inventory_database(family, path, metadata)
-        for family, path, metadata in databases
-    ] + [
-        _inventory_artifact_root(family, path, metadata)
-        for family, path, metadata in artifact_roots
-    ]
+    entries = []
+    for family, path, metadata in databases:
+        try:
+            entries.append(_inventory_database(family, path, metadata))
+        except duckdb.Error:
+            entries.append(
+                {
+                    "family": family,
+                    "path": str(path),
+                    "status": "BUSY_OR_UNREADABLE",
+                }
+            )
+    for family, path, metadata in artifact_roots:
+        entries.append(_inventory_artifact_root(family, path, metadata))
     by_family = {item["family"]: item for item in entries}
     missing = sorted(set(required_families) - set(by_family))
     unresolved = sorted(
