@@ -3,7 +3,7 @@
 **Status:** Authoritative implementation contract  
 **Version:** 1.2.0  
 **Created:** 2026-11-22  
-**Last updated:** 2026-11-30  
+**Last updated:** 2026-12-01  
 **Owner:** Platform owner  
 
 This charter is the single source of truth for implementation decisions. It prevents architectural, regime, data, execution, and UI drift.
@@ -813,9 +813,17 @@ Implementation order is sequential:
    continuous-owner focused Windows QA plus repository quality gates were
    user-confirmed as passed on 2026-11-30. Sustained crash/restart, multi-day
    operation and filesystem/backup restoration remain separate operational
-   acceptance gates. MD-02 covers the broader Bronze source-family preservation
-   and migration contracts; MD-03 covers Silver normalization/quality,
-   continuous Gold computation, publication and exact retrieval.
+   acceptance gates. MD-02 covers the broader Bronze source-family preservation and migration
+   contracts. As of 2026-12-01, bounded live and historical enriched
+   option-stream Bronze imports, unified option-stream Silver/Gold owner
+   processing, and read-only option-stream Bronze inventory reconciliation
+   are implemented; focused QA for these tranches was user-confirmed passed.
+   MD-02 remains open for complete source-family inventory/reconciliation,
+   native IV30 historical Bronze/Silver sidecar consolidation and exact
+   old/new replay parity, plus backup/restore and rollback acceptance. No
+   sidecar retirement or writer cutover is implied. MD-03 covers Silver
+   normalization/quality, continuous Gold computation, publication and exact
+   retrieval.
 3. PT-01: audit and migrate all data-root consumers and subprocess inheritance.
 4. TF-01: enforce the canonical 1m source and completed-bar resampler at all
    acquisition/build boundaries.
