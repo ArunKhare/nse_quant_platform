@@ -52,6 +52,10 @@ from nse_quant.data_platform.medallion_market_silver import normalize_kite_sessi
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
+from nse_quant.data_platform.medallion_multi_timeframe_gold import (
+    initialize_multi_timeframe_gold,
+    publish_multi_timeframe_gold,
+)
 from nse_quant.data_platform.medallion_spot_features_gold import (
     initialize_spot_features_gold,
     publish_spot_features_gold,
@@ -790,6 +794,21 @@ class MedallionCaptureConsumer:
             medallion_native_option_chain_silver.initialize_native_option_chain_silver(conn)
             initialize_market_candles_silver(conn)
             initialize_spot_features_gold(conn)
+            initialize_multi_timeframe_gold(conn)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.multi_timeframe_gold_schedule (
+                    symbol VARCHAR NOT NULL,
+                    instrument_token BIGINT NOT NULL,
+                    timeframe_key VARCHAR NOT NULL,
+                    last_attempt_at TIMESTAMPTZ NOT NULL,
+                    last_status VARCHAR NOT NULL,
+                    last_build_id VARCHAR,
+                    last_error VARCHAR,
+                    PRIMARY KEY (symbol, instrument_token, timeframe_key)
+                )
+                """
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.spot_features_gold_schedule (
@@ -1169,6 +1188,99 @@ class MedallionCaptureConsumer:
                     last_error = excluded.last_error
                 """,
                 [symbol, token, captured_at, status, build_id, error],
+            )
+            outcomes.append(outcome)
+        return outcomes
+
+    def _run_multi_timeframe_gold_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, object]]:
+        """Publish bounded native MTF Gold builds for explicitly configured intervals."""
+        settings = self.warmup_settings
+        if settings is None or not bool(getattr(settings, "enabled", False)):
+            return []
+        calendar = self.trading_calendar
+        if calendar is None:
+            raise RuntimeError("MULTI_TIMEFRAME_GOLD_GOVERNED_CALENDAR_UNAVAILABLE")
+        captured_at = now or datetime.now(UTC)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("MULTI_TIMEFRAME_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
+        policy_settings = list(getattr(settings, "policies"))
+        timeframes = tuple(
+            dict.fromkeys(
+                str(item.timeframe)
+                for item in policy_settings
+                if item.analytics_family == "multi_timeframe_trend"
+            )
+        )
+        if not timeframes:
+            return []
+        interval_seconds = int(getattr(settings, "evaluation_interval_seconds"))
+        max_instruments = int(getattr(settings, "max_instruments_per_cycle"))
+        if interval_seconds <= 0 or max_instruments <= 0:
+            raise ValueError("MULTI_TIMEFRAME_GOLD_SCHEDULE_BOUNDS_INVALID")
+        timeframe_key = ",".join(timeframes)
+        instruments = list(getattr(settings, "instruments"))
+        scheduled = {
+            (str(row[0]), int(row[1]), str(row[2])): row[3]
+            for row in conn.execute(
+                """
+                SELECT symbol, instrument_token, timeframe_key, last_attempt_at
+                FROM medallion_audit.multi_timeframe_gold_schedule
+                """
+            ).fetchall()
+        }
+        due = [
+            item for item in instruments
+            if scheduled.get((str(item.symbol), int(item.instrument_token), timeframe_key)) is None
+            or (
+                captured_at - scheduled[(str(item.symbol), int(item.instrument_token), timeframe_key)]
+            ).total_seconds() >= interval_seconds
+        ][:max_instruments]
+        outcomes: list[dict[str, object]] = []
+        for instrument in due:
+            symbol = str(instrument.symbol)
+            token = int(instrument.instrument_token)
+            try:
+                result = publish_multi_timeframe_gold(
+                    conn, symbol=symbol, instrument_token=token,
+                    timeframes=timeframes, as_of=captured_at,
+                    evaluated_at=datetime.now(UTC), calendar=calendar,
+                    actor_id=self.actor, code_revision=self.code_revision,
+                )
+                status = str(result.get("status", "FAILED"))
+                build_id = result.get("build_id")
+                error = result.get("reason")
+                outcome: dict[str, object] = {
+                    "family": "multi_timeframe", "symbol": symbol,
+                    "instrument_token": token, "timeframes": list(timeframes), **result,
+                }
+            except Exception as exc:
+                status = "FAILED"
+                build_id = None
+                error = f"{type(exc).__name__}:{str(exc)[:512]}"
+                outcome = {
+                    "family": "multi_timeframe", "symbol": symbol,
+                    "instrument_token": token, "timeframes": list(timeframes),
+                    "status": status, "reason": error,
+                    "decision_eligibility_asserted": False,
+                }
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.multi_timeframe_gold_schedule
+                    (symbol, instrument_token, timeframe_key, last_attempt_at,
+                     last_status, last_build_id, last_error)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (symbol, instrument_token, timeframe_key) DO UPDATE SET
+                    last_attempt_at = excluded.last_attempt_at,
+                    last_status = excluded.last_status,
+                    last_build_id = excluded.last_build_id,
+                    last_error = excluded.last_error
+                """,
+                [symbol, token, timeframe_key, captured_at, status, build_id, error],
             )
             outcomes.append(outcome)
         return outcomes
@@ -2762,6 +2874,7 @@ class MedallionCaptureConsumer:
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                 outcomes.extend(self._run_warmup_cycle(conn))
                 outcomes.extend(self._run_spot_features_gold_cycle(conn))
+                outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
                     option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
                         conn,
@@ -2815,6 +2928,7 @@ class MedallionCaptureConsumer:
                     outcomes.extend(self._run_warmup_cycle(conn))
                     try:
                         outcomes.extend(self._run_spot_features_gold_cycle(conn))
+                        outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
                     except Exception as exc:
                         outcomes.append({
                             "status": "SPOT_FEATURES_GOLD_FAILED",
