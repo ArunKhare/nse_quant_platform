@@ -17,7 +17,6 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.research.har_realized_volatility import (
     HAR_RV_CALIBRATION_VERSION,
     HAR_RV_HORIZON_DAYS,
-    HAR_RV_MEASURE,
     HAR_RV_METHOD,
     HAR_RV_VERSION,
 )
@@ -25,10 +24,6 @@ from nse_quant.research.har_realized_volatility import (
 
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode()
 
 
 def _inputs(as_of: datetime) -> tuple[dict[str, object], str, dict[str, object], dict[str, object]]:
@@ -122,6 +117,7 @@ def _patch_sources(monkeypatch, iv_result, har_record) -> None:
 
 
 def _seed_iv_table(conn, iv_document, iv_digest, as_of):
+    conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
     conn.execute(
         """
         CREATE TABLE gold.research_black76_surface_artifacts (
