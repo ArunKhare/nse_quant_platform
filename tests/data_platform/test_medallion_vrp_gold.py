@@ -156,7 +156,7 @@ def test_native_vrp_gold_rejects_india_vix_or_non_internal_iv_source(monkeypatch
     _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
-        AuditLedger(conn).initialize()
+        _initialize_test_conn(conn, as_of)
         with pytest.raises(vrp_gold.VRPGoldRejected, match="INELIGIBLE"):
             _publish(conn, as_of)
     finally:
@@ -170,7 +170,7 @@ def test_native_vrp_gold_rejects_uncalibrated_har_forecast(monkeypatch) -> None:
     _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
-        AuditLedger(conn).initialize()
+        _initialize_test_conn(conn, as_of)
         with pytest.raises(vrp_gold.VRPGoldRejected, match="CALIBRATION_NOT_ELIGIBLE"):
             _publish(conn, as_of)
     finally:
@@ -183,7 +183,7 @@ def test_native_vrp_gold_reader_rejects_payload_tampering(monkeypatch) -> None:
     _patch_sources(monkeypatch, recording, iv_result, har_record)
     conn = duckdb.connect(":memory:")
     try:
-        AuditLedger(conn).initialize()
+        _initialize_test_conn(conn, as_of)
         result = _publish(conn, as_of)
         conn.execute(
             'UPDATE "gold"."vrp_builds" SET payload=? WHERE build_id=?',
