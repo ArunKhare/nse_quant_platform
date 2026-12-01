@@ -99,7 +99,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                         "minimum": str(bounds[0]) if bounds and bounds[0] is not None else None,
                         "maximum": str(bounds[1]) if bounds and bounds[1] is not None else None,
                     }
-                except duckdb.Error:
+                except (duckdb.Error, OSError):
                     date_range = {"column": time_column, "status": "UNAVAILABLE"}
             result["tables"].append(
                 {
