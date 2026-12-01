@@ -221,7 +221,12 @@ def publish_har_rv_gold(
         ):
             raise HARRVGoldRejected("HAR_RV_SOURCE_LINEAGE_INVALID")
         instant = candle_ts.astimezone(UTC)
-        if recorded_at.astimezone(UTC) > cutoff or instant >= cutoff - timedelta(minutes=1):
+        if (
+            received_at.astimezone(UTC) > cutoff
+            or recorded_at.astimezone(UTC) > cutoff
+            or received_at.astimezone(UTC) > recorded_at.astimezone(UTC)
+            or instant >= cutoff - timedelta(minutes=1)
+        ):
             raise HARRVGoldRejected("HAR_RV_SOURCE_AVAILABILITY_INVALID")
         try:
             source_document = json.loads(bytes(source_payload))
@@ -334,7 +339,10 @@ def publish_har_rv_gold(
             "method": HAR_RV_MEASURE,
             "observations": daily_payload,
             "observation_count": len(daily_payload),
-            "annualized_realized_volatility_21d": None,
+            "annualized_realized_volatility_21d": math.sqrt(
+                sum(item.realized_variance for item in daily[-21:])
+                / min(len(daily), 21) * 252.0
+            ),
         },
         "har_rv_forecast": {
             "method": HAR_RV_METHOD,
