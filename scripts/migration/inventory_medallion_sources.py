@@ -192,7 +192,9 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         with duckdb.connect(str(resolved), read_only=True) as audit_conn:
             command_rows = audit_conn.execute(
                 """
-                SELECT command_name, count(*), min(created_at), max(created_at)
+                SELECT command_name, count(*),
+                       min(created_at AT TIME ZONE 'UTC'),
+                       max(created_at AT TIME ZONE 'UTC')
                 FROM medallion_audit.jobs
                 GROUP BY command_name ORDER BY command_name
                 """
