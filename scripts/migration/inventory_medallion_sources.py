@@ -183,6 +183,11 @@ def build_inventory(
                     "family": family,
                     "path": str(path),
                     "status": "NO_SOURCE_ROWS_CONFIRMED",
+                    "owner": metadata.get("owner"),
+                    "writer": metadata.get("writer"),
+                    "readers": metadata.get("readers", []),
+                    "writer_lock_status": metadata.get("writer_lock_status"),
+                    "ownership_evidence": metadata.get("ownership_evidence", "OPERATOR_DECLARED"),
                 }
             )
             continue
@@ -205,6 +210,11 @@ def build_inventory(
                     "family": family,
                     "path": str(path),
                     "status": "NO_SOURCE_ROWS_CONFIRMED",
+                    "owner": metadata.get("owner"),
+                    "writer": metadata.get("writer"),
+                    "readers": metadata.get("readers", []),
+                    "writer_lock_status": metadata.get("writer_lock_status"),
+                    "ownership_evidence": metadata.get("ownership_evidence", "OPERATOR_DECLARED"),
                 }
             )
         else:
