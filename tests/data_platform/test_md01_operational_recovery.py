@@ -9,6 +9,7 @@ from a filesystem copy and consumed by the single Medallion owner.
 from __future__ import annotations
 
 import hashlib
+import json
 import multiprocessing
 import os
 import shutil
@@ -130,6 +131,12 @@ def test_abrupt_process_exit_preserves_acknowledged_prefix_and_restart_uses_new_
     assert crashed_health.automatic_ingestion_allowed is False
     assert sum(segment.complete_records for segment in crashed_health.segments) == 1
     assert crashed_health.audit_state != "SUCCEEDED"
+    acknowledgements = sorted(crashed_dir.glob("ack-*.json"))
+    assert len(acknowledgements) == 1
+    acknowledgement = json.loads(acknowledgements[0].read_text(encoding="utf-8"))
+    assert acknowledgement["record_count"] == 1
+    assert acknowledgement["first_record_id"] == "frame-000000000001"
+    assert acknowledgement["last_record_id"] == "frame-000000000001"
 
     # A restart is a new capture session. It must not append to or reseal the
     # crashed session, and the owner must ingest only the clean audited session.
