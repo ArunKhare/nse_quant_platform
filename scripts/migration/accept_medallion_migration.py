@@ -168,6 +168,10 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
     ):
         raise ValueError("MD2_REQUIRED_RECONCILIATION_FAMILY_MISSING_OR_FAILED")
 
+    assert isinstance(option_bronze, dict)
+    assert isinstance(option_analytics, dict)
+    assert isinstance(native, dict)
+
     empty_fields = {
         "option_stream_bronze": (
             "missing_in_unified",
@@ -191,6 +195,8 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
     }
     for family, fields in empty_fields.items():
         item = report[family]
+        if not isinstance(item, dict):
+            raise ValueError(f"MD2_REQUIRED_RECONCILIATION_FAMILY_MISSING:{family}")
         for field in fields:
             if item.get(field) != []:
                 raise ValueError(f"MD2_LINEAGE_EXCEPTION:{family}:{field}")

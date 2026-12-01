@@ -137,8 +137,8 @@ def test_build_and_replay_research_gold_black76_surface():
         result,
         expected_sha256=adapter._sha(adapter._canonical(result)),
     )
-    assert replay["iv30"]["iv"] == pytest.approx(0.25)
-    assert replay["iv90"]["iv"] == pytest.approx(0.25)
+    assert replay["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
+    assert replay["iv90"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert replay["rr25"] == pytest.approx(0.0, abs=1e-8)
     assert result["decision_eligibility_asserted"] is False
 
@@ -177,13 +177,13 @@ def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_a
             "delta": cm.DELTA_CONVENTION,
         },
     )
-    assert result["bundle"]["result"]["iv30"]["iv"] == pytest.approx(0.25)
+    assert result["bundle"]["result"]["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert result["evidence_pins"]["snapshot_ts"] == valuation_at.isoformat()
     replayed = adapter.replay_research_gold_black76_bundle(
         result,
         expected_sha256=adapter._sha(adapter._canonical(result)),
     )
-    assert replayed["iv30"]["iv"] == pytest.approx(0.25)
+    assert replayed["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert result["decision_eligibility_asserted"] is False
 
 

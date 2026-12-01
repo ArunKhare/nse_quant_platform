@@ -159,7 +159,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
             columns = conn.execute(f"DESCRIBE SELECT * FROM {quoted}").fetchall()
             names = {str(row[0]).lower() for row in columns}
             time_column = next((name for name in TIME_COLUMNS if name in names), None)
-            date_range = None
+            date_range: dict[str, str | None] | None = None
             if time_column is not None:
                 qcolumn = '"' + time_column.replace('"', '""') + '"'
                 try:

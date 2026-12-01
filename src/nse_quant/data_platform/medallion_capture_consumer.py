@@ -1248,9 +1248,20 @@ class MedallionCaptureConsumer:
                 else None
             )
             quote_received_at = datetime.fromisoformat(str(quote["received_at"])).astimezone(UTC)
+            expected_quote_revision_id = medallion_native_option_chain_silver._sha(
+                medallion_native_option_chain_silver._canonical(
+                    [
+                        medallion_native_option_chain_silver.PREVIOUS_VERSION,
+                        pin["capture_event_id"],
+                        pin["envelope_hash"],
+                        pin["snapshot_id"],
+                        ordinal,
+                    ]
+                )
+            )
             if (
                 row[0] != ordinal
-                or row[1] != revision_id
+                or row[1] != expected_quote_revision_id
                 or row[2] != snapshot["underlying"]
                 or str(row[3]) != str(snapshot["expiry"])
                 or row[4] != source_clock
@@ -1405,8 +1416,10 @@ class MedallionCaptureConsumer:
                 bid = quote.get("bid")
                 ask = quote.get("ask")
                 if (
-                    type(bid) not in (int, float)
-                    or type(ask) not in (int, float)
+                    not isinstance(bid, (int, float))
+                    or isinstance(bid, bool)
+                    or not isinstance(ask, (int, float))
+                    or isinstance(ask, bool)
                     or bid <= 0
                     or ask <= 0
                 ):
@@ -1567,7 +1580,7 @@ class MedallionCaptureConsumer:
             error_type = type(exc).__name__
             error_message = str(exc)[:512]
 
-        completed_at = datetime.now(UTC) if status == "BLOCKED" else None
+        failure_completed_at = datetime.now(UTC) if status == "BLOCKED" else None
         source_artifact_id = str(source_artifact["artifact_id"]) if source_artifact is not None else None
         conn.execute(
             """
@@ -1587,7 +1600,7 @@ class MedallionCaptureConsumer:
             """,
             [
                 underlying, source_snapshot_ts, source_artifact_id, source_digest,
-                status, attempted_at, completed_at, error_type, error_message,
+                status, attempted_at, failure_completed_at, error_type, error_message,
             ],
         )
         return {
