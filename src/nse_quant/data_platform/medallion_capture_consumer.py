@@ -112,6 +112,7 @@ class MedallionCaptureConsumer:
         native_surface_underlyings: tuple[str, ...] = (),
         kite_forward_provider: KiteMatchedFuturesForwardProvider | None = None,
         native_surface_quack_settings: NativeSurfaceQuackSettings | None = None,
+        option_stream_bronze_db: Path | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -147,6 +148,10 @@ class MedallionCaptureConsumer:
         self.native_surface_underlyings = native_surface_underlyings
         self.kite_forward_provider = kite_forward_provider
         self.native_surface_quack_settings = native_surface_quack_settings
+        option_stream_path = option_stream_bronze_db
+        if option_stream_path is not None and option_stream_path.is_symlink():
+            raise ValueError("Option-stream Bronze path must not be a symlink")
+        self.option_stream_bronze_db = option_stream_path.resolve() if option_stream_path is not None else None
         if bool(getattr(native_surface_quack_settings, "enabled", False)) and not native_surface_underlyings:
             raise ValueError("Native surface Quack serving requires an enabled native surface underlying scope")
         if bool(getattr(warmup_settings, "enabled", False)) and trading_calendar is None:
@@ -1278,19 +1283,14 @@ class MedallionCaptureConsumer:
             "decision_eligibility_asserted": False,
         }
 
-    def process_live_option_stream_bronze(
+    def _process_live_option_stream_bronze_on_connection(
         self,
+        conn: duckdb.DuckDBPyConnection,
         *,
         bronze_path: Path,
         max_silver_batch: int = 100,
     ) -> dict[str, int]:
-        """Normalize a bounded exact-pinned option-stream Bronze batch under owner lock.
-
-        The source Bronze database is opened read-only only while pins and payload
-        bytes are copied. Silver normalization and Gold feature publication both
-        use the unified owner connection. Silver revision identities and Gold
-        idempotency keys remain those of the existing governed pipeline.
-        """
+        """Process one bounded exact-pinned Bronze batch using the active owner connection."""
         if not 1 <= max_silver_batch <= 500:
             raise ValueError("OPTION_STREAM_OWNER_BATCH_BOUND")
         requested_path = bronze_path.expanduser()
@@ -1326,51 +1326,63 @@ class MedallionCaptureConsumer:
                     if len(pending) >= max_silver_batch:
                         break
 
+        silver_built = 0
+        silver_skipped = 0
+        revision_ids: list[str] = []
+        for pins, payload in pending:
+            source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
+            result = build_silver_snapshot(
+                None,
+                conn,
+                source_label=source_label,
+                snapshot_id=snapshot_id,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+                recording_fingerprint=recording_fingerprint,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+                payload=payload,
+            )
+            revision_ids.append(str(result["revision_id"]))
+            if result["status"] == "SKIPPED":
+                silver_skipped += 1
+            else:
+                silver_built += 1
+        gold_built = 0
+        if revision_ids:
+            from nse_quant.data_platform.option_stream_gold import build_option_chain_features
+
+            gold_receipt = build_option_chain_features(
+                conn,
+                conn,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+                revision_ids=revision_ids,
+            )
+            gold_built = int(gold_receipt["built"])
+        return {
+            "bronze_candidates": candidate_count,
+            "silver_batch": len(pending),
+            "silver_built": silver_built,
+            "silver_skipped": silver_skipped,
+            "gold_built": gold_built,
+        }
+
+    def process_live_option_stream_bronze(
+        self,
+        *,
+        bronze_path: Path,
+        max_silver_batch: int = 100,
+    ) -> dict[str, int]:
+        """Run one option-stream Bronze batch under the exclusive Medallion owner lock."""
         with self._owner_lock():
             conn, _store, _ledger = self._open_store()
             try:
-                # Re-check exact revision presence after acquiring the owner lock.
-                silver_built = 0
-                silver_skipped = 0
-                revision_ids: list[str] = []
-                for pins, payload in pending:
-                    source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
-                    result = build_silver_snapshot(
-                        None,
-                        conn,
-                        source_label=source_label,
-                        snapshot_id=snapshot_id,
-                        capture_event_id=capture_event_id,
-                        envelope_hash=envelope_hash,
-                        recording_fingerprint=recording_fingerprint,
-                        actor_id=self.actor,
-                        code_revision=self.code_revision,
-                        payload=payload,
-                    )
-                    revision_ids.append(str(result["revision_id"]))
-                    if result["status"] == "SKIPPED":
-                        silver_skipped += 1
-                    else:
-                        silver_built += 1
-                gold_built = 0
-                if revision_ids:
-                    from nse_quant.data_platform.option_stream_gold import build_option_chain_features
-
-                    gold_receipt = build_option_chain_features(
-                        conn,
-                        conn,
-                        actor_id=self.actor,
-                        code_revision=self.code_revision,
-                        revision_ids=revision_ids,
-                    )
-                    gold_built = int(gold_receipt["built"])
-                return {
-                    "bronze_candidates": candidate_count,
-                    "silver_batch": len(pending),
-                    "silver_built": silver_built,
-                    "silver_skipped": silver_skipped,
-                    "gold_built": gold_built,
-                }
+                return self._process_live_option_stream_bronze_on_connection(
+                    conn,
+                    bronze_path=bronze_path,
+                    max_silver_batch=max_silver_batch,
+                )
             finally:
                 conn.close()
 
@@ -1382,6 +1394,13 @@ class MedallionCaptureConsumer:
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                 outcomes.extend(self._run_warmup_cycle(conn))
+                if self.option_stream_bronze_db is not None:
+                    option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
+                        conn,
+                        bronze_path=self.option_stream_bronze_db,
+                    )
+                    if any(option_stream_outcome.values()):
+                        outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
                 return outcomes
             finally:
                 conn.close()
@@ -1421,6 +1440,21 @@ class MedallionCaptureConsumer:
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
                     outcomes.extend(self._run_warmup_cycle(conn))
+                    if self.option_stream_bronze_db is not None:
+                        try:
+                            option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
+                                conn,
+                                bronze_path=self.option_stream_bronze_db,
+                            )
+                            if any(option_stream_outcome.values()):
+                                outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
+                        except Exception as exc:
+                            outcomes.append({
+                                "status": "OPTION_STREAM_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            })
                     current_day = datetime.now(IST).date()
                     if native_retry_day != current_day:
                         native_retry_day = current_day
@@ -1575,4 +1609,9 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         ),
         kite_forward_provider=kite_forward_provider,
         native_surface_quack_settings=native_quack,
+        option_stream_bronze_db=(
+            settings.bronze.root_path.expanduser()
+            / "option_stream"
+            / "option_stream_bronze.duckdb"
+        ),
     )
