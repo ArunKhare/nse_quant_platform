@@ -70,6 +70,9 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     inventory: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         key = (str(row[0]), str(row[1]))
+        payload_hash = _sha(bytes(row[11]))
+        if row[2] != payload_hash:
+            raise ValueError(f"SOURCE_BRONZE_PAYLOAD_HASH_INVALID:{key[0]}:{key[1]}")
         record = {
             "capture_event_id": row[0],
             "envelope_hash": row[1],
