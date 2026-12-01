@@ -160,7 +160,7 @@ def test_har_rv_gold_fails_closed_on_incomplete_session(monkeypatch) -> None:
         result = _build(conn, as_of)
         assert result["status"] == "INCOMPLETE_SOURCE_COVERAGE"
         assert result["decision_eligibility_asserted"] is False
-        assert conn.execute('SELECT count(*) FROM "gold"."har_rv_builds"').fetchone()[0] == 0
+        assert conn.execute('SELECT count(*) FROM "gold"."har_rv_builds_v2"').fetchone()[0] == 0
     finally:
         conn.close()
 
@@ -177,7 +177,7 @@ def test_har_rv_gold_does_not_publish_when_model_is_unavailable(monkeypatch) -> 
         as_of = _seed(conn)
         result = _build(conn, as_of)
         assert result["status"] == "HAR_MODEL_UNAVAILABLE"
-        assert conn.execute('SELECT count(*) FROM "gold"."har_rv_builds"').fetchone()[0] == 0
+        assert conn.execute('SELECT count(*) FROM "gold"."har_rv_builds_v2"').fetchone()[0] == 0
     finally:
         conn.close()
 
@@ -191,7 +191,7 @@ def test_har_rv_gold_reader_rejects_payload_tampering(monkeypatch) -> None:
         result = _build(conn, as_of)
         build_id = str(result["build_id"])
         conn.execute(
-            'UPDATE "gold"."har_rv_builds" SET payload=? WHERE build_id=?',
+            'UPDATE "gold"."har_rv_builds_v2" SET payload=? WHERE build_id=?',
             [b"{}", build_id],
         )
         with pytest.raises(har_gold.HARRVGoldRejected, match="INTEGRITY_FAILURE"):
