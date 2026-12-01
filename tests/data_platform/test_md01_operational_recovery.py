@@ -213,7 +213,9 @@ def test_closed_capture_and_quiescent_medallion_backup_restore_are_replay_safe(
         if item.is_file()
     }
     backup_manifest_hashes = {
-        item.relative_to(backup_manifest_root).as_posix(): hashlib.sha256(item.read_bytes()).hexdigest()
+        item.relative_to(backup_manifest_root).as_posix(): hashlib.sha256(
+            item.read_bytes()
+        ).hexdigest()
         for item in backup_manifest_root.rglob("*")
         if item.is_file()
     }
