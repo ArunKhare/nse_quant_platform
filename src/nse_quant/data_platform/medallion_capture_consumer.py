@@ -22,7 +22,7 @@ import duckdb
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.core.constants import IST
-from nse_quant.core.settings import NativeSurfaceQuackSettings
+from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_native_option_chain_bronze,
@@ -632,14 +632,15 @@ class MedallionCaptureConsumer:
         settings = self.warmup_settings
         if settings is None or not bool(getattr(settings, "enabled", False)):
             return []
+        warmup = cast(MedallionWarmupSettings, settings)
         calendar = self.trading_calendar
         if calendar is None:
             raise RuntimeError("MEDALLION_WARMUP_GOVERNED_CALENDAR_UNAVAILABLE")
 
         now = datetime.now(UTC)
-        interval_seconds = int(getattr(settings, "evaluation_interval_seconds"))  # noqa: B009
-        max_instruments = int(getattr(settings, "max_instruments_per_cycle"))  # noqa: B009
-        configured = list(getattr(settings, "instruments"))  # noqa: B009
+        interval_seconds = warmup.evaluation_interval_seconds  # noqa: B009
+        max_instruments = warmup.max_instruments_per_cycle  # noqa: B009
+        configured = list(warmup.instruments)  # noqa: B009
         scheduled = {
             str(row[0]): row[1]
             for row in conn.execute(
@@ -659,7 +660,7 @@ class MedallionCaptureConsumer:
             )
         )
 
-        policy_settings = list(getattr(settings, "policies"))  # noqa: B009
+        policy_settings = list(warmup.policies)  # noqa: B009
         policies = [
             AnalyticsWarmupPolicy(
                 policy_id=item.policy_id,
