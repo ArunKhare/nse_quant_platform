@@ -15,6 +15,7 @@ from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureC
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
+    register_option_chain_gold_contract,
 )
 from nse_quant.data_platform.option_stream_history_migration import (
     OptionStreamSnapshot,
@@ -202,6 +203,54 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         option_stream_bronze_db=bronze_path,
     )
 
+    # Build the legacy sidecar Silver/Gold result independently from the
+    # exact same immutable Bronze observation before the unified owner runs.
+    sidecar_silver_path = tmp_path / "legacy_option_stream_silver.duckdb"
+    sidecar_gold_path = tmp_path / "legacy_option_stream_gold.duckdb"
+    with duckdb.connect(str(bronze_path), read_only=True) as source_bronze:
+        source_event = source_bronze.execute(
+            """
+            SELECT capture_event_id, envelope_hash, payload, first_batch_key
+            FROM bronze.event_variants
+            """
+        ).fetchone()
+        assert source_event is not None
+        source_batch = source_bronze.execute(
+            "SELECT batch_fingerprint FROM bronze.ingest_batches WHERE batch_key=?",
+            [source_event[3]],
+        ).fetchone()
+        assert source_batch is not None
+        source_document = __import__("json").loads(bytes(source_event[2]))
+        source_label = source_document["source_label"]
+        with duckdb.connect(str(sidecar_silver_path)) as sidecar_silver:
+            ensure_silver(sidecar_silver)
+            legacy_silver = build_silver_snapshot(
+                source_bronze,
+                sidecar_silver,
+                source_label=source_label,
+                snapshot_id=__import__("hashlib").sha256(bytes(source_event[2])).hexdigest(),
+                capture_event_id=source_event[0],
+                envelope_hash=source_event[1],
+                recording_fingerprint=source_batch[0],
+                actor_id="legacy-option-stream",
+                code_revision=REVISION,
+                payload=bytes(source_event[2]),
+            )
+    with (
+        duckdb.connect(str(sidecar_silver_path), read_only=True) as sidecar_silver,
+        duckdb.connect(str(sidecar_gold_path)) as sidecar_gold,
+    ):
+        initialize_option_chain_gold(sidecar_gold)
+        register_option_chain_gold_contract(sidecar_gold)
+        legacy_gold = build_option_chain_features(
+            sidecar_silver,
+            sidecar_gold,
+            actor_id="legacy-option-stream",
+            code_revision=REVISION,
+            revision_ids=[legacy_silver["revision_id"]],
+        )
+        assert legacy_gold["built"] == 1
+
     outcomes = consumer.run_once()
     option_outcome = next(item for item in outcomes if item["status"] == "OPTION_STREAM_PROCESSED")
     assert option_outcome["bronze_migrated"] == 1
@@ -260,6 +309,80 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         ).fetchone() == (1,)
         assert owner.execute("SELECT count(*) FROM silver.option_stream_revisions").fetchone() == (1,)
         assert owner.execute("SELECT count(*) FROM silver.option_stream_observations").fetchone() == (2,)
+        unified_revision = owner.execute(
+            """
+            SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
+                   bronze_envelope_hash, bronze_recording_fingerprint,
+                   bronze_source_label, context_sha256, observation_count,
+                   quarantined_count
+            FROM silver.option_stream_revisions
+            """
+        ).fetchone()
+        with duckdb.connect(str(sidecar_silver_path), read_only=True) as legacy_silver:
+            legacy_revision = legacy_silver.execute(
+                """
+                SELECT revision_id, bronze_snapshot_id, bronze_capture_event_id,
+                       bronze_envelope_hash, bronze_recording_fingerprint,
+                       bronze_source_label, context_sha256, observation_count,
+                       quarantined_count
+                FROM silver.option_stream_revisions
+                """
+            ).fetchone()
+            unified_observations = owner.execute(
+                """
+                SELECT source_ordinal, bronze_snapshot_id, bronze_capture_event_id,
+                       bronze_envelope_hash, bronze_recording_fingerprint,
+                       bronze_source_label, ts, underlying, expiry, strike,
+                       option_type, tradingsymbol, instrument_token, lot_size,
+                       spot, ltp, bid, ask, volume, oi, iv, delta, gamma, vega,
+                       theta, quote_status, payload_json, quality_status, quality_reason
+                FROM silver.option_stream_observations ORDER BY source_ordinal
+                """
+            ).fetchall()
+            legacy_observations = legacy_silver.execute(
+                """
+                SELECT source_ordinal, bronze_snapshot_id, bronze_capture_event_id,
+                       bronze_envelope_hash, bronze_recording_fingerprint,
+                       bronze_source_label, ts, underlying, expiry, strike,
+                       option_type, tradingsymbol, instrument_token, lot_size,
+                       spot, ltp, bid, ask, volume, oi, iv, delta, gamma, vega,
+                       theta, quote_status, payload_json, quality_status, quality_reason
+                FROM silver.option_stream_observations ORDER BY source_ordinal
+                """
+            ).fetchall()
+        assert unified_revision == legacy_revision
+        assert unified_observations == legacy_observations
+        unified_gold = owner.execute(
+            """
+            SELECT feature_revision_id, silver_revision_id,
+                   feature_context, feature_context_sha256
+            FROM gold.option_chain_feature_sets
+            """
+        ).fetchall()
+        with duckdb.connect(str(sidecar_gold_path), read_only=True) as legacy_gold_reader:
+            legacy_gold_rows = legacy_gold_reader.execute(
+                """
+                SELECT feature_revision_id, silver_revision_id,
+                       feature_context, feature_context_sha256
+                FROM gold.option_chain_feature_sets
+                """
+            ).fetchall()
+            unified_features = owner.execute(
+                """
+                SELECT feature_revision_id, feature_ordinal, feature_record
+                FROM gold.option_chain_feature_observations
+                ORDER BY feature_revision_id, feature_ordinal
+                """
+            ).fetchall()
+            legacy_features = legacy_gold_reader.execute(
+                """
+                SELECT feature_revision_id, feature_ordinal, feature_record
+                FROM gold.option_chain_feature_observations
+                ORDER BY feature_revision_id, feature_ordinal
+                """
+            ).fetchall()
+        assert unified_gold == legacy_gold_rows
+        assert unified_features == legacy_features
         feature = owner.execute("SELECT feature_context FROM gold.option_chain_feature_sets").fetchone()
         assert feature is not None
         assert b'"silver_audit_verified":true' in feature[0]
