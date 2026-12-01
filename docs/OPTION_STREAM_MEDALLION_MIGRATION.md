@@ -472,11 +472,12 @@ always sets `sidecar_retirement_authorized=false`,
 
 ## Next step
 
-Run focused and full QA for both owner-managed Bronze migration paths. Then
-compare the complete live and historical source-sidecar inventories against
-unified Bronze, prove old/new Silver/Gold replay parity, validate restart and
-restore recovery, and rehearse rollback before stopping any transitional
-writer or retiring any sidecar.
+Run the consolidated MD-02 focused and full QA gates, then populate
+the complete source-family inventory with actual owner/writer/reader and lock
+metadata. Execute the combined option-stream Bronze + Silver/Gold parity and
+native IV30 reconciliation against every actual sidecar. Complete backup,
+restore and rollback rehearsal before stopping any transitional writer or
+retiring any sidecar.
 
 Do **not** derive target Silver directly from the legacy enriched
 `option_stream` table; that would bypass the target Bronze provenance boundary.
