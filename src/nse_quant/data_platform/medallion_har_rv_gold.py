@@ -470,7 +470,7 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
                knowledge_cutoff, evaluated_at, source_manifest_sha256,
                source_pins, payload, payload_sha256, source_row_count,
                daily_observation_count, complete_session_count, job_id,
-               decision_eligibility_asserted
+               published_at, decision_eligibility_asserted
         FROM "gold"."har_rv_builds_v2" WHERE build_id=?
         """, [build_id],
     ).fetchone()
@@ -479,13 +479,14 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     (
         version, symbol, token, market_as_of, as_of, knowledge_cutoff,
         evaluated_at, manifest, pins_value, payload_value, payload_sha,
-        source_count, daily_count, session_count, job_id, eligible,
+        source_count, daily_count, session_count, job_id, published_at, eligible,
     ) = row
     pins, payload = bytes(pins_value), bytes(payload_value)
     market_clock = _aware(market_as_of, "MARKET_AS_OF")
     as_of_clock = _aware(as_of, "AS_OF")
     knowledge_clock = _aware(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
     evaluation_clock = _aware(evaluated_at, "EVALUATED_AT")
+    published_clock = _aware(published_at, "PUBLISHED_AT")
     if (
         version != VERSION or eligible is not False
         or _sha(pins) != manifest or _sha(payload) != payload_sha
@@ -512,6 +513,7 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or document.get("as_of") != as_of_clock.astimezone(UTC).isoformat()
         or knowledge_clock > as_of_clock or market_clock > as_of_clock
         or evaluation_clock < as_of_clock
+        or published_clock < evaluation_clock
         or document.get("decision_eligibility_asserted") is not False
         or not isinstance(document.get("source"), dict)
         or not isinstance(document.get("daily_rv"), dict)
@@ -566,7 +568,8 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         "source_row_count": source_count, "daily_observation_count": daily_count,
         "complete_session_count": session_count, "market_as_of": market_clock,
         "as_of": as_of_clock, "knowledge_cutoff": knowledge_clock,
-        "evaluated_at": evaluation_clock, "job_id": job_id,
+        "evaluated_at": evaluation_clock, "published_at": published_clock,
+        "job_id": job_id,
         "decision_eligibility_asserted": False,
     }
 
