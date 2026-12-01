@@ -152,6 +152,24 @@ def test_acceptance_requires_all_gates_and_restores_duckdb_exactly(tmp_path: Pat
     assert report["live_execution_authorized"] is False
 
 
+def test_acceptance_rejects_uncheckpointed_duckdb_wal(tmp_path: Path) -> None:
+    inventory, paths = _complete_inventory(tmp_path)
+    inventory_path = tmp_path / "inventory.json"
+    reconciliation_path = tmp_path / "reconciliation.json"
+    _write_report(inventory_path, inventory)
+    _write_report(reconciliation_path, _reconciliation(paths))
+    Path(str(paths["legacy_market_data"]) + ".wal").write_bytes(b"uncheckpointed")
+
+    with pytest.raises(ValueError, match="MD2_DUCKDB_WAL_MUST_BE_CHECKPOINTED"):
+        accept(
+            inventory_path,
+            reconciliation_path,
+            tmp_path / "backups",
+            tmp_path / "restores",
+            tmp_path / "acceptance.json",
+        )
+
+
 def test_acceptance_fails_closed_on_lineage_exceptions(tmp_path: Path) -> None:
     inventory, paths = _complete_inventory(tmp_path)
     inventory_path = tmp_path / "inventory.json"
