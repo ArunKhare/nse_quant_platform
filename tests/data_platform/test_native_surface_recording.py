@@ -919,7 +919,7 @@ def test_native_iv30_sidecar_migration_preserves_exact_surface_replay(surface_ca
         assert first["silver"]["source_surface_count"] == 1
         assert first["silver"]["migrated_surface_count"] == 1
         assert first["decision_eligibility_asserted"] is False
-        target_result = surface.replay_medallion(
+        target_result = surface.replay_medallion_owner(
             target,
             observation_id=observation_id,
             expected_sha256=surface_sha256,
