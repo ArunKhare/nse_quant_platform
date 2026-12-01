@@ -143,5 +143,6 @@ Implementation of migration tooling does not mean the operator's production file
 4. The full repository quality gates pass on the operator's Windows environment.
 5. Quiescent backup/restore and rollback rehearsal are completed with exact file hashes, source retention and owner replay evidence.
 6. The sustained multi-day operational acceptance is reviewed where it is a prerequisite to the next cutover stage.
+7. The three legacy RV/IV families (`legacy_daily_rv_bronze`, `legacy_daily_rv_observations_bronze`, `legacy_underlying_iv_observations_bronze`) are explicitly classified. Preserve their `legacy_snapshot` origin and limitations, or retain/quarantine them with a documented disposition. They must not be relabelled as native provider RV/IV truth or made decision-eligible. Any promotion into unified Bronze requires a separately reviewed adapter and exact source-target replay contract.
 
 No sidecar is deleted or redirected by these tools. `sidecar_retirement_authorized=false`, `writer_cutover_authorized=false` and `decision_eligibility_asserted=false` remain invariant. The separate MD-01 soak/backup acceptance and MD-03 Gold/publication work are not silently closed by MD-02.
