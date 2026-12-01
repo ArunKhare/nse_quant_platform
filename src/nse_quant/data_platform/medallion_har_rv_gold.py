@@ -137,7 +137,12 @@ def publish_har_rv_gold(
     _persist: bool = True,
 ) -> dict[str, object]:
     """Publish exact-as-of daily RV observations and the existing HAR-RV forecast."""
-    if not isinstance(symbol, str) or not symbol or symbol != symbol.strip() or symbol != symbol.upper():
+    if (
+        not isinstance(symbol, str)
+        or not symbol
+        or symbol != symbol.strip()
+        or symbol != symbol.upper()
+    ):
         raise HARRVGoldRejected("HAR_RV_SYMBOL_INVALID")
     if type(instrument_token) is not int or instrument_token <= 0:
         raise HARRVGoldRejected("HAR_RV_INSTRUMENT_TOKEN_INVALID")
@@ -147,7 +152,12 @@ def publish_har_rv_gold(
         raise HARRVGoldRejected("HAR_RV_EVALUATION_PRECEDES_AS_OF")
     if not isinstance(calendar, NSETradingCalendar):
         raise HARRVGoldRejected("HAR_RV_GOVERNED_CALENDAR_REQUIRED")
-    if not isinstance(actor_id, str) or not actor_id.strip() or not isinstance(code_revision, str) or not code_revision.strip():
+    if (
+        not isinstance(actor_id, str)
+        or not actor_id.strip()
+        or not isinstance(code_revision, str)
+        or not code_revision.strip()
+    ):
         raise HARRVGoldRejected("HAR_RV_AUDIT_IDENTITY_REQUIRED")
 
     initialize_har_rv_gold(conn)
@@ -272,7 +282,11 @@ def publish_har_rv_gold(
         expected = _expected_minutes(session)
         day_rows = by_day.get(session.session_date, {})
         day_lineage = lineage_by_day.get(session.session_date, [])
-        if len(day_rows) != len(expected) or len(day_lineage) != len(expected) or set(day_rows) != set(expected):
+        if (
+            len(day_rows) != len(expected)
+            or len(day_lineage) != len(expected)
+            or set(day_rows) != set(expected)
+        ):
             incomplete.append(session.session_date.isoformat())
             continue
         valid_dates.add(session.session_date)
@@ -374,7 +388,8 @@ def publish_har_rv_gold(
             "decision_eligibility_asserted": False,
         }
     existing = conn.execute(
-        'SELECT payload_sha256, source_manifest_sha256 FROM "gold"."har_rv_builds" WHERE build_id=?',
+        'SELECT payload_sha256, source_manifest_sha256 '
+        'FROM "gold"."har_rv_builds" WHERE build_id=?',
         [build_id],
     ).fetchone()
     if existing is not None:
@@ -395,7 +410,8 @@ def publish_har_rv_gold(
         conn.execute("BEGIN TRANSACTION")
         try:
             conn.execute(
-                'INSERT INTO "gold"."har_rv_builds" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
+                'INSERT INTO "gold"."har_rv_builds" '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
                 [
                     build_id, VERSION, symbol, instrument_token, market_as_of, cutoff,
                     knowledge_cutoff, evaluated, manifest_sha, pin_bytes, payload,
