@@ -82,3 +82,20 @@ def test_inventory_marks_missing_database_as_unresolved(tmp_path: Path) -> None:
     )
     assert report["source_scope_complete"] is False
     assert report["unresolved_families"] == ["native_iv30_bronze"]
+
+
+def test_inventory_requires_explicit_confirmation_for_absent_legacy_source(tmp_path: Path) -> None:
+    metadata = {
+        "owner": "legacy_market_data_owner",
+        "writer": "no_active_writer_confirmed",
+        "readers": ["none"],
+        "writer_lock_status": "NOT_APPLICABLE",
+    }
+    report = build_inventory(
+        [("legacy_market_data", tmp_path / "market_data.duckdb", metadata)],
+        [],
+        ("legacy_market_data",),
+        ("legacy_market_data",),
+    )
+    assert report["source_scope_complete"] is True
+    assert report["databases_and_roots"][0]["status"] == "NO_SOURCE_ROWS_CONFIRMED"
