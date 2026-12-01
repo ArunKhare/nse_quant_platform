@@ -1,6 +1,6 @@
 # Option Stream Medallion Migration
 
-**Status:** Transitional implementation contract; consolidation into the target Medallion store is pending  
+**Status:** Live enriched Bronze sidecar is imported by the unified Medallion owner; historical migration and sidecar retirement remain pending  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
@@ -39,13 +39,44 @@ The current implementation has three relevant transitional paths:
    native-IV30 Bronze store. This sidecar is transitional and must not be
    mistaken for the target persistence path.
 
-The current independent worker reads the option-stream Bronze events and writes
-separate Silver and Gold databases. These standalone stores are transitional
-and must be consolidated under the v1.2.0 Medallion store-owner contract.
+The existing independent worker historically read the option-stream Bronze
+events and wrote separate Silver and Gold databases. The continuous
+`MedallionCaptureConsumer` now imports live enriched option-stream Bronze
+events into unified `medallion.duckdb` Bronze and builds the existing Silver
+and Gold contracts through its single owner connection. The standalone worker
+and its sidecar Silver/Gold stores remain transitional for rollback only and
+must not run concurrently with the unified owner.
 
 The enriched option-stream Bronze path is retained only as explicitly labelled
 legacy/derived evidence. It must not be used as a substitute for native raw
 option-chain source observations or treated as a pristine provider payload.
+
+### Live enriched Bronze owner migration — implementation tranche
+
+The owner opens the dedicated enriched option-stream Bronze database read-only,
+validates the original live Bronze payload, event envelope, batch fingerprint,
+input artifact and successful source audit history, then reconstructs the
+original `BronzeEvent` without changing its payload bytes or envelope identity.
+It appends that event to unified `medallion.duckdb` Bronze under a new
+migration batch and records source/target lineage in
+`medallion_audit.option_stream_bronze_migrations`.
+
+The migration receipt binds the original source capture-event ID and envelope
+hash, source batch fingerprint, source first-write job and source recorded-at
+clock to the target batch fingerprint, target first-write job and migration
+audit job. The source sidecar is not modified. Each owner cycle is bounded;
+durable receipts support restart recovery. Conflicting variants remain
+visible in Bronze and are not normalized into Silver. Silver and Gold are
+built only after the exact source event has been accepted into unified Bronze.
+The enriched `live-option-stream-snapshot@2` contract and `live_provider`
+origin are retained; this is not a conversion to native raw-chain data.
+
+The focused owner test verifies payload/event/envelope identity, source audit
+lineage, unified Bronze insertion, Silver/Gold creation, restart idempotency
+and bounded catch-up. This implementation tranche still requires focused and
+full QA in the operator's Windows environment. Historical-import Bronze
+records, full sidecar parity and source-writer cutover remain separate gates.
+
 
 ## Target live capture route
 
@@ -199,9 +230,12 @@ The target worker/service will:
 - Publish versioned Gold artifacts with point-in-time availability.
 - Never block Kite capture or synchronously run inside the paper-loop hot path.
 
-The current worker's polling cadence and standalone DB paths are not target
-architecture guarantees. Their migration requires a versioned operational
-change and tests for single-writer behavior, retry, lag and restart recovery.
+The former worker's polling cadence and standalone DB paths are not target
+architecture guarantees. The unified owner now owns live sidecar-to-Bronze
+migration and Silver/Gold calculation. The standalone worker must remain
+stopped while the unified owner is active. Its sidecar stores are retained
+read-only until migration parity, consumer cutover, rollback and operator
+retention gates pass.
 
 ## Historical migration safety
 
@@ -382,9 +416,11 @@ git diff --check
 
 ## Next step
 
-The next migration work is not to add another standalone Bronze/Silver/Gold
-pipeline. Continue with the enriched `option_stream` source-family migration
-and reconcile its legacy derived fields against the native raw quote contract.
+Complete QA for the live enriched Bronze owner migration, then reconcile the
+historical-import Bronze family and compare the complete sidecar event inventory
+against unified Bronze. Prove old/new Silver/Gold replay parity, restart
+recovery and rollback before stopping the transitional writer or retiring any
+sidecar.
 
 Do **not** derive target Silver directly from the legacy enriched
 `option_stream` table; that would bypass the target Bronze provenance boundary.
