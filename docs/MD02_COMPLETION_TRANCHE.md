@@ -1,6 +1,6 @@
 # MD-02 — Bronze source preservation and sidecar consolidation
 
-**Implementation status (2026-12-01):** the owner-managed option-stream imports, native IV30 sidecar importer, exact replay reconciliation, and read-only source-family inventory tooling are implemented on this branch. Local Windows QA and execution against the operator's actual data roots are still required. This document does not authorize sidecar retirement, writer cutover, or decision eligibility.
+**MD-02 implementation status (2026-12-01):** implementation and local Windows QA are user-confirmed complete. MD2-03 through MD2-06 are the separate source-inventory, replay-parity, lineage and recovery acceptance gates; their executable acceptance runner is `scripts/migration/accept_medallion_migration.py`. Running that runner against the operator's actual reports and data roots remains an explicit operational action. This document does not authorize sidecar retirement, writer cutover, decision eligibility or live execution.
 
 ## 1. Scope and ownership
 
@@ -120,6 +120,51 @@ an exact source-to-target replay test. The `captured_rv` family is inventoried
 independently; if it contains actual live-stream captured RV, its units, window,
 as-of clocks, calculation identity and source lineage must be reviewed before
 an import adapter is approved.
+### 2.5 MD2-03 through MD2-06 acceptance runner
+
+The implementation tranche is complete; the remaining acceptance work is split
+into four independently reported gates. The runner consumes the SHA-256-verified
+inventory and combined reconciliation reports and then performs an isolated
+backup/restore rehearsal. It does not write to any inventoried source or to the
+unified Medallion database.
+
+- **MD2-03 — source inventory:** requires every declared/default-required
+  family to be inspected or explicitly confirmed absent, with ownership metadata,
+  quiescent writer-lock declarations and a valid inventory report hash. It
+  rechecks every source file/artifact-root manifest against the inventory.
+- **MD2-04 — replay parity:** requires the combined report to show PASS for
+  option-stream Silver/Gold semantic parity and native IV30 exact surface replay.
+- **MD2-05 — source/audit lineage:** requires no missing/mismatched Bronze
+  migration receipts, Silver/Gold replay exceptions, native IV30 Bronze/Silver
+  receipt exceptions, or Gold orphan revisions.
+- **MD2-06 — recovery/rollback rehearsal:** copies every inspected database and
+  artifact root into a new backup root, restores each into a separate new root,
+  verifies exact file/tree hashes, and opens restored DuckDB files read-only to
+  compare schema/table identity and row counts. Source hashes/manifests are
+  checked again after the copy.
+
+Run after the inventory and combined reconciliation commands above have
+completed successfully and while all source writers and the Medallion owner
+are quiescent:
+
+```powershell
+uv run python scripts/migration/accept_medallion_migration.py `
+  --inventory-report .\\data\\reports\\md02-source-inventory.json `
+  --reconciliation-report .\\data\\reports\\md02-source-family-reconciliation.json `
+  --backup-root .\\data\\migration_acceptance\\md02_backup `
+  --restore-root .\\data\\migration_acceptance\\md02_restore `
+  --output .\\data\\reports\\md02-03-through-md2-06-acceptance.json
+```
+
+The backup and restore roots must be new or empty, separate from each other,
+and outside all inventoried source paths. The runner refuses pre-existing
+family destinations, symlink traversal, report-hash mismatch, incomplete
+inventory, active writer-lock declarations, source drift, parity/lineage
+exceptions, or restored schema/row-count differences. Preserve the resulting
+acceptance report and its `report_sha256` with the inventory, migration and
+reconciliation evidence. A PASS is migration/recovery acceptance only; it does
+not authorize cutover, sidecar deletion, decision eligibility or live trading.
+
 ## 3. QA gates
 
 Run on the supported Windows environment from the repository root:
