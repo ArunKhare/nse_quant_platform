@@ -262,6 +262,9 @@ def _copy_verified(
         raise ValueError(f"MD2_SOURCE_SYMLINK:{family}")
     expected_manifest: list[dict[str, Any]] | None
     if "tables" in entry:
+        wal_path = Path(str(source) + ".wal")
+        if wal_path.exists() or wal_path.is_symlink():
+            raise ValueError(f"MD2_DUCKDB_WAL_MUST_BE_CHECKPOINTED:{family}")
         if not source.is_file() or _file_sha256(source) != entry.get("file_sha256"):
             raise ValueError(f"MD2_SOURCE_CHANGED_SINCE_INVENTORY:{family}")
         expected_manifest = None
