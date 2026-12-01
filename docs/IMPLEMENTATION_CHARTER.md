@@ -813,18 +813,22 @@ Implementation order is sequential:
    continuous-owner focused Windows QA plus repository quality gates were
    user-confirmed as passed on 2026-11-30. On 2026-12-01, isolated process-crash /
    fresh-session recovery and quiescent backup/restore regression coverage was
-   added in `tests/data_platform/test_md01_operational_recovery.py`; local Windows
-   execution remains pending. Sustained real-process crash/restart, multi-day
+   added in `tests/data_platform/test_md01_operational_recovery.py`; the user
+   confirmed the new recovery tests and QA passed on 2026-12-01. Sustained
+   real-process crash/restart, multi-day
    operation and filesystem/backup restoration remain separate operational
    acceptance gates. See `docs/MD01_OPERATIONAL_ACCEPTANCE.md`. MD-02 covers the broader Bronze source-family preservation and migration
    contracts. As of 2026-12-01, bounded live and historical enriched
    option-stream Bronze imports, unified option-stream Silver/Gold owner
-   processing, and read-only option-stream Bronze inventory reconciliation
-   are implemented; focused QA for these tranches was user-confirmed passed.
-   MD-02 remains open for complete source-family inventory/reconciliation,
-   native IV30 historical Bronze/Silver sidecar consolidation and exact
-   old/new replay parity, plus backup/restore and rollback acceptance. No
-   sidecar retirement or writer cutover is implied. MD-03 covers Silver
+   processing, native IV30 Bronze/Silver sidecar migration and replay,
+   read-only source-family inventory, and combined source-family
+   reconciliation tooling are implemented. Regression coverage now includes
+   option-stream Silver/Gold semantic parity and native IV30 exact replay parity.
+   The user must still run local Windows QA, populate and review the complete
+   operator source inventory, execute migration/reconciliation against actual
+   configured files, and complete backup/restore and rollback acceptance.
+   No sidecar retirement or writer cutover is implied. See
+   `docs/MD02_COMPLETION_TRANCHE.md`. MD-03 covers Silver
    normalization/quality, continuous Gold computation, publication and exact
    retrieval.
 3. PT-01: audit and migrate all data-root consumers and subprocess inheritance.
