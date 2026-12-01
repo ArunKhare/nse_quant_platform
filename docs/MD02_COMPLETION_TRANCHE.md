@@ -68,12 +68,13 @@ Silver migration:
 Run only after a completed source inventory and while the normal Medallion owner is stopped. The command acquires the same OS owner lock; it fails rather than writing concurrently with a running owner:
 
 ```powershell
+$revision = git rev-parse HEAD
 uv run python scripts/migration/migrate_native_iv30_sidecars_to_medallion.py `
   --source-bronze-db .\data\bronze\native_iv30\option_chain_bronze.duckdb `
   --source-silver-db .\data\silver\native_iv30\surface_silver.duckdb `
   --owner-db .\data\medallion\medallion.duckdb `
   --actor md02-native-iv30-migration `
-  --code-revision <40-character-git-sha> `
+  --code-revision $revision `
   --output .\data\reports\md02-native-iv30-migration.json
 ```
 
