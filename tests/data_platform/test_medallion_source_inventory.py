@@ -16,7 +16,16 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
         conn.execute("INSERT INTO bronze.spot VALUES ('2026-11-30 10:00:00', 100.0)")
 
     partial = build_inventory(
-        [("legacy_market_data", database, {"owner": "legacy", "writer": "legacy_ingestor"})],
+        [(
+                "legacy_market_data",
+                database,
+                {
+                    "owner": "legacy",
+                    "writer": "legacy_ingestor",
+                    "readers": ["paper_loop"],
+                    "writer_lock_status": "NOT_HELD",
+                },
+            )],
         [],
         ("legacy_market_data", "native_iv30_bronze"),
     )
@@ -34,7 +43,12 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
             (
                 "native_iv30_bronze",
                 native_bronze,
-                {"owner": "native_iv30", "writer": "native_iv30"},
+                {
+                    "owner": "native_iv30",
+                    "writer": "native_iv30",
+                    "readers": ["surface_provider"],
+                    "writer_lock_status": "NOT_HELD",
+                },
             ),
         ],
         [],
