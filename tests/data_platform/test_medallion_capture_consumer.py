@@ -1059,6 +1059,11 @@ def test_owner_builds_research_source_from_exact_native_bronze_pins(tmp_path, mo
         "read_recording_owner",
         lambda *_args, **_kwargs: ("4" * 64, payload),
     )
+    monkeypatch.setattr(
+        consumer,
+        "_verify_native_silver_projection",
+        lambda *_args, **_kwargs: ("silver-revision", "silver-job"),
+    )
 
     artifact, digest = consumer._build_native_research_source_artifact(
         cast(Any, object()),
@@ -1074,6 +1079,8 @@ def test_owner_builds_research_source_from_exact_native_bronze_pins(tmp_path, mo
     assert artifact["available_at"] == snapshot_at
     assert artifact["decision_eligibility_asserted"] is False
     assert artifact["source_pins"]["snapshots"][0]["recording_fingerprint"] == "4" * 64
+    assert artifact["source_pins"]["snapshots"][0]["silver_revision_id"] == "silver-revision"
+    assert artifact["source_pins"]["snapshots"][0]["silver_job_id"] == "silver-job"
     assert artifact["source_quote_count"] == 1
     assert artifact["included_quote_count"] == 1
     assert artifact["observations"][0]["ts"] == snapshot_at
