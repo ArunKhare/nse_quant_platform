@@ -153,7 +153,7 @@ def _read_internal_iv30(
     if not _pin(observation_id) or not _pin(expected_sha256):
         raise VRPGoldRejected("VRP_EXACT_IV30_SURFACE_PINS_REQUIRED")
     try:
-        recording, recording_job_id = native_surface_recording.read_recording_metadata_owner(
+        _recording, recording_job_id = native_surface_recording.read_recording_metadata_owner(
             conn,
             observation_id=observation_id,
             expected_sha256=expected_sha256,
