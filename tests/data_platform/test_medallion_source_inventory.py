@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import duckdb
+
+from scripts.migration.inventory_medallion_sources import build_inventory
+
+
+def test_inventory_is_complete_only_when_every_required_family_is_declared_and_inspected(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "market_data.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE SCHEMA bronze")
+        conn.execute("CREATE TABLE bronze.spot (event_ts TIMESTAMP, value DOUBLE)")
+        conn.execute("INSERT INTO bronze.spot VALUES ('2026-11-30 10:00:00', 100.0)")
+
+    partial = build_inventory(
+        [("legacy_market_data", database, {"owner": "legacy", "writer": "legacy_ingestor"})],
+        [],
+        ("legacy_market_data", "native_iv30_bronze"),
+    )
+    assert partial["source_scope_complete"] is False
+    assert partial["missing_required_families"] == ["native_iv30_bronze"]
+
+    complete = build_inventory(
+        [
+            ("legacy_market_data", database, {"owner": "legacy", "writer": "legacy_ingestor"}),
+            ("native_iv30_bronze", database, {"owner": "native_iv30", "writer": "native_iv30"}),
+        ],
+        [],
+        ("legacy_market_data", "native_iv30_bronze"),
+    )
+    assert complete["source_scope_complete"] is True
+    assert complete["ownership_is_operator_declared"] is True
+    entry = complete["databases_and_roots"][0]
+    assert entry["tables"][0]["row_count"] == 1
+    assert entry["tables"][0]["date_range"]["minimum"].startswith("2026-11-30")
+    assert complete["writer_cutover_authorized"] is False
+
+
+def test_inventory_marks_missing_database_as_unresolved(tmp_path: Path) -> None:
+    report = build_inventory(
+        [("native_iv30_bronze", tmp_path / "missing.duckdb", {})],
+        [],
+        ("native_iv30_bronze",),
+    )
+    assert report["source_scope_complete"] is False
+    assert report["unresolved_families"] == ["native_iv30_bronze"]
