@@ -792,7 +792,10 @@ class MedallionCaptureConsumer:
             # Option-stream Silver and feature Gold are now initialized in the
             # same database owned by this process. Source Bronze remains a
             # separate append-only input and is read-only during each batch.
-            from scripts.migration.build_option_stream_silver import ensure_silver
+            try:
+                from migration.build_option_stream_silver import ensure_silver
+            except ModuleNotFoundError:
+                from scripts.migration.build_option_stream_silver import ensure_silver
 
             ensure_silver(conn)
             initialize_option_chain_gold(conn)
@@ -1299,12 +1302,20 @@ class MedallionCaptureConsumer:
         source_path = requested_path.resolve()
         if source_path == self.medallion_db:
             raise ValueError("OPTION_STREAM_BRONZE_PATH_INVALID")
-        from scripts.migration.build_option_stream_silver import (
-            build_silver_snapshot,
-            live_bronze_snapshot_ids,
-            read_bronze_payload,
-            revision_id_for,
-        )
+        try:
+            from migration.build_option_stream_silver import (
+                build_silver_snapshot,
+                live_bronze_snapshot_ids,
+                read_bronze_payload,
+                revision_id_for,
+            )
+        except ModuleNotFoundError:
+            from scripts.migration.build_option_stream_silver import (
+                build_silver_snapshot,
+                live_bronze_snapshot_ids,
+                read_bronze_payload,
+                revision_id_for,
+            )
 
         pending: list[tuple[tuple[str, str, str, str, str], bytes]] = []
         revision_ids: list[str] = []
@@ -1634,7 +1645,7 @@ def configured_consumer(*, code_revision: str, actor: str, poll_seconds: float) 
         kite_forward_provider=kite_forward_provider,
         native_surface_quack_settings=native_quack,
         option_stream_bronze_db=(
-            settings.bronze.root_path.expanduser()
+            Path(settings.bronze.root_path).expanduser()
             / "option_stream"
             / "option_stream_bronze.duckdb"
         ),
