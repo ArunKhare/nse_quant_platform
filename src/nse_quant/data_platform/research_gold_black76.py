@@ -252,7 +252,10 @@ def build_research_gold_black76_bundle(
     for row in artifact["observations"]:
         if not isinstance(row, dict) or row.get("quality_status") != "VALID":
             raise ResearchGoldBlack76Rejected("VALID_RESEARCH_OBSERVATIONS_REQUIRED")
-        if _clock(row["ts"]) != snapshot_ts:
+        observation_at = _clock(row["ts"])
+        if observation_at > snapshot_ts:
+            raise ResearchGoldBlack76Rejected("RESEARCH_GOLD_OBSERVATION_AFTER_AS_OF")
+        if (snapshot_ts - observation_at).total_seconds() > float(policy["max_age_seconds"]):
             continue
         if row.get("underlying") != artifact["underlying"]:
             raise ResearchGoldBlack76Rejected("RESEARCH_GOLD_UNDERLYING_MISMATCH")
