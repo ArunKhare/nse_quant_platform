@@ -196,5 +196,32 @@ def test_closed_capture_and_quiescent_medallion_backup_restore_are_replay_safe(
     restore_path.parent.mkdir()
     shutil.copy2(backup_path, restore_path)
     assert hashlib.sha256(restore_path.read_bytes()).hexdigest() == expected
+
+    manifest_root = tmp_path / "medallion" / "manifests" / "capture_ingestion"
+    backup_manifest_root = tmp_path / "backup" / "manifests" / "capture_ingestion"
+    shutil.copytree(manifest_root, backup_manifest_root)
+    manifest_hashes = {
+        item.relative_to(manifest_root).as_posix(): hashlib.sha256(item.read_bytes()).hexdigest()
+        for item in manifest_root.rglob("*")
+        if item.is_file()
+    }
+    backup_manifest_hashes = {
+        item.relative_to(backup_manifest_root).as_posix(): hashlib.sha256(item.read_bytes()).hexdigest()
+        for item in backup_manifest_root.rglob("*")
+        if item.is_file()
+    }
+    assert backup_manifest_hashes == manifest_hashes
+
+    restored_manifest_root = tmp_path / "restored-medallion" / "manifests" / "capture_ingestion"
+    shutil.copytree(backup_manifest_root, restored_manifest_root)
+    restored_owner = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=restore_path,
+        manifest_root=restored_manifest_root,
+        actor="medallion_store_owner",
+        code_revision="md01-operational-restore-test",
+        poll_seconds=0.01,
+    )
+    restored_owner.run_once()
     with duckdb.connect(str(restore_path), read_only=True) as restored:
         assert restored.execute("SELECT count(*) FROM bronze.event_variants").fetchone() == (1,)
