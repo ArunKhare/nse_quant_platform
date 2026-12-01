@@ -1,6 +1,6 @@
 # Option Stream Medallion Migration
 
-**Status:** Live enriched and historical-import Bronze sidecars have bounded owner-managed import paths; QA, complete inventory parity, replay parity and sidecar retirement remain pending  
+**Status:** Live enriched and historical-import Bronze sidecars have bounded owner-managed import paths; a read-only Bronze inventory reconciliation gate is implemented; operator QA, Silver/Gold replay parity, restore/rollback acceptance and sidecar retirement remain pending  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
@@ -435,6 +435,40 @@ uv run ruff check .
 uv run mypy .
 git diff --check
 ```
+
+
+## Read-only Bronze inventory reconciliation
+
+After importing **all** live enriched and historical-import source Bronze
+sidecars, run the inventory gate with every source file supplied. The command
+opens every source and the unified owner database read-only. It verifies the
+Bronze stores, compares the exact event/envelope identity, payload hash and
+bytes hash, source contract, envelope, batch fingerprint and source clocks,
+then verifies the durable owner migration receipt and its preserved source
+clock fields. It fails on missing target events, mismatched variants, missing
+or conflicted receipts, and target-only enriched option-stream events.
+
+Example (include both actual source files; paths below are illustrative):
+
+```powershell
+uv run python scripts/migration/reconcile_option_stream_medallion.py `
+  --source-bronze-db .\data\bronze\option_stream\option_stream_bronze.duckdb `
+  --source-bronze-db .\data\medallion_bronze.duckdb `
+  --owner-db .\data\medallion\medallion.duckdb `
+  --output .\data\reports\option-stream-bronze-reconciliation.json
+```
+
+The source file list must represent the complete set of live and historical
+sidecars in scope. A partial source inventory is not a retirement acceptance
+basis. Preserve the JSON report and its SHA-256 as migration evidence. A
+`PASS` establishes Bronze inventory parity only; it does not establish
+Silver/Gold replay parity, restore recovery, rollback readiness, or authorize
+writer cutover or sidecar deletion. A `FAIL` exits with code 2.
+
+The reconciliation tool is read-only with respect to all databases. Its report
+always sets `sidecar_retirement_authorized=false`,
+`writer_cutover_authorized=false`, and
+`decision_eligibility_asserted=false`.
 
 ## Next step
 
