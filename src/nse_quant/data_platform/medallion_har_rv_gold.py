@@ -17,19 +17,28 @@ from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.research.har_realized_volatility import (
+    CALIBRATION_MINIMUM_SAMPLES,
     HAR_MONTH_DAYS,
+    HAR_RV_CALIBRATION_VERSION,
+    HAR_RV_FORECAST_SESSIONS,
     HAR_RV_HORIZON_DAYS,
     HAR_RV_MEASURE,
     HAR_RV_METHOD,
     HAR_RV_VERSION,
     HAR_TRAINING_WINDOW,
     build_daily_rv_observations,
+    calibrate_har_rv_forecast_errors,
     forecast_har_rv_30d,
 )
 
-VERSION = "medallion-har-rv-gold@1"
-COMMAND = "medallion.publish_har_rv_gold@1"
-MINIMUM_DAILY_OBSERVATIONS = HAR_TRAINING_WINDOW + HAR_MONTH_DAYS
+VERSION = "medallion-har-rv-gold@2"
+COMMAND = "medallion.publish_har_rv_gold@2"
+SCHEMA_VERSIONS_TABLE = "har_rv_schema_versions_v2"
+BUILDS_TABLE = "har_rv_builds_v2"
+MINIMUM_DAILY_OBSERVATIONS = (
+    HAR_TRAINING_WINDOW + HAR_MONTH_DAYS
+    + CALIBRATION_MINIMUM_SAMPLES + HAR_RV_FORECAST_SESSIONS - 1
+)
 SESSION_COUNT = MINIMUM_DAILY_OBSERVATIONS + 1
 LOOKBACK_CALENDAR_DAYS = 550
 SOURCE_ROW_LIMIT = 250_000
@@ -74,17 +83,17 @@ def _expected_minutes(session: Any) -> tuple[datetime, ...]:
 def initialize_har_rv_gold(conn: Any) -> None:
     conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
     conn.execute(
-        'CREATE TABLE IF NOT EXISTS "gold"."har_rv_schema_versions" '
+        'CREATE TABLE IF NOT EXISTS "gold"."har_rv_schema_versions_v2" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
     versions = conn.execute(
         'SELECT version, definition FROM "gold"."har_rv_schema_versions"'
     ).fetchall()
-    if versions and versions != [(1, VERSION)]:
+    if versions and versions != [(2, VERSION)]:
         raise HARRVGoldRejected("HAR_RV_GOLD_SCHEMA_UNSUPPORTED")
     conn.execute(
         """
-        CREATE TABLE IF NOT EXISTS "gold"."har_rv_builds" (
+        CREATE TABLE IF NOT EXISTS "gold"."har_rv_builds_v2" (
             build_id VARCHAR PRIMARY KEY,
             version VARCHAR NOT NULL,
             symbol VARCHAR NOT NULL,
@@ -114,14 +123,14 @@ def initialize_har_rv_gold(conn: Any) -> None:
         "published_at", "decision_eligibility_asserted",
     )
     actual = tuple(
-        str(row[1]) for row in conn.execute("PRAGMA table_info('gold.har_rv_builds')").fetchall()
+        str(row[1]) for row in conn.execute("PRAGMA table_info('gold.har_rv_builds_v2')").fetchall()
     )
     if actual != expected:
         raise HARRVGoldRejected("HAR_RV_GOLD_SCHEMA_UNSUPPORTED")
     if not versions:
         if conn.execute('SELECT 1 FROM "gold"."har_rv_builds" LIMIT 1').fetchone():
             raise HARRVGoldRejected("HAR_RV_GOLD_PARTIAL_SCHEMA_NOT_ADOPTABLE")
-        conn.execute('INSERT INTO "gold"."har_rv_schema_versions" VALUES (1, ?)', [VERSION])
+        conn.execute('INSERT INTO "gold"."har_rv_schema_versions" VALUES (2, ?)', [VERSION])
 
 
 def publish_har_rv_gold(
@@ -325,6 +334,24 @@ def publish_har_rv_gold(
     for value in forecast_details.values():
         if isinstance(value, float) and not math.isfinite(value):
             raise HARRVGoldRejected("HAR_RV_FORECAST_NONFINITE")
+    calibration_details = calibrate_har_rv_forecast_errors(
+        [item.realized_variance for item in daily]
+    )
+    if (
+        calibration_details.get("version") != HAR_RV_CALIBRATION_VERSION
+        or calibration_details.get("gate_margin_eligible") is not True
+        or calibration_details.get("diagnostic_only") is not False
+        or calibration_details.get("samples", 0) < CALIBRATION_MINIMUM_SAMPLES
+        or not isinstance(calibration_details.get("absolute_error_p90"), (int, float))
+        or isinstance(calibration_details.get("absolute_error_p90"), bool)
+        or not math.isfinite(float(calibration_details["absolute_error_p90"]))
+        or float(calibration_details["absolute_error_p90"]) < 0.0
+    ):
+        return {
+            "status": "HAR_CALIBRATION_UNAVAILABLE",
+            "calibration_details": calibration_details,
+            "decision_eligibility_asserted": False,
+        }
 
     pin_bytes = _canonical(source_pins)
     manifest_sha = _sha(pin_bytes)
@@ -367,6 +394,7 @@ def publish_har_rv_gold(
             "diagnostic_only": True,
             "gate_eligible": False,
         },
+        "calibration": calibration_details,
         "source": {
             "interval": "1m",
             "complete_sessions": len(sessions),
@@ -514,6 +542,15 @@ def read_har_rv_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or document["har_rv_forecast"]["forecast_annualized_volatility"] <= 0
         or document["har_rv_forecast"].get("gate_eligible") is not False
         or document["har_rv_forecast"].get("diagnostic_only") is not True
+        or not isinstance(document.get("calibration"), dict)
+        or document["calibration"].get("version") != HAR_RV_CALIBRATION_VERSION
+        or document["calibration"].get("gate_margin_eligible") is not True
+        or document["calibration"].get("diagnostic_only") is not False
+        or document["calibration"].get("samples", 0) < CALIBRATION_MINIMUM_SAMPLES
+        or not isinstance(document["calibration"].get("absolute_error_p90"), (int, float))
+        or isinstance(document["calibration"].get("absolute_error_p90"), bool)
+        or not math.isfinite(float(document["calibration"]["absolute_error_p90"]))
+        or float(document["calibration"]["absolute_error_p90"]) < 0.0
     ):
         raise HARRVGoldRejected("HAR_RV_GOLD_CONTEXT_MISMATCH")
     expected_id = _sha(_canonical([
