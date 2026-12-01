@@ -148,7 +148,7 @@ def _read_internal_iv30(
     underlying: str,
     as_of: datetime,
     max_age_seconds: float,
-) -> tuple[dict[str, Any], datetime, dict[str, Any], str]:
+) -> tuple[dict[str, Any], datetime, dict[str, Any], str, datetime]:
     """Replay the exact native Silver recording against retained Bronze on owner connection."""
     if not _pin(observation_id) or not _pin(expected_sha256):
         raise VRPGoldRejected("VRP_EXACT_IV30_SURFACE_PINS_REQUIRED")
@@ -184,9 +184,21 @@ def _read_internal_iv30(
             + str(metadata.get("reason", "unknown"))[:256]
         )
     surface_as_of = _clock(metadata.get("as_of"), "IV30_AS_OF")
+    availability_rows = conn.execute(
+        """
+        SELECT recorded_at FROM medallion_audit.job_events
+        WHERE job_id=? AND state='SUCCEEDED'
+        """,
+        [recording_job_id],
+    ).fetchall()
+    if len(availability_rows) != 1:
+        raise VRPGoldRejected("VRP_IV30_RECORDING_AVAILABILITY_AUDIT_INVALID")
+    recorded_at = _clock(availability_rows[0][0], "IV30_RECORDING_AVAILABLE_AT")
+    if recorded_at > as_of:
+        raise VRPGoldRejected("VRP_IV30_RECORDING_NOT_AVAILABLE_AS_OF")
     if recording_job_id != metadata.get("recording_job_id"):
         raise VRPGoldRejected("VRP_IV30_RECORDING_JOB_ID_MISMATCH")
-    return result, surface_as_of, metadata, recording_job_id
+    return result, surface_as_of, metadata, recording_job_id, recorded_at
 
 
 def _build_document(
@@ -194,6 +206,7 @@ def _build_document(
     underlying: str,
     iv30_result: dict[str, Any],
     iv30_metadata: dict[str, Any],
+    iv30_surface_as_of: datetime,
     iv30_available_at: datetime,
     iv30_observation_id: str,
     iv30_surface_sha256: str,
@@ -219,7 +232,11 @@ def _build_document(
     har_as_of = _clock(har_rv_record.get("as_of"), "HAR_RV_AS_OF")
     har_market_as_of = _clock(har_rv_record.get("market_as_of"), "HAR_RV_MARKET_AS_OF")
     har_knowledge_cutoff = _clock(har_rv_record.get("knowledge_cutoff"), "HAR_RV_KNOWLEDGE_CUTOFF")
-    if har_as_of > as_of or har_knowledge_cutoff > as_of or har_market_as_of > as_of:
+    har_published_at = _clock(har_rv_record.get("published_at"), "HAR_RV_PUBLISHED_AT")
+    if (
+        har_as_of > as_of or har_knowledge_cutoff > as_of
+        or har_market_as_of > as_of or har_published_at > as_of
+    ):
         raise VRPGoldRejected("VRP_HAR_RV_NOT_AVAILABLE_AS_OF")
     if (as_of - har_market_as_of).total_seconds() > max_daily_close_age_days * 86400:
         raise VRPGoldRejected("VRP_HAR_RV_DAILY_CLOSE_STALE")
@@ -293,8 +310,8 @@ def _build_document(
     har_manifest_sha = har_rv_record.get("source_manifest_sha256")
     if not _pin(har_build_id) or not _pin(har_payload_sha) or not _pin(har_manifest_sha):
         raise VRPGoldRejected("VRP_HAR_RV_EXACT_PINS_INVALID")
-    market_as_of = max(har_market_as_of, iv30_available_at)
-    knowledge_cutoff = max(har_knowledge_cutoff, iv30_available_at)
+    market_as_of = max(har_market_as_of, iv30_surface_as_of)
+    knowledge_cutoff = max(har_knowledge_cutoff, har_published_at, iv30_available_at)
     document = {
         "version": VERSION,
         "underlying": underlying,
@@ -317,7 +334,8 @@ def _build_document(
             "recording_job_id": iv30_recording_job_id,
             "source_time": iv30_metadata["source_time"],
             "received_at": iv30_metadata["received_at"],
-            "surface_as_of": iv30_available_at.isoformat(),
+            "surface_as_of": iv30_surface_as_of.isoformat(),
+            "available_at": iv30_available_at.isoformat(),
             "lower_expiry": iv30_metadata["lower_expiry"],
             "upper_expiry": iv30_metadata["upper_expiry"],
             "upper_weight": iv30_metadata["upper_weight"],
@@ -391,7 +409,10 @@ def publish_vrp_gold(
     ):
         raise VRPGoldRejected("VRP_AUDIT_IDENTITY_INVALID")
     initialize_vrp_gold(conn)
-    iv_result, iv_available_at, iv_metadata, iv_recording_job_id = _read_internal_iv30(
+    (
+        iv_result, iv_surface_as_of, iv_metadata,
+        iv_recording_job_id, iv_available_at,
+    ) = _read_internal_iv30(
         conn,
         observation_id=iv30_observation_id,
         expected_sha256=iv30_surface_sha256,
@@ -407,6 +428,7 @@ def publish_vrp_gold(
         underlying=underlying,
         iv30_result=iv_result,
         iv30_metadata=iv_metadata,
+        iv30_surface_as_of=iv_surface_as_of,
         iv30_available_at=iv_available_at,
         iv30_observation_id=iv30_observation_id,
         iv30_surface_sha256=iv30_surface_sha256,
