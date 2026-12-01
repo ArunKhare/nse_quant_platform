@@ -827,6 +827,8 @@ def replay_vrp_gold(
         configured_minimum_vrp=float(payload["gate"]["configured_minimum_vrp"]),
         actor_id=actor_id,
         code_revision=code_revision,
+        max_iv30_age_seconds=float(payload["policy"]["max_iv30_age_seconds"]),
+        max_daily_close_age_days=int(payload["policy"]["max_daily_close_age_days"]),
         _persist=False,
     )
     if (
