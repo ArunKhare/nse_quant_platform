@@ -251,7 +251,9 @@ def publish_multi_timeframe_gold(
             source = json.loads(bytes(source_payload))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_PAYLOAD_INVALID") from exc
-        o, h, l, c = (_number(opened), _number(high), _number(low), _number(close))
+        open_value, high_value, low_value, close_value = (
+            _number(opened), _number(high), _number(low), _number(close)
+        )
         source_timestamp = normalize_kite_rest_timestamp(
             source.get("date"), field="date"
         ) if isinstance(source, dict) else None
@@ -261,16 +263,19 @@ def publish_multi_timeframe_gold(
             or source.get("symbol") != symbol
             or source.get("instrument_token") != instrument_token
             or source.get("interval") != "1m"
-            or _number(source.get("open")) != o
-            or _number(source.get("high")) != h
-            or _number(source.get("low")) != l
-            or _number(source.get("close")) != c
+            or _number(source.get("open")) != open_value
+            or _number(source.get("high")) != high_value
+            or _number(source.get("low")) != low_value
+            or _number(source.get("close")) != close_value
             or source.get("volume") != volume
-            or min(o, h, l, c) <= 0 or h < max(o, c, l) or l > min(o, c, h)
+            or min(open_value, high_value, low_value, close_value) <= 0
+            or high_value < max(open_value, close_value, low_value)
+            or low_value > min(open_value, close_value, high_value)
         ):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_PROJECTION_MISMATCH")
         candles.append({
-            "date": timestamp, "open": o, "high": h, "low": l, "close": c,
+            "date": timestamp, "open": open_value, "high": high_value,
+            "low": low_value, "close": close_value,
             "volume": volume, "revision_id": revision_id, "payload_hash": payload_hash,
         })
         lineage.append((
