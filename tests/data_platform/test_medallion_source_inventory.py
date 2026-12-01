@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import duckdb
 from pathlib import Path
+
+import duckdb
 
 from scripts.migration.inventory_medallion_sources import build_inventory
 
@@ -16,7 +17,8 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
         conn.execute("INSERT INTO bronze.spot VALUES ('2026-11-30 10:00:00', 100.0)")
 
     partial = build_inventory(
-        [(
+        [
+            (
                 "legacy_market_data",
                 database,
                 {
@@ -25,7 +27,8 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
                     "readers": ["paper_loop"],
                     "writer_lock_status": "NOT_HELD",
                 },
-            )],
+            )
+        ],
         [],
         ("legacy_market_data", "native_iv30_bronze"),
     )
@@ -39,7 +42,16 @@ def test_inventory_is_complete_only_when_every_required_family_is_declared_and_i
 
     complete = build_inventory(
         [
-            ("legacy_market_data", database, {"owner": "legacy", "writer": "legacy_ingestor"}),
+            (
+                "legacy_market_data",
+                database,
+                {
+                    "owner": "legacy",
+                    "writer": "legacy_ingestor",
+                    "readers": ["paper_loop"],
+                    "writer_lock_status": "NOT_HELD",
+                },
+            ),
             (
                 "native_iv30_bronze",
                 native_bronze,
