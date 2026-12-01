@@ -1343,6 +1343,15 @@ class MedallionCaptureConsumer:
                 revision_id_for,
             )
 
+        bronze_migrated = 0
+        bronze_skipped = 0
+        bronze_conflicted = 0
+        silver_built = 0
+        silver_skipped = 0
+        gold_built = 0
+        batch_count = 0
+        processed_revision_ids: list[str] = []
+
         source_candidates: list[tuple[tuple[str, str, str, str, str], bytes, tuple[Any, ...]]] = []
         candidate_count = 0
         if source_path.is_file():
@@ -1447,14 +1456,6 @@ class MedallionCaptureConsumer:
 
         target_store = BronzeEventStore(conn)
         target_ledger = AuditLedger(conn)
-        bronze_migrated = 0
-        bronze_skipped = 0
-        bronze_conflicted = 0
-        silver_built = 0
-        silver_skipped = 0
-        gold_built = 0
-        batch_count = 0
-        processed_revision_ids: list[str] = []
 
         for pins, payload, metadata in source_candidates:
             source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
@@ -1598,10 +1599,13 @@ class MedallionCaptureConsumer:
                     ).fetchall()
                     if len(target_event) != 1 or target_event[0][1] != source_fingerprint:
                         raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_OR_FINGERPRINT_MISMATCH")
-                    target_variant_count = conn.execute(
+                    target_variant_row = conn.execute(
                         "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
                         [capture_event_id],
-                    ).fetchone()[0]
+                    ).fetchone()
+                    if target_variant_row is None:
+                        raise RuntimeError("OPTION_STREAM_TARGET_VARIANT_COUNT_UNAVAILABLE")
+                    target_variant_count = int(target_variant_row[0])
                     if target_variant_count > 1:
                         status = "CONFLICTED"
                     conn.execute(
@@ -1635,10 +1639,13 @@ class MedallionCaptureConsumer:
                     bronze_conflicted += 1
                     continue
 
-            if conn.execute(
+            target_variant_row = conn.execute(
                 "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
                 [capture_event_id],
-            ).fetchone()[0] != 1:
+            ).fetchone()
+            if target_variant_row is None:
+                raise RuntimeError("OPTION_STREAM_TARGET_VARIANT_COUNT_UNAVAILABLE")
+            if int(target_variant_row[0]) != 1:
                 # Preserve conflict variants in Bronze but never normalize an
                 # ambiguous source identity into Silver.
                 continue
