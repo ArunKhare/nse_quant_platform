@@ -8,7 +8,6 @@ import duckdb
 import pytest
 
 import nse_quant.data_platform.medallion_har_rv_gold as har_gold
-from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.audit import AuditLedger
 
@@ -70,7 +69,7 @@ def _seed(conn: duckdb.DuckDBPyConnection, *, gap_session: int | None = None) ->
                 738561, "1m", "kite_rest_historical", "historical_import", False, False,
             ))
     conn.executemany(
-        'INSERT INTO "silver"."market_candles_1m" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO "silver"."market_candles_1m" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         rows,
     )
     assert sessions[-1] is not None
