@@ -24,12 +24,11 @@ def test_owner_manages_native_vrp_gold_with_exact_iv30_and_har_pins(
     calls: dict[str, object] = {}
 
     def publish(conn, **kwargs):
-        calls["database_path"] = conn.execute(
-            "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
-        ).fetchone()[0]
-        calls["readonly"] = conn.execute(
-            "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
-        ).fetchone()[0]
+        calls["database_path"] = conn.execute("PRAGMA database_list").fetchone()[2]
+        conn.execute(
+            "CREATE TABLE medallion_audit.vrp_owner_writer_probe (value INTEGER)"
+        )
+        calls["write_allowed"] = True
         calls["kwargs"] = kwargs
         return {
             "status": "PUBLISHED",
@@ -51,7 +50,7 @@ def test_owner_manages_native_vrp_gold_with_exact_iv30_and_har_pins(
     )
 
     assert Path(str(calls["database_path"])).resolve() == consumer.medallion_db
-    assert calls["readonly"] is False
+    assert calls["write_allowed"] is True
     kwargs = calls["kwargs"]
     assert isinstance(kwargs, dict)
     assert kwargs["underlying"] == "NIFTY"
