@@ -1,6 +1,7 @@
 """Native point-in-time VRP Gold from exact internal-CM IV30 and calibrated HAR-RV.
 
-The builder consumes only exact-pinned immutable Gold artifacts. It never
+The builder consumes only an exact-pinned native Silver surface recording,
+replayed against retained Bronze, and a calibrated HAR-RV Gold build. It never
 selects a latest surface, falls back to India VIX/ATM IV, or grants decision
 eligibility. The existing VRP evaluator remains the single calculation/gate
 kernel.
@@ -461,7 +462,7 @@ def publish_vrp_gold(
             conn.execute(
                 """
                 INSERT INTO "gold"."vrp_builds" VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, FALSE
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, FALSE
                 )
                 """,
                 [
@@ -619,7 +620,6 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     _verify_audit(
         conn,
         job_id=job_id,
-        build_id=build_id,
         underlying=underlying,
         as_of=as_of_clock,
         digest=digest,
