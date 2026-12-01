@@ -1,7 +1,7 @@
 # P1 Architecture Implementation Plan
 
 **Status:** In progress  
-**Branch:** `feat/medallion-feature-store`  
+**Branch:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0, approved P1 priority matrix, and migration contracts  
 **Prerequisite:** OP-01–03 and QK-01–03 code-level P0 implementation QA confirmed by user on 2026-11-29. P0 operational acceptance and data migration remain separate gates.
 
@@ -645,8 +645,15 @@ governed NSE sessions. The existing Medallion owner now runs bounded,
 policy-driven HAR-RV and multi-timeframe trend warmups over exact Silver
 revisions, with persisted cadence and audited optional checkpoints. These
 warmups remain diagnostic/initialization evidence only; they do not publish
-Gold or grant decision eligibility. Continuous Gold computation and
-publication remain pending.
+Gold or grant decision eligibility. In addition, the owner builds option-stream
+Silver/Gold outputs from exact source-linked revisions, records native
+option-chain Silver, runs governed reference-data normalization and exposes an
+exact-pinned Black-76 Gold publish/retrieve/replay path. These are substantive
+MD-03 implementation components, but they do not yet constitute the complete
+continuous Gold publication contract: the option_stream_gold module explicitly
+has no publication/decision-bundle semantics, native IV30 surface recordings
+remain Silver artifacts, and the Black-76 publication operation is caller-
+invoked rather than continuously scheduled with durable restart/cursor state.
 
 ### Silver
 
@@ -666,6 +673,20 @@ publication remain pending.
 - Keep Gold processing asynchronous relative to `kite_stream` and
   `paper_loop`; no hot-path synchronous rebuild.
 - Do not grant decision eligibility merely because an artifact is in Gold.
+
+**Current MD-03 implementation assessment (2026-12-01):** option-stream
+Silver/Gold feature construction is wired into the continuous Medallion owner;
+option_stream_gold persists versioned feature builds with exact Silver and
+Bronze lineage, but its contract explicitly does not publish a decision bundle.
+The native option-chain projection, RBI/calendar/forward reference normalization,
+session-frozen rate provenance and exact-pinned native surface recording are
+implemented. The immutable Black-76 Gold artifact store supports audited
+publication, point-in-time retrieval and exact replay, and the owner exposes a
+caller-invoked build/publish operation. The remaining MD-03 gap is integration:
+continuous scheduling and durable restart state for the full analytics build,
+complete Gold coverage for the required families, and atomic publication of
+one point-in-time decision context. This assessment does not imply decision
+eligibility or consumer cutover.
 
 ## 7. PT-01 — data-root portability
 
