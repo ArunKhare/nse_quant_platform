@@ -16,15 +16,15 @@ from typing import Any
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.data_platform import research_gold_black76, research_gold_black76_store
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.medallion_har_rv_gold import (
+from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
+from nse_quant.research.har_realized_volatility import (
+    CALIBRATION_MINIMUM_SAMPLES,
     HAR_RV_CALIBRATION_VERSION,
     HAR_RV_HORIZON_DAYS,
     HAR_RV_MEASURE,
     HAR_RV_METHOD,
     HAR_RV_VERSION,
-    read_har_rv_gold,
 )
-from nse_quant.research.har_realized_volatility import CALIBRATION_MINIMUM_SAMPLES
 from nse_quant.research.variance_risk_premium import evaluate_variance_risk_premium
 
 VERSION = "medallion-vrp-gold@1"
@@ -213,6 +213,8 @@ def _read_internal_iv30(
         raise VRPGoldRejected("VRP_IV30_CAUSAL_CLOCK_ORDER_INVALID")
     if (as_of - source_time).total_seconds() > max_age_seconds:
         raise VRPGoldRejected("VRP_IV30_SOURCE_STALE")
+    if surface_as_of != available_clock:
+        raise VRPGoldRejected("VRP_IV30_GOLD_AVAILABILITY_CLOCK_MISMATCH")
     if (as_of - surface_as_of).total_seconds() > max_age_seconds:
         raise VRPGoldRejected("VRP_IV30_OBSERVATION_STALE")
     target_expiry = surface_as_of + timedelta(days=30)
@@ -284,7 +286,8 @@ def _build_document(
         calibration.get("version") != HAR_RV_CALIBRATION_VERSION
         or calibration.get("gate_margin_eligible") is not True
         or calibration.get("diagnostic_only") is not False
-        or calibration.get("samples", 0) < CALIBRATION_MINIMUM_SAMPLES
+        or type(calibration.get("samples")) is not int
+        or calibration["samples"] < CALIBRATION_MINIMUM_SAMPLES
     ):
         raise VRPGoldRejected("VRP_HAR_RV_CALIBRATION_NOT_ELIGIBLE")
     forecast_volatility = _finite(
@@ -344,6 +347,11 @@ def _build_document(
         "market_as_of": market_as_of.isoformat(),
         "as_of": as_of.isoformat(),
         "knowledge_cutoff": knowledge_cutoff.isoformat(),
+        "policy": {
+            "max_iv30_age_seconds": MAX_IV30_AGE_SECONDS,
+            "max_daily_close_age_days": max_daily_close_age_days,
+            "configured_minimum_vrp": configured_minimum,
+        },
         "iv30": {
             "source": "internal_cm",
             "kernel": cm.VERSION,
@@ -577,17 +585,25 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or document.get("har_rv", {}).get("payload_sha256") != har_sha
         or document.get("gate", {}).get("configured_minimum_vrp") != configured_minimum
         or document.get("gate", {}).get("effective_minimum_vrp") != effective_minimum
+        or document.get("policy", {}).get("configured_minimum_vrp") != configured_minimum
     ):
         raise VRPGoldRejected("VRP_GOLD_CONTEXT_MISMATCH")
+    policy = document.get("policy")
+    if not isinstance(policy, dict):
+        raise VRPGoldRejected("VRP_GOLD_POLICY_MISSING")
+    max_age = _finite(policy.get("max_iv30_age_seconds"), "IV30_MAX_AGE", minimum=0.0)
+    max_daily_age = policy.get("max_daily_close_age_days")
+    if (
+        max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS
+        or type(max_daily_age) is not int or max_daily_age < 1
+    ):
+        raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     expected_id = _sha(_canonical([
         VERSION, underlying, as_of_clock.isoformat(), knowledge_clock.isoformat(),
         iv_id, iv_sha, har_id, har_sha, configured_minimum,
-        MAX_IV30_AGE_SECONDS, MAX_DAILY_CLOSE_AGE_DAYS, digest,
+        max_age, max_daily_age, digest,
     ]))
-    # The build policy can be tighter than the module defaults. The canonical
-    # payload hash remains the final identity check; exact replay validates the
-    # policy-specific build ID from the stored inputs.
-    if not _pin(expected_id) or not _pin(str(job_id)):
+    if expected_id != build_id or not _pin(str(job_id)):
         raise VRPGoldRejected("VRP_GOLD_IDENTITY_INVALID")
     return {
         "build_id": build_id,
