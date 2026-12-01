@@ -161,6 +161,51 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                     "columns": [str(row[0]) for row in columns],
                 }
             )
+    table_names = {
+        (str(schema), str(table))
+        for schema, table, _table_type in tables
+    }
+    audit_summary: dict[str, Any] = {"status": "NOT_PRESENT"}
+    if (
+        ("medallion_audit", "jobs") in table_names
+        and ("medallion_audit", "job_events") in table_names
+    ):
+        command_rows = conn.execute(
+            """
+            SELECT command_name, count(*), min(created_at), max(created_at)
+            FROM medallion_audit.jobs
+            GROUP BY command_name ORDER BY command_name
+            """
+        ).fetchall()
+        state_rows = conn.execute(
+            """
+            SELECT state, count(*)
+            FROM medallion_audit.job_events
+            GROUP BY state ORDER BY state
+            """
+        ).fetchall()
+        audit_summary = {
+            "status": "INSPECTED",
+            "job_count": sum(row[1] for row in command_rows),
+            "commands": [
+                {
+                    "command": row[0],
+                    "job_count": row[1],
+                    "first_created_at": str(row[2]) if row[2] is not None else None,
+                    "last_created_at": str(row[3]) if row[3] is not None else None,
+                }
+                for row in command_rows
+            ],
+            "event_states": [
+                {"state": row[0], "event_count": row[1]} for row in state_rows
+            ],
+        }
+    result["audit_summary"] = audit_summary
+    result["contract_or_registry_tables"] = sorted(
+        f"{schema}.{table}"
+        for schema, table in table_names
+        if "contract" in table.lower() or "registry" in table.lower()
+    )
     after_stat = resolved.stat()
     after_sha = _sha(resolved)
     if (
