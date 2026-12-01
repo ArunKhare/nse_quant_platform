@@ -82,7 +82,7 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
             "payload_format": row[8],
             "origin_kind": row[9],
             "envelope_json": row[10],
-            "payload_sha256": _sha(bytes(row[11])),
+            "payload_sha256": payload_hash,
             "batch_fingerprint": row[12],
             "recorded_at": row[13].isoformat() if row[13] is not None else None,
             "ingest_sequence": row[14],
@@ -152,6 +152,9 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
     target: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         key = (str(row[0]), str(row[1]))
+        payload_hash = _sha(bytes(row[11]))
+        if row[2] != payload_hash:
+            raise ValueError(f"UNIFIED_BRONZE_PAYLOAD_HASH_INVALID:{key[0]}:{key[1]}")
         target[key] = {
             "capture_event_id": row[0],
             "envelope_hash": row[1],
