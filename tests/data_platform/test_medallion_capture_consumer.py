@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, cast
@@ -486,6 +486,18 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
                 "expected_recording_fingerprint": recording_fingerprint,
             }
         ]
+        research_source, research_source_sha = consumer._build_native_research_source_artifact(
+            owner_conn,
+            cohort=cohort,
+            valuation_as_of=received_at + timedelta(seconds=15),
+        )
+        assert research_source["decision_eligibility_asserted"] is False
+        assert research_source["source_pins"]["snapshots"][0]["silver_revision_id"]
+        assert research_source["source_pins"]["snapshots"][0]["silver_job_id"]
+        assert research_source["included_quote_count"] == 1
+        assert research_source_sha == consumer_module.research_gold_black76._sha(
+            consumer_module.research_gold_black76._canonical(research_source)
+        )
     finally:
         owner_conn.close()
 
