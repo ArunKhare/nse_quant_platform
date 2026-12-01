@@ -38,7 +38,7 @@ class DailyBar:
     low: float
     close: float
     volume: int
-    vwap: float | None
+    volume_weighted_typical_price_proxy: float | None
 
 
 def _canonical(value: object) -> bytes:
@@ -92,19 +92,22 @@ def _derive_features(bars: tuple[DailyBar, ...]) -> dict[str, object]:
     atr14 = mean(true_ranges[-14:]) if len(true_ranges) >= 14 else None
 
     changes = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
-    gains = [max(change, 0.0) for change in changes[-14:]]
-    losses = [max(-change, 0.0) for change in changes[-14:]]
-    average_gain = mean(gains) if gains else 0.0
-    average_loss = mean(losses) if losses else 0.0
+    gains = [max(change, 0.0) for change in changes]
+    losses = [max(-change, 0.0) for change in changes]
+    average_gain = mean(gains[:14]) if len(gains) >= 14 else 0.0
+    average_loss = mean(losses[:14]) if len(losses) >= 14 else 0.0
+    for gain, loss in zip(gains[14:], losses[14:], strict=True):
+        average_gain = ((average_gain * 13.0) + gain) / 14.0
+        average_loss = ((average_loss * 13.0) + loss) / 14.0
     if average_loss == 0:
         rsi14 = 100.0 if average_gain > 0 else 50.0
     else:
         relative_strength = average_gain / average_loss
         rsi14 = 100.0 - (100.0 / (1.0 + relative_strength))
 
-    ema = closes[0]
+    ema = mean(closes[:20])
     alpha = 2.0 / 21.0
-    for close in closes[1:]:
+    for close in closes[20:]:
         ema = alpha * close + (1.0 - alpha) * ema
 
     average_volume20 = mean(bar.volume for bar in bars[-20:])
@@ -121,7 +124,7 @@ def _derive_features(bars: tuple[DailyBar, ...]) -> dict[str, object]:
         "volume": latest.volume,
         "average_volume_20": average_volume20,
         "volume_ratio_20": latest.volume / average_volume20 if average_volume20 > 0 else None,
-        "vwap": latest.vwap,
+        "volume_weighted_typical_price_proxy": latest.volume_weighted_typical_price_proxy,
         "close_vs_sma_20_pct": latest.close / sma20 - 1.0 if sma20 > 0 else None,
         "close_vs_sma_50_pct": latest.close / sma50 - 1.0 if sma50 > 0 else None,
     }
@@ -167,6 +170,7 @@ def publish_spot_features_gold(
     calendar: NSETradingCalendar,
     actor_id: str,
     code_revision: str,
+    _persist: bool = True,
 ) -> dict[str, object]:
     """Build one immutable latest-completed-session spot feature artifact.
 
@@ -215,7 +219,8 @@ def publish_spot_features_gold(
         """
         SELECT source_observation_id, revision_id, payload_hash, capture_event_id,
                envelope_hash, capture_session_id, source_record_id, candle_ts,
-               received_at, recorded_at, job_id, open, high, low, close, volume
+               received_at, recorded_at, job_id, source_payload,
+               open, high, low, close, volume
         FROM "silver"."market_candles_1m"
         WHERE symbol = ?
           AND instrument_token = ?
@@ -245,7 +250,8 @@ def publish_spot_features_gold(
     for (
         source_id, revision_id, payload_hash, event_id, envelope_hash,
         capture_session_id, source_record_id, candle_ts, received_at,
-        recorded_at, source_job_id, opened, high, low, close, volume,
+        recorded_at, source_job_id, source_payload, opened, high, low,
+        close, volume,
     ) in rows:
         if (
             not isinstance(source_id, str) or len(source_id) != 64
@@ -260,12 +266,30 @@ def publish_spot_features_gold(
             or not isinstance(received_at, datetime) or received_at.tzinfo is None
             or not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None
             or type(volume) is not int or volume < 0
+            or not isinstance(source_payload, (bytes, bytearray))
+            or _sha(bytes(source_payload)) != payload_hash
         ):
             raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_LINEAGE_INVALID")
+        try:
+            source_document = json.loads(bytes(source_payload))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_PAYLOAD_INVALID") from exc
         instant = candle_ts.astimezone(UTC)
         day = instant.astimezone(IST).date()
         o, h, l, c = (_finite(opened), _finite(high), _finite(low), _finite(close))
-        if min(o, h, l, c) <= 0 or h < max(o, c, l) or l > min(o, c, h):
+        if (
+            not isinstance(source_document, dict)
+            or source_document.get("symbol") != symbol
+            or source_document.get("instrument_token") != instrument_token
+            or source_document.get("interval") != "1m"
+            or _finite(source_document.get("open")) != o
+            or _finite(source_document.get("high")) != h
+            or _finite(source_document.get("low")) != l
+            or _finite(source_document.get("close")) != c
+            or source_document.get("volume") != volume
+        ):
+            raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_PAYLOAD_PROJECTION_MISMATCH")
+        if min(o, h, l, c) <= 0 or h < max(o, c, l) or l > min(c, h, o):
             raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_OHLC_INVALID")
         by_day.setdefault(day, {})[instant] = (o, h, l, c, volume)
         lineage_by_day.setdefault(day, []).append(
@@ -304,7 +328,7 @@ def publish_spot_features_gold(
                 low=min(item[2] for item in ordered),
                 close=ordered[-1][3],
                 volume=volume,
-                vwap=vwap,
+                volume_weighted_typical_price_proxy=vwap,
             )
         )
         source_pins.extend(sorted(lineage))
@@ -338,6 +362,14 @@ def publish_spot_features_gold(
             [VERSION, symbol, instrument_token, cutoff.isoformat(), manifest_sha, payload_sha]
         )
     )
+    if not _persist:
+        return {
+            "status": "BUILT_FOR_REPLAY",
+            "build_id": build_id,
+            "payload_sha256": payload_sha,
+            "source_manifest_sha256": manifest_sha,
+            "decision_eligibility_asserted": False,
+        }
     existing = conn.execute(
         'SELECT payload_sha256, source_manifest_sha256 FROM "gold"."spot_feature_builds" WHERE build_id=?',
         [build_id],
@@ -384,5 +416,260 @@ def publish_spot_features_gold(
         "source_row_count": len(source_pins),
         "daily_session_count": len(bars),
         "job_id": job_id,
+        "decision_eligibility_asserted": False,
+    }
+
+
+
+def read_spot_features_gold(conn: Any, *, build_id: str) -> dict[str, object]:
+    """Read and integrity-check one immutable native spot-feature Gold build."""
+    if not isinstance(build_id, str) or len(build_id) != 64:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_BUILD_ID_INVALID")
+    row = conn.execute(
+        """
+        SELECT version, symbol, instrument_token, session_date, as_of, evaluated_at,
+               source_manifest_sha256, source_pins, payload, payload_sha256,
+               source_row_count, daily_session_count, job_id,
+               decision_eligibility_asserted
+        FROM "gold"."spot_feature_builds"
+        WHERE build_id = ?
+        """,
+        [build_id],
+    ).fetchone()
+    if row is None:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_BUILD_NOT_FOUND")
+    (
+        version, symbol, instrument_token, session_date, as_of, evaluated_at,
+        manifest_sha, pins_value, payload_value, payload_sha, source_count,
+        session_count, job_id, decision_eligible,
+    ) = row
+    pins = bytes(pins_value)
+    payload = bytes(payload_value)
+    if (
+        version != VERSION
+        or decision_eligible is not False
+        or _sha(pins) != manifest_sha
+        or _sha(payload) != payload_sha
+        or not isinstance(as_of, datetime)
+        or as_of.tzinfo is None
+        or not isinstance(evaluated_at, datetime)
+        or evaluated_at.tzinfo is None
+    ):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_INTEGRITY_FAILURE")
+    try:
+        pin_rows = json.loads(pins)
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_PAYLOAD_MALFORMED") from exc
+    if (
+        not isinstance(pin_rows, list)
+        or len(pin_rows) != source_count
+        or _canonical(pin_rows) != pins
+        or not isinstance(document, dict)
+        or _canonical(document) != payload
+        or document.get("version") != VERSION
+        or document.get("instrument") != f"NSE:{symbol}"
+        or document.get("instrument_token") != instrument_token
+        or document.get("session_date") != session_date.isoformat()
+        or document.get("market_as_of") != as_of.astimezone(UTC).isoformat()
+        or document.get("knowledge_cutoff") != as_of.astimezone(UTC).isoformat()
+        or document.get("decision_eligibility_asserted") is not False
+        or not isinstance(document.get("quality"), dict)
+        or document["quality"].get("source_manifest_sha256") != manifest_sha
+        or not isinstance(document.get("features"), dict)
+        or session_count != REQUIRED_SESSIONS
+    ):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_CONTEXT_MISMATCH")
+    expected_build_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                symbol,
+                instrument_token,
+                as_of.astimezone(UTC).isoformat(),
+                manifest_sha,
+                payload_sha,
+            ]
+        )
+    )
+    if expected_build_id != build_id:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_BUILD_ID_MISMATCH")
+    return {
+        "build_id": build_id,
+        "payload": document,
+        "payload_sha256": payload_sha,
+        "source_manifest_sha256": manifest_sha,
+        "source_pins": pin_rows,
+        "source_row_count": source_count,
+        "daily_session_count": session_count,
+        "as_of": as_of,
+        "evaluated_at": evaluated_at,
+        "job_id": job_id,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def replay_spot_features_gold(
+    conn: Any,
+    *,
+    build_id: str,
+    calendar: NSETradingCalendar,
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, object]:
+    """Recompute a stored build from its exact as-of Silver view and compare identity."""
+    stored = read_spot_features_gold(conn, build_id=build_id)
+    document = stored["payload"]
+    if not isinstance(document, dict):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_CONTEXT_MALFORMED")
+    instrument = str(document["instrument"])
+    result = publish_spot_features_gold(
+        conn,
+        symbol=instrument.removeprefix("NSE:"),
+        instrument_token=int(document["instrument_token"]),
+        as_of=stored["as_of"],
+        evaluated_at=stored["evaluated_at"],
+        calendar=calendar,
+        actor_id=actor_id,
+        code_revision=code_revision,
+    )
+    if result.get("build_id") != build_id or result.get("status") != "ALREADY_PUBLISHED":
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_EXACT_REPLAY_MISMATCH")
+    return {
+        "status": "REPLAYED",
+        "build_id": build_id,
+        "payload_sha256": stored["payload_sha256"],
+        "source_manifest_sha256": stored["source_manifest_sha256"],
+        "decision_eligibility_asserted": False,
+    }
+
+
+
+def read_spot_features_gold(conn: Any, *, build_id: str) -> dict[str, object]:
+    """Read and integrity-check one immutable native spot-feature Gold build."""
+    if not isinstance(build_id, str) or len(build_id) != 64:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_BUILD_ID_INVALID")
+    row = conn.execute(
+        """
+        SELECT version, symbol, instrument_token, session_date, as_of, evaluated_at,
+               source_manifest_sha256, source_pins, payload, payload_sha256,
+               source_row_count, daily_session_count, job_id,
+               decision_eligibility_asserted
+        FROM "gold"."spot_feature_builds"
+        WHERE build_id = ?
+        """,
+        [build_id],
+    ).fetchone()
+    if row is None:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_BUILD_NOT_FOUND")
+    (
+        version, symbol, instrument_token, session_date, as_of, evaluated_at,
+        manifest_sha, pins_value, payload_value, payload_sha, source_count,
+        session_count, job_id, decision_eligible,
+    ) = row
+    pins = bytes(pins_value)
+    payload = bytes(payload_value)
+    if (
+        version != VERSION
+        or decision_eligible is not False
+        or _sha(pins) != manifest_sha
+        or _sha(payload) != payload_sha
+        or not isinstance(as_of, datetime)
+        or as_of.tzinfo is None
+        or not isinstance(evaluated_at, datetime)
+        or evaluated_at.tzinfo is None
+    ):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_INTEGRITY_FAILURE")
+    try:
+        pin_rows = json.loads(pins)
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_PAYLOAD_MALFORMED") from exc
+    quality = document.get("quality") if isinstance(document, dict) else None
+    if (
+        not isinstance(pin_rows, list)
+        or len(pin_rows) != source_count
+        or not isinstance(document, dict)
+        or document.get("version") != VERSION
+        or document.get("instrument") != f"NSE:{symbol}"
+        or document.get("instrument_token") != instrument_token
+        or document.get("session_date") != session_date.isoformat()
+        or document.get("market_as_of") != as_of.astimezone(UTC).isoformat()
+        or document.get("knowledge_cutoff") != as_of.astimezone(UTC).isoformat()
+        or document.get("decision_eligibility_asserted") is not False
+        or not isinstance(quality, dict)
+        or quality.get("status") != "COMPLETE"
+        or quality.get("complete_sessions") != REQUIRED_SESSIONS
+        or quality.get("source_manifest_sha256") != manifest_sha
+        or not isinstance(document.get("features"), dict)
+        or session_count != REQUIRED_SESSIONS
+    ):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_CONTEXT_MISMATCH")
+    expected_build_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                symbol,
+                instrument_token,
+                as_of.astimezone(UTC).isoformat(),
+                manifest_sha,
+                payload_sha,
+            ]
+        )
+    )
+    if expected_build_id != build_id:
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_BUILD_ID_MISMATCH")
+    return {
+        "build_id": build_id,
+        "payload": document,
+        "payload_sha256": payload_sha,
+        "source_manifest_sha256": manifest_sha,
+        "source_pins": pin_rows,
+        "source_row_count": source_count,
+        "daily_session_count": session_count,
+        "as_of": as_of,
+        "evaluated_at": evaluated_at,
+        "job_id": job_id,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def replay_spot_features_gold(
+    conn: Any,
+    *,
+    build_id: str,
+    calendar: NSETradingCalendar,
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, object]:
+    """Recompute a stored build from its exact as-of Silver view without writing."""
+    stored = read_spot_features_gold(conn, build_id=build_id)
+    document = stored["payload"]
+    if not isinstance(document, dict):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_CONTEXT_MALFORMED")
+    instrument = str(document["instrument"])
+    result = publish_spot_features_gold(
+        conn,
+        symbol=instrument.removeprefix("NSE:"),
+        instrument_token=int(document["instrument_token"]),
+        as_of=stored["as_of"],
+        evaluated_at=stored["evaluated_at"],
+        calendar=calendar,
+        actor_id=actor_id,
+        code_revision=code_revision,
+        _persist=False,
+    )
+    if (
+        result.get("build_id") != build_id
+        or result.get("status") != "BUILT_FOR_REPLAY"
+        or result.get("payload_sha256") != stored["payload_sha256"]
+        or result.get("source_manifest_sha256") != stored["source_manifest_sha256"]
+    ):
+        raise SpotFeaturesGoldRejected("SPOT_FEATURE_GOLD_EXACT_REPLAY_MISMATCH")
+    return {
+        "status": "REPLAYED",
+        "build_id": build_id,
+        "payload_sha256": stored["payload_sha256"],
+        "source_manifest_sha256": stored["source_manifest_sha256"],
         "decision_eligibility_asserted": False,
     }

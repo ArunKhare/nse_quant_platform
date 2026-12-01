@@ -21,7 +21,7 @@ def _bars(count: int = 50) -> tuple[DailyBar, ...]:
             low=99.0 + index,
             close=101.0 + index,
             volume=1_000 + (index * 10),
-            vwap=100.5 + index,
+            volume_weighted_typical_price_proxy=100.5 + index,
         )
         for index in range(count)
     )
@@ -41,6 +41,7 @@ def test_native_spot_features_are_deterministic_and_versioned() -> None:
     assert first["atr_14"] == pytest.approx(3.0)
     assert first["rsi_14"] == 100.0
     assert first["volume_ratio_20"] > 1.0
+    assert first["volume_weighted_typical_price_proxy"] == pytest.approx(449.0 / 3.0)
 
 
 def test_native_spot_features_reject_insufficient_history() -> None:

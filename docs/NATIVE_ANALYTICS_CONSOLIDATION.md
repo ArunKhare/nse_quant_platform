@@ -130,8 +130,10 @@ revisions, selects revisions recorded by the market-as-of/knowledge-cutoff,
 requires 50 complete regular NSE sessions, and refuses to publish when any
 selected session has a missing, duplicate or out-of-grid minute. It derives
 versioned daily SMA-20/SMA-50, EMA-20, five-session momentum, annualized
-21-session realized volatility, ATR-14, RSI-14, daily range, volume ratio and
-VWAP. Exact Bronze capture event/envelope/session/source-record identity,
+21-session realized volatility, ATR-14, RSI-14, daily range, volume ratio and a volume-weighted typical-price
+proxy. The immutable reader validates payload/manifest hashes and build identity;
+its replay path recomputes the exact as-of Silver view without publishing a new
+artifact. Exact Bronze capture event/envelope/session/source-record identity,
 Silver revision/payload identity, source receipt/recording clocks and source
 job IDs are retained in the immutable source manifest. Gold writes are owned
 by `MedallionCaptureConsumer`, use a durable bounded per-instrument schedule,
