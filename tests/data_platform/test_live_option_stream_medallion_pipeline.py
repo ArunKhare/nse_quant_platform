@@ -6,10 +6,17 @@ from types import SimpleNamespace
 
 import duckdb
 
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.live_option_stream_bronze import (
     preserve_live_option_stream_snapshots,
 )
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
+from nse_quant.data_platform.option_stream_history_migration import (
+    OptionStreamSnapshot,
+    migrate_option_stream_snapshot,
+)
+from scripts.migration.migrate_option_stream_to_medallion import ensure_ledger, record_result
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
@@ -347,3 +354,105 @@ def test_option_stream_bronze_migration_respects_owner_batch_bound_and_resumes(t
         assert owner.execute(
             "SELECT count(*) FROM gold.option_chain_feature_sets"
         ).fetchone() == (2,)
+
+
+def test_historical_option_stream_bronze_migrates_under_owner_and_replays(tmp_path: Path) -> None:
+    historical_path = tmp_path / "historical_option_stream_bronze.duckdb"
+    snapshot = OptionStreamSnapshot(
+        underlying="NIFTY",
+        trading_date=AT.date(),
+        snapshot_ts=AT,
+        rows=tuple(_rows(EXPIRIES[0])),
+    )
+    with duckdb.connect(str(historical_path)) as historical:
+        BronzeEventStore(historical).initialize()
+        AuditLedger(historical).initialize()
+        ensure_ledger(historical)
+        source_receipt = migrate_option_stream_snapshot(
+            historical,
+            snapshot,
+            actor_id="historical_migration",
+            code_revision=REVISION,
+        )
+        record_result(historical, snapshot, status="SUCCEEDED", result=source_receipt)
+
+    medallion_root = tmp_path / "medallion-historical"
+    journal_root = tmp_path / "journals-historical"
+    journal_root.mkdir()
+    consumer = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=medallion_root / "medallion.duckdb",
+        manifest_root=medallion_root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision=REVISION,
+        poll_seconds=0.01,
+    )
+
+    first = consumer.process_historical_option_stream_bronze(
+        bronze_path=historical_path,
+        underlying="NIFTY",
+        start_date=AT.date(),
+        end_date=AT.date(),
+        max_silver_batch=1,
+    )
+    assert first["bronze_candidates"] == 1
+    assert first["bronze_migrated"] == 1
+    assert first["silver_built"] == 1
+    assert first["gold_built"] == 1
+
+    with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
+        migrated = owner.execute(
+            """
+            SELECT e.capture_event_id, e.envelope_hash, e.payload, e.origin_kind,
+                   b.batch_fingerprint
+            FROM bronze.event_variants e
+            JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+            """
+        ).fetchone()
+        assert migrated is not None
+        assert migrated[:3] == (
+            source_receipt["capture_event_id"],
+            source_receipt["envelope_hash"],
+            snapshot.canonical_document(),
+        )
+        assert migrated[3] == "historical_import"
+        assert migrated[4] == source_receipt["recording_fingerprint"]
+        migration = owner.execute(
+            """
+            SELECT source_capture_event_id, source_envelope_hash,
+                   source_batch_fingerprint, target_batch_fingerprint, status
+            FROM medallion_audit.option_stream_historical_bronze_migrations
+            """
+        ).fetchone()
+        assert migration == (
+            source_receipt["capture_event_id"],
+            source_receipt["envelope_hash"],
+            source_receipt["recording_fingerprint"],
+            source_receipt["recording_fingerprint"],
+            "MIGRATED",
+        )
+        assert owner.execute(
+            "SELECT count(*) FROM silver.option_stream_revisions"
+        ).fetchone() == (1,)
+        assert owner.execute(
+            "SELECT count(*) FROM gold.option_chain_feature_sets"
+        ).fetchone() == (1,)
+        feature = owner.execute(
+            "SELECT feature_context FROM gold.option_chain_feature_sets"
+        ).fetchone()
+        assert feature is not None
+        assert b'"decision_eligibility_asserted":false' in feature[0]
+
+    replay = consumer.process_historical_option_stream_bronze(
+        bronze_path=historical_path,
+        underlying="NIFTY",
+        start_date=AT.date(),
+        end_date=AT.date(),
+        max_silver_batch=1,
+    )
+    assert replay["bronze_candidates"] == 1
+    assert replay["bronze_migrated"] == 0
+    assert replay["bronze_skipped"] == 1
+    assert replay["silver_built"] == 0
+    assert replay["gold_built"] == 0
+
