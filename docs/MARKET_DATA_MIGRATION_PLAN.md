@@ -135,7 +135,8 @@ Inventory all current stores before migration, including:
 - Existing option-stream Bronze/Silver/Gold databases.
 - Native IV30 option-chain Bronze and Silver recording stores.
 - Existing Gold research artifacts and publication manifests.
-- Existing immutable market-state JSON/Parquet snapshots and history manifests.
+- Existing immutable market-state JSON/Parquet snapshots, history manifests and the MD-01 capture journal.
+- Retained legacy daily-RV Bronze, daily-RV-observations Bronze and underlying-IV-observations Bronze recordings; inventory each independently from provider-captured RV and native IV30.
 - Existing decision and paper-order stores, which remain separate target databases.
 
 For each source, record exact path, database identity, schema, tables, row counts, date ranges, current owner, writer lock state, source contract version and checksums.
@@ -171,7 +172,7 @@ Treat this as a no-backfill indication, not as a completed migration inventory:
 | Instrument/reference-data payloads | Bronze source observation | Source record identity, original payload, availability/receipt time and source authority state |
 | Live-stream captured RV observations | Preserve as provenance-bearing observation | Original value, units, window, as-of/capture clocks, calculation/source identity and lineage |
 
-Captured RV is not to be overwritten by recomputed RV. If units, window, calculation identity or as-of semantics are missing, retain it only as provenance-limited evidence and do not make it decision-eligible.
+Captured RV is not to be overwritten by recomputed RV. If units, window, calculation identity or as-of semantics are missing, retain it only as provenance-limited evidence and do not make it decision-eligible. Retained legacy daily-RV and underlying-IV table snapshots are separate `legacy_snapshot` evidence contracts; do not relabel them as provider-captured RV, native RV, or native IV30.
 
 ### 4.2 Do not migrate as Bronze source observations
 
@@ -319,9 +320,14 @@ Migration is performed from closed, verified source snapshots into a new/staged 
 MD-02 implementation utilities are documented in
 `docs/MD02_COMPLETION_TRANCHE.md`: explicit read-only source-family inventory,
 owner-locked native IV30 Bronze/Silver sidecar migration, and combined
-option-stream/native IV30 source reconciliation. These tools implement the
-migration contract but do not authorize production cutover. Execute them only
-against the reviewed, operator-supplied source paths and retain their reports.
+option-stream/native IV30 source reconciliation. The inventory's required
+families explicitly include the capture journal and retained legacy RV/IV
+Bronze stores so these cannot be omitted from scope review. Their presence in
+the inventory does not authorize provenance promotion or generic migration;
+unknown or legacy-derived payloads require field-level mapping and a separate
+approved import contract. These tools implement the known migration contracts
+but do not authorize production cutover. Execute them only against reviewed,
+operator-supplied source paths and retain their reports.
 
 ### Phase 4 — Build Silver and Gold
 
