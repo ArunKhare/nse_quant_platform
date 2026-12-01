@@ -796,6 +796,25 @@ class MedallionCaptureConsumer:
             ensure_silver(conn)
             initialize_option_chain_gold(conn)
             register_option_chain_gold_contract(conn)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.option_stream_bronze_migrations (
+                    source_capture_event_id VARCHAR NOT NULL,
+                    source_envelope_hash VARCHAR NOT NULL,
+                    source_batch_key VARCHAR NOT NULL,
+                    source_batch_fingerprint VARCHAR NOT NULL,
+                    source_first_job_id VARCHAR NOT NULL,
+                    source_recorded_at TIMESTAMPTZ NOT NULL,
+                    target_batch_key VARCHAR NOT NULL,
+                    target_batch_fingerprint VARCHAR NOT NULL,
+                    target_first_job_id VARCHAR NOT NULL,
+                    migration_job_id VARCHAR NOT NULL,
+                    status VARCHAR NOT NULL,
+                    migrated_at TIMESTAMPTZ NOT NULL,
+                    PRIMARY KEY (source_capture_event_id, source_envelope_hash)
+                )
+                """
+            )
             initialize_analytics_warmup_store(conn)
             rbi_session_freeze_store.initialize(conn)
             rbi_session_freeze_store.verify_all(conn)
@@ -1289,7 +1308,7 @@ class MedallionCaptureConsumer:
         bronze_path: Path,
         max_silver_batch: int = 100,
     ) -> dict[str, int]:
-        """Process one bounded exact-pinned Bronze batch using the active owner connection."""
+        """Migrate exact sidecar events into unified Bronze, then build Silver/Gold."""
         if not 1 <= max_silver_batch <= 500:
             raise ValueError("OPTION_STREAM_OWNER_BATCH_BOUND")
         requested_path = bronze_path.expanduser()
@@ -1298,6 +1317,7 @@ class MedallionCaptureConsumer:
         source_path = requested_path.resolve()
         if source_path == self.medallion_db:
             raise ValueError("OPTION_STREAM_BRONZE_PATH_INVALID")
+
         try:
             from migration.build_option_stream_silver import (
                 build_silver_snapshot,
@@ -1313,61 +1333,252 @@ class MedallionCaptureConsumer:
                 revision_id_for,
             )
 
-        pending: list[tuple[tuple[str, str, str, str, str], bytes]] = []
-        revision_ids: list[str] = []
+        source_candidates: list[tuple[tuple[str, str, str, str, str], bytes, tuple[Any, ...]]] = []
         candidate_count = 0
-        batch_count = 0
-        silver_skipped = 0
         if source_path.is_file():
-            with duckdb.connect(str(source_path), read_only=True) as bronze:
-                BronzeEventStore(bronze).verify_target()
-                candidates = live_bronze_snapshot_ids(bronze)
-                candidate_count = len(candidates)
-                for pins in candidates:
-                    source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
-                    revision_id = revision_id_for(
+            with duckdb.connect(str(source_path), read_only=True) as source:
+                BronzeEventStore(source).verify_target()
+                pins_list = live_bronze_snapshot_ids(source)
+                candidate_count = len(pins_list)
+                for pins in pins_list:
+                    source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
+                    payload = read_bronze_payload(
+                        source,
+                        source_label=source_label,
                         snapshot_id=snapshot_id,
                         capture_event_id=capture_event_id,
                         envelope_hash=envelope_hash,
-                        recording_fingerprint=recording_fingerprint,
+                        expected_recording_fingerprint=source_fingerprint,
                     )
-                    silver_exists = (
-                        conn.execute(
-                            "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                            [revision_id],
-                        ).fetchone()
-                        is not None
-                    )
-                    if silver_exists:
-                        gold_exists = (
-                            conn.execute(
-                                "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                                [revision_id],
-                            ).fetchone()
-                            is not None
-                        )
-                        if gold_exists:
-                            continue
-                        revision_ids.append(revision_id)
-                        silver_skipped += 1
-                        batch_count += 1
-                    else:
-                        payload = read_bronze_payload(
-                            bronze,
-                            source_label=source_label,
-                            snapshot_id=snapshot_id,
-                            capture_event_id=capture_event_id,
-                            envelope_hash=envelope_hash,
-                            expected_recording_fingerprint=recording_fingerprint,
-                        )
-                        pending.append((pins, payload))
-                        batch_count += 1
-                    if batch_count >= max_silver_batch:
-                        break
+                    metadata_rows = source.execute(
+                        """
+                        SELECT e.source, e.capture_session_id, e.source_record_id,
+                               e.received_at, e.exchange_ts, e.payload_format,
+                               e.origin_kind, e.envelope_json, e.first_batch_key,
+                               e.first_job_id, e.recorded_at, e.ingest_sequence,
+                               b.job_id, b.committed_at, b.input_file_hash,
+                               b.input_events, b.inserted_variants, b.exact_retries,
+                               b.conflict_variants
+                        FROM bronze.event_variants e
+                        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+                        WHERE e.capture_event_id=? AND e.envelope_hash=?
+                        LIMIT 2
+                        """,
+                        [capture_event_id, envelope_hash],
+                    ).fetchall()
+                    if len(metadata_rows) != 1:
+                        raise ValueError("OPTION_STREAM_SOURCE_EVENT_METADATA_AMBIGUOUS")
+                    metadata = metadata_rows[0]
+                    if (
+                        metadata[0] != "kite_live_option_stream"
+                        or metadata[2] != snapshot_id
+                        or metadata[6] != "live_provider"
+                        or metadata[8] == ""
+                        or metadata[9] != metadata[12]
+                        or metadata[14] != snapshot_id
+                        or metadata[15:19] != (1, 1, 0, 0)
+                    ):
+                        raise ValueError("OPTION_STREAM_SOURCE_BRONZE_LINEAGE_INVALID")
+                    source_candidates.append((pins, payload, metadata))
 
+        target_store = BronzeEventStore(conn)
+        target_ledger = AuditLedger(conn)
+        bronze_migrated = 0
+        bronze_skipped = 0
         silver_built = 0
-        for pins, payload in pending:
-            source_label, snapshot_id, capture_event_id, envelope_hash, recording_fingerprint = pins
+        silver_skipped = 0
+        gold_built = 0
+        batch_count = 0
+        processed_revision_ids: list[str] = []
+
+        for pins, payload, metadata in source_candidates:
+            source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
+            (
+                source_name,
+                capture_session_id,
+                source_record_id,
+                received_at,
+                exchange_ts,
+                payload_format,
+                origin_kind,
+                envelope_json,
+                source_batch_key,
+                source_first_job_id,
+                source_recorded_at,
+                source_sequence,
+                source_batch_job_id,
+                source_batch_committed_at,
+                source_input_hash,
+                source_input_events,
+                source_inserted,
+                source_retries,
+                source_conflicts,
+            ) = metadata
+            existing_migration = conn.execute(
+                """
+                SELECT source_batch_key, source_batch_fingerprint, source_first_job_id,
+                       target_batch_key, target_batch_fingerprint, target_first_job_id, status
+                FROM medallion_audit.option_stream_bronze_migrations
+                WHERE source_capture_event_id=? AND source_envelope_hash=?
+                """,
+                [capture_event_id, envelope_hash],
+            ).fetchone()
+            migration_scope = native_snapshot_sha256(
+                json.dumps(
+                    [capture_event_id, envelope_hash, source_batch_key, source_fingerprint],
+                    separators=(",", ":"),
+                ).encode()
+            )
+            target_batch_key = native_snapshot_sha256(
+                json.dumps(
+                    ["option-stream-sidecar-to-unified@1", source_batch_key, capture_event_id, envelope_hash],
+                    separators=(",", ":"),
+                ).encode()
+            )
+            event_document = json.loads(envelope_json)
+            event = BronzeEvent(
+                source=source_name,
+                capture_session_id=capture_session_id,
+                source_record_id=source_record_id,
+                received_at=received_at,
+                payload=payload,
+                payload_format=payload_format,
+                origin_kind=origin_kind,
+                exchange_ts=exchange_ts,
+                provider_event_id=event_document.get("provider_event_id"),
+                instrument_ref=event_document.get("instrument_ref"),
+            )
+            if (
+                event.capture_event_id != capture_event_id
+                or event.envelope_hash != envelope_hash
+                or event.envelope_json != envelope_json
+            ):
+                raise ValueError("OPTION_STREAM_SOURCE_EVENT_ENVELOPE_RECONSTRUCTION_FAILED")
+            if existing_migration is not None:
+                if (
+                    existing_migration[0] != source_batch_key
+                    or existing_migration[1] != source_fingerprint
+                    or existing_migration[2] != source_first_job_id
+                    or existing_migration[3] != target_batch_key
+                    or existing_migration[4] != source_fingerprint
+                    or existing_migration[6] not in {"MIGRATED", "EXACT_RETRY"}
+                ):
+                    raise ValueError("OPTION_STREAM_BRONZE_MIGRATION_RECEIPT_CONFLICT")
+                target_row = conn.execute(
+                    """
+                    SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
+                           b.batch_fingerprint
+                    FROM bronze.event_variants e
+                    JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+                    WHERE e.capture_event_id=? AND e.envelope_hash=?
+                    LIMIT 2
+                    """,
+                    [capture_event_id, envelope_hash],
+                ).fetchall()
+                if (
+                    len(target_row) != 1
+                    or bytes(target_row[0][0]) != payload
+                    or target_row[0][1] != envelope_json
+                    or target_row[0][2] != target_batch_key
+                    or target_row[0][4] != source_fingerprint
+                ):
+                    raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_REPLAY_MISMATCH")
+                bronze_skipped += 1
+            else:
+                migration_job_id = target_ledger.plan_job(
+                    command_name="medallion.migrate_option_stream_bronze@1",
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    scope_ref="sha256:" + migration_scope,
+                    config_hash=native_snapshot_sha256(
+                        json.dumps(
+                            [
+                                source_batch_key,
+                                source_fingerprint,
+                                source_first_job_id,
+                                source_recorded_at.isoformat(),
+                                source_sequence,
+                                source_batch_committed_at.isoformat(),
+                            ],
+                            separators=(",", ":"),
+                        ).encode()
+                    ),
+                )
+                with target_ledger.execution(migration_job_id):
+                    receipt = target_store.append_batch(
+                        (event,),
+                        batch_key=target_batch_key,
+                        input_artifact=payload,
+                        job_id=migration_job_id,
+                        max_events=1,
+                        max_payload_bytes=16_777_216,
+                    )
+                    if receipt.conflict_variants:
+                        status = "CONFLICTED"
+                    elif receipt.inserted_variants == 1:
+                        status = "MIGRATED"
+                        bronze_migrated += 1
+                    else:
+                        status = "EXACT_RETRY"
+                        bronze_skipped += 1
+                    target_event = conn.execute(
+                        """
+                        SELECT e.first_job_id, b.batch_fingerprint
+                        FROM bronze.event_variants e
+                        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+                        WHERE e.capture_event_id=? AND e.envelope_hash=?
+                        LIMIT 2
+                        """,
+                        [capture_event_id, envelope_hash],
+                    ).fetchall()
+                    if len(target_event) != 1:
+                        raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_MISSING")
+                    conn.execute(
+                        """
+                        INSERT INTO medallion_audit.option_stream_bronze_migrations
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        [
+                            capture_event_id,
+                            envelope_hash,
+                            source_batch_key,
+                            source_fingerprint,
+                            source_first_job_id,
+                            source_recorded_at,
+                            target_batch_key,
+                            target_event[0][1],
+                            target_event[0][0],
+                            migration_job_id,
+                            status,
+                            datetime.now(UTC),
+                        ],
+                    )
+                if status == "CONFLICTED":
+                    continue
+
+            if conn.execute(
+                "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
+                [capture_event_id],
+            ).fetchone()[0] != 1:
+                # Preserve conflict variants in Bronze but never normalize an
+                # ambiguous source identity into Silver.
+                continue
+            revision_id = revision_id_for(
+                snapshot_id=snapshot_id,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+                recording_fingerprint=source_fingerprint,
+            )
+            silver_exists = conn.execute(
+                "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
+                [revision_id],
+            ).fetchone() is not None
+            gold_exists = conn.execute(
+                "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                [revision_id],
+            ).fetchone() is not None
+            if silver_exists and gold_exists:
+                continue
             result = build_silver_snapshot(
                 None,
                 conn,
@@ -1375,18 +1586,21 @@ class MedallionCaptureConsumer:
                 snapshot_id=snapshot_id,
                 capture_event_id=capture_event_id,
                 envelope_hash=envelope_hash,
-                recording_fingerprint=recording_fingerprint,
+                recording_fingerprint=source_fingerprint,
                 actor_id=self.actor,
                 code_revision=self.code_revision,
                 payload=payload,
             )
-            revision_ids.append(str(result["revision_id"]))
+            processed_revision_ids.append(str(result["revision_id"]))
             if result["status"] == "SKIPPED":
                 silver_skipped += 1
             else:
                 silver_built += 1
-        gold_built = 0
-        if revision_ids:
+            batch_count += 1
+            if batch_count >= max_silver_batch:
+                break
+
+        if processed_revision_ids:
             from nse_quant.data_platform.option_stream_gold import build_option_chain_features
 
             gold_receipt = build_option_chain_features(
@@ -1394,11 +1608,13 @@ class MedallionCaptureConsumer:
                 conn,
                 actor_id=self.actor,
                 code_revision=self.code_revision,
-                revision_ids=revision_ids,
+                revision_ids=processed_revision_ids,
             )
             gold_built = int(gold_receipt["built"])
         return {
             "bronze_candidates": candidate_count,
+            "bronze_migrated": bronze_migrated,
+            "bronze_skipped": bronze_skipped,
             "silver_batch": batch_count,
             "silver_built": silver_built,
             "silver_skipped": silver_skipped,
