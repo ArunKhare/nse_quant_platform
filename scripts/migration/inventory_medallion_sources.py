@@ -164,13 +164,28 @@ def build_inventory(
     databases: list[tuple[str, Path, dict[str, Any]]],
     artifact_roots: list[tuple[str, Path, dict[str, Any]]],
     required_families: tuple[str, ...] = DEFAULT_REQUIRED,
+    confirmed_absent_families: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     declared = [family for family, _path, _meta in databases + artifact_roots]
     duplicates = sorted({family for family in declared if declared.count(family) > 1})
     if duplicates:
         raise ValueError("DUPLICATE_SOURCE_FAMILY:" + ",".join(duplicates))
+    absent_set = set(confirmed_absent_families)
+    if absent_set - set(declared):
+        raise ValueError("CONFIRMED_ABSENT_FAMILY_NOT_DECLARED")
     entries = []
     for family, path, metadata in databases:
+        if family in absent_set:
+            if path.exists() or path.is_symlink():
+                raise ValueError("CONFIRMED_ABSENT_SOURCE_PATH_EXISTS")
+            entries.append(
+                {
+                    "family": family,
+                    "path": str(path),
+                    "status": "NO_SOURCE_ROWS_CONFIRMED",
+                }
+            )
+            continue
         try:
             entries.append(_inventory_database(family, path, metadata))
         except duckdb.Error:
@@ -182,12 +197,23 @@ def build_inventory(
                 }
             )
     for family, path, metadata in artifact_roots:
-        entries.append(_inventory_artifact_root(family, path, metadata))
+        if family in absent_set:
+            if path.exists() or path.is_symlink():
+                raise ValueError("CONFIRMED_ABSENT_SOURCE_PATH_EXISTS")
+            entries.append(
+                {
+                    "family": family,
+                    "path": str(path),
+                    "status": "NO_SOURCE_ROWS_CONFIRMED",
+                }
+            )
+        else:
+            entries.append(_inventory_artifact_root(family, path, metadata))
     by_family = {item["family"]: item for item in entries}
     missing = sorted(set(required_families) - set(by_family))
     unresolved = sorted(
         family for family, item in by_family.items()
-        if item["status"] != "INSPECTED"
+        if item["status"] not in {"INSPECTED", "NO_SOURCE_ROWS_CONFIRMED"}
     )
     ownership_fields = ("owner", "writer", "readers", "writer_lock_status")
     metadata_by_family = {
@@ -233,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--readers", action="append", type=_assignment, default=[])
     parser.add_argument("--writer-lock-status", action="append", type=_assignment, default=[])
     parser.add_argument("--required-family", action="append", default=None)
+    parser.add_argument("--confirmed-absent-family", action="append", default=[])
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
 
@@ -254,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         databases,
         roots,
         tuple(args.required_family) if args.required_family else DEFAULT_REQUIRED,
+        tuple(args.confirmed_absent_family),
     )
     output = args.output.expanduser()
     if output.is_symlink():
