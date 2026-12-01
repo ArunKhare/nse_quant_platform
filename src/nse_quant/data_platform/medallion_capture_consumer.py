@@ -805,6 +805,8 @@ class MedallionCaptureConsumer:
                     source_batch_fingerprint VARCHAR NOT NULL,
                     source_first_job_id VARCHAR NOT NULL,
                     source_recorded_at TIMESTAMPTZ NOT NULL,
+                    source_ingest_sequence BIGINT,
+                    source_batch_committed_at TIMESTAMPTZ,
                     target_batch_key VARCHAR NOT NULL,
                     target_batch_fingerprint VARCHAR NOT NULL,
                     target_first_job_id VARCHAR NOT NULL,
@@ -814,6 +816,14 @@ class MedallionCaptureConsumer:
                     PRIMARY KEY (source_capture_event_id, source_envelope_hash)
                 )
                 """
+            )
+            conn.execute(
+                "ALTER TABLE medallion_audit.option_stream_bronze_migrations "
+                "ADD COLUMN IF NOT EXISTS source_ingest_sequence BIGINT"
+            )
+            conn.execute(
+                "ALTER TABLE medallion_audit.option_stream_bronze_migrations "
+                "ADD COLUMN IF NOT EXISTS source_batch_committed_at TIMESTAMPTZ"
             )
             initialize_analytics_warmup_store(conn)
             rbi_session_freeze_store.initialize(conn)
@@ -1568,8 +1578,13 @@ class MedallionCaptureConsumer:
                         raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_MISSING")
                     conn.execute(
                         """
-                        INSERT INTO medallion_audit.option_stream_bronze_migrations
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO medallion_audit.option_stream_bronze_migrations (
+                            source_capture_event_id, source_envelope_hash, source_batch_key,
+                            source_batch_fingerprint, source_first_job_id, source_recorded_at,
+                            source_ingest_sequence, source_batch_committed_at, target_batch_key,
+                            target_batch_fingerprint, target_first_job_id, migration_job_id,
+                            status, migrated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         [
                             capture_event_id,
@@ -1578,6 +1593,8 @@ class MedallionCaptureConsumer:
                             source_fingerprint,
                             source_first_job_id,
                             source_recorded_at,
+                            source_sequence,
+                            source_batch_committed_at,
                             target_event[0][2],
                             target_event[0][1],
                             target_event[0][0],
