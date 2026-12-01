@@ -276,3 +276,65 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         option_stream_bronze_db=bronze_path,
     )
     assert not any(item["status"] == "OPTION_STREAM_PROCESSED" for item in restarted.run_once())
+
+
+
+def test_option_stream_bronze_migration_respects_owner_batch_bound_and_resumes(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    preserve_live_option_stream_snapshots(
+        settings,
+        underlying="NIFTY",
+        snapshot_ts=AT,
+        run_id="capture-owner-bounded-001",
+        snapshots=[
+            (EXPIRIES[0], _rows(EXPIRIES[0])),
+            (EXPIRIES[1], _rows(EXPIRIES[1], token_offset=100)),
+        ],
+        actor_id="kite_stream",
+        code_revision=REVISION,
+    )
+    bronze_path = tmp_path / "bronze" / "option_stream" / "option_stream_bronze.duckdb"
+    medallion_root = tmp_path / "medallion"
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = MedallionCaptureConsumer(
+        journal_root=journal_root,
+        medallion_db=medallion_root / "medallion.duckdb",
+        manifest_root=medallion_root / "manifests" / "capture_ingestion",
+        actor="medallion_store_owner",
+        code_revision=REVISION,
+        poll_seconds=0.01,
+        option_stream_bronze_db=bronze_path,
+    )
+
+    first = consumer.process_live_option_stream_bronze(
+        bronze_path=bronze_path,
+        max_silver_batch=1,
+    )
+    assert first["bronze_migrated"] == 1
+    assert first["silver_built"] == 1
+    assert first["gold_built"] == 1
+    assert first["silver_batch"] == 1
+
+    second = consumer.process_live_option_stream_bronze(
+        bronze_path=bronze_path,
+        max_silver_batch=1,
+    )
+    assert second["bronze_migrated"] == 1
+    assert second["silver_built"] == 1
+    assert second["gold_built"] == 1
+    assert second["silver_batch"] == 1
+
+    with duckdb.connect(str(medallion_root / "medallion.duckdb"), read_only=True) as owner:
+        assert owner.execute(
+            "SELECT count(*) FROM bronze.event_variants WHERE source='kite_live_option_stream'"
+        ).fetchone() == (2,)
+        assert owner.execute(
+            "SELECT count(*) FROM medallion_audit.option_stream_bronze_migrations"
+        ).fetchone() == (2,)
+        assert owner.execute(
+            "SELECT count(*) FROM silver.option_stream_revisions"
+        ).fetchone() == (2,)
+        assert owner.execute(
+            "SELECT count(*) FROM gold.option_chain_feature_sets"
+        ).fetchone() == (2,)
