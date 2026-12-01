@@ -823,7 +823,8 @@ Implementation order is sequential:
    processing, native IV30 Bronze/Silver sidecar migration and replay,
    read-only source-family inventory, and combined source-family
    reconciliation tooling are implemented. Regression coverage now includes
-   option-stream Silver/Gold semantic parity and native IV30 exact replay parity.
+   option-stream Silver/Gold semantic parity, native IV30 exact replay parity,
+   combined source-family gate behavior, and audit-lineage/source-scope inventory checks.
    The user must still run local Windows QA, populate and review the complete
    operator source inventory, execute migration/reconciliation against actual
    configured files, and complete backup/restore and rollback acceptance.
