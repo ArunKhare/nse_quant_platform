@@ -119,6 +119,9 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
             'SELECT last_status FROM "analytics_warmup"."runtime_schedule" WHERE instrument_symbol = \'NIFTY\''
         ).fetchone() == ("WARMUP_EVALUATED",)
         assert conn.execute('SELECT count(*) FROM "analytics_warmup"."checkpoints"').fetchone() == (0,)
+        assert conn.execute(
+            'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule"'
+        ).fetchall() == [("NIFTY", "WARMING")]
     finally:
         conn.close()
 
@@ -127,6 +130,14 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     second = _consumer(root, journal_root, warmup_settings=_warmup_settings()).run_once()
     second_warmups = [item for item in second if item.get("instrument") is not None]
     assert [item["instrument"] for item in second_warmups] == ["RELIANCE"]
+
+    conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
+    try:
+        assert conn.execute(
+            'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule" ORDER BY symbol'
+        ).fetchall() == [("NIFTY", "WARMING"), ("RELIANCE", "WARMING")]
+    finally:
+        conn.close()
 
 
 def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
