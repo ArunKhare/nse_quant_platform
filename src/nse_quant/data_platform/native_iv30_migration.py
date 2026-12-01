@@ -150,7 +150,7 @@ def _migrate_bronze_event(
             or hashlib.sha256(payload).hexdigest() != payload_hash
             or not isinstance(envelope_json, str)
             or hashlib.sha256(envelope_json.encode()).hexdigest() != envelope_hash
-            or not isinstance(source_sequence, int)
+            or type(source_sequence) is not int
             or source_sequence < 1
         ):
             raise ValueError("NATIVE_IV30_SOURCE_EVENT_CONTRACT_INVALID")
