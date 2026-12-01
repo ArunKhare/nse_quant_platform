@@ -20,6 +20,7 @@ import duckdb
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as snapshot_bronze
+from nse_quant.data_platform import medallion_native_option_chain_bronze as medallion_bronze
 from nse_quant.data_platform import native_surface_recording as surface
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot, snapshot_id
 
@@ -382,6 +383,137 @@ def migrate_native_iv30_sidecars(
         "source_silver_database_sha256": silver_sha,
         "bronze": bronze_result,
         "silver": surface_result,
+        "sidecar_retirement_authorized": False,
+        "writer_cutover_authorized": False,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def reconcile_native_iv30_sidecars(
+    source_bronze_path: Path,
+    source_silver_path: Path,
+    owner_db_path: Path,
+) -> dict[str, Any]:
+    """Read-only exact source/target reconciliation and old/new surface replay."""
+    paths = (source_bronze_path, source_silver_path, owner_db_path)
+    if any(path.is_symlink() or not path.is_file() for path in paths):
+        raise ValueError("NATIVE_IV30_RECONCILIATION_DATABASE_MISSING_OR_UNSAFE")
+    resolved = tuple(path.resolve() for path in paths)
+    if len(set(resolved)) != 3:
+        raise ValueError("NATIVE_IV30_RECONCILIATION_DATABASES_MUST_BE_DISTINCT")
+    bronze_sha = _sha_file(resolved[0])
+    silver_sha = _sha_file(resolved[1])
+    missing_events: list[str] = []
+    event_mismatches: list[str] = []
+    missing_surfaces: list[str] = []
+    surface_mismatches: list[str] = []
+    with (
+        duckdb.connect(str(resolved[0]), read_only=True) as source_bronze,
+        duckdb.connect(str(resolved[1]), read_only=True) as source_silver,
+        duckdb.connect(str(resolved[2]), read_only=True) as owner,
+    ):
+        source_events = _source_events(source_bronze)
+        for row in source_events:
+            event_id, envelope_hash = row[0], row[1]
+            payload = bytes(row[8])
+            source_label = replay_snapshot(
+                payload, expected_snapshot_id=snapshot_id(payload)
+            ).get("source_label")
+            try:
+                source_fingerprint, source_payload = snapshot_bronze.read_recording_bytes(
+                    source_bronze,
+                    source_label=source_label,
+                    snapshot_id=snapshot_id(payload),
+                    capture_event_id=event_id,
+                    envelope_hash=envelope_hash,
+                )
+                target_fingerprint, target_payload = medallion_bronze.read_recording_bytes(
+                    owner,
+                    source_label=source_label,
+                    snapshot_id=snapshot_id(payload),
+                    capture_event_id=event_id,
+                    envelope_hash=envelope_hash,
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                event_mismatches.append(f"{event_id}:{type(exc).__name__}")
+                continue
+            if source_payload != target_payload or source_fingerprint != target_fingerprint:
+                event_mismatches.append(event_id)
+            receipt = owner.execute(
+                f"SELECT source_database_sha256, source_recording_fingerprint, status "
+                f"FROM {BRONZE_RECEIPTS} WHERE source_capture_event_id=? AND source_envelope_hash=?",
+                [event_id, envelope_hash],
+            ).fetchall()
+            if receipt != [(bronze_sha, source_fingerprint, "MIGRATED")]:
+                missing_events.append(event_id)
+
+        source_surfaces = _surface_rows(source_silver)
+        for observation_id, digest, _body, source_job_id in source_surfaces:
+            try:
+                source_result = surface.replay(
+                    source_bronze,
+                    source_silver,
+                    observation_id=observation_id,
+                    expected_sha256=digest,
+                )
+                target_result = surface.replay_medallion(
+                    owner,
+                    observation_id=observation_id,
+                    expected_sha256=digest,
+                )
+                target_metadata, target_job_id = surface.read_recording_metadata_owner(
+                    owner,
+                    observation_id=observation_id,
+                    expected_sha256=digest,
+                )
+                target_receipt = owner.execute(
+                    f"SELECT source_silver_database_sha256, source_job_id, target_surface_sha256, "
+                    f"target_job_id, status FROM {SURFACE_RECEIPTS} "
+                    "WHERE source_observation_id=? AND source_surface_sha256=?",
+                    [observation_id, digest],
+                ).fetchall()
+                if (
+                    source_result != target_result
+                    or target_metadata.get("version") != surface.VERSION
+                    or target_receipt
+                    != [(silver_sha, source_job_id, digest, target_job_id, "MIGRATED")]
+                ):
+                    surface_mismatches.append(observation_id)
+            except (ValueError, KeyError, TypeError) as exc:
+                surface_mismatches.append(f"{observation_id}:{type(exc).__name__}")
+
+        target_event_receipts = owner.execute(
+            f"SELECT count(*) FROM {BRONZE_RECEIPTS} WHERE source_database_sha256=?",
+            [bronze_sha],
+        ).fetchone()[0]
+        target_surface_receipts = owner.execute(
+            f"SELECT count(*) FROM {SURFACE_RECEIPTS} WHERE source_silver_database_sha256=?",
+            [silver_sha],
+        ).fetchone()[0]
+    source_stable = _sha_file(resolved[0]) == bronze_sha and _sha_file(resolved[1]) == silver_sha
+    complete = (
+        source_stable
+        and not missing_events
+        and not event_mismatches
+        and not missing_surfaces
+        and not surface_mismatches
+        and target_event_receipts == len(source_events)
+        and target_surface_receipts == len(source_surfaces)
+    )
+    return {
+        "schema_version": "native-iv30-sidecar-reconciliation@1",
+        "source_bronze_database_sha256": bronze_sha,
+        "source_silver_database_sha256": silver_sha,
+        "source_bronze_event_count": len(source_events),
+        "source_surface_record_count": len(source_surfaces),
+        "target_bronze_migration_receipt_count": target_event_receipts,
+        "target_surface_migration_receipt_count": target_surface_receipts,
+        "missing_bronze_receipts": sorted(missing_events),
+        "bronze_replay_mismatches": sorted(event_mismatches),
+        "missing_surface_receipts": sorted(missing_surfaces),
+        "surface_replay_mismatches": sorted(surface_mismatches),
+        "source_stable_during_reconciliation": source_stable,
+        "status": "PASS" if complete else "FAIL",
         "sidecar_retirement_authorized": False,
         "writer_cutover_authorized": False,
         "decision_eligibility_asserted": False,
