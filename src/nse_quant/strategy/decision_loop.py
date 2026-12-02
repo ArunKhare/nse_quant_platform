@@ -138,20 +138,21 @@ def _build_decision_context_audit(
     evidence = document.get("evidence")
     evidence_doc = evidence if isinstance(evidence, dict) else {}
     evaluations = evidence_doc.get("evaluations")
-    evaluation_pins = {
-        str(family): {
-            key: reference.get(key)
-            for key in (
-                "evaluation_id",
-                "evaluation_sha256",
-                "source_build_id",
-                "source_payload_sha256",
-                "role",
-            )
-        }
-        for family, reference in evaluations.items()
-        if isinstance(reference, dict)
-    } if isinstance(evaluations, dict) else {}
+    evaluation_pins: dict[str, Any] = {}
+    if isinstance(evaluations, dict):
+        for family, reference in evaluations.items():
+            if not isinstance(reference, dict):
+                continue
+            evaluation_pins[str(family)] = {
+                key: reference.get(key)
+                for key in (
+                    "evaluation_id",
+                    "evaluation_sha256",
+                    "source_build_id",
+                    "source_payload_sha256",
+                    "role",
+                )
+            }
     policy = evidence_doc.get("policy_snapshot")
     policy_doc = policy if isinstance(policy, dict) else {}
     return {
