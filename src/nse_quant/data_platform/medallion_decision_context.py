@@ -782,6 +782,7 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         or outbox[0][3] not in {"PENDING", "DELIVERED"}
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_OUTBOX_MISSING_OR_INVALID")
+    _clock(published_at, "PUBLISHED_AT")
     return {
         "bundle_id": bundle_id,
         "symbol": symbol,
@@ -846,3 +847,42 @@ def pending_outbox(conn: Any, *, limit: int = 100) -> list[dict[str, Any]]:
         }
         for row in rows
     ]
+
+
+def replay(
+    conn: Any,
+    *,
+    bundle_id: str,
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, Any]:
+    """Revalidate every exact member build and reproduce one published bundle."""
+    stored = read(conn, bundle_id=bundle_id)
+    document = stored["payload"]
+    member_build_ids = {
+        family: str(document["members"][family]["build_id"])
+        for family in MEMBER_KEYS
+    }
+    result = publish(
+        conn,
+        symbol=str(stored["symbol"]),
+        instrument_token=int(stored["instrument_token"]),
+        market_as_of=_clock(stored["market_as_of"], "MARKET_AS_OF"),
+        knowledge_cutoff=_clock(stored["knowledge_cutoff"], "KNOWLEDGE_CUTOFF"),
+        feature_set_version=str(stored["feature_set_version"]),
+        member_build_ids=member_build_ids,
+        actor_id=actor_id,
+        code_revision=code_revision,
+    )
+    if (
+        result.get("status") != "ALREADY_PUBLISHED"
+        or result.get("bundle_id") != bundle_id
+        or result.get("payload_sha256") != stored["payload_sha256"]
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_EXACT_REPLAY_MISMATCH")
+    return {
+        "status": "REPLAYED",
+        "bundle_id": bundle_id,
+        "payload_sha256": stored["payload_sha256"],
+        "decision_eligibility_asserted": False,
+    }
