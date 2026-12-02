@@ -30,14 +30,29 @@ def _number(value: object) -> float | None:
     return float(value)
 
 
+def _pin(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
 def _member_payload(
     members: Mapping[str, Any],
     family: str,
 ) -> Mapping[str, Any]:
     member = _mapping(members.get(family), f"{family.upper()}_MEMBER")
-    if member.get("decision_eligibility_asserted") is not False:
+    if (
+        member.get("decision_eligibility_asserted") is not False
+        or not _pin(member.get("build_id"))
+        or not _pin(member.get("payload_sha256"))
+        or not _pin(member.get("source_manifest_sha256"))
+        or not isinstance(member.get("job_id"), str)
+        or not member.get("job_id")
+    ):
         raise MedallionStrategyContextRejected(
-            f"STRATEGY_CONTEXT_{family.upper()}_ELIGIBILITY_INVALID"
+            f"STRATEGY_CONTEXT_{family.upper()}_MEMBER_PINS_INVALID"
         )
     return _mapping(member.get("payload"), f"{family.upper()}_PAYLOAD")
 
@@ -104,9 +119,32 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
 
     quote_marks = option_feature.get("quotes")
     quote_marks_available = isinstance(quote_marks, list) and bool(quote_marks)
-    unsupported: list[str] = []
-    if document.get("decision_eligibility_asserted") is not True:
-        unsupported.append("decision_eligibility_not_asserted")
+    unsupported = ["decision_eligibility_not_asserted"]
+    evidence = document.get("evidence")
+    if not isinstance(evidence, Mapping):
+        unsupported.append("decision_evidence_bundle_missing")
+    else:
+        evaluations = evidence.get("evaluations")
+        policy = evidence.get("policy_snapshot")
+        if not isinstance(evaluations, Mapping) or set(evaluations) != set(MEMBER_KEYS):
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_EVALUATION_SCOPE_INVALID")
+        if not isinstance(policy, Mapping) or not isinstance(policy.get("family_roles"), Mapping):
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_POLICY_SNAPSHOT_INVALID")
+        if set(policy["family_roles"]) != set(MEMBER_KEYS):
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_POLICY_FAMILY_SCOPE_INVALID")
+        for family in MEMBER_KEYS:
+            reference = _mapping(evaluations.get(family), f"{family.upper()}_EVALUATION")
+            member = _mapping(members.get(family), f"{family.upper()}_MEMBER")
+            if (
+                not _pin(reference.get("evaluation_id"))
+                or not _pin(reference.get("evaluation_sha256"))
+                or reference.get("source_build_id") != member.get("build_id")
+                or reference.get("source_payload_sha256") != member.get("payload_sha256")
+                or reference.get("role") != policy["family_roles"].get(family)
+            ):
+                raise MedallionStrategyContextRejected(
+                    f"STRATEGY_CONTEXT_{family.upper()}_EVALUATION_PIN_MISMATCH"
+                )
     if not quote_marks_available:
         unsupported.append("gold_option_chain_has_no_leg_level_quote_marks")
     if har_forecast.get("gate_eligible") is not True:
@@ -168,7 +206,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             family: _mapping(members[family], f"{family.upper()}_MEMBER").get("build_id")
             for family in MEMBER_KEYS
         },
-        "evidence": document.get("evidence"),
+        "evidence": evidence,
         "decision_eligibility_asserted": False,
         "execution_ready": False,
         "unsupported_reasons": unsupported,
