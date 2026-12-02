@@ -227,11 +227,14 @@ docs/MARKET_DATA_PROVIDER_INTEGRATION.md.
   and equity candles, and snapshot option chains. Historical option-chain
   backfill is not advertised because it is not implemented by the current
   adapter.
-- The low-latency decision target additionally requires an explicitly declared
-  streaming market-data capability with tested event sequencing, reconnect,
-  subscription recovery and gap detection. The snapshot capabilities above do
-  not by themselves establish streaming support; do not claim the hot path is
-  complete until the Kite adapter capability contract and runtime tests prove it.
+- The existing kite_stream uses KiteTicker to receive spot and subscribed
+  option-token updates, but the provider capability registry currently declares
+  only snapshot spot/option-chain and historical candle acquisition. The
+  low-latency target requires this existing stream to be exposed through an
+  explicit streaming capability and a tested downstream event transport,
+  including event sequencing, reconnect, subscription recovery and gap
+  detection. Feed capture alone is not evidence that the decision runtime
+  consumes events without polling.
 - External adapters may later support historical backfill and research for
   index/equity cash and options. Vendor selection, licensing, source authority,
   precedence and reconciliation are separate governed decisions and are not
