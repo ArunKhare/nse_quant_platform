@@ -812,6 +812,14 @@ def main() -> int:
                             )
                         )
 
+            if decision_event_publisher is not None:
+                for instrument_token, normalized_quote in decision_events:
+                    decision_event_publisher.publish(
+                        instrument_token,
+                        normalized_quote,
+                        received_at=received_at,
+                    )
+
         ws.on_connect = on_connect
         ws.on_ticks = on_ticks
 
