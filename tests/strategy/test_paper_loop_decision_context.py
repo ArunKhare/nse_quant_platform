@@ -252,8 +252,8 @@ def _strategy_context_document() -> dict[str, Any]:
         "members": {
             family: {
                 "build_id": str(index + 1) * 64,
-                "payload_sha256": str(index + 11) * 64,
-                "source_manifest_sha256": str(index + 21) * 64,
+                "payload_sha256": f"{index + 11:064x}",
+                "source_manifest_sha256": f"{index + 21:064x}",
                 "job_id": f"{family}-job",
                 "decision_eligibility_asserted": False,
                 "payload": payload,
@@ -266,10 +266,10 @@ def _strategy_context_document() -> dict[str, Any]:
             "policy_snapshot_sha256": "b" * 64,
             "evaluations": {
                 family: {
-                    "evaluation_id": str(index + 31) * 64,
-                    "evaluation_sha256": str(index + 41) * 64,
+                    "evaluation_id": f"{index + 31:064x}",
+                    "evaluation_sha256": f"{index + 41:064x}",
                     "source_build_id": str(index + 1) * 64,
-                    "source_payload_sha256": str(index + 11) * 64,
+                    "source_payload_sha256": f"{index + 11:064x}",
                     "role": "observation",
                 }
                 for index, family in enumerate(families)
