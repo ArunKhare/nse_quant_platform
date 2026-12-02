@@ -433,6 +433,7 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
         save_system_event=lambda **kwargs: events.append(kwargs),
     )
     loop.run_id = "test-run"
+    loop.context_only_mode = True
     monkeypatch.setattr(
         loop,
         "_monitor_open_positions",
