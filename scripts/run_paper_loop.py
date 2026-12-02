@@ -286,7 +286,6 @@ def main() -> int:
         raise ValueError("--context-poll-seconds must be positive")
 
     heartbeat: RedisProcessHeartbeatWorker | None = None
-    quack_session: Any | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(paper_orders_store_path().with_suffix(".lock"))
     if process_lock is not None:
         process_lock.acquire()
@@ -528,11 +527,6 @@ def main() -> int:
         )
 
     except BaseException:
-        if quack_session is not None:
-            try:
-                quack_session.close()
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         if heartbeat is not None:
             try:
                 heartbeat.close(final_status="failed")
@@ -795,11 +789,6 @@ def main() -> int:
         )
 
     finally:
-        if quack_session is not None:
-            try:
-                quack_session.close()
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         if heartbeat is not None:
             try:
                 heartbeat.close(final_status="failed" if loop_failed else "stopped")
