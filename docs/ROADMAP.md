@@ -1,6 +1,6 @@
 # Roadmap
 
-## Current architecture programme — status and sequence (2026-12-01)
+## Current architecture programme — status and sequence (2026-12-02)
 
 ### Target persistence topology
 
@@ -10,7 +10,7 @@ The target has three primary DuckDB databases:
 |---|---|---|
 | `medallion.duckdb` | Single Medallion store owner | Bronze, Silver, Gold, evidence evaluations and published decision-context bundles |
 | `decisions.duckdb` | `paper_loop` | Decisions, consumed evidence, policy snapshots and decision audit |
-| `paper_orders.duckdb` | `paper_loop` | Paper orders and lifecycle |
+| `paper_orders.duckdb` | execution runtime | Paper and live order intents, broker acknowledgements, fills, positions, exits and order lifecycle |
 
 `market_data.duckdb` is transitional and is not part of the target. Existing
 standalone Bronze/Silver/Gold and native-IV30 files must be consolidated
@@ -211,6 +211,58 @@ hot copies. Unacknowledged events, malformed/conflicting files, paper-loop
 inbox rows, Medallion outbox audit rows and immutable context bundles are
 never compacted. Archive retention is indefinite. The policy defaults
 disabled pending operator review of archive storage and recovery.
+
+## Low-latency decision and dual-mode execution — target documented, implementation pending
+
+The execution target supports both paper trading and live Kite broker execution
+through one shared event-driven decision and pre-trade risk path. Paper remains
+the default mode. Live mode remains disabled until the actual broker adapter,
+risk/authorization controls, reconciliation, recovery and operational
+acceptance are complete and separately authorized.
+
+The target design is documented in
+`docs/LOW_LATENCY_DECISION_AND_DUAL_EXECUTION_ARCHITECTURE.md` and charter
+1.3.0. Its core requirements are:
+
+- Event-driven market-event evaluation; the 15-second decision cadence is
+  supervisory/slow-cycle only, not the hot path.
+- A single Kite feed owner fans normalized, sequenced events to a bounded
+  low-latency decision transport and the durable Medallion capture handoff.
+- The decision runtime updates hot in-memory market state incrementally and
+  consumes the latest atomically published, immutable Gold context. It never
+  waits for Bronze/Silver/Gold work or performs historical scans/analytics
+  rebuilds during decision evaluation.
+- Mandatory warmup is scoped by instrument, analytics family and timeframe.
+  Restart reconstructs from durable Bronze/Silver; READY does not grant
+  strategy eligibility or execution authorization.
+- Paper and live modes share strategy evaluation, risk checks, immutable
+  order intents, position semantics and audit identity. Exactly one execution
+  adapter is selected per process/session.
+- Live execution requires actual authenticated Kite API integration,
+  idempotent order submission, partial-fill and cancellation lifecycle,
+  funds/margin controls, broker order/trade/position reconciliation, kill
+  switch, restart recovery and explicit session authorization.
+- Feed gaps, stale data/context/risk state, warmup failures, broker ambiguity
+  or reconciliation mismatches fail closed for new risk-increasing orders.
+- Tick-to-decision and tick-to-broker-ack latency are separately instrumented;
+  numeric P50/P95/P99 SLOs are set only after representative target-environment
+  measurements.
+
+Current implementation gap: the current paper runner remains paper-only;
+KiteBroker is a non-executing placeholder; the native controlled-execution
+gateway returns a placeholder order identity rather than placing an order;
+and the current MD-03 PR is not an event-driven hot path. Existing P4
+governance/completion envelopes do not prove working broker integration or
+production acceptance. The current Kite capability declaration also needs an
+explicit, tested streaming-feed capability before the event-driven path can be
+claimed complete.
+
+Delivery order is sequential: streaming ingress and recovery; hot-state and
+immutable context serving; warmup-gated incremental decision runtime; shared
+order-intent and paper lifecycle; actual Kite live adapter and broker event
+lifecycle; risk/authorization/reconciliation/recovery acceptance; shadow and
+paper soak; then separately authorized limited live pilot. No live enablement
+is implied by documentation, code completion, or unit tests alone.
 
 ## Milestone 1 — Paper decision loop
 
@@ -435,13 +487,32 @@ complete NSE trading days and retain auditable evidence for every stage.
 - Independent governance/namespace authority and real lifecycle evidence.
 - Complete required native strategy/analytics inputs and operational acceptance.
 
-## Milestone 3 — Controlled execution
+## Milestone 3 — Controlled execution (paper and live)
 
-- Kite order placement behind an explicit, separately enabled configuration.
-- Order reconciliation.
-- Margin checks.
-- Partial-fill handling.
-- Rule-based exits and post-trade thesis monitoring.
+**Target:** one shared decision/risk/order-intent path with separately selected
+paper and live broker adapters. Paper remains default; live remains disabled
+until all operational gates and explicit session authorization pass.
+
+- Event-driven, low-latency market-event decision runtime and measured
+  tick-to-decision/tick-to-broker-ack latency.
+- Shared immutable order-intent contract and execution-mode router.
+- Paper lifecycle parity: idempotency, acknowledgements, partial fills,
+  cancellations, fees/slippage, positions, exits and reconciliation.
+- Actual authenticated Kite order placement, modification and cancellation;
+  broker order/trade/position/funds/margin updates and recovery.
+- Stable client idempotency identity and safe handling of ambiguous submit
+  outcomes; no blind resubmission.
+- Pre-trade risk, margin, exposure, liquidity, price collars and session-level
+  authorization; persistent kill switch and emergency risk-reduction policy.
+- Startup/reconnect/continuous broker reconciliation; mismatch blocks new
+  risk-increasing orders.
+- Shadow evaluation and representative paper soak before a separately
+  authorized, tightly limited live pilot.
+
+**Current status:** architecture documented; actual live Kite order API
+integration and event-driven runtime remain incomplete. The current
+KiteBroker and controlled-execution gateway are not production broker
+integration. Governance P4 envelopes are not operational proof.
 
 ## Milestone 4 — Expansion
 
