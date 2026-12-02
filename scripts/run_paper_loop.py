@@ -36,21 +36,13 @@ from nse_quant.data_platform.native_surface_quack import (
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
 from nse_quant.market_data.decision_event_transport import DecisionEventServer
-from nse_quant.market_data.market_state_history import MarketStateHistoryError
-from nse_quant.market_data.market_state_publication import MarketStateSnapshotError
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
-from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateError
 from nse_quant.market_data.quack_snapshot_boundary import (
-    MarketStateSnapshotUnavailable,
     QuackSnapshotSession,
-    connect_reader,
 )
 from nse_quant.market_data.replay_provider import (
     ReplayExhaustedError,
     ReplayMarketDataProvider,
-)
-from nse_quant.market_data.snapshot_market_data_store import (
-    open_market_state_snapshot_store,
 )
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
@@ -730,27 +722,6 @@ def main() -> int:
                         elif decision_event_server is not None:
                             last_decision_snapshot_id = snapshot_id
                 print(result)
-
-            except (
-                MarketStateSnapshotError,
-                MarketStateSnapshotUnavailable,
-                MarketStateHistoryError,
-                PublishedMarketStateError,
-            ) as exc:
-                result = {
-                    "status": "market_state_snapshot_unavailable",
-                    "symbol": primary_symbol,
-                    "reasons": [str(exc)],
-                    "checks": {"snapshot_validated": False},
-                    "evidence": {},
-                }
-                print(result)
-                notifier.send(f"NSE Quant: market-state snapshot unavailable: {exc}")
-                decision.save_system_event(
-                    run_id,
-                    event_type="market_state_snapshot_unavailable",
-                    payload={"error": str(exc), "error_type": type(exc).__name__},
-                )
 
             except ReplayExhaustedError:
                 print("Replay exhausted. Paper loop stopped.")
