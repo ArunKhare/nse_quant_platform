@@ -35,7 +35,6 @@ from nse_quant.data_platform.native_surface_quack import (
 )
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
-from nse_quant.market_data.decision_event_transport import DecisionEventServer
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
 from nse_quant.market_data.quack_snapshot_boundary import (
     QuackSnapshotSession,
@@ -287,7 +286,6 @@ def main() -> int:
         raise ValueError("--context-poll-seconds must be positive")
 
     heartbeat: RedisProcessHeartbeatWorker | None = None
-    decision_event_server: DecisionEventServer | None = None
     quack_session: Any | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(paper_orders_store_path().with_suffix(".lock"))
     if process_lock is not None:
@@ -560,24 +558,9 @@ def main() -> int:
     loop_failed = False
     failure_error: BaseException | None = None
     stop_capture = threading.Event()
-    decision_event_wakeup = threading.Event()
-    last_event_evaluation = time.monotonic()
     capture_thread: threading.Thread | None = None
 
     try:
-        if replay_mode and settings.decision_event_transport.enabled:
-            decision_event_server = DecisionEventServer(
-                host=settings.decision_event_transport.host,
-                port=settings.decision_event_transport.port,
-                token=str(settings.decision_event_transport.token),
-                on_event=lambda event: decision_event_wakeup.set(),
-                on_fault=lambda reason: decision_event_wakeup.set(),
-            )
-            decision_event_server.start()
-            print(
-                "Authenticated decision-event listener:",
-                f"{settings.decision_event_transport.host}:{decision_event_server.port}",
-            )
         if replay_mode:
             print("Replay mode uses isolated temporary market-data storage.")
 
@@ -625,8 +608,6 @@ def main() -> int:
         spot_price: float | None = None
 
         while time.monotonic() < end_time:
-            if decision_event_server is not None and decision_event_server.fault is not None:
-                raise RuntimeError("decision_event_transport_fault: " + decision_event_server.fault)
             if heartbeat is not None:
                 try:
                     heartbeat.publish("running")
@@ -697,32 +678,14 @@ def main() -> int:
                     if current_context is not None:
                         snapshot_id = str(current_context.get("bundle_id") or "")
 
-                if decision_event_server is not None and (
-                    not decision_event_server.connected
-                    or decision_event_server.last_event is None
-                    or snapshot_id == last_decision_snapshot_id
-                ):
-                    result = {
-                        "status": "awaiting_decision_event_or_new_snapshot",
-                        "symbol": primary_symbol,
-                        "event_id": (
-                            decision_event_server.last_event.event_id
-                            if decision_event_server.last_event is not None
-                            else None
-                        ),
-                        "event_transport_connected": decision_event_server.connected,
-                    }
-                else:
-                    context_key = snapshot_id if not replay_mode else None
-                    if not replay_mode and context_key == last_decision_snapshot_id:
-                        time.sleep(args.context_poll_seconds)
-                        continue
-                    with db_lock:
-                        result = loop.run_once()
-                    if not replay_mode:
-                        last_decision_snapshot_id = context_key
-                    elif decision_event_server is not None:
-                        last_decision_snapshot_id = snapshot_id
+                context_key = snapshot_id if not replay_mode else None
+                if not replay_mode and context_key == last_decision_snapshot_id:
+                    time.sleep(args.context_poll_seconds)
+                    continue
+                with db_lock:
+                    result = loop.run_once()
+                if not replay_mode:
+                    last_decision_snapshot_id = context_key
                 print(result)
 
             except ReplayExhaustedError:
@@ -807,21 +770,11 @@ def main() -> int:
                 reasons = ", ".join(result.get("reasons", []))
                 notifier.send(f"NSE Quant: {result.get('status')} {reasons}".strip())
 
-            if decision_event_server is not None:
-                if decision_event_wakeup.is_set():
-                    remaining = 1.0 - (time.monotonic() - last_event_evaluation)
-                    if remaining > 0:
-                        time.sleep(remaining)
-                    decision_event_wakeup.clear()
-                    last_event_evaluation = time.monotonic()
-                else:
-                    decision_event_wakeup.wait(settings.runtime.loop_interval_seconds)
-            else:
-                time.sleep(
-                    args.context_poll_seconds
-                    if not replay_mode
-                    else settings.runtime.loop_interval_seconds
-                )
+            time.sleep(
+                args.context_poll_seconds
+                if not replay_mode
+                else settings.runtime.loop_interval_seconds
+            )
 
     except KeyboardInterrupt:
         print("Paper loop interrupted.")
@@ -842,8 +795,6 @@ def main() -> int:
         )
 
     finally:
-        if decision_event_server is not None:
-            decision_event_server.close()
         if quack_session is not None:
             try:
                 quack_session.close()
