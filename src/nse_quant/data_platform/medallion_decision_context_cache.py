@@ -166,7 +166,7 @@ def warmup_decision_context(
                 relay_root=relay_root,
             )
             cache.refresh()
-        except Exception:
+        except Exception:  # noqa: BLE001
             # Startup warmup must not prevent position monitoring from starting.
             # The normal relay cycle retries and records the operational fault.
             pass
