@@ -483,3 +483,31 @@ No parallel implementation. Complete and validate each stage before advancing:
 Live and historical enriched option-stream source events now have bounded owner-managed import paths into unified `medallion.duckdb` Bronze. Exact event/envelope/payload identity, source batch/audit lineage and source clocks are preserved in durable migration receipts. Silver and Gold are built on the same owner connection. The read-only Bronze inventory reconciliation utility verifies source/target event identity, payloads, batch lineage and migration receipts. User-confirmed focused QA passed for live import, historical import and reconciliation on 2026-12-01. The source sidecars remain read-only for rollback; the standalone option-stream worker must not run concurrently with the unified owner.
 
 The live native option-chain journal integration and the owner-managed native IV30 sidecar migration/replay path are implemented. The inventory and combined reconciliation utilities are also implemented, including option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity and native IV30 Bronze/Silver replay parity. Actual source-file migration and complete inventory/reconciliation reports remain operator-run acceptance gates; backup/restore and rollback acceptance remain open. No source deletion, sidecar retirement, writer cutover or decision-eligibility change is authorized.
+
+## Live paper-loop decision-context cutover guard (2026-12-02)
+
+The live `run_paper_loop.py` now reads only receipt-confirmed immutable
+contexts through the existing `medallion_decision_context_relay.read_received_contexts`
+interface. The reader selects a context for the configured symbol only when
+its `market_as_of` and `knowledge_cutoff` are no later than the decision clock
+and its market age is within the configured runtime freshness limit. It does
+not open `medallion.duckdb` and does not read Bronze or Silver.
+
+The existing relay contract explicitly requires
+`decision_eligibility_asserted=false`. Accordingly, `DecisionLoop` audits the
+received bundle identity and fails closed for new entries when context is
+missing, stale, or not decision-eligible. Existing position monitoring and
+exit handling continue before this new-entry gate. Isolated replay and legacy
+compatibility runners without the live context provider retain their existing
+behavior.
+
+This is a safety guard and first consumer-wiring step, **not completion of the
+DecisionLoop migration**. The legacy feature services and evidence plugins are
+still present and are still used to calculate the current feature/exit context.
+The six Gold members have not yet been adapted into the strategy's canonical
+feature/evidence interfaces; no entry can be enabled merely by receiving a
+bundle. The remaining cutover must implement and test the versioned strategy
+adapter, persist the exact consumed bundle/evaluation/policy pins in
+`decisions.duckdb`, and remove legacy analytics reads only after parity,
+replay, freshness, rollback and all-consumer acceptance gates pass. No
+legacy database or sidecar is deleted by this guard.
