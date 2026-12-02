@@ -50,6 +50,10 @@ from nse_quant.data_platform.medallion_har_rv_gold import (
     publish_har_rv_gold,
 )
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
+from nse_quant.data_platform.medallion_regime_assembler import (
+    RegimeSourceUnavailable,
+    assemble_regime_inputs,
+)
 from nse_quant.data_platform.medallion_market_candles import (
     initialize_market_candles_silver,
     normalize_historical_candle_session,
@@ -813,6 +817,18 @@ class MedallionCaptureConsumer:
             initialize_multi_timeframe_gold(conn)
             initialize_har_rv_gold(conn)
             initialize_vrp_gold(conn)
+            medallion_regime_gold.initialize(conn)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.institutional_regime_gold_schedule (
+                    underlying VARCHAR PRIMARY KEY,
+                    last_attempt_at TIMESTAMPTZ NOT NULL,
+                    last_status VARCHAR NOT NULL,
+                    last_build_id VARCHAR,
+                    last_error VARCHAR
+                )
+                """
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.har_rv_gold_schedule (
@@ -1209,6 +1225,111 @@ class MedallionCaptureConsumer:
         except BaseException:
             silver.close()
             raise
+
+    def _run_institutional_regime_gold_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+        max_underlyings: int = 5,
+        interval_seconds: int = 900,
+    ) -> list[dict[str, object]]:
+        """Build due v5 regime observations from exact-replayed governed sources."""
+        if not self.native_surface_underlyings:
+            return []
+        calendar = self.trading_calendar
+        if calendar is None:
+            raise RuntimeError("INSTITUTIONAL_REGIME_GOVERNED_CALENDAR_UNAVAILABLE")
+        captured_at = now or datetime.now(UTC)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("INSTITUTIONAL_REGIME_OWNER_CLOCK_MUST_BE_AWARE")
+        if max_underlyings <= 0 or interval_seconds <= 0:
+            raise ValueError("INSTITUTIONAL_REGIME_SCHEDULE_BOUNDS_INVALID")
+        medallion_regime_gold.initialize(conn)
+        scheduled = {
+            str(row[0]): row[1]
+            for row in conn.execute(
+                """
+                SELECT underlying, last_attempt_at
+                FROM medallion_audit.institutional_regime_gold_schedule
+                """
+            ).fetchall()
+        }
+        due = [
+            underlying
+            for underlying in self.native_surface_underlyings
+            if scheduled.get(underlying) is None
+            or (captured_at - scheduled[underlying]).total_seconds() >= interval_seconds
+        ][:max_underlyings]
+        outcomes: list[dict[str, object]] = []
+        for underlying in due:
+            status = "FAILED"
+            build_id: str | None = None
+            error: str | None = None
+            try:
+                inputs, pins, market_as_of = assemble_regime_inputs(
+                    conn,
+                    underlying=underlying,
+                    as_of=captured_at,
+                    calendar=calendar,
+                )
+                receipt = medallion_regime_gold.publish(
+                    conn,
+                    underlying=underlying,
+                    inputs=inputs,
+                    source_pins=pins,
+                    market_as_of=market_as_of,
+                    knowledge_cutoff=captured_at,
+                    evaluated_at=max(datetime.now(UTC), captured_at),
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+                if receipt.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("REGIME_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+                status = str(receipt.get("status", "FAILED"))
+                build_id_value = receipt.get("build_id")
+                build_id = str(build_id_value) if build_id_value else None
+                outcome: dict[str, object] = {
+                    "family": "institutional_regime",
+                    "underlying": underlying,
+                    **receipt,
+                    "decision_eligibility_asserted": False,
+                }
+            except RegimeSourceUnavailable as exc:
+                status = "BLOCKED"
+                error = str(exc)[:512]
+                outcome = {
+                    "family": "institutional_regime",
+                    "underlying": underlying,
+                    "status": status,
+                    "reason": error,
+                    "decision_eligibility_asserted": False,
+                }
+            except Exception as exc:
+                status = "FAILED"
+                error = f"{type(exc).__name__}:{str(exc)[:480]}"
+                outcome = {
+                    "family": "institutional_regime",
+                    "underlying": underlying,
+                    "status": status,
+                    "reason": error,
+                    "decision_eligibility_asserted": False,
+                }
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.institutional_regime_gold_schedule
+                    (underlying, last_attempt_at, last_status, last_build_id, last_error)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (underlying) DO UPDATE SET
+                    last_attempt_at = excluded.last_attempt_at,
+                    last_status = excluded.last_status,
+                    last_build_id = excluded.last_build_id,
+                    last_error = excluded.last_error
+                """,
+                [underlying, captured_at, status, build_id, error],
+            )
+            outcomes.append(outcome)
+        return outcomes
 
     def _run_india_vix_history_import_cycle(self, conn: duckdb.DuckDBPyConnection) -> dict[str, object] | None:
         """Import the configured immutable historical VIX file through the owner."""
@@ -3188,6 +3309,7 @@ class MedallionCaptureConsumer:
                 outcomes.extend(self._run_spot_features_gold_cycle(conn))
                 outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
                 outcomes.extend(self._run_har_rv_gold_cycle(conn))
+                outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
                     option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
                         conn,
@@ -3267,6 +3389,7 @@ class MedallionCaptureConsumer:
                         )
                     try:
                         outcomes.extend(self._run_har_rv_gold_cycle(conn))
+                        outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
                     except Exception as exc:
                         outcomes.append(
                             {

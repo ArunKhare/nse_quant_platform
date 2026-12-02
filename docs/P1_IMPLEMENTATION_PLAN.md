@@ -1004,7 +1004,13 @@ minimum history requirements and strict internal-CM/Black-76 source rules are
 unchanged; this contract does not substitute ATM skew, live India VIX or a
 proxy. Decision eligibility remains false.
 
-This is the persistence/replay tranche only. The owner-cycle source assembler
-and scheduler that derive the required inputs and four source pins from
-governed Silver and existing Gold artifacts are still outstanding. Continuous
-regime coverage and atomic common-context publication therefore remain open.
+This is the persistence/replay tranche only. The owner-cycle source assembler and durable scheduler are now implemented in
+`medallion_regime_assembler.py` and the Medallion single-writer lifecycle. The
+assembler exact-replays native S2 recordings, derives 268 complete daily OHLCV
+sessions from canonical historical 1-minute Silver candles, reads point-in-time
+India VIX EOD history and constructs 40-session Black-76 RR25 history. It pins
+the four source manifests and fails closed when any source gate is unavailable.
+The scheduler persists per-underlying attempts in `medallion_audit` and runs in
+both bounded `run_once` and continuous owner cycles. This implementation is
+pending focused and full local QA. Continuous regime coverage and atomic
+common-context publication therefore remain open.

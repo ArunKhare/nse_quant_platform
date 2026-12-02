@@ -1187,3 +1187,46 @@ def test_owner_black76_gold_schedule_is_durable_and_idempotent(tmp_path, monkeyp
     finally:
         conn.close()
 
+
+
+
+def test_regime_owner_schedule_persists_blocked_source_and_respects_cadence(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.native_surface_underlyings = ("NIFTY",)
+    consumer.trading_calendar = NSETradingCalendar()
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    first_at = datetime(2026, 12, 2, 6, 0, tzinfo=UTC)
+    conn, _store, _ledger = consumer._open_store()
+    try:
+        first = consumer._run_institutional_regime_gold_cycle(conn, now=first_at)
+        second = consumer._run_institutional_regime_gold_cycle(
+            conn, now=first_at + timedelta(seconds=30)
+        )
+        assert first[0]["status"] == "BLOCKED"
+        assert first[0]["reason"] == "native_surface_history_unavailable"
+        assert second == []
+        schedule = conn.execute(
+            """
+            SELECT underlying, last_status, last_error
+            FROM medallion_audit.institutional_regime_gold_schedule
+            """
+        ).fetchall()
+        assert schedule == [("NIFTY", "BLOCKED", "native_surface_history_unavailable")]
+    finally:
+        conn.close()
+    restarted = _consumer(tmp_path, journal_root)
+    restarted.native_surface_underlyings = ("NIFTY",)
+    restarted.trading_calendar = NSETradingCalendar()
+    conn, _store, _ledger = restarted._open_store()
+    try:
+        retry = restarted._run_institutional_regime_gold_cycle(
+            conn, now=first_at + timedelta(seconds=60)
+        )
+        assert retry == []
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.institutional_regime_gold_schedule"
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
