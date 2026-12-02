@@ -104,6 +104,7 @@ def test_live_reader_requires_positive_freshness_limit(monkeypatch: pytest.Monke
             max_age_seconds=0,
         )
 
+
 def test_live_context_gate_runs_before_legacy_analytics_when_no_positions() -> None:
     loop = DecisionLoop.__new__(DecisionLoop)
     events: list[dict[str, Any]] = []
@@ -185,6 +186,7 @@ def test_decision_audit_persists_exact_gold_evaluation_and_policy_pins() -> None
     assert audit["strategy_version_id"] == "3" * 64
     assert audit["legacy_analytics_read"] is False
     assert "payload" not in audit["member_pins"]["spot_features"]
+
 
 def _strategy_context_document() -> dict[str, Any]:
     families = {
