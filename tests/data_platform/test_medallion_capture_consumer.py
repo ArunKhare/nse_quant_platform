@@ -858,8 +858,15 @@ def test_owner_records_latest_native_surface_with_fresh_forward_and_frozen_rate(
         },
     )
 
+    class _ScheduleConnection:
+        def execute(self, *_args: Any, **_kwargs: Any) -> _ScheduleConnection:
+            return self
+
+        def fetchone(self) -> None:
+            return None
+
     result = consumer._run_native_surface_recording_cycle(
-        cast(Any, object()),
+        cast(Any, _ScheduleConnection()),
         cast(Any, object()),
         underlying="NIFTY",
         session_day=date(2026, 11, 30),

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 
@@ -26,7 +26,9 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
             max_instruments_per_cycle=5,
             instruments=[SimpleNamespace(symbol="NIFTY", instrument_token=256265)],
         ),
+        trading_calendar=cast(Any, object()),
         native_surface_underlyings=("NIFTY",),
+        kite_forward_provider=cast(Any, object()),
         vrp_minimum_by_underlying={"NIFTY": 0.0},
     )
 
