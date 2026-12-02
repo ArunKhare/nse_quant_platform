@@ -620,7 +620,7 @@ def main() -> int:
             capture_thread.start()
         end_time = time.monotonic() + args.seconds
         result: dict[str, Any] = {}
-        last_decision_snapshot_id: str | None = None
+        last_decision_snapshot_id: str | None = "__UNSEEN__"
         candle_minute: datetime | None = None
         spot_price: float | None = None
 
@@ -691,34 +691,11 @@ def main() -> int:
                 )
 
             try:
-                if not replay_mode:
-                    snapshot_payload = read_published_market_state_payload(
-                        market_state_root=market_data_store_path().parent.parent / "market_state",
-                        max_age_seconds=float(settings.runtime.stale_seconds),
-                        quack_session=quack_session,
-                        quack_max_age_seconds=(
-                            settings.quack.max_age_seconds if quack_session is not None else None
-                        ),
-                    )
-                    snapshot_id = str(snapshot_payload["snapshot_id"])
-                    snapshot_updated = snapshot_id != active_snapshot_id
-                    if snapshot_updated:
-                        market_store.refresh_from_snapshot(
-                            snapshot_payload,
-                            max_age_seconds=float(settings.runtime.stale_seconds),
-                        )
-                        active_snapshot_id = snapshot_id
-                    if published_provider is None:
-                        raise PublishedMarketStateError("published_snapshot_provider_unavailable")
-                    published_provider.update(snapshot_payload)
-                    latest_feature = snapshot_payload.get("spot", {}).get("latest_feature")
-                    if isinstance(latest_feature, dict):
-                        feature_ts = latest_feature.get("ts")
-                        if isinstance(feature_ts, str):
-                            candle_minute = datetime.fromisoformat(feature_ts)
-                        spot_price_value = latest_feature.get("close")
-                        if isinstance(spot_price_value, (int, float)):
-                            spot_price = float(spot_price_value)
+                snapshot_id: str | None = None
+                if not replay_mode and decision_context_cache is not None:
+                    current_context = decision_context_cache.get(primary_symbol, datetime.now(UTC))
+                    if current_context is not None:
+                        snapshot_id = str(current_context.get("bundle_id") or "")
 
                 if decision_event_server is not None and (
                     not decision_event_server.connected
@@ -736,10 +713,21 @@ def main() -> int:
                         "event_transport_connected": decision_event_server.connected,
                     }
                 else:
-                    with db_lock:
-                        result = loop.run_once()
-                    if decision_event_server is not None:
-                        last_decision_snapshot_id = snapshot_id
+                    context_key = snapshot_id if not replay_mode else None
+                    if not replay_mode and context_key == last_decision_snapshot_id:
+                        result = {
+                            "status": "awaiting_new_medallion_context",
+                            "symbol": primary_symbol,
+                            "context_bundle_id": context_key,
+                            "decision_eligibility_granted": False,
+                        }
+                    else:
+                        with db_lock:
+                            result = loop.run_once()
+                        if not replay_mode:
+                            last_decision_snapshot_id = context_key
+                        elif decision_event_server is not None:
+                            last_decision_snapshot_id = snapshot_id
                 print(result)
 
             except (
