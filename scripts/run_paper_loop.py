@@ -427,13 +427,16 @@ def main() -> int:
         run_id = uuid4().hex
         decision = DecisionRepository(decisions_store.conn)
 
-        print(
-            "provider:",
-            type(provider).__module__,
-            type(provider).__name__,
-            "has_resolver:",
-            hasattr(provider, "resolve_spot_instrument_token"),
-        )
+        if provider is None:
+            print("provider: receipt-confirmed Medallion decision context")
+        else:
+            print(
+                "provider:",
+                type(provider).__module__,
+                type(provider).__name__,
+                "has_resolver:",
+                hasattr(provider, "resolve_spot_instrument_token"),
+            )
 
         def resolve_spot_token(symbol: str) -> int:
             if symbol != settings.market_data.default_symbol or spot_token is None:
