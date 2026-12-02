@@ -23,6 +23,16 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def test_clock_parses_aware_iso_strings_and_rejects_naive_values() -> None:
+    parsed = context._clock("2026-12-02T07:45:51+05:30", "TEST_CLOCK")
+    assert parsed == datetime(2026, 12, 2, 2, 15, 51, tzinfo=UTC)
+    with pytest.raises(
+        context.DecisionContextRejected,
+        match="DECISION_CONTEXT_TEST_CLOCK_MUST_BE_AWARE",
+    ):
+        context._clock("2026-12-02T07:45:51", "TEST_CLOCK")
+
+
 def _job(
     ledger: AuditLedger,
     command: str,

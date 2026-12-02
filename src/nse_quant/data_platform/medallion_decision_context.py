@@ -70,7 +70,18 @@ def _pin(value: object) -> bool:
 
 
 def _clock(value: object, field: str) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise DecisionContextRejected(
+                f"DECISION_CONTEXT_{field}_MUST_BE_AWARE"
+            ) from exc
+    if (
+        not isinstance(value, datetime)
+        or value.tzinfo is None
+        or value.utcoffset() is None
+    ):
         raise DecisionContextRejected(f"DECISION_CONTEXT_{field}_MUST_BE_AWARE")
     return value.astimezone(UTC)
 
