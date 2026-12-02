@@ -43,9 +43,12 @@ def _member_payload(
     family: str,
 ) -> Mapping[str, Any]:
     member = _mapping(members.get(family), f"{family.upper()}_MEMBER")
+    if member.get("decision_eligibility_asserted") is not False:
+        raise MedallionStrategyContextRejected(
+            f"STRATEGY_CONTEXT_{family.upper()}_ELIGIBILITY_INVALID"
+        )
     if (
-        member.get("decision_eligibility_asserted") is not False
-        or not _pin(member.get("build_id"))
+        not _pin(member.get("build_id"))
         or not _pin(member.get("payload_sha256"))
         or not _pin(member.get("source_manifest_sha256"))
         or not isinstance(member.get("job_id"), str)
@@ -128,7 +131,14 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         policy = evidence.get("policy_snapshot")
         if not isinstance(evaluations, Mapping) or set(evaluations) != set(MEMBER_KEYS):
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_EVALUATION_SCOPE_INVALID")
-        if not isinstance(policy, Mapping) or not isinstance(policy.get("family_roles"), Mapping):
+        if (
+            not isinstance(policy, Mapping)
+            or not isinstance(policy.get("family_roles"), Mapping)
+            or not _pin(evidence.get("policy_snapshot_id"))
+            or not _pin(evidence.get("policy_snapshot_sha256"))
+            or not isinstance(evidence.get("registry_version"), str)
+            or not evidence.get("registry_version")
+        ):
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_POLICY_SNAPSHOT_INVALID")
         if set(policy["family_roles"]) != set(MEMBER_KEYS):
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_POLICY_FAMILY_SCOPE_INVALID")
