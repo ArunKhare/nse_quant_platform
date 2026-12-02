@@ -260,7 +260,14 @@ class DecisionEventPublisher:
     ) -> MarketEventEnvelope | None:
         if self.fault is not None:
             return None
-        return self.events.publish(instrument_token, normalized_tick, received_at=received_at)
+        try:
+            event = self.events.publish(instrument_token, normalized_tick, received_at=received_at)
+        except Exception as exc:  # noqa: BLE001
+            self.latch_fault(f"DECISION_EVENT_ENCODE_FAILED:{type(exc).__name__}")
+            return None
+        if event is None and self.events.fault is not None:
+            self.latch_fault(self.events.fault)
+        return event
 
     def latch_fault(self, reason: str) -> None:
         with self._fault_lock:
@@ -339,6 +346,7 @@ class DecisionEventServer:
         self._hmac = hmac
         self._lock = threading.Lock()
         self._fault: str | None = None
+        self._connected = threading.Event()
         self._continuity: MarketEventContinuity | None = None
         self._last_event: MarketEventEnvelope | None = None
         self._stopping = False
@@ -388,6 +396,7 @@ class DecisionEventServer:
 
     def _set_fault(self, reason: str) -> None:
         with self._lock:
+            self._connected.clear()
             if self._fault is None and not self._stopping:
                 self._fault = reason
 
@@ -415,11 +424,16 @@ class DecisionEventServer:
 
     def close(self) -> None:
         self._stopping = True
+        self._connected.clear()
         if self._thread is not None:
             self._server.shutdown()
         self._server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+
+    @property
+    def connected(self) -> bool:
+        return self._connected.is_set()
 
     @property
     def fault(self) -> str | None:
