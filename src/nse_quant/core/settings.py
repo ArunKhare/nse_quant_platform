@@ -54,6 +54,36 @@ class StorageSettings(BaseModel):
     db_threads: int = 2
 
 
+class DecisionEventTransportSettings(BaseModel):
+    """Authenticated loopback TCP event channel shared by capture and paper processes."""
+
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = Field(default=8767, ge=1024, le=65535, strict=True)
+    token: str | None = Field(default=None, repr=False)
+    max_queue_size: int = Field(default=8192, ge=1, le=100_000, strict=True)
+
+    @field_validator("host")
+    @classmethod
+    def validate_loopback_host(cls, value: str) -> str:
+        if value not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("decision_event_transport_must_bind_to_loopback")
+        return value
+
+    @field_validator("token")
+    @classmethod
+    def validate_token(cls, value: str | None) -> str | None:
+        if value is not None and re.fullmatch(r"[A-Za-z0-9_-]{43}", value) is None:
+            raise ValueError("decision_event_transport_token_must_be_32_byte_urlsafe_token")
+        return value
+
+    @model_validator(mode="after")
+    def require_token_when_enabled(self) -> Self:
+        if self.enabled and not self.token:
+            raise ValueError("decision_event_transport_enabled_requires_DECISION_EVENT_TRANSPORT__TOKEN")
+        return self
+
+
 class QuackSettings(BaseModel):
     """Optional, loopback-only Quack transport for immutable market-state snapshots."""
 
@@ -1006,6 +1036,7 @@ class Settings(BaseSettings):
     market_data: MarketDataSettings = Field(default_factory=MarketDataSettings)
     notifier: NotifierSettings = Field(default_factory=NotifierSettings)
     redis_url: str | None = Field(default=None, repr=False)
+    decision_event_transport: DecisionEventTransportSettings = Field(default_factory=DecisionEventTransportSettings)
     quack: QuackSettings = Field(default_factory=QuackSettings)
     native_surface_quack: NativeSurfaceQuackSettings = Field(default_factory=NativeSurfaceQuackSettings)
     native_iv30: NativeIV30Settings = Field(default_factory=NativeIV30Settings)
