@@ -84,10 +84,17 @@ def normalize_policy_snapshot(policy: dict[str, Any]) -> dict[str, Any]:
         strategy_config_sha = _sha(_canonical(strategy_config))
         strategy_version_id = _sha(_canonical([strategy_id, strategy_config_sha]))
     else:
-        strategy_config_sha = policy.get("strategy_config_sha256")
-        strategy_version_id = policy.get("strategy_version_id")
-        if not _pin(strategy_config_sha) or not _pin(strategy_version_id):
+        supplied_strategy_config_sha = policy.get("strategy_config_sha256")
+        supplied_strategy_version_id = policy.get("strategy_version_id")
+        if (
+            not isinstance(supplied_strategy_config_sha, str)
+            or not isinstance(supplied_strategy_version_id, str)
+            or not _pin(supplied_strategy_config_sha)
+            or not _pin(supplied_strategy_version_id)
+        ):
             raise EvidenceRegistryRejected("EVIDENCE_STRATEGY_VERSION_PINS_INVALID")
+        strategy_config_sha = supplied_strategy_config_sha
+        strategy_version_id = supplied_strategy_version_id
         if _sha(_canonical([strategy_id, strategy_config_sha])) != strategy_version_id:
             raise EvidenceRegistryRejected("EVIDENCE_STRATEGY_VERSION_ID_MISMATCH")
     document = {
