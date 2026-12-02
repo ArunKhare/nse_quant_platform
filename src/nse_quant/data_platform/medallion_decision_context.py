@@ -16,14 +16,20 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     COMMAND as MULTI_TIMEFRAME_COMMAND,
+)
+from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     read_multi_timeframe_gold,
 )
 from nse_quant.data_platform.medallion_spot_features_gold import (
     COMMAND as SPOT_FEATURES_COMMAND,
+)
+from nse_quant.data_platform.medallion_spot_features_gold import (
     read_spot_features_gold,
 )
 from nse_quant.data_platform.option_stream_gold import (
     COMMAND as OPTION_CHAIN_COMMAND,
+)
+from nse_quant.data_platform.option_stream_gold import (
     VERSION as OPTION_CHAIN_VERSION,
 )
 
@@ -52,9 +58,7 @@ class DecisionContextRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
 def _sha(raw: bytes) -> str:
@@ -62,11 +66,7 @@ def _sha(raw: bytes) -> str:
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _clock(value: object, field: str) -> datetime:
@@ -74,14 +74,8 @@ def _clock(value: object, field: str) -> datetime:
         try:
             value = datetime.fromisoformat(value)
         except ValueError as exc:
-            raise DecisionContextRejected(
-                f"DECISION_CONTEXT_{field}_MUST_BE_AWARE"
-            ) from exc
-    if (
-        not isinstance(value, datetime)
-        or value.tzinfo is None
-        or value.utcoffset() is None
-    ):
+            raise DecisionContextRejected(f"DECISION_CONTEXT_{field}_MUST_BE_AWARE") from exc
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise DecisionContextRejected(f"DECISION_CONTEXT_{field}_MUST_BE_AWARE")
     return value.astimezone(UTC)
 
@@ -98,9 +92,7 @@ def initialize(conn: Any) -> None:
         'CREATE TABLE IF NOT EXISTS "gold"."decision_context_schema_versions" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
-    versions = conn.execute(
-        'SELECT version,definition FROM "gold"."decision_context_schema_versions"'
-    ).fetchall()
+    versions = conn.execute('SELECT version,definition FROM "gold"."decision_context_schema_versions"').fetchall()
     if versions and versions != [(1, VERSION)]:
         raise DecisionContextRejected("DECISION_CONTEXT_SCHEMA_UNSUPPORTED")
     conn.execute(
@@ -152,24 +144,28 @@ def initialize(conn: Any) -> None:
         """
     )
     expected = (
-        "bundle_id", "version", "symbol", "instrument_token", "market_as_of",
-        "knowledge_cutoff", "publication_seq", "feature_set_version",
-        "member_manifest_sha256", "members", "payload", "payload_sha256",
-        "job_id", "published_at", "publication_asserted",
+        "bundle_id",
+        "version",
+        "symbol",
+        "instrument_token",
+        "market_as_of",
+        "knowledge_cutoff",
+        "publication_seq",
+        "feature_set_version",
+        "member_manifest_sha256",
+        "members",
+        "payload",
+        "payload_sha256",
+        "job_id",
+        "published_at",
+        "publication_asserted",
         "decision_eligibility_asserted",
     )
-    actual = tuple(
-        str(row[1])
-        for row in conn.execute(
-            "PRAGMA table_info('gold.decision_context_bundles')"
-        ).fetchall()
-    )
+    actual = tuple(str(row[1]) for row in conn.execute("PRAGMA table_info('gold.decision_context_bundles')").fetchall())
     if actual != expected:
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_SCHEMA_UNSUPPORTED")
     if not versions:
-        if conn.execute(
-            'SELECT 1 FROM "gold"."decision_context_bundles" LIMIT 1'
-        ).fetchone():
+        if conn.execute('SELECT 1 FROM "gold"."decision_context_bundles" LIMIT 1').fetchone():
             raise DecisionContextRejected("DECISION_CONTEXT_PARTIAL_SCHEMA_NOT_ADOPTABLE")
         conn.execute(
             'INSERT INTO "gold"."decision_context_schema_versions" VALUES (1,?)',
@@ -215,20 +211,10 @@ def _verify_job(
         or jobs[0][3].tzinfo is None
         or (expected_scope is not None and jobs[0][4] != expected_scope)
         or (expected_config_hash is not None and jobs[0][5] != expected_config_hash)
-        or [(row[0], row[1]) for row in events]
-        != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
-        or any(
-            not isinstance(row[2], datetime) or row[2].tzinfo is None
-            for row in events
-        )
-        or (
-            knowledge_cutoff is not None
-            and any(row[2].astimezone(UTC) > knowledge_cutoff for row in events)
-        )
-        or (
-            knowledge_cutoff is not None
-            and jobs[0][3].astimezone(UTC) > knowledge_cutoff
-        )
+        or [(row[0], row[1]) for row in events] != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+        or any(not isinstance(row[2], datetime) or row[2].tzinfo is None for row in events)
+        or (knowledge_cutoff is not None and any(row[2].astimezone(UTC) > knowledge_cutoff for row in events))
+        or (knowledge_cutoff is not None and jobs[0][3].astimezone(UTC) > knowledge_cutoff)
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_AUDIT_INVALID")
 
@@ -297,10 +283,16 @@ def _option_chain_member(
         or not _pin(document.get("silver_context_sha256"))
         or not isinstance(bronze, dict)
         or not _pin(bronze.get("recording_fingerprint"))
-        or any(not isinstance(bronze.get(key), str) or not bronze[key] for key in (
-            "snapshot_id", "capture_event_id", "envelope_hash",
-            "recording_fingerprint", "source_label",
-        ))
+        or any(
+            not isinstance(bronze.get(key), str) or not bronze[key]
+            for key in (
+                "snapshot_id",
+                "capture_event_id",
+                "envelope_hash",
+                "recording_fingerprint",
+                "source_label",
+            )
+        )
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_CONTEXT_INVALID")
     try:
@@ -311,10 +303,7 @@ def _option_chain_member(
     recorded_clock = _clock(recorded_at, "OPTION_CHAIN_RECORDED_AT")
     attempt_clock = _clock(attempts[0][1], "OPTION_CHAIN_ATTEMPT_AT")
     observation_clock = _clock(observations[0][2], "OPTION_CHAIN_OBSERVATION_AT")
-    if (
-        event_clock > market_as_of
-        or max(recorded_clock, attempt_clock, observation_clock) > knowledge_cutoff
-    ):
+    if event_clock > market_as_of or max(recorded_clock, attempt_clock, observation_clock) > knowledge_cutoff:
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_OUTSIDE_CUTOFF")
     feature_context_sha = str(digest)
     publication_clock = max(recorded_clock, attempt_clock, observation_clock)
@@ -415,12 +404,16 @@ def _gold_member(
             'SELECT published_at FROM "gold"."vrp_builds" WHERE build_id=?',
             [build_id],
         ).fetchone()
-        manifest = _sha(_canonical({
-            "iv30_observation_id": record["iv30_observation_id"],
-            "iv30_surface_sha256": record["iv30_surface_sha256"],
-            "har_rv_build_id": record["har_rv_build_id"],
-            "payload_sha256": record["payload_sha256"],
-        }))
+        manifest = _sha(
+            _canonical(
+                {
+                    "iv30_observation_id": record["iv30_observation_id"],
+                    "iv30_surface_sha256": record["iv30_surface_sha256"],
+                    "har_rv_build_id": record["har_rv_build_id"],
+                    "payload_sha256": record["payload_sha256"],
+                }
+            )
+        )
         source_pins = {
             "iv30_observation_id": record["iv30_observation_id"],
             "iv30_surface_sha256": record["iv30_surface_sha256"],
@@ -444,17 +437,18 @@ def _gold_member(
     else:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_FAMILY_UNSUPPORTED")
     identity_valid = (
-        payload.get("instrument") == f"NSE:{symbol}"
-        if family in {"spot_features", "multi_timeframe", "har_rv"}
-        else payload.get("underlying") == symbol
-    ) if isinstance(payload, dict) else False
+        (
+            payload.get("instrument") == f"NSE:{symbol}"
+            if family in {"spot_features", "multi_timeframe", "har_rv"}
+            else payload.get("underlying") == symbol
+        )
+        if isinstance(payload, dict)
+        else False
+    )
     if (
         not isinstance(payload, dict)
         or not identity_valid
-        or (
-            payload.get("instrument_token") is not None
-            and payload.get("instrument_token") != instrument_token
-        )
+        or (payload.get("instrument_token") is not None and payload.get("instrument_token") != instrument_token)
         or eligible is not False
         or not _pin(record.get("payload_sha256"))
         or not _pin(manifest)
@@ -466,11 +460,7 @@ def _gold_member(
     ):
         raise DecisionContextRejected(f"DECISION_CONTEXT_{family.upper()}_MEMBER_INVALID")
     published_clock = _clock(published[0], f"{family.upper()}_PUBLISHED_AT")
-    if (
-        member_market > market_as_of
-        or member_knowledge > knowledge_cutoff
-        or published_clock > knowledge_cutoff
-    ):
+    if member_market > market_as_of or member_knowledge > knowledge_cutoff or published_clock > knowledge_cutoff:
         raise DecisionContextRejected(f"DECISION_CONTEXT_{family.upper()}_OUTSIDE_CUTOFF")
     _verify_job(
         conn,
@@ -483,16 +473,10 @@ def _gold_member(
             else (
                 f"NSE:{symbol}:{','.join(payload['timeframes'])}:{member_market.isoformat()}"
                 if family == "multi_timeframe"
-                else (
-                    f"NSE:{symbol}:{member_market.isoformat()}"
-                    if family == "har_rv"
-                    else None
-                )
+                else (f"NSE:{symbol}:{member_market.isoformat()}" if family == "har_rv" else None)
             )
         ),
-        expected_config_hash=(
-            manifest if family in {"spot_features", "multi_timeframe", "har_rv"} else None
-        ),
+        expected_config_hash=(manifest if family in {"spot_features", "multi_timeframe", "har_rv"} else None),
     )
     return {
         "build_id": build_id,
@@ -661,8 +645,7 @@ def publish(
         [symbol],
     ).fetchone()
     if head is not None and (
-        market < _clock(head[1], "HEAD_MARKET_AS_OF")
-        or knowledge < _clock(head[2], "HEAD_KNOWLEDGE_CUTOFF")
+        market < _clock(head[1], "HEAD_MARKET_AS_OF") or knowledge < _clock(head[2], "HEAD_KNOWLEDGE_CUTOFF")
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_PUBLICATION_WOULD_ROLL_BACK_HEAD")
     sequence = int(head[0]) + 1 if head is not None else 1
@@ -681,9 +664,22 @@ def publish(
             conn.execute(
                 'INSERT INTO "gold"."decision_context_bundles" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [
-                    bundle_id, VERSION, symbol, instrument_token, market, knowledge,
-                    sequence, feature_set_version, member_manifest_sha, member_manifest,
-                    payload, payload_sha, job_id, published_at, True, False,
+                    bundle_id,
+                    VERSION,
+                    symbol,
+                    instrument_token,
+                    market,
+                    knowledge,
+                    sequence,
+                    feature_set_version,
+                    member_manifest_sha,
+                    member_manifest,
+                    payload,
+                    payload_sha,
+                    job_id,
+                    published_at,
+                    True,
+                    False,
                 ],
             )
             conn.execute(
@@ -740,9 +736,21 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
     if row is None:
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_NOT_FOUND")
     (
-        version, symbol, token, market, knowledge, sequence, feature_set,
-        manifest, members_value, payload_value, payload_sha, job_id,
-        published_at, publication, eligible,
+        version,
+        symbol,
+        token,
+        market,
+        knowledge,
+        sequence,
+        feature_set,
+        manifest,
+        members_value,
+        payload_value,
+        payload_sha,
+        job_id,
+        published_at,
+        publication,
+        eligible,
     ) = row
     members_raw, payload = bytes(members_value), bytes(payload_value)
     if (
@@ -872,8 +880,7 @@ def read_head(conn: Any, *, symbol: str) -> dict[str, Any]:
     if (
         record["publication_seq"] != row[1]
         or _clock(record["market_as_of"], "HEAD_MARKET_AS_OF") != _clock(row[2], "HEAD_MARKET_AS_OF")
-        or _clock(record["knowledge_cutoff"], "HEAD_KNOWLEDGE_CUTOFF")
-        != _clock(row[3], "HEAD_KNOWLEDGE_CUTOFF")
+        or _clock(record["knowledge_cutoff"], "HEAD_KNOWLEDGE_CUTOFF") != _clock(row[3], "HEAD_KNOWLEDGE_CUTOFF")
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_HEAD_MISMATCH")
     return record
@@ -914,10 +921,7 @@ def replay(
     """Revalidate every exact member build and reproduce one published bundle."""
     stored = read(conn, bundle_id=bundle_id)
     document = stored["payload"]
-    member_build_ids = {
-        family: str(document["members"][family]["build_id"])
-        for family in MEMBER_KEYS
-    }
+    member_build_ids = {family: str(document["members"][family]["build_id"]) for family in MEMBER_KEYS}
     result = publish(
         conn,
         symbol=str(stored["symbol"]),
