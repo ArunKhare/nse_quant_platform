@@ -543,7 +543,7 @@ class DecisionLoop:
                             "decision_context": context_audit,
                         }
 
-        if self.context_only_mode:
+        if getattr(self, "context_only_mode", False):
             open_positions = self.positions.get_open_strategy_positions()
             context_status = (
                 "decision_context_unavailable"
