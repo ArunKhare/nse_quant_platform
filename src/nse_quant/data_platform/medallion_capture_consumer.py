@@ -26,6 +26,7 @@ from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackS
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_india_vix_history,
+    medallion_regime_gold,
     medallion_native_option_chain_bronze,
     medallion_native_option_chain_silver,
     native_surface_recording,
@@ -1021,6 +1022,42 @@ class MedallionCaptureConsumer:
                 return self._replay_rbi_session_rate_freeze_on_owner_connection(
                     conn, underlying=underlying, session_id=session_id
                 )
+            finally:
+                conn.close()
+
+    def build_and_publish_institutional_regime(
+        self,
+        *,
+        underlying: str,
+        inputs: dict[str, Any],
+        source_pins: dict[str, str],
+        market_as_of: datetime,
+        knowledge_cutoff: datetime,
+        evaluated_at: datetime,
+    ) -> dict[str, Any]:
+        """Publish one exact-pinned v5 regime observation through the sole owner."""
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                receipt = medallion_regime_gold.publish(
+                    conn,
+                    underlying=underlying,
+                    inputs=inputs,
+                    source_pins=source_pins,
+                    market_as_of=market_as_of,
+                    knowledge_cutoff=knowledge_cutoff,
+                    evaluated_at=evaluated_at,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+                if receipt.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("REGIME_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+                return {
+                    **receipt,
+                    "analytics_version": medallion_regime_gold.VERSION,
+                    "owner_managed": True,
+                    "decision_eligibility_asserted": False,
+                }
             finally:
                 conn.close()
 
