@@ -200,6 +200,41 @@ gates passed on 2026-12-02. This accepts the implementation/test tranche; it
 does not constitute sustained live-session freshness calibration or authorize
 switching the configured mode from `observe` to `enforce`.
 
+### 3.5 MD-03 — verified decision-context relay archive and compaction
+
+The retention policy identity is `decision-context-relay-retention@1`.
+Configuration is opt-in (`enabled: false`), with a 30-day hot-retention
+window, a bounded maximum of 100 event pairs per owner cycle, and a
+60-minute compaction cadence. Both event
+creation and receipt clocks must be at or before the retention cutoff, and
+the exact Medallion outbox row must be `DELIVERED` with a delivery clock equal
+to the durable receipt clock.
+
+Each eligible pair is archived byte-for-byte under content-addressed paths.
+The monthly manifest is itself content-addressed and records event identity,
+source payload digest, archive paths, byte counts and SHA-256 hashes. The
+owner verifies both archive files and the manifest by reading them back.
+Only after successful verification are hot files removed. A restart after
+manifest creation but during the two-file cleanup verifies the manifest and
+archive objects before removing any remaining hot copy. Existing archive
+objects must match exact bytes; conflicts fail closed.
+
+Unacknowledged events remain hot indefinitely until receipt reconciliation.
+Malformed, conflicting, rejected and not-yet-expired files are never
+compacted. Archive retention is indefinite. No deletion is performed against
+Medallion context bundles, Medallion outbox audit rows, paper-loop inbox
+records or paper-order records. This is transport archival only and does not
+alter decision eligibility or paper-only execution controls.
+
+Operator enablement requires confirming the archive directory is on the
+intended durable/backup-managed volume and testing restore access. Unit tests
+do not constitute archive-volume or recovery acceptance.
+
+Focused acceptance:
+`uv run pytest tests/data_platform/test_medallion_decision_context_relay.py tests/data_platform/test_medallion_runtime_settings.py -q`
+plus focused Ruff/mypy, full repository quality gates and archive restore
+inspection in the target environment.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
@@ -1132,8 +1167,24 @@ unknown or conflicting files fail closed. The inbox enforces
 evidence and is not connected to strategy evaluation or order placement.
 
 Dashboard consumption and proof of continuous Gold coverage remain open.
-MD-03 is not complete. The relay spool currently retains immutable event and
-receipt files; retention/compaction is a separate operational policy.
+MD-03 is not complete. The relay now has a versioned, opt-in retention policy.
+The Medallion owner archives only event/receipt pairs for which the event and
+receipt clocks both exceed the configured hot-retention age and the exact
+Medallion outbox row is DELIVERED with a matching receipt clock. Original event
+and receipt bytes are preserved under content-addressed archive paths. A
+content-addressed monthly manifest records both hashes and sizes; the owner
+reads back and verifies the manifest and every archive object before deleting
+either hot copy. Restart recovery validates manifests and archive objects
+before cleaning any hot-file residue left by an interrupted two-file unlink.
+
+Unacknowledged, malformed, conflicting, rejected and not-yet-expired files
+remain hot. Archive retention is indefinite. No paper-loop inbox rows,
+Medallion outbox audit rows, immutable context bundles or paper-order records
+are deleted. The owner invokes compaction after receipt reconciliation and
+pending export only when
+`medallion.decision_context_relay_retention.enabled` is true. The default is
+disabled, with a 30-day hot window and a bounded batch of 100 pairs, pending
+operator review of archive storage, backup and restore.
 
 **Focused QA (PowerShell):**
 

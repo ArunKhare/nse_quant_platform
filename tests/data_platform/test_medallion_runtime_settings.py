@@ -52,3 +52,40 @@ def test_invalid_live_medallion_execution_is_rejected():
 
     with pytest.raises(ValueError):
         load_settings(Path("config/settings.yaml")).model_copy(update={})
+
+
+def test_decision_context_relay_retention_defaults_to_disabled_and_is_configurable():
+    from nse_quant.core.settings import MedallionDecisionContextRelayRetentionSettings
+
+    settings = load_settings()
+    policy = settings.medallion.decision_context_relay_retention
+    assert policy.enabled is False
+    assert policy.hot_retention_days == 30
+    assert policy.max_events_per_cycle == 100
+    assert policy.interval_seconds == 3600
+
+    enabled = MedallionDecisionContextRelayRetentionSettings(
+        enabled=True,
+        hot_retention_days=45,
+        max_events_per_cycle=25,
+        interval_seconds=900,
+    )
+    assert enabled.enabled is True
+    assert enabled.hot_retention_days == 45
+    assert enabled.max_events_per_cycle == 25
+    assert enabled.interval_seconds == 900
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"hot_retention_days": 0},
+        {"max_events_per_cycle": 0},
+        {"max_events_per_cycle": 1001},
+    ],
+)
+def test_invalid_decision_context_relay_retention_settings_are_rejected(values):
+    from nse_quant.core.settings import MedallionDecisionContextRelayRetentionSettings
+
+    with pytest.raises(ValueError):
+        MedallionDecisionContextRelayRetentionSettings(**values)

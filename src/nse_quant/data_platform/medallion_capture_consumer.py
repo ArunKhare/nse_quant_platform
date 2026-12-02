@@ -24,6 +24,7 @@ from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import (
     MedallionDecisionContextFreshnessSettings,
+    MedallionDecisionContextRelayRetentionSettings,
     MedallionWarmupSettings,
     NativeSurfaceQuackSettings,
 )
@@ -31,6 +32,7 @@ from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_decision_context,
     medallion_decision_context_relay,
+    medallion_decision_context_retention,
     medallion_freshness,
     medallion_india_vix_history,
     medallion_native_option_chain_bronze,
@@ -146,6 +148,7 @@ class MedallionCaptureConsumer:
         india_vix_history_path: Path | None = None,
         vrp_minimum_by_underlying: dict[str, float] | None = None,
         decision_context_freshness_settings: MedallionDecisionContextFreshnessSettings | None = None,
+        decision_context_relay_retention_settings: MedallionDecisionContextRelayRetentionSettings | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -193,6 +196,8 @@ class MedallionCaptureConsumer:
             raise ValueError("VRP_GOLD_MINIMUM_POLICY_INVALID")
         self.trading_calendar = trading_calendar
         self.decision_context_freshness_settings = decision_context_freshness_settings
+        self.decision_context_relay_retention_settings = decision_context_relay_retention_settings
+        self._last_decision_context_relay_compaction_at: float | None = None
         if (
             decision_context_freshness_settings is not None
             and decision_context_freshness_settings.enabled
@@ -4320,7 +4325,29 @@ class MedallionCaptureConsumer:
             conn,
             relay_root=self.decision_context_relay_root,
         )
-        return [{"family": "decision_context_outbox", **item} for item in reconciled + exported]
+        retention = self.decision_context_relay_retention_settings
+        compacted: list[dict[str, object]] = []
+        if retention is not None and retention.enabled:
+            now_monotonic = time.monotonic()
+            due = (
+                self._last_decision_context_relay_compaction_at is None
+                or now_monotonic - self._last_decision_context_relay_compaction_at
+                >= retention.interval_seconds
+            )
+            if due:
+                # Throttle repeated failures as well as successful sweeps; a
+                # restart resets the cadence and retries any recoverable work.
+                self._last_decision_context_relay_compaction_at = now_monotonic
+                compacted = medallion_decision_context_retention.archive_and_compact(
+                    conn,
+                    relay_root=self.decision_context_relay_root,
+                    hot_retention_days=retention.hot_retention_days,
+                    limit=retention.max_events_per_cycle,
+                )
+        return [
+            {"family": "decision_context_outbox", **item}
+            for item in reconciled + exported + compacted
+        ]
 
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
@@ -4681,6 +4708,7 @@ def configured_consumer(
         poll_seconds=poll_seconds,
         warmup_settings=settings.warmup,
         decision_context_freshness_settings=settings.decision_context_freshness,
+        decision_context_relay_retention_settings=settings.decision_context_relay_retention,
         vrp_minimum_by_underlying=vrp_minimum_by_underlying,
         trading_calendar=trading_calendar,
         native_surface_underlyings=(

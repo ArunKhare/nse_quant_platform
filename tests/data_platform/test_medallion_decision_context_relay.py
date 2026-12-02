@@ -252,3 +252,190 @@ def test_read_received_contexts_rejects_receipt_digest_mismatch(
     finally:
         source.close()
         decisions.close()
+
+
+def _age_delivered_pair(
+    source: Any,
+    root: Path,
+    event: dict[str, Any],
+    *,
+    event_age_days: int = 45,
+    receipt_age_days: int = 40,
+) -> tuple[Path, Path]:
+    from datetime import timedelta
+
+    event_path = root / "events" / f"{event['event_id']}.json"
+    receipt_path = root / "receipts" / f"{event['event_id']}.json"
+    event_time = datetime.now(UTC) - timedelta(days=event_age_days)
+    event_doc = json.loads(event_path.read_text(encoding="utf-8"))
+    event_doc["created_at"] = event_time.isoformat()
+    event_path.write_bytes(_canonical(event_doc))
+    receipt_time = datetime.now(UTC) - timedelta(days=receipt_age_days)
+    receipt_doc = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt_doc["received_at"] = receipt_time.isoformat()
+    receipt_path.write_bytes(_canonical(receipt_doc))
+    source.execute(
+        "UPDATE medallion_audit.decision_context_outbox "
+        "SET status='DELIVERED', created_at=?, delivered_at=? WHERE event_id=?",
+        [event_time, receipt_time, event["event_id"]],
+    )
+    return event_path, receipt_path
+
+
+def test_relay_archive_compacts_only_old_delivered_pairs_after_manifest_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nse_quant.data_platform import medallion_decision_context_retention as retention
+
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        relay.consume_pending(decisions, relay_root=root)
+        relay.reconcile_receipts(source, relay_root=root)
+        event_path, receipt_path = _age_delivered_pair(source, root, event)
+
+        outcomes = retention.archive_and_compact(source, relay_root=root)
+        assert outcomes[0]["status"] == "ARCHIVED_AND_COMPACTED"
+        assert not event_path.exists()
+        assert not receipt_path.exists()
+        archive_root = root / "archive"
+        manifest_path = archive_root / outcomes[0]["manifest_path"]
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["policy_id"] == retention.RETENTION_POLICY_ID
+        assert manifest["archive_retention"] == "indefinite"
+        entry = manifest["entries"][0]
+        for key in ("event_archive", "receipt_archive"):
+            archived = archive_root / entry[key]["path"]
+            assert archived.is_file()
+            assert hashlib.sha256(archived.read_bytes()).hexdigest() == entry[key]["sha256"]
+        assert source.execute(
+            "SELECT status FROM medallion_audit.decision_context_outbox"
+        ).fetchone() == ("DELIVERED",)
+        assert decisions.execute("SELECT count(*) FROM decision_context_inbox").fetchone() == (1,)
+        assert retention.archive_and_compact(source, relay_root=root) == []
+    finally:
+        source.close()
+        decisions.close()
+
+
+def test_relay_archive_keeps_unacknowledged_and_fresh_receipt_pairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from nse_quant.data_platform import medallion_decision_context_retention as retention
+
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        event_path = root / "events" / f"{event['event_id']}.json"
+        event_doc = json.loads(event_path.read_text(encoding="utf-8"))
+        event_doc["created_at"] = (datetime.now(UTC) - timedelta(days=60)).isoformat()
+        event_path.write_bytes(_canonical(event_doc))
+        assert retention.archive_and_compact(source, relay_root=root) == []
+        assert event_path.exists()
+
+        relay.consume_pending(decisions, relay_root=root)
+        relay.reconcile_receipts(source, relay_root=root)
+        # The receipt is recent even though the event itself is older than retention.
+        assert retention.archive_and_compact(source, relay_root=root) == []
+        assert event_path.exists()
+        assert (root / "receipts" / f"{event['event_id']}.json").exists()
+    finally:
+        source.close()
+        decisions.close()
+
+
+def test_relay_archive_failure_before_manifest_never_deletes_hot_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nse_quant.data_platform import medallion_decision_context_retention as retention
+
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        relay.consume_pending(decisions, relay_root=root)
+        relay.reconcile_receipts(source, relay_root=root)
+        event_path, receipt_path = _age_delivered_pair(source, root, event)
+        original = retention._write_manifest
+
+        def fail_manifest(*args: Any, **kwargs: Any) -> tuple[Path, str]:
+            raise OSError("manifest write interrupted")
+
+        monkeypatch.setattr(retention, "_write_manifest", fail_manifest)
+        with pytest.raises(OSError, match="manifest write interrupted"):
+            retention.archive_and_compact(source, relay_root=root)
+        assert event_path.exists()
+        assert receipt_path.exists()
+
+        monkeypatch.setattr(retention, "_write_manifest", original)
+        result = retention.archive_and_compact(source, relay_root=root)
+        assert result[0]["status"] == "ARCHIVED_AND_COMPACTED"
+    finally:
+        source.close()
+        decisions.close()
+
+
+def test_relay_archive_rejects_outbox_receipt_clock_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from nse_quant.data_platform import medallion_decision_context_retention as retention
+
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        relay.consume_pending(decisions, relay_root=root)
+        relay.reconcile_receipts(source, relay_root=root)
+        event_path, receipt_path = _age_delivered_pair(source, root, event)
+        source.execute(
+            "UPDATE medallion_audit.decision_context_outbox SET delivered_at=?",
+            [datetime.now(UTC) - timedelta(days=39)],
+        )
+        assert retention.archive_and_compact(source, relay_root=root) == []
+        assert event_path.exists()
+        assert receipt_path.exists()
+    finally:
+        source.close()
+        decisions.close()
+
+
+def test_relay_archive_recovers_hot_file_left_by_interrupted_pair_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nse_quant.data_platform import medallion_decision_context_retention as retention
+
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        relay.consume_pending(decisions, relay_root=root)
+        relay.reconcile_receipts(source, relay_root=root)
+        event_path, receipt_path = _age_delivered_pair(source, root, event)
+        original_unlink = Path.unlink
+        interrupted = {"value": False}
+
+        def interrupt_second_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+            if path == receipt_path and not interrupted["value"]:
+                interrupted["value"] = True
+                raise OSError("simulated process interruption")
+            original_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", interrupt_second_unlink)
+        with pytest.raises(OSError, match="simulated process interruption"):
+            retention.archive_and_compact(source, relay_root=root)
+        assert not event_path.exists()
+        assert receipt_path.exists()
+
+        monkeypatch.setattr(Path, "unlink", original_unlink)
+        recovered = retention.archive_and_compact(source, relay_root=root)
+        assert recovered[0]["status"] == "ARCHIVED_RESIDUE_CLEANED"
+        assert not receipt_path.exists()
+    finally:
+        source.close()
+        decisions.close()

@@ -872,6 +872,15 @@ class MedallionDecisionContextFreshnessSettings(BaseModel):
         return self
 
 
+class MedallionDecisionContextRelayRetentionSettings(BaseModel):
+    """Opt-in hot-spool retention and verified archive compaction policy."""
+
+    enabled: bool = False
+    hot_retention_days: int = Field(default=30, ge=1, le=36_500, strict=True)
+    max_events_per_cycle: int = Field(default=100, ge=1, le=1_000, strict=True)
+    interval_seconds: int = Field(default=3_600, ge=60, le=86_400, strict=True)
+
+
 class NativeSurfaceReferenceSettings(BaseModel):
     """Opt-in owner acquisition for NSE calendar, Kite forwards and RBI IV30 inputs."""
 
@@ -911,6 +920,9 @@ class MedallionSettings(BaseModel):
     warmup: MedallionWarmupSettings = Field(default_factory=MedallionWarmupSettings)
     decision_context_freshness: MedallionDecisionContextFreshnessSettings = Field(
         default_factory=MedallionDecisionContextFreshnessSettings
+    )
+    decision_context_relay_retention: MedallionDecisionContextRelayRetentionSettings = Field(
+        default_factory=MedallionDecisionContextRelayRetentionSettings
     )
     native_surface: NativeSurfaceReferenceSettings = Field(default_factory=NativeSurfaceReferenceSettings)
 

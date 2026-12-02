@@ -201,6 +201,15 @@ paper decision loop to consume that context as its sole analytical input.
 The option-chain feature Gold and native S2 Silver records are not substitutes
 for the common context. No eligibility or live-trading authority is implied.
 
+The durable relay now has a versioned, opt-in retention policy. The Medallion
+owner archives delivered event/receipt pairs only after both event creation
+and receipt clocks exceed the configured hot-retention window, verifies the
+original bytes and a content-addressed monthly manifest, and only then removes
+hot copies. Unacknowledged events, malformed/conflicting files, paper-loop
+inbox rows, Medallion outbox audit rows and immutable context bundles are
+never compacted. Archive retention is indefinite. The policy defaults
+disabled pending operator review of archive storage and recovery.
+
 ## Milestone 1 — Paper decision loop
 
 **Status: Core live decision loop complete; FS4 complete; FS5 reliability evidence active.**
