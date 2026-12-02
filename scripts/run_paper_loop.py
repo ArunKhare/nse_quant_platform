@@ -559,21 +559,21 @@ def main() -> int:
     stop_capture = threading.Event()
     decision_event_wakeup = threading.Event()
     last_event_evaluation = time.monotonic()
-    if not replay_mode and settings.decision_event_transport.enabled:
-        decision_event_server = DecisionEventServer(
-            host=settings.decision_event_transport.host,
-            port=settings.decision_event_transport.port,
-            token=str(settings.decision_event_transport.token),
-            on_event=lambda event: decision_event_wakeup.set(),
-        )
-        decision_event_server.start()
-        print(
-            "Authenticated decision-event listener:",
-            f"{settings.decision_event_transport.host}:{decision_event_server.port}",
-        )
     capture_thread: threading.Thread | None = None
 
     try:
+        if not replay_mode and settings.decision_event_transport.enabled:
+            decision_event_server = DecisionEventServer(
+                host=settings.decision_event_transport.host,
+                port=settings.decision_event_transport.port,
+                token=str(settings.decision_event_transport.token),
+                on_event=lambda event: decision_event_wakeup.set(),
+            )
+            decision_event_server.start()
+            print(
+                "Authenticated decision-event listener:",
+                f"{settings.decision_event_transport.host}:{decision_event_server.port}",
+            )
         if replay_mode:
             print("Replay mode uses isolated temporary market-data storage.")
 
@@ -689,7 +689,8 @@ def main() -> int:
                         ),
                     )
                     snapshot_id = str(snapshot_payload["snapshot_id"])
-                    if snapshot_id != active_snapshot_id:
+                    snapshot_updated = snapshot_id != active_snapshot_id
+                    if snapshot_updated:
                         market_store.refresh_from_snapshot(
                             snapshot_payload,
                             max_age_seconds=float(settings.runtime.stale_seconds),
@@ -707,8 +708,19 @@ def main() -> int:
                         if isinstance(spot_price_value, (int, float)):
                             spot_price = float(spot_price_value)
 
-                with db_lock:
-                    result = loop.run_once()
+                if decision_event_server is not None and not snapshot_updated:
+                    result = {
+                        "status": "awaiting_new_market_snapshot",
+                        "symbol": primary_symbol,
+                        "event_id": (
+                            decision_event_server.last_event.event_id
+                            if decision_event_server.last_event is not None
+                            else None
+                        ),
+                    }
+                else:
+                    with db_lock:
+                        result = loop.run_once()
                 print(result)
 
             except (
