@@ -507,7 +507,11 @@ def main() -> int:
             f"Mode: {'isolated-replay' if replay_mode else 'medallion-context-paper'}",
         )
 
-        feature_snapshot = loop.feature_service.latest(primary_symbol) if replay_mode else None
+        feature_snapshot = (
+            loop.feature_service.latest(primary_symbol)
+            if replay_mode and loop.feature_service is not None
+            else None
+        )
 
         if feature_snapshot is not None:
             feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
@@ -586,6 +590,8 @@ def main() -> int:
 
                 capture_started = time.perf_counter()
                 try:
+                    if provider is None or market_store is None:
+                        raise RuntimeError("replay_chain_capture_dependencies_unavailable")
                     captured_expiries = capture_chain_snapshots(
                         provider=provider,
                         store=market_store,
@@ -708,19 +714,14 @@ def main() -> int:
                 else:
                     context_key = snapshot_id if not replay_mode else None
                     if not replay_mode and context_key == last_decision_snapshot_id:
-                        result = {
-                            "status": "awaiting_new_medallion_context",
-                            "symbol": primary_symbol,
-                            "context_bundle_id": context_key,
-                            "decision_eligibility_granted": False,
-                        }
-                    else:
-                        with db_lock:
-                            result = loop.run_once()
-                        if not replay_mode:
-                            last_decision_snapshot_id = context_key
-                        elif decision_event_server is not None:
-                            last_decision_snapshot_id = snapshot_id
+                        time.sleep(args.context_poll_seconds)
+                        continue
+                    with db_lock:
+                        result = loop.run_once()
+                    if not replay_mode:
+                        last_decision_snapshot_id = context_key
+                    elif decision_event_server is not None:
+                        last_decision_snapshot_id = snapshot_id
                 print(result)
 
             except ReplayExhaustedError:
