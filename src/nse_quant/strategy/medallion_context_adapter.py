@@ -237,7 +237,6 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
     }
 
 
-
 def build_chain_snapshot_from_medallion_context(
     document: Mapping[str, Any],
 ) -> ChainSnapshot:
@@ -334,7 +333,6 @@ def build_chain_snapshot_from_medallion_context(
         expiry=snapshot_expiry,
         quotes=quotes,
     )
-
 
 
 def build_market_features_from_medallion_context(
