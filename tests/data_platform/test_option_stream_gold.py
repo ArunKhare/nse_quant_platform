@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import duckdb
 import pytest
 
@@ -108,8 +110,6 @@ def test_quote_mark_projection_is_incomplete_when_contract_identity_is_missing(t
         "SELECT feature_context FROM gold.gold.option_chain_feature_sets"
     ).fetchone()
     assert row is not None
-    import json
-
     document = json.loads(bytes(row[0]))
     feature = document["feature"]
     assert feature["observation_count"] == 2
