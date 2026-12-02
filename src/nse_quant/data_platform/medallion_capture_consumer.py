@@ -26,6 +26,7 @@ from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackS
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_decision_context,
+    medallion_decision_context_relay,
     medallion_india_vix_history,
     medallion_native_option_chain_bronze,
     medallion_native_option_chain_silver,
@@ -158,6 +159,9 @@ class MedallionCaptureConsumer:
             raise ValueError("Medallion owner paths must not be symlinks")
         self.journal_root = journal_root.resolve()
         self.medallion_db = medallion_db.resolve()
+        self.decision_context_relay_root = self.medallion_db.parent / "decision_context_relay"
+        if self.decision_context_relay_root.is_symlink():
+            raise ValueError("Decision-context relay root must not be a symlink")
         self.manifest_root = manifest_root.resolve()
         self.reference_silver_db = reference_path.resolve()
         if self.reference_silver_db == self.medallion_db:
@@ -3939,6 +3943,24 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+    def _run_decision_context_outbox_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+    ) -> list[dict[str, object]]:
+        """Reconcile paper_loop receipts, then export pending immutable context events."""
+        reconciled = medallion_decision_context_relay.reconcile_receipts(
+            conn,
+            relay_root=self.decision_context_relay_root,
+        )
+        exported = medallion_decision_context_relay.publish_pending(
+            conn,
+            relay_root=self.decision_context_relay_root,
+        )
+        return [
+            {"family": "decision_context_outbox", **item}
+            for item in reconciled + exported
+        ]
+
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
         with self._owner_lock():
@@ -3968,6 +3990,7 @@ class MedallionCaptureConsumer:
                     ):
                         outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
                 outcomes.extend(self._run_decision_context_cycle(conn))
+                outcomes.extend(self._run_decision_context_outbox_cycle(conn))
                 return outcomes
             finally:
                 conn.close()
@@ -4190,6 +4213,15 @@ class MedallionCaptureConsumer:
                     except Exception as exc:
                         outcomes.append({
                             "status": "DECISION_CONTEXT_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        })
+                    try:
+                        outcomes.extend(self._run_decision_context_outbox_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append({
+                            "status": "DECISION_CONTEXT_OUTBOX_FAILED",
                             "error_type": type(exc).__name__,
                             "reason": str(exc)[:512],
                             "decision_eligibility_asserted": False,

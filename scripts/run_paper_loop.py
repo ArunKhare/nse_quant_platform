@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.data_platform.native_surface_quack import (
     QuackNativeSurfaceIV30Provider,
     connect_native_surface_reader,
@@ -549,6 +550,22 @@ def main() -> int:
                     except Exception:  # noqa: BLE001
                         traceback.print_exc()
                     heartbeat = None
+
+            if not replay_mode:
+                try:
+                    relay_outcomes = medallion_decision_context_relay.consume_pending(
+                        decisions_store.conn,
+                        relay_root=settings.medallion.root_path / "decision_context_relay",
+                    )
+                    for relay_outcome in relay_outcomes:
+                        if relay_outcome.get("status") == "RECEIVED":
+                            print("Decision-context relay:", relay_outcome)
+                except Exception as exc:  # noqa: BLE001
+                    print(
+                        "Decision-context relay deferred; no trading eligibility is granted:",
+                        type(exc).__name__,
+                        str(exc)[:240],
+                    )
 
             if kill_switch.is_active():
                 loop.handle_kill_switch()

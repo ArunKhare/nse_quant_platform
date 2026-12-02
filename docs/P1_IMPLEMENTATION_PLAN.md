@@ -1068,13 +1068,44 @@ enforces common point-in-time cutoffs and native member/audit integrity, but
 does not invent family-specific maximum-age thresholds; explicit freshness
 policy remains a separate acceptance gate.
 
-Outbox relay/acknowledgement, paper_loop/dashboard consumption and proof of
-continuous Gold coverage remain open. MD-03 is not complete.
+### MD-03 — durable decision-context outbox relay and paper_loop inbox
+
+`medallion_decision_context_relay.py` implements a file-spool transport between
+the independently owned Medallion and operational databases. This avoids
+cross-process DuckDB access: the Medallion owner remains the sole writer of
+`medallion.duckdb`, while `paper_loop` remains the sole writer of
+`decisions.duckdb`.
+
+The Medallion owner exports each pending immutable outbox event as canonical
+JSON using an atomic temporary-file replacement. The event carries the exact
+bundle ID, publication sequence, payload SHA-256 and full published context.
+An existing event file is accepted only when its bytes match exactly. Export
+does not mark the source event delivered.
+
+`paper_loop` reads the event spool independently of market hours, validates
+the envelope and payload digest, and inserts the payload into its
+`decision_context_inbox` table in one decisions-store transaction. Only after
+that transaction commits does it atomically write a receipt file. A restart
+between inbox commit and receipt creation is recovered by exact inbox
+idempotency and receipt regeneration. Replay mode is isolated and does not
+consume operational relay events.
+
+The Medallion owner reconciles receipts against the exact source outbox
+event ID, bundle ID and payload digest, and changes the outbox status from
+`PENDING` to `DELIVERED` only after a matching paper_loop receipt is present.
+Duplicate delivery and reconciliation are idempotent. Invalid, tampered,
+unknown or conflicting files fail closed. The inbox enforces
+`decision_eligibility_asserted = FALSE`; received context is retained as
+evidence and is not connected to strategy evaluation or order placement.
+
+Dashboard consumption and proof of continuous Gold coverage remain open.
+MD-03 is not complete. The relay spool currently retains immutable event and
+receipt files; retention/compaction is a separate operational policy.
 
 **Focused QA (PowerShell):**
 
 ```powershell
-uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py tests/data_platform/test_medallion_vrp_owner_schedule.py -q
-uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_vrp_owner_schedule.py
-uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_vrp_owner_schedule.py
+uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context_relay.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py tests/data_platform/test_medallion_vrp_owner_schedule.py tests/persistence/test_operational_schema_roles.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/persistence/operational_schema.py scripts/run_paper_loop.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context_relay.py tests/data_platform/test_medallion_vrp_owner_schedule.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/persistence/operational_schema.py scripts/run_paper_loop.py
 ```
