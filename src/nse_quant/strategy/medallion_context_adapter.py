@@ -58,7 +58,13 @@ def _member_payload(
         raise MedallionStrategyContextRejected(
             f"STRATEGY_CONTEXT_{family.upper()}_MEMBER_PINS_INVALID"
         )
-    return _mapping(member.get("payload"), f"{family.upper()}_PAYLOAD")
+    payload = _mapping(member.get("payload"), f"{family.upper()}_PAYLOAD")
+    version = member.get("version")
+    if not isinstance(version, str) or payload.get("version") != version:
+        raise MedallionStrategyContextRejected(
+            f"STRATEGY_CONTEXT_{family.upper()}_VERSION_MISMATCH"
+        )
+    return payload
 
 
 def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, Any]:
