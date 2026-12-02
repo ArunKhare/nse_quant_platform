@@ -443,15 +443,16 @@ def main() -> int:
                 raise ValueError("spot instrument token is unavailable for the requested symbol")
             return int(spot_token)
 
-        chain_snapshot_provider = (
-            PersistedChainSnapshotProvider(
+        if replay_mode:
+            if market_store is None:
+                raise RuntimeError("replay_market_data_store_unavailable")
+            chain_snapshot_provider = PersistedChainSnapshotProvider(
                 store=market_store,
                 underlying=settings.universe.underlying,
                 required_expiries=settings.analytics.expiries_per_snapshot,
             )
-            if replay_mode
-            else None
-        )
+        else:
+            chain_snapshot_provider = None
         loop = DecisionLoop(
             store=market_store,
             provider=provider,
