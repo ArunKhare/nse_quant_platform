@@ -9,6 +9,10 @@ import pytest
 
 from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.strategy.decision_loop import DecisionLoop, _build_decision_context_audit
+from nse_quant.strategy.medallion_context_adapter import (
+    MedallionStrategyContextRejected,
+    adapt_medallion_decision_context,
+)
 from scripts.run_paper_loop import read_received_decision_context
 
 
@@ -181,3 +185,99 @@ def test_decision_audit_persists_exact_gold_evaluation_and_policy_pins() -> None
     assert audit["strategy_version_id"] == "3" * 64
     assert audit["legacy_analytics_read"] is False
     assert "payload" not in audit["member_pins"]["spot_features"]
+
+def _strategy_context_document() -> dict[str, Any]:
+    families = {
+        "spot_features": {
+            "instrument": "NSE:NIFTY",
+            "features": {"close": 24000.0, "realized_volatility_21d_annualized": 0.16},
+            "decision_eligibility_asserted": False,
+        },
+        "multi_timeframe": {
+            "instrument": "NSE:NIFTY",
+            "timeframes_features": {"15m": {"trend": "UP"}, "1h": {"trend": "FLAT"}},
+            "decision_eligibility_asserted": False,
+        },
+        "har_rv": {
+            "instrument": "NSE:NIFTY",
+            "har_rv_forecast": {
+                "forecast_annualized_volatility": 0.14,
+                "diagnostic_only": True,
+                "gate_eligible": False,
+            },
+            "decision_eligibility_asserted": False,
+        },
+        "vrp": {
+            "underlying": "NIFTY",
+            "gate": {
+                "available": True,
+                "passed": True,
+                "variance_risk_premium": 0.01,
+                "reasons": [],
+            },
+            "decision_eligibility_asserted": False,
+        },
+        "institutional_regime": {
+            "underlying": "NIFTY",
+            "result": {"available": True, "regime_label": "TRENDING_BULL"},
+            "decision_eligibility_asserted": False,
+        },
+        "option_chain": {
+            "feature": {
+                "underlying": "NIFTY",
+                "expiry": "2026-12-10",
+                "ts": "2026-12-02T08:00:00+00:00",
+                "spot": 24100.0,
+                "atm_iv": 0.18,
+                "pcr": 0.92,
+                "call_oi": 100000,
+                "put_oi": 92000,
+                "expected_move": 0.012,
+                "observation_count": 40,
+                "quality_status": "VALID",
+            },
+            "decision_eligibility_asserted": False,
+        },
+    }
+    return {
+        "version": "medallion-decision-context@1",
+        "symbol": "NIFTY",
+        "market_as_of": "2026-12-02T08:00:00+00:00",
+        "knowledge_cutoff": "2026-12-02T08:00:02+00:00",
+        "feature_set_version": "decision-features@1",
+        "publication_asserted": True,
+        "decision_eligibility_asserted": False,
+        "members": {
+            family: {
+                "build_id": str(index + 1) * 64,
+                "decision_eligibility_asserted": False,
+                "payload": payload,
+            }
+            for index, (family, payload) in enumerate(families.items())
+        },
+    }
+
+
+def test_gold_strategy_adapter_projects_all_six_families_without_authority() -> None:
+    adapted = adapt_medallion_decision_context(_strategy_context_document())
+
+    assert adapted["market_features"]["spot"] == 24100.0
+    assert adapted["market_features"]["atm_iv"] == 0.18
+    assert adapted["multi_timeframe"]["15m"]["trend"] == "UP"
+    assert adapted["har_rv"]["diagnostic_only"] is True
+    assert adapted["vrp"]["passed"] is True
+    assert adapted["institutional_regime"]["regime_label"] == "TRENDING_BULL"
+    assert adapted["decision_eligibility_asserted"] is False
+    assert adapted["execution_ready"] is False
+    assert "gold_option_chain_has_no_leg_level_quote_marks" in adapted["unsupported_reasons"]
+
+
+def test_gold_strategy_adapter_rejects_member_eligibility_escalation() -> None:
+    document = _strategy_context_document()
+    document["members"]["vrp"]["decision_eligibility_asserted"] = True
+
+    with pytest.raises(
+        MedallionStrategyContextRejected,
+        match="VRP_ELIGIBILITY_INVALID",
+    ):
+        adapt_medallion_decision_context(document)
