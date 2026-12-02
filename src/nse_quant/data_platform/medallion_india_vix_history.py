@@ -91,7 +91,6 @@ def parse_csv(raw: bytes) -> tuple[dict[str, Any], ...]:
             close_value = cast(float, values["close"])
             if high_value < max(open_value, close_value, low_value) or low_value > min(open_value, close_value, high_value):
                 raise IndiaVixHistoryRejected(f"VIX_OHLC_RELATIONSHIP_LINE_{line}")
-        else:
             quality = "complete_ohlc"
         result.append({
             "trade_date": day.isoformat(), **values, "quality_state": quality,
