@@ -212,7 +212,7 @@ inbox rows, Medallion outbox audit rows and immutable context bundles are
 never compacted. Archive retention is indefinite. The policy defaults
 disabled pending operator review of archive storage and recovery.
 
-## Low-latency decision and dual-mode execution — target documented, implementation pending
+## Low-latency decision and dual-mode execution — first event-transport tranche implemented; hot path incomplete
 
 The execution target supports both paper trading and live Kite broker execution
 through one shared event-driven decision and pre-trade risk path. Paper remains
@@ -248,20 +248,24 @@ The target design is documented in
   numeric P50/P95/P99 SLOs are set only after representative target-environment
   measurements.
 
-Current implementation gap: the current paper runner remains paper-only;
-KiteBroker is a non-executing placeholder; the native controlled-execution
-gateway returns a placeholder order identity rather than placing an order;
-and the current MD-03 PR is not an event-driven hot path. Existing P4
-governance/completion envelopes do not prove working broker integration or
-production acceptance. kite_stream already uses KiteTicker for spot ticks and subscribed option
-quote refresh, but provider_registry currently declares snapshot acquisition
-rather than streaming, and run_paper_loop consumes published snapshots instead
-of direct tick events. The streaming capability contract and downstream
-event-driven decision transport still need implementation and tests.
+Current implementation gap: the paper runner remains paper-only; KiteBroker
+is a non-executing placeholder; and the native controlled-execution gateway
+returns a placeholder order identity rather than placing an order. A first
+transport tranche now provides bounded normalized event ingress, an
+authenticated IPv4-loopback TCP publisher/receiver, session sequence checks,
+fault latching and paper-loop wake-ups from KiteTicker events. The paper loop
+still evaluates only against a newly published market-state snapshot; direct
+incremental tick-state evaluation, hot-state recovery/resynchronization,
+warmup-gated strategy runtime and latency measurements remain incomplete.
+Transport is disabled by default and requires the same configured token in
+both processes. Durable capture remains independent and continues if the
+decision transport degrades. Existing P4 governance/completion envelopes do
+not prove working broker integration or production acceptance.
 
-Delivery order is sequential: streaming ingress and recovery; hot-state and
-immutable context serving; warmup-gated incremental decision runtime; shared
-order-intent and paper lifecycle; actual Kite live adapter and broker event
+Delivery order is sequential: complete streaming ingress and recovery
+(including operator resynchronization acceptance); hot-state and immutable
+context serving; warmup-gated incremental decision runtime; shared order-intent
+and paper lifecycle; actual Kite live adapter and broker event
 lifecycle; risk/authorization/reconciliation/recovery acceptance; shadow and
 paper soak; then separately authorized limited live pilot. No live enablement
 is implied by documentation, code completion, or unit tests alone.
@@ -511,10 +515,12 @@ until all operational gates and explicit session authorization pass.
 - Shadow evaluation and representative paper soak before a separately
   authorized, tightly limited live pilot.
 
-**Current status:** architecture documented; actual live Kite order API
-integration and event-driven runtime remain incomplete. The current
-KiteBroker and controlled-execution gateway are not production broker
-integration. Governance P4 envelopes are not operational proof.
+**Current status:** authenticated TCP event transport and snapshot-gated
+paper-loop wake-up are implemented in code; direct incremental event-driven
+evaluation and measured latency remain incomplete. Actual live Kite order API
+integration is not implemented. The current KiteBroker and controlled-execution
+gateway are not production broker integration. Governance P4 envelopes are
+not operational proof.
 
 ## Milestone 4 — Expansion
 
