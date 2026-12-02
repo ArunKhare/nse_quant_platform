@@ -1,4 +1,4 @@
-"""Tests for option-chain Gold feature set v1."""
+"""Tests for option-chain Gold feature set v2."""
 
 from __future__ import annotations
 
@@ -54,10 +54,14 @@ def _insert_revision(silver, revision_id):
              underlying,expiry,strike,option_type,tradingsymbol,instrument_token,lot_size,
              spot,ltp,bid,ask,volume,oi,iv,delta,gamma,vega,theta,quote_status,payload_json,
              quality_status,quality_reason,recorded_at)
-            VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,NULL,NULL,NULL,100.0,1.0,1.0,1.0,0,?,?,NULL, \
-            NULL,NULL,NULL,'missing','{}','VALID',NULL,now())
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,100.0,1.0,1.0,1.0,0,?,?,NULL, \
+            NULL,NULL,NULL,'VALID','{}','VALID',NULL,now())
             """,
-            [revision_id, ordinal, "s", "c", "e", "f", "l", "2026-01-01", "NIFTY", strike, kind, oi, iv],
+            [
+                revision_id, ordinal, "s", "c", "e", "f", "l", "2026-01-01",
+                "NIFTY", "2026-01-29", strike, kind, f"NIFTY26JAN{int(strike)}{kind}",
+                1000 + ordinal, 25, oi, iv,
+            ],
         )
 
 
@@ -71,6 +75,8 @@ def test_builds_deterministic_features(tmp_path):
     row = target.execute("SELECT feature_context FROM gold.gold.option_chain_feature_sets").fetchone()
     assert row is not None
     assert b'"atm_iv"' in row[0]
+    assert b'"quote_marks_complete":true' in row[0]
+    assert b'"instrument_token":1000' in row[0]
 
 
 def test_rejects_count_mismatch(tmp_path):
