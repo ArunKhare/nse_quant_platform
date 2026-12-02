@@ -274,6 +274,14 @@ def test_context_publication_is_atomic_immutable_and_exactly_retryable(
         assert set(record["members"]) == set(context.MEMBER_KEYS)
         assert context.read_head(conn, symbol="NIFTY")["bundle_id"] == receipt["bundle_id"]
         assert len(context.pending_outbox(conn)) == 1
+        replayed = context.replay(
+            conn,
+            bundle_id=receipt["bundle_id"],
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        assert replayed["status"] == "REPLAYED"
+        assert replayed["decision_eligibility_asserted"] is False
 
         retry = context.publish(
             conn,
