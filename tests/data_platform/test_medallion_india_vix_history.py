@@ -82,8 +82,15 @@ def test_changed_file_with_same_dates_is_not_silently_merged(tmp_path: Path) -> 
     source.write_text(HEADER + ROWS, encoding="utf-8")
     _database(db)
     with duckdb.connect(str(db)) as conn:
-        import_csv(conn, path=source, actor_id="owner", code_revision="b" * 40)
+        imported_at = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
+        import_csv(
+            conn, path=source, actor_id="owner", code_revision="b" * 40,
+            imported_at=imported_at,
+        )
         source.write_text(HEADER + ROWS.replace("16.79", "16.80"), encoding="utf-8")
-        import_csv(conn, path=source, actor_id="owner", code_revision="b" * 40)
+        import_csv(
+            conn, path=source, actor_id="owner", code_revision="b" * 40,
+            imported_at=imported_at,
+        )
         with pytest.raises(IndiaVixHistoryRejected, match="MULTIPLE_SOURCE_VARIANTS"):
             read_eod_history(conn, as_of=datetime(2026, 12, 2, 4, tzinfo=UTC))

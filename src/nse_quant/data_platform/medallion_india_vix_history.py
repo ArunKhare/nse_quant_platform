@@ -8,7 +8,7 @@ import json
 import math
 from datetime import UTC, date, datetime, time
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from nse_quant.data_platform.audit import AuditLedger
@@ -85,11 +85,10 @@ def parse_csv(raw: bytes) -> tuple[dict[str, Any], ...]:
         elif any(v is None or v <= 0 for v in (o, h, low, prev)):
             raise IndiaVixHistoryRejected(f"VIX_OHLC_PARTIAL_PATTERN_LINE_{line}")
         else:
-            open_value = cast(float, o)
-            high_value = cast(float, h)
-            low_value = cast(float, low)
-            close_value = cast(float, values["close"])
-            if high_value < max(open_value, close_value, low_value) or low_value > min(open_value, close_value, high_value):
+            assert o is not None and h is not None and low is not None
+            close_value = values["close"]
+            assert close_value is not None
+            if h < max(o, close_value, low) or low > min(o, close_value, h):
                 raise IndiaVixHistoryRejected(f"VIX_OHLC_RELATIONSHIP_LINE_{line}")
             quality = "complete_ohlc"
         result.append({
@@ -137,7 +136,11 @@ def import_csv(conn: Any, *, path: Path, actor_id: str, code_revision: str,
     rows = parse_csv(raw)
     file_sha = _sha(raw)
     initialize(conn)
-    old = conn.execute(f"SELECT source_row_count,bronze_batch_key,silver_job_id FROM {IMPORTS} WHERE source_file_sha256=?", [file_sha]).fetchone()
+    old = conn.execute(
+        f"SELECT source_row_count,bronze_batch_key,silver_job_id FROM {IMPORTS} "
+        "WHERE source_file_sha256=?",
+        [file_sha],
+    ).fetchone()
     if old:
         return {"status": "EXACT_RETRY", "source_file_sha256": file_sha, "row_count": old[0],
                 "bronze_batch_key": old[1], "silver_job_id": old[2], "decision_eligibility_asserted": False}
@@ -174,7 +177,7 @@ def import_csv(conn: Any, *, path: Path, actor_id: str, code_revision: str,
             raise IndiaVixHistoryRejected("VIX_BRONZE_REPLAY_MISMATCH")
     silver_job = ledger.plan_job(command_name=NORMALIZE_COMMAND, actor_id=actor_id,
         scope_ref="sha256:" + file_sha, code_revision=code_revision, config_hash=file_sha)
-    recorded = datetime.now(UTC)
+    recorded = clock.astimezone(UTC)
     with ledger.execution(silver_job):
         conn.execute("BEGIN TRANSACTION")
         try:
@@ -186,8 +189,12 @@ def import_csv(conn: Any, *, path: Path, actor_id: str, code_revision: str,
                     pin[0], pin[1], pin[2], recorded, silver_job, False, False,
                 ]
                 conn.execute(f"INSERT INTO {SILVER} VALUES ({','.join(['?']*19)}) ON CONFLICT DO NOTHING", values)
-                check = conn.execute(f"SELECT close,quality_state,capture_event_id,envelope_hash,payload_hash,normalize_job_id,publication_asserted,decision_eligibility_asserted FROM {SILVER} WHERE trade_date=? AND source_file_sha256=?",
-                    [date.fromisoformat(row["trade_date"]), file_sha]).fetchone()
+                check = conn.execute(
+                    f"SELECT close,quality_state,capture_event_id,envelope_hash,payload_hash,"
+                    f"normalize_job_id,publication_asserted,decision_eligibility_asserted "
+                    f"FROM {SILVER} WHERE trade_date=? AND source_file_sha256=?",
+                    [date.fromisoformat(row["trade_date"]), file_sha],
+                ).fetchone()
                 if check != (row["close"], row["quality_state"], pin[0], pin[1], pin[2], silver_job, False, False):
                     raise IndiaVixHistoryRejected("VIX_SILVER_RETRY_MISMATCH")
             conn.execute(f"INSERT INTO {IMPORTS} VALUES ({','.join(['?']*12)})",

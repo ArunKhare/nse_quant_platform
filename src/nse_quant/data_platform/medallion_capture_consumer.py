@@ -3317,16 +3317,9 @@ def configured_consumer(
     trading_calendar = NSETradingCalendar.from_settings(configured.trading_calendar)
     kite_forward_provider = None
     if enable_native_surface and settings.native_surface.enabled:
-        secrets = configured.secrets
-        if not secrets.kite_api_key or not secrets.kite_access_token:
-            raise RuntimeError(
-                "Native surface references require KITE_API_KEY and a pre-authenticated KITE_ACCESS_TOKEN"
-            )
-        from kiteconnect import KiteConnect
+        from nse_quant.integrations.kite_session import get_cached_kite
 
-        kite = KiteConnect(api_key=secrets.kite_api_key, timeout=10)
-        kite.set_access_token(secrets.kite_access_token)
-        kite.profile()
+        kite = get_cached_kite(settings=configured)
         kite_forward_provider = KiteMatchedFuturesForwardProvider(
             kite,
             max_quote_age=timedelta(seconds=settings.native_surface.max_forward_quote_age_seconds),
