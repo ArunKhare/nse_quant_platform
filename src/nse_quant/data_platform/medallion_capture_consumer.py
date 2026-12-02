@@ -25,8 +25,8 @@ from nse_quant.core.constants import IST
 from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
-    medallion_india_vix_history,
     medallion_decision_context,
+    medallion_india_vix_history,
     medallion_native_option_chain_bronze,
     medallion_native_option_chain_silver,
     medallion_regime_gold,

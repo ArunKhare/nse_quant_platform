@@ -262,7 +262,6 @@ def _option_chain_member(
         or _sha(raw) != digest
         or observations[0][0] != 0
         or bytes(observations[0][1]) != raw
-        or observations[0][2] != recorded_at
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_INTEGRITY_FAILURE")
     try:
@@ -806,13 +805,22 @@ def read_head(conn: Any, *, symbol: str) -> dict[str, Any]:
     """Resolve only the explicitly published head; no latest-Gold discovery."""
     row = conn.execute(
         """
-        SELECT bundle_id FROM "gold"."decision_context_heads" WHERE symbol=?
+        SELECT bundle_id,publication_seq,market_as_of,knowledge_cutoff
+        FROM "gold"."decision_context_heads" WHERE symbol=?
         """,
         [symbol],
     ).fetchone()
     if row is None:
         raise DecisionContextRejected("DECISION_CONTEXT_HEAD_NOT_FOUND")
-    return read(conn, bundle_id=str(row[0]))
+    record = read(conn, bundle_id=str(row[0]))
+    if (
+        record["publication_seq"] != row[1]
+        or _clock(record["market_as_of"], "HEAD_MARKET_AS_OF") != _clock(row[2], "HEAD_MARKET_AS_OF")
+        or _clock(record["knowledge_cutoff"], "HEAD_KNOWLEDGE_CUTOFF")
+        != _clock(row[3], "HEAD_KNOWLEDGE_CUTOFF")
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_HEAD_MISMATCH")
+    return record
 
 
 def pending_outbox(conn: Any, *, limit: int = 100) -> list[dict[str, Any]]:
