@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
-from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.core.models import ChainSnapshot, Instrument, MarketFeatures, OptionQuote, OptionType
 from nse_quant.data_platform.medallion_decision_context import MEMBER_KEYS, VERSION
 
 
@@ -326,4 +326,53 @@ def build_chain_snapshot_from_medallion_context(
         spot=spot,
         expiry=snapshot_expiry,
         quotes=quotes,
+    )
+
+
+
+def build_market_features_from_medallion_context(
+    document: Mapping[str, Any],
+) -> MarketFeatures:
+    """Build legacy-compatible MarketFeatures from exact Gold metrics only."""
+    projection = adapt_medallion_decision_context(document)
+    market = projection["market_features"]
+    har_member = _mapping(document["members"]["har_rv"], "HAR_RV_MEMBER")
+    har_payload = _mapping(har_member.get("payload"), "HAR_RV_PAYLOAD")
+    daily_rv = _mapping(har_payload.get("daily_rv"), "DAILY_RV")
+    spot = market.get("spot")
+    expiry = market.get("expiry")
+    if not isinstance(spot, float) or spot <= 0 or not isinstance(expiry, str):
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_INCOMPLETE")
+    try:
+        expiry_date = date.fromisoformat(expiry)
+        market_clock = datetime.fromisoformat(str(projection["market_as_of"]))
+    except ValueError as exc:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_CLOCK_INVALID") from exc
+    expected_move_pct = market.get("expected_move_pct")
+    return MarketFeatures(
+        ts=market_clock,
+        underlying=str(projection["symbol"]),
+        spot=spot,
+        expiry=expiry_date,
+        atm_iv=market.get("atm_iv"),
+        realized_vol=_number(daily_rv.get("annualized_realized_volatility_21d")),
+        pcr=market.get("pcr"),
+        total_call_oi=market.get("total_call_oi"),
+        total_put_oi=market.get("total_put_oi"),
+        straddle_price=market.get("straddle_price"),
+        expected_move_pct=expected_move_pct,
+        expected_move_points=(
+            spot * expected_move_pct
+            if isinstance(expected_move_pct, float)
+            else None
+        ),
+        diagnostics={
+            "source": "medallion_gold_decision_context",
+            "bundle_id": document.get("bundle_id"),
+            "member_build_ids": projection["member_build_ids"],
+            "institutional_regime": projection["institutional_regime"],
+            "vrp": projection["vrp"],
+            "har_rv_forecast": projection["har_rv"],
+            "decision_eligibility_asserted": False,
+        },
     )
