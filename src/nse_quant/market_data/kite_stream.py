@@ -817,6 +817,7 @@ def main() -> int:
 
         ws.on_connect = on_connect
         ws.on_ticks = on_ticks
+
         def on_stream_fault(*args: Any) -> None:
             connected.clear()
             if decision_event_publisher is not None:
