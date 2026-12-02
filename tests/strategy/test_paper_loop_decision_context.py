@@ -12,6 +12,7 @@ from nse_quant.strategy.decision_loop import DecisionLoop, _build_decision_conte
 from nse_quant.strategy.medallion_context_adapter import (
     MedallionStrategyContextRejected,
     adapt_medallion_decision_context,
+    build_chain_snapshot_from_medallion_context,
 )
 from scripts.run_paper_loop import read_received_decision_context
 
@@ -225,6 +226,7 @@ def _strategy_context_document() -> dict[str, Any]:
             "decision_eligibility_asserted": False,
         },
         "option_chain": {
+            "bronze_pins": {"snapshot_id": "c" * 64},
             "feature": {
                 "underlying": "NIFTY",
                 "expiry": "2026-12-10",
@@ -306,3 +308,53 @@ def test_gold_strategy_adapter_rejects_member_eligibility_escalation() -> None:
         match="VRP_ELIGIBILITY_INVALID",
     ):
         adapt_medallion_decision_context(document)
+
+
+
+def test_gold_quote_marks_build_exact_typed_chain_snapshot() -> None:
+    document = _strategy_context_document()
+    option_feature = document["members"]["option_chain"]["payload"]["feature"]
+    mark_template = {
+        "ts": "2026-12-02T08:00:00+00:00",
+        "underlying": "NIFTY",
+        "expiry": "2026-12-10",
+        "strike": 24100.0,
+        "tradingsymbol": "NIFTY26121024100CE",
+        "lot_size": 25,
+        "spot": 24100.0,
+        "ltp": 120.0,
+        "bid": 119.5,
+        "ask": 120.5,
+        "volume": 1000,
+        "oi": 5000,
+        "iv": 0.18,
+        "delta": 0.5,
+        "gamma": 0.01,
+        "vega": 0.1,
+        "theta": -2.0,
+        "quote_status": "VALID",
+        "quality_status": "VALID",
+    }
+    option_feature["quote_marks"] = [
+        {
+            **mark_template,
+            "option_type": "CE",
+            "instrument_token": 9001,
+        },
+        {
+            **mark_template,
+            "option_type": "PE",
+            "instrument_token": 9002,
+            "strike": 24000.0,
+            "tradingsymbol": "NIFTY26121024000PE",
+        },
+    ]
+    option_feature["quote_marks_complete"] = True
+
+    snapshot = build_chain_snapshot_from_medallion_context(document)
+
+    assert snapshot.underlying == "NIFTY"
+    assert snapshot.expiry.isoformat() == "2026-12-10"
+    assert len(snapshot.quotes) == 2
+    assert snapshot.quotes[0].instrument.instrument_token == 9001
+    assert snapshot.quotes[0].exchange_ts == snapshot.ts
