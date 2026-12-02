@@ -273,7 +273,7 @@ def main() -> int:
     replay_mode = bool(args.replay_file)
     symbols: list[str] = args.symbol if args.symbol else [settings.market_data.default_symbol]
     if not replay_mode and len(symbols) != 1:
-        raise ValueError("published market-state paper loop accepts exactly one captured underlying")
+        raise ValueError("live Medallion context consumer accepts exactly one configured underlying")
     if args.warmup_from or args.warmup_to:
         raise ValueError(
             "historical warm-up belongs to the kite_stream capture owner; "
