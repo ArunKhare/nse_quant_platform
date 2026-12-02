@@ -171,17 +171,18 @@ collapsed into one retirement target.
 | Store/path | Active code dependency | Required cutover before retirement |
 |---|---|---|
 | `operational/market_data.duckdb` | `src/nse_quant/market_data/kite_stream.py` opens `open_market_data_store()` and persists option-chain snapshots, spot candles/features and related capture state while also submitting durable journal observations | Move every required provider observation to the durable journal/Medallion intake path; verify exact source clocks, quote/chain completeness and capture durability without the DuckDB writer |
-| `operational/market_data.duckdb` | `scripts/run_paper_loop.py` opens the market-data store and supplies `PersistedChainSnapshotProvider` to the live `DecisionLoop` | Replace persisted-store chain reads with a validated immutable Medallion/Quack context contract and prove point-in-time/restart behavior |
-| `operational/market_data.duckdb` | `DecisionLoop` still constructs `FeatureStore`, `SpotFeatureService`, and `FeatureAvailabilityChecker`; the live runner conditionally monitors open positions from fresh complete Gold v2 quote marks, but retains the legacy analytics fallback for uncovered cohorts and uses the false-eligibility gate to block new entries | Complete all-position expiry/quote coverage and mark parity, remove the legacy monitoring fallback, and remove direct legacy feature/availability/analytics reads only after replay/freshness/rollback acceptance |
+| Published market-state snapshot facade | Non-replay `scripts/run_paper_loop.py` reads the published JSON/Quack state and opens an in-memory, read-only `SnapshotMarketDataStore` over immutable Parquet history; `PersistedChainSnapshotProvider` is used only for isolated replay | Replace legacy snapshot-history feature/analytics reads with exact Gold context and published Medallion history; preserve replay isolation |
+| `operational/market_data.duckdb` | `kite_stream` is the sole writer and uses it for spot candles/features, option-stream rows, chain summaries and feature snapshots; it also reads these tables to build the immutable market-state Parquet/JSON/Quack publication | Move all required live observations and historical candle capture to the durable Medallion intake, rebuild state/history from Medallion, and remove the writer only after capture parity and downstream reader cutover |
+| Published snapshot fallback in `DecisionLoop` | `DecisionLoop` still constructs `FeatureStore`, `SpotFeatureService`, and `FeatureAvailabilityChecker`; it can monitor open positions from fresh complete Gold v2 quote marks, but retains the immutable legacy snapshot-history analytics fallback for uncovered cohorts and uses the false-eligibility gate to block new entries | Complete all-position expiry/quote coverage and mark parity, remove the snapshot-history fallback, and remove direct legacy feature/availability/analytics reads only after replay/freshness/rollback acceptance |
 | Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` still instantiate the legacy default store and construct the legacy `DecisionLoop` without split-store ownership or a Medallion context provider | Retire or explicitly quarantine these compatibility entry points after a supported runner replaces them; verify dashboard and operational scripts no longer depend on the default monolith |
 
 The current live paper-loop guard is a staged safety boundary: with no
 open positions it blocks before legacy feature reads; with existing positions
 it uses Gold v2 quote marks only when every open leg is covered by one fresh
-point-in-time cohort, otherwise it retains the legacy monitoring/exit fallback.
-It does not make the market-data database unused. The active capture writer,
-persisted chain provider and conditional legacy monitoring dependencies remain
-retirement blockers.
+point-in-time cohort, otherwise it retains the immutable snapshot-history
+monitoring fallback. The non-replay paper loop does not open
+`operational/market_data.duckdb` directly; the active `kite_stream` writer and
+its market-state history/Quack publication remain the retirement blockers.
 
 **Retirement remains unauthorized.** Do not unlink, truncate, rename, redirect,
 or stop initializing either store as part of this tranche until each consumer
