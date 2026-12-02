@@ -190,8 +190,8 @@ def _cleanup_manifested_residue(
         # A manifest is fully verified only when a hot-file residue needs cleanup.
         try:
             raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_JSON_INVALID")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+            raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_JSON_INVALID") from err
         entries = raw_manifest.get("entries") if isinstance(raw_manifest, dict) else None
         if not isinstance(entries, list):
             raise relay.DecisionContextRelayRejected("RELAY_ARCHIVE_MANIFEST_CONTRACT_INVALID")
@@ -344,12 +344,18 @@ def archive_and_compact(
         for item in items:
             event = item["event"]
             event_archive = _archive_file(
-                archive_root, category="events", month=month,
-                event_id=str(event["event_id"]), raw=item["event_raw"],
+                archive_root,
+                category="events",
+                month=month,
+                event_id=str(event["event_id"]),
+                raw=item["event_raw"],
             )
             receipt_archive = _archive_file(
-                archive_root, category="receipts", month=month,
-                event_id=str(event["event_id"]), raw=item["receipt_raw"],
+                archive_root,
+                category="receipts",
+                month=month,
+                event_id=str(event["event_id"]),
+                raw=item["receipt_raw"],
             )
             manifest_entries.append(
                 {
@@ -365,7 +371,9 @@ def archive_and_compact(
                 }
             )
         manifest_path, manifest_sha = _write_manifest(
-            archive_root, month=month, entries=manifest_entries,
+            archive_root,
+            month=month,
+            entries=manifest_entries,
         )
         # Manifest and both archive objects have been read back and verified.
         for item in items:

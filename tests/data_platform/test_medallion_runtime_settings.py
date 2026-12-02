@@ -15,6 +15,7 @@ from nse_quant.data_platform.runtime_settings import (
     medallion_root_path,
 )
 
+
 def test_medallion_settings_load_from_yaml():
     settings = load_settings()
 
