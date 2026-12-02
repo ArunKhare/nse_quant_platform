@@ -859,6 +859,10 @@ class MedallionCaptureConsumer:
                 """
             )
             conn.execute(
+                "ALTER TABLE medallion_audit.vrp_gold_schedule "
+                "ADD COLUMN IF NOT EXISTS configured_minimum_vrp DOUBLE DEFAULT 0.0"
+            )
+            conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.institutional_regime_gold_schedule (
                     underlying VARCHAR PRIMARY KEY,

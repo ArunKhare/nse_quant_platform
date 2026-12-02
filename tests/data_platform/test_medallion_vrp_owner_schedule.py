@@ -104,6 +104,11 @@ def test_vrp_scheduler_uses_exact_surface_and_har_pins_and_skips_unchanged(
             FROM medallion_audit.vrp_gold_schedule WHERE underlying='NIFTY'
             """
         ).fetchone() == ("PUBLISHED", "4" * 64, 0.0)
+        owner.vrp_minimum_by_underlying["NIFTY"] = 0.1
+        changed_policy = owner._run_vrp_gold_cycle(conn, now=datetime.now(UTC))
+        assert changed_policy[0]["status"] == "PUBLISHED"
+        assert len(calls) == 2
+        assert calls[1]["configured_minimum_vrp"] == 0.1
     finally:
         conn.close()
 
