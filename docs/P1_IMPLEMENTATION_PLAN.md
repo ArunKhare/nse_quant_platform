@@ -1004,7 +1004,7 @@ minimum history requirements and strict internal-CM/Black-76 source rules are
 unchanged; this contract does not substitute ATM skew, live India VIX or a
 proxy. Decision eligibility remains false.
 
-This is the persistence/replay tranche only. The owner-cycle source assembler and durable scheduler are now implemented in
+The immutable persistence/replay contract is now connected to an owner-cycle source assembler and durable scheduler in
 `medallion_regime_assembler.py` and the Medallion single-writer lifecycle. The
 assembler exact-replays native S2 recordings, derives 268 complete daily OHLCV
 sessions from canonical historical 1-minute Silver candles, reads point-in-time

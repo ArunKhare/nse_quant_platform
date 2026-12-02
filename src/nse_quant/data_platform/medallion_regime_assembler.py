@@ -128,6 +128,27 @@ def _daily_bars(
 ) -> tuple[list[DailyBar], str]:
     local_day = as_of.astimezone(IST).date()
     start_day = local_day - timedelta(days=900)
+    instrument_tokens = conn.execute(
+        """
+        SELECT DISTINCT instrument_token
+        FROM "silver"."market_candles_1m"
+        WHERE symbol = ? AND "interval" = '1m'
+          AND source = 'kite_rest_historical'
+          AND origin_kind = 'historical_import'
+          AND candle_ts < ? AND recorded_at <= ?
+          AND candle_ts >= ?
+        ORDER BY instrument_token
+        """,
+        [underlying, as_of, as_of, datetime.combine(start_day, time.min, tzinfo=IST)],
+    ).fetchall()
+    if len(instrument_tokens) != 1:
+        reason = (
+            "canonical_historical_1m_candles_unavailable"
+            if not instrument_tokens
+            else "daily_candle_instrument_identity_ambiguous"
+        )
+        raise RegimeSourceUnavailable(reason)
+    instrument_token = int(instrument_tokens[0][0])
     rows = conn.execute(
         """
         SELECT source_observation_id, revision_id, payload_hash, envelope_hash,
@@ -203,6 +224,7 @@ def _daily_bars(
             "underlying": underlying,
             "as_of": as_of.isoformat(),
             "daily_bar_count": DAILY_BAR_COUNT,
+            "instrument_token": instrument_token,
             "sessions": [
                 {"trade_date": bar.trade_date.isoformat(), "source_sha256": digest}
                 for bar, digest in chosen
