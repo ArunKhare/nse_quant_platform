@@ -79,6 +79,59 @@ def to_ist(value: datetime) -> datetime:
     return value.astimezone(IST)
 
 
+def read_received_decision_context(
+    *,
+    relay_root: Path,
+    symbol: str,
+    as_of: datetime,
+    max_age_seconds: float,
+) -> dict[str, Any] | None:
+    """Return the newest receipt-confirmed context valid at the decision clock.
+
+    This reads the immutable relay transport only; it never opens Medallion
+    DuckDB or reads Bronze/Silver directly. A context with the current relay
+    contract's false eligibility assertion is returned for audit, not approval.
+    """
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("decision_context_as_of_must_be_timezone_aware")
+    if max_age_seconds <= 0:
+        raise ValueError("decision_context_max_age_must_be_positive")
+    cutoff = as_of.astimezone(UTC)
+    for record in medallion_decision_context_relay.read_received_contexts(
+        relay_root=relay_root,
+        limit=100,
+    ):
+        if record.get("symbol") != symbol:
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict) or payload.get("symbol") != symbol:
+            continue
+        try:
+            market_as_of = datetime.fromisoformat(str(payload["market_as_of"]))
+            knowledge_cutoff = datetime.fromisoformat(str(payload["knowledge_cutoff"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (
+            market_as_of.tzinfo is None
+            or market_as_of.utcoffset() is None
+            or knowledge_cutoff.tzinfo is None
+            or knowledge_cutoff.utcoffset() is None
+        ):
+            continue
+        market_clock = market_as_of.astimezone(UTC)
+        knowledge_clock = knowledge_cutoff.astimezone(UTC)
+        age_seconds = (cutoff - market_clock).total_seconds()
+        if (
+            market_clock > cutoff
+            or knowledge_clock > cutoff
+            or age_seconds < 0
+            or age_seconds > max_age_seconds
+        ):
+            continue
+        return record
+    return None
+
+
 CHAIN_CAPTURE_INTERVAL_SECONDS = 30
 
 
@@ -405,6 +458,18 @@ def main() -> int:
             decisions_store=decisions_store,
             paper_orders_store=paper_orders_store,
             surface_iv30_provider=surface_iv30_provider,
+            decision_context_provider=(
+                (
+                    lambda symbol, as_of: read_received_decision_context(
+                        relay_root=settings.medallion.root_path / "decision_context_relay",
+                        symbol=symbol,
+                        as_of=as_of,
+                        max_age_seconds=float(settings.runtime.stale_seconds),
+                    )
+                )
+                if not replay_mode
+                else None
+            ),
         )
 
         primary_symbol = symbols[0]
