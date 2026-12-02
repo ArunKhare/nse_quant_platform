@@ -254,14 +254,20 @@ def _daily_bars(
             for row in candles
         ]
         complete.append((bar, _sha(session_manifest)))
-    if len(complete) < DAILY_BAR_COUNT:
+    if len(complete) < DAILY_BAR_COUNT or len(sessions) < DAILY_BAR_COUNT:
         raise RegimeSourceUnavailable("insufficient_complete_daily_candle_sessions")
-    # The latest governed completed session must be complete; never roll back to
-    # an older complete day when the latest session has an interior data gap.
-    expected_latest = sessions[-1].session_date if sessions else None
-    if expected_latest is None or complete[-1][0].trade_date != expected_latest:
-        raise RegimeSourceUnavailable("latest_daily_candle_session_incomplete")
+    # The final 268 governed sessions must all be present. Skipping an
+    # incomplete session would make the classifier's two-close confirmation
+    # and rolling windows span non-consecutive observations.
+    expected_dates = [session.session_date for session in sessions[-DAILY_BAR_COUNT:]]
     chosen = complete[-DAILY_BAR_COUNT:]
+    if [bar.trade_date for bar, _digest in chosen] != expected_dates:
+        raise RegimeSourceUnavailable("daily_candle_session_gap_in_history")
+    # Never roll back to an older complete day when the latest session has
+    # an interior data gap.
+    expected_latest = sessions[-1].session_date
+    if chosen[-1][0].trade_date != expected_latest:
+        raise RegimeSourceUnavailable("latest_daily_candle_session_incomplete")
     manifest = _sha(
         {
             "underlying": underlying,
