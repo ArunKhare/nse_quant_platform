@@ -122,6 +122,8 @@ def _event_document(event: dict[str, Any], payload: dict[str, Any]) -> dict[str,
         or not _pin(payload_sha)
     ):
         raise DecisionContextRelayRejected("RELAY_OUTBOX_EVENT_METADATA_INVALID")
+    if not isinstance(payload, dict):
+        raise DecisionContextRelayRejected("RELAY_CONTEXT_PAYLOAD_INVALID")
     payload_bytes = _canonical(payload)
     if _sha(payload_bytes) != payload_sha:
         raise DecisionContextRelayRejected("RELAY_OUTBOX_PAYLOAD_DIGEST_MISMATCH")
@@ -298,16 +300,28 @@ def consume_pending(
                 raise DecisionContextRelayRejected("RELAY_EXISTING_RECEIPT_INVALID") from exc
             if (
                 not isinstance(receipt, dict)
+                or receipt.get("schema_version") != SCHEMA_VERSION
+                or receipt.get("receipt_type") != "decision_context.received"
                 or receipt.get("event_id") != event_id
                 or receipt.get("bundle_id") != document["bundle_id"]
                 or receipt.get("payload_sha256") != document["payload_sha256"]
                 or receipt.get("receiver_id") != RECEIVER_ID
+                or receipt.get("decision_eligibility_asserted") is not False
                 or receipt.get("received_at") != existing[5].astimezone(UTC).isoformat()
                 or tuple(existing[:5]) != metadata
                 or existing[6] != RECEIVER_ID
                 or existing[7] is not False
             ):
                 raise DecisionContextRelayRejected("RELAY_EXISTING_RECEIPT_CONFLICT")
+            outcomes.append(
+                {
+                    "event_id": event_id,
+                    "bundle_id": document["bundle_id"],
+                    "status": "ALREADY_RECEIVED",
+                    "receipt_status": "ALREADY_WRITTEN",
+                    "decision_eligibility_asserted": False,
+                }
+            )
             continue
         if new_receipts >= limit:
             break
