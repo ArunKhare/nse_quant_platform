@@ -184,6 +184,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             "total_call_oi": option_feature.get("call_oi"),
             "total_put_oi": option_feature.get("put_oi"),
             "expected_move_pct": _number(option_feature.get("expected_move")),
+            "straddle_price": _number(option_feature.get("straddle")),
             "daily_close": _number(spot_features.get("close")),
             "daily_rv21_annualized": _number(
                 spot_features.get("realized_volatility_21d_annualized")
@@ -345,7 +346,7 @@ def build_market_features_from_medallion_context(
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_INCOMPLETE")
     try:
         expiry_date = date.fromisoformat(expiry)
-        market_clock = datetime.fromisoformat(str(projection["market_as_of"]))
+        market_clock = datetime.fromisoformat(str(projection["option_chain"]["timestamp"]))
     except ValueError as exc:
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_CLOCK_INVALID") from exc
     expected_move_pct = market.get("expected_move_pct")
