@@ -1063,7 +1063,10 @@ created. The owner submits the six exact pins through the atomic context
 publisher using one owner-cycle market/knowledge cutoff, records the pin set
 and outcome for restart-safe retry/idempotency, and runs this path in both
 run_once and run_forever. Context publication remains research/evidence
-publication only; decision_eligibility_asserted stays false.
+publication only; decision_eligibility_asserted stays false. This tranche
+enforces common point-in-time cutoffs and native member/audit integrity, but
+does not invent family-specific maximum-age thresholds; explicit freshness
+policy remains a separate acceptance gate.
 
 Outbox relay/acknowledgement, paper_loop/dashboard consumption and proof of
 continuous Gold coverage remain open. MD-03 is not complete.
