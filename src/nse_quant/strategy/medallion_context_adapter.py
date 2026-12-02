@@ -8,9 +8,10 @@ paper-position lifecycle.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
+from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
 from nse_quant.data_platform.medallion_decision_context import MEMBER_KEYS, VERSION
 
 
@@ -227,3 +228,102 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         "execution_ready": False,
         "unsupported_reasons": unsupported,
     }
+
+
+
+def build_chain_snapshot_from_medallion_context(
+    document: Mapping[str, Any],
+) -> ChainSnapshot:
+    """Build a point-in-time ChainSnapshot only from complete Gold v2 quote marks."""
+    projection = adapt_medallion_decision_context(document)
+    if projection["option_chain"]["quote_marks_available"] is not True:
+        raise MedallionStrategyContextRejected(
+            "STRATEGY_CONTEXT_COMPLETE_QUOTE_MARKS_REQUIRED"
+        )
+
+    members = _mapping(document.get("members"), "MEMBERS")
+    option_member = _mapping(members.get("option_chain"), "OPTION_CHAIN_MEMBER")
+    option_payload = _mapping(option_member.get("payload"), "OPTION_CHAIN_PAYLOAD")
+    feature = _mapping(option_payload.get("feature"), "OPTION_CHAIN_FEATURE")
+    quote_marks = feature.get("quote_marks")
+    if not isinstance(quote_marks, list) or not quote_marks:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARKS_INVALID")
+
+    symbol = str(document["symbol"])
+    spot = _number(feature.get("spot"))
+    if spot is None or spot <= 0:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_SPOT_INVALID")
+    try:
+        snapshot_expiry = date.fromisoformat(str(feature["expiry"]))
+        snapshot_ts = datetime.fromisoformat(str(feature["ts"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
+    if snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID")
+
+    quotes: list[OptionQuote] = []
+    seen_tokens: set[int] = set()
+    for item in quote_marks:
+        mark = _mapping(item, "QUOTE_MARK")
+        try:
+            mark_ts = datetime.fromisoformat(str(mark["ts"]))
+            mark_expiry = date.fromisoformat(str(mark["expiry"]))
+            option_type = OptionType(str(mark["option_type"]))
+            token = int(mark["instrument_token"])
+            lot_size = int(mark["lot_size"])
+            strike = float(mark["strike"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_INVALID") from exc
+        if (
+            mark_ts.tzinfo is None
+            or mark_ts.utcoffset() is None
+            or mark_ts.astimezone(snapshot_ts.tzinfo) != snapshot_ts
+            or mark_expiry != snapshot_expiry
+            or mark.get("underlying") != symbol
+            or mark.get("quality_status") != "VALID"
+            or token <= 0
+            or lot_size <= 0
+            or strike <= 0
+            or token in seen_tokens
+            or not isinstance(mark.get("tradingsymbol"), str)
+            or not mark["tradingsymbol"]
+        ):
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_COHORT_INVALID")
+        seen_tokens.add(token)
+        instrument = Instrument(
+            tradingsymbol=mark["tradingsymbol"],
+            instrument_token=token,
+            underlying=symbol,
+            expiry=mark_expiry,
+            strike=strike,
+            option_type=option_type,
+            lot_size=lot_size,
+        )
+        quotes.append(
+            OptionQuote(
+                instrument=instrument,
+                instrument_token=token,
+                ltp=_number(mark.get("ltp")),
+                bid=_number(mark.get("bid")),
+                ask=_number(mark.get("ask")),
+                volume=int(mark["volume"]) if type(mark.get("volume")) is int else None,
+                oi=int(mark["oi"]) if type(mark.get("oi")) is int else None,
+                iv=_number(mark.get("iv")),
+                delta=_number(mark.get("delta")),
+                gamma=_number(mark.get("gamma")),
+                vega=_number(mark.get("vega")),
+                theta=_number(mark.get("theta")),
+                exchange_ts=mark_ts,
+            )
+        )
+    return ChainSnapshot(
+        run_id=str(option_member.get("build_id")),
+        acquisition_id=str(
+            _mapping(option_payload.get("bronze_pins"), "BRONZE_PINS").get("snapshot_id")
+        ),
+        ts=snapshot_ts,
+        underlying=symbol,
+        spot=spot,
+        expiry=snapshot_expiry,
+        quotes=quotes,
+    )
