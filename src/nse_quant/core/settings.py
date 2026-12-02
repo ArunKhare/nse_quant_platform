@@ -66,7 +66,7 @@ class DecisionEventTransportSettings(BaseModel):
     @field_validator("host")
     @classmethod
     def validate_loopback_host(cls, value: str) -> str:
-        if value not in {"127.0.0.1", "localhost", "::1"}:
+        if value != "127.0.0.1":
             raise ValueError("decision_event_transport_must_bind_to_loopback")
         return value
 
