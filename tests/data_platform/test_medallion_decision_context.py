@@ -162,6 +162,7 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
             "version": "medallion-spot-features-gold@2",
             "instrument": "NSE:NIFTY",
             "instrument_token": 256265,
+            "session_date": market.date().isoformat(),
             "features": {"close": 24000.0},
         },
         "payload_sha256": "6" * 64,
