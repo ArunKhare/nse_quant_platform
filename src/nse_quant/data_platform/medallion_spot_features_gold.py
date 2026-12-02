@@ -362,7 +362,11 @@ def publish_spot_features_gold(
         expected = _expected_minutes(session)
         day_rows = by_day.get(day, {})
         lineage = lineage_by_day.get(day, [])
-        if len(day_rows) != low_valueen(expected) or len(lineage) != low_valueen(expected) or set(day_rows) != set(expected):
+        if (
+            len(day_rows) != len(expected)
+            or len(lineage) != len(expected)
+            or set(day_rows) != set(expected)
+        ):
             return {
                 "status": "INCOMPLETE_SOURCE_COVERAGE",
                 "session_date": day.isoformat(),
