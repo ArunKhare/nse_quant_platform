@@ -832,7 +832,7 @@ def main() -> int:
         next_historical_candle_poll = 0.0
         while time.monotonic() < end:
             if decision_event_publisher is not None and decision_event_publisher.fault is not None:
-                raise RuntimeError("decision_event_publisher_fault: " + decision_event_publisher.fault)
+                print("Decision event channel degraded; durable capture continues:", decision_event_publisher.fault)
             time.sleep(1)
             heartbeat = _publish_optional_redis_heartbeat(heartbeat, "running")
             with lock:
