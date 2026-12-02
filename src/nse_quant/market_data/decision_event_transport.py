@@ -297,7 +297,7 @@ class DecisionEventPublisher:
                         sock = self._socket.create_connection((self.host, self.port), timeout=1.0)
                         sock.settimeout(2.0)
                         sock.sendall(json.dumps({"token": self.token}).encode("utf-8") + b"\n")
-                        if sock.recv(128) != b'{"status":"ok"}\n':
+                        if _socket_readline(sock, limit=128) != b'{"status":"ok"}\n':
                             raise OSError("decision_event_authentication_rejected")
                         self._connected.set()
                     except OSError:
