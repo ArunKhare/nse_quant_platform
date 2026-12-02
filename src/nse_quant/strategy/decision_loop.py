@@ -670,7 +670,7 @@ class DecisionLoop:
                 decision_context,
                 status=context_status,
                 reason=context_reason,
-                legacy_analytics_read=False,
+                legacy_analytics_read=True,
             )
             self.decisions.save_system_event(
                 run_id=self.run_id,
