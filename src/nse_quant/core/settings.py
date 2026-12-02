@@ -936,11 +936,11 @@ class MedallionSettings(BaseModel):
             not self.enabled or not self.bronze.enabled or not self.silver.enabled
         ):
             raise ValueError("Native surface references require Medallion, Bronze, and Silver to be enabled")
-        if self.execution.mode == MedallionExecutionMode.LIVE:
-            if not self.execution.live_enabled:
-                raise ValueError("Live Medallion execution requires execution.live_enabled=true")
-            if not self.execution.require_explicit_user_authorization:
-                raise ValueError("Live Medallion execution requires explicit user authorization")
+        # Live order execution is outside the approved project scope. Keep both
+        # the mode and its enablement flag fail-closed; explicit authorization
+        # is not sufficient to override this milestone-level prohibition.
+        if self.execution.mode == MedallionExecutionMode.LIVE or self.execution.live_enabled:
+            raise ValueError("Live Medallion execution is prohibited; use paper or dry_run mode")
         if self.admission.reject_point_in_time_decision is not True:
             raise ValueError("Medallion admission must reject POINT_IN_TIME_DECISION")
         if self.governance.require_exact_replay is not True:

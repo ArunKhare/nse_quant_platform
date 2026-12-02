@@ -15,17 +15,6 @@ from nse_quant.data_platform.runtime_settings import (
     medallion_root_path,
 )
 
-# def test_live_medallion_requires_explicit_enablement():
-#     with pytest.raises(ValueError):
-#         MedallionSettings(
-#             execution=MedallionExecutionSettings(
-#                 mode="live",
-#                 live_enabled=False,
-#             ),
-#             admission=MedallionAdmissionSettings(),
-#         )
-
-
 def test_medallion_settings_load_from_yaml():
     settings = load_settings()
 
@@ -48,10 +37,19 @@ def test_runtime_accessors_use_medallion_settings():
     assert expansion_underlyings() == ["NIFTY", "BANKNIFTY"]
 
 
-def test_invalid_live_medallion_execution_is_rejected():
+@pytest.mark.parametrize(
+    "execution",
+    [
+        {"mode": "live", "live_enabled": False},
+        {"mode": "live", "live_enabled": True},
+        {"mode": "paper", "live_enabled": True},
+    ],
+)
+def test_invalid_live_medallion_execution_is_rejected(execution):
+    from nse_quant.core.settings import MedallionExecutionSettings, MedallionSettings
 
-    with pytest.raises(ValueError):
-        load_settings(Path("config/settings.yaml")).model_copy(update={})
+    with pytest.raises(ValueError, match="Live Medallion execution is prohibited"):
+        MedallionSettings(execution=MedallionExecutionSettings(**execution))
 
 
 def test_decision_context_relay_retention_defaults_to_disabled_and_is_configurable():
