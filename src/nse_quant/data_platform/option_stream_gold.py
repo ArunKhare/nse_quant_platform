@@ -337,6 +337,8 @@ def _feature_record(row: dict[str, Any]) -> dict[str, Any]:
         "straddle": straddle,
         "expected_move": expected_move,
         "observation_count": len(row["observations"]),
+        "quote_marks": quote_marks,
+        "quote_marks_complete": len(quote_marks) == len(row["observations"]) and bool(quote_marks),
         "quality_status": row["quality_status"],
         "decision_eligibility_asserted": False,
     }
