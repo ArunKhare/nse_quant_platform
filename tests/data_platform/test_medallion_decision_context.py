@@ -1,0 +1,347 @@
+"""Atomic point-in-time decision-context publication tests."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import duckdb
+import pytest
+
+from nse_quant.data_platform import medallion_decision_context as context
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.option_stream_gold import VERSION as OPTION_CHAIN_VERSION
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _job(ledger: AuditLedger, command: str, scope: str) -> str:
+    job_id = ledger.plan_job(
+        command_name=command,
+        actor_id="context-test",
+        scope_ref=scope,
+        code_revision="a" * 40,
+        config_hash="b" * 64,
+    )
+    with ledger.execution(job_id):
+        pass
+    return job_id
+
+
+def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], datetime, datetime]:
+    conn = duckdb.connect(":memory:")
+    ledger = AuditLedger(conn)
+    ledger.initialize()
+    conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
+    conn.execute(
+        'CREATE TABLE "gold"."spot_feature_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
+    )
+    conn.execute(
+        'CREATE TABLE "gold"."multi_timeframe_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
+    )
+    conn.execute(
+        'CREATE TABLE "gold"."vrp_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
+    )
+    conn.execute(
+        """
+        CREATE TABLE "gold"."option_chain_feature_sets" (
+            feature_revision_id VARCHAR, silver_revision_id VARCHAR,
+            feature_context BLOB, feature_context_sha256 VARCHAR, recorded_at TIMESTAMPTZ
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE "gold"."option_chain_feature_attempts" (
+            feature_revision_id VARCHAR, job_id VARCHAR, recorded_at TIMESTAMPTZ
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE "gold"."option_chain_feature_observations" (
+            feature_revision_id VARCHAR, feature_ordinal BIGINT,
+            feature_record BLOB, recorded_at TIMESTAMPTZ
+        )
+        """
+    )
+
+    market = datetime.now(UTC) - timedelta(minutes=10)
+    commands = {
+        "spot_features": context.MEMBER_COMMANDS["spot_features"],
+        "multi_timeframe": context.MEMBER_COMMANDS["multi_timeframe"],
+        "har_rv": context.MEMBER_COMMANDS["har_rv"],
+        "vrp": context.MEMBER_COMMANDS["vrp"],
+        "institutional_regime": context.MEMBER_COMMANDS["institutional_regime"],
+    }
+    job_ids = {
+        family: _job(ledger, command, f"NSE:NIFTY:{family}")
+        for family, command in commands.items()
+    }
+
+    silver_revision = "e" * 64
+    silver_context = "f" * 64
+    recording_fingerprint = "9" * 64
+    bronze_pins = {
+        "snapshot_id": "snapshot-1",
+        "capture_event_id": "capture-1",
+        "envelope_hash": "1" * 64,
+        "recording_fingerprint": recording_fingerprint,
+        "source_label": "kite_live_option_chain:test",
+    }
+    option_document = {
+        "version": OPTION_CHAIN_VERSION,
+        "silver_revision_id": silver_revision,
+        "silver_context_sha256": silver_context,
+        "silver_audit_job_id": "silver-audit-job",
+        "silver_audit_verified": True,
+        "bronze_pins": bronze_pins,
+        "feature": {
+            "version": OPTION_CHAIN_VERSION,
+            "ts": market.isoformat(),
+            "underlying": "NIFTY",
+            "quality_status": "VALID",
+            "decision_eligibility_asserted": False,
+        },
+    }
+    option_raw = _canonical(option_document)
+    option_id = _sha(
+        _canonical(
+            [OPTION_CHAIN_VERSION, silver_revision, silver_context, recording_fingerprint]
+        )
+    )
+    option_job = _job(
+        ledger, context.OPTION_CHAIN_COMMAND, f"sha256:{option_id}"
+    )
+    job_ids["option_chain"] = option_job
+    knowledge = datetime.now(UTC)
+
+    spot_id, multi_id, har_id, vrp_id, regime_id = (
+        "1" * 64, "2" * 64, "3" * 64, "4" * 64, "5" * 64
+    )
+    spot = {
+        "build_id": spot_id,
+        "payload": {
+            "version": "medallion-spot-features-gold@2",
+            "instrument": "NSE:NIFTY",
+            "instrument_token": 256265,
+            "features": {"close": 24000.0},
+        },
+        "payload_sha256": "6" * 64,
+        "source_manifest_sha256": "a" * 64,
+        "source_pins": [],
+        "market_as_of": market,
+        "as_of": knowledge - timedelta(seconds=2),
+        "job_id": job_ids["spot_features"],
+        "decision_eligibility_asserted": False,
+    }
+    multi = {
+        "build_id": multi_id,
+        "payload": {
+            "version": "medallion-multi-timeframe-gold@1",
+            "instrument": "NSE:NIFTY",
+            "instrument_token": 256265,
+            "timeframes": ["15m", "60m"],
+        },
+        "payload_sha256": "7" * 64,
+        "source_manifest_sha256": "c" * 64,
+        "source_pins": [],
+        "market_as_of": market,
+        "knowledge_cutoff": knowledge - timedelta(seconds=2),
+        "job_id": job_ids["multi_timeframe"],
+        "decision_eligibility_asserted": False,
+    }
+    har = {
+        "build_id": har_id,
+        "payload": {
+            "version": "medallion-har-rv-gold@2",
+            "instrument": "NSE:NIFTY",
+            "instrument_token": 256265,
+        },
+        "payload_sha256": "8" * 64,
+        "source_manifest_sha256": "d" * 64,
+        "source_pins": [],
+        "market_as_of": market,
+        "as_of": knowledge - timedelta(seconds=2),
+        "knowledge_cutoff": knowledge - timedelta(seconds=2),
+        "published_at": knowledge - timedelta(seconds=1),
+        "job_id": job_ids["har_rv"],
+        "decision_eligibility_asserted": False,
+    }
+    vrp = {
+        "build_id": vrp_id,
+        "payload": {"version": "medallion-vrp-gold@1", "underlying": "NIFTY"},
+        "payload_sha256": "9" * 64,
+        "market_as_of": market,
+        "as_of": knowledge - timedelta(seconds=2),
+        "knowledge_cutoff": knowledge - timedelta(seconds=2),
+        "iv30_observation_id": "iv30-observation",
+        "iv30_surface_sha256": "b" * 64,
+        "har_rv_build_id": har_id,
+        "har_rv_payload_sha256": har["payload_sha256"],
+        "job_id": job_ids["vrp"],
+        "decision_eligibility_asserted": False,
+    }
+    regime = {
+        "build_id": regime_id,
+        "payload": {
+            "version": "medallion-institutional-regime-gold@1",
+            "underlying": "NIFTY",
+            "market_as_of": market.isoformat(),
+            "knowledge_cutoff": (knowledge - timedelta(seconds=2)).isoformat(),
+            "source_manifest_sha256": "c" * 64,
+            "source_pins": {
+                "native_surface_recording": "1" * 64,
+                "india_vix_history_file": "2" * 64,
+                "daily_candle_manifest": "3" * 64,
+                "rr25_history_manifest": "4" * 64,
+            },
+        },
+        "payload_sha256": "a" * 64,
+        "job_id": job_ids["institutional_regime"],
+        "published_at": knowledge - timedelta(seconds=1),
+        "decision_eligibility_asserted": False,
+    }
+    monkeypatch.setattr(context, "read_spot_features_gold", lambda _conn, *, build_id: spot)
+    monkeypatch.setattr(context, "read_multi_timeframe_gold", lambda _conn, *, build_id: multi)
+    monkeypatch.setattr(context, "read_har_rv_gold", lambda _conn, *, build_id: har)
+    monkeypatch.setattr(context.medallion_vrp_gold, "read_vrp_gold", lambda _conn, *, build_id: vrp)
+    monkeypatch.setattr(context.medallion_regime_gold, "read", lambda _conn, *, build_id: regime)
+
+    conn.execute(
+        'INSERT INTO "gold"."spot_feature_builds" VALUES (?,?)',
+        [spot_id, knowledge - timedelta(seconds=1)],
+    )
+    conn.execute(
+        'INSERT INTO "gold"."multi_timeframe_builds" VALUES (?,?)',
+        [multi_id, knowledge - timedelta(seconds=1)],
+    )
+    conn.execute(
+        'INSERT INTO "gold"."vrp_builds" VALUES (?,?)',
+        [vrp_id, knowledge - timedelta(seconds=1)],
+    )
+    conn.execute(
+        'INSERT INTO "gold"."option_chain_feature_sets" VALUES (?,?,?,?,?)',
+        [option_id, silver_revision, option_raw, _sha(option_raw), knowledge - timedelta(seconds=3)],
+    )
+    conn.execute(
+        'INSERT INTO "gold"."option_chain_feature_attempts" VALUES (?,?,?)',
+        [option_id, option_job, knowledge - timedelta(seconds=2)],
+    )
+    conn.execute(
+        'INSERT INTO "gold"."option_chain_feature_observations" VALUES (?,?,?,?)',
+        [option_id, 0, option_raw, knowledge - timedelta(seconds=1)],
+    )
+    return conn, {
+        "spot_features": spot_id,
+        "multi_timeframe": multi_id,
+        "har_rv": har_id,
+        "vrp": vrp_id,
+        "institutional_regime": regime_id,
+        "option_chain": option_id,
+    }, market, knowledge
+
+
+def test_context_publication_is_atomic_immutable_and_exactly_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    try:
+        receipt = context.publish(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+            feature_set_version="nse-decision-context-v1",
+            member_build_ids=pins,
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        assert receipt["status"] == "PUBLISHED"
+        assert receipt["decision_eligibility_asserted"] is False
+        record = context.read(conn, bundle_id=receipt["bundle_id"])
+        assert record["publication_asserted"] is True
+        assert record["decision_eligibility_asserted"] is False
+        assert set(record["members"]) == set(context.MEMBER_KEYS)
+        assert context.read_head(conn, symbol="NIFTY")["bundle_id"] == receipt["bundle_id"]
+        assert len(context.pending_outbox(conn)) == 1
+
+        retry = context.publish(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+            feature_set_version="nse-decision-context-v1",
+            member_build_ids=pins,
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        assert retry["status"] == "ALREADY_PUBLISHED"
+        assert retry["bundle_id"] == receipt["bundle_id"]
+        assert conn.execute(
+            'SELECT publication_seq FROM "gold"."decision_context_heads" WHERE symbol=?',
+            ["NIFTY"],
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.decision_context_outbox"
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
+
+
+def test_context_rejects_incomplete_exact_member_set() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        with pytest.raises(context.DecisionContextRejected, match="EXACT_MEMBER_PINS_REQUIRED"):
+            context.publish(
+                conn,
+                symbol="NIFTY",
+                instrument_token=256265,
+                market_as_of=datetime.now(UTC),
+                knowledge_cutoff=datetime.now(UTC),
+                feature_set_version="nse-decision-context-v1",
+                member_build_ids={"spot_features": "1" * 64},
+                actor_id="context-test",
+                code_revision="a" * 40,
+            )
+    finally:
+        conn.close()
+
+
+def test_context_rejects_future_member_market_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    try:
+        original = context.read_spot_features_gold
+
+        def future_spot(_conn: Any, *, build_id: str) -> dict[str, Any]:
+            record = original(_conn, build_id=build_id)
+            record["market_as_of"] = market + timedelta(seconds=1)
+            return record
+
+        monkeypatch.setattr(context, "read_spot_features_gold", future_spot)
+        with pytest.raises(context.DecisionContextRejected, match="SPOT_FEATURES_OUTSIDE_CUTOFF"):
+            context.publish(
+                conn,
+                symbol="NIFTY",
+                instrument_token=256265,
+                market_as_of=market,
+                knowledge_cutoff=knowledge,
+                feature_set_version="nse-decision-context-v1",
+                member_build_ids=pins,
+                actor_id="context-test",
+                code_revision="a" * 40,
+            )
+    finally:
+        conn.close()
