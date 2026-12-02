@@ -675,7 +675,10 @@ def main() -> int:
                     for relay_outcome in relay_outcomes:
                         if relay_outcome.get("status") == "RECEIVED":
                             print("Decision-context relay:", relay_outcome)
-                    if decision_context_cache is not None:
+                    if decision_context_cache is not None and any(
+                        outcome.get("receipt_status") == "WRITTEN"
+                        for outcome in relay_outcomes
+                    ):
                         decision_context_cache.refresh()
                 except Exception as exc:  # noqa: BLE001
                     print(
