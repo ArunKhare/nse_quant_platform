@@ -1,8 +1,9 @@
 """Deterministic option-chain Gold features derived only from Silver observations.
 
-Feature set v1 computes only directly available chain-level aggregates. Missing
-inputs remain NULL. No gap filling, decision eligibility, publication, or live
-trading authority is asserted.
+Feature set v2 publishes chain-level aggregates and an exact, source-linked
+quote-mark projection for paper-position valuation. Missing inputs remain NULL.
+No gap filling, decision eligibility, publication, or live trading authority is
+asserted.
 """
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ import duckdb
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
-VERSION = "option_chain_features@1"
-COMMAND = "build.option_chain_features@1"
+VERSION = "option_chain_features@2"
+COMMAND = "build.option_chain_features@2"
 FEATURE_SETS = "option_chain_feature_sets"
 FEATURE_OBSERVATIONS = "option_chain_feature_observations"
 FEATURE_ATTEMPTS = "option_chain_feature_attempts"
@@ -61,7 +62,7 @@ REQUIRED_REVISION_COLUMNS = {
 
 GOLD_CONTRACT = DatasetContract(
     "gold.option_chain_features",
-    "1",
+    "2",
     Layer.GOLD,
     WritePolicy.VERSIONED_BUILDS,
     ("build_id",),
