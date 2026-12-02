@@ -965,12 +965,14 @@ action. A changed source file that introduces another value for an existing
 session is retained as a separate source variant and point-in-time history
 retrieval fails closed rather than selecting one silently.
 
-The uploaded consolidated source was inspected: 1,960 rows from 2019-01-01
-through 2026-11-27, with two partial-OHLC rows (2021-02-12 and 2021-03-30),
-no duplicate dates and no missing Close values. Its SHA-256 is
-`808753a8d23ab0248743c5db298bca71518d8917c6c796deff44e02974f6c7ba`.
-The source file itself is an operator-supplied input and is not committed to
-the repository.
+The initial consolidated source contained 1,960 rows through 2026-11-27.
+The operator subsequently appended 2026-11-30 (Close 16.16) and 2026-12-01
+(Close 15.77), then imported the updated 1,962-row file through the owner on
+2026-12-02. The accepted import reported SHA-256
+`692e1992226149e532969c28774bdfc883afcb43134be8fb03beefebadb24460`,
+first date 2019-01-01, last date 2026-12-01, 1,960 complete-OHLC rows and
+two `partial_ohlc_close_valid` rows. The source file itself is an
+operator-supplied input and is not committed to the repository.
 
 **Runtime configuration (PowerShell):**
 
@@ -979,13 +981,12 @@ $env:NSE_INDIA_VIX_HISTORY_CSV = "C:\Projects\nse_quant_platform\data\indiavix\i
 uv run python scripts/run_medallion_store_owner.py --code-revision <40-char-git-sha> --once
 ```
 
-This implements the historical VIX Bronze/Silver source only. It does not by
-itself close regime Gold or atomic common-context publication. The latest
-uploaded EOD observation (2026-11-27) is five calendar days old as of
-2026-12-02, beyond v5's four-day maximum; v5 must remain unavailable until a
-fresh EOD close is present. The source also does not supply the required
-40-observation native Black-76 RR25 history. No legacy proxy or ATM
-put/call-skew substitution is permitted. These source gates remain fail-closed.
+This implements the historical VIX Bronze/Silver source only. The imported
+2026-12-01 close is one calendar day old as of 2026-12-02 and satisfies the
+v5 freshness window. The VIX file does not supply the separate 40-observation
+native Black-76 RR25 history; that history must be derived only from exact-
+replayed S2 surface recordings. No legacy proxy or ATM put/call-skew
+substitution is permitted. These source gates remain fail-closed.
 
 
 ### MD-03 — institutional regime v5 Gold persistence contract
