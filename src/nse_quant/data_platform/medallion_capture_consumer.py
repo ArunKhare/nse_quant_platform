@@ -30,8 +30,8 @@ from nse_quant.core.settings import (
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_decision_context,
-    medallion_freshness,
     medallion_decision_context_relay,
+    medallion_freshness,
     medallion_india_vix_history,
     medallion_native_option_chain_bronze,
     medallion_native_option_chain_silver,
@@ -193,7 +193,11 @@ class MedallionCaptureConsumer:
             raise ValueError("VRP_GOLD_MINIMUM_POLICY_INVALID")
         self.trading_calendar = trading_calendar
         self.decision_context_freshness_settings = decision_context_freshness_settings
-        if decision_context_freshness_settings is not None and decision_context_freshness_settings.enabled and trading_calendar is None:
+        if (
+            decision_context_freshness_settings is not None
+            and decision_context_freshness_settings.enabled
+            and trading_calendar is None
+        ):
             raise ValueError("Enabled decision-context freshness requires the governed NSE trading calendar")
         self.native_surface_underlyings = native_surface_underlyings
         self.kite_forward_provider = kite_forward_provider
@@ -1841,25 +1845,21 @@ class MedallionCaptureConsumer:
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("VRP_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        instruments = {
-            str(item.symbol): int(item.instrument_token)
-            for item in warmup.instruments
-        }
-        candidates = [
-            symbol for symbol in self.native_surface_underlyings
-            if symbol in instruments
-        ][:max_underlyings]
+        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
+        candidates = [symbol for symbol in self.native_surface_underlyings if symbol in instruments][:max_underlyings]
         outcomes: list[dict[str, object]] = []
         for symbol in candidates:
             policy_minimum = self.vrp_minimum_by_underlying.get(symbol)
             if policy_minimum is None:
-                outcomes.append({
-                    "family": "vrp",
-                    "underlying": symbol,
-                    "status": "BLOCKED",
-                    "reason": "VRP_MINIMUM_POLICY_NOT_CONFIGURED",
-                    "decision_eligibility_asserted": False,
-                })
+                outcomes.append(
+                    {
+                        "family": "vrp",
+                        "underlying": symbol,
+                        "status": "BLOCKED",
+                        "reason": "VRP_MINIMUM_POLICY_NOT_CONFIGURED",
+                        "decision_eligibility_asserted": False,
+                    }
+                )
                 continue
             surface = conn.execute(
                 """
@@ -1877,16 +1877,16 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol, instruments[symbol]],
             ).fetchone()
-            if surface is None or har is None or not har[0] or har[1] not in {
-                "PUBLISHED", "ALREADY_PUBLISHED"
-            }:
-                outcomes.append({
-                    "family": "vrp",
-                    "underlying": symbol,
-                    "status": "BLOCKED",
-                    "reason": "VRP_EXACT_IV30_OR_CALIBRATED_HAR_RV_PIN_UNAVAILABLE",
-                    "decision_eligibility_asserted": False,
-                })
+            if surface is None or har is None or not har[0] or har[1] not in {"PUBLISHED", "ALREADY_PUBLISHED"}:
+                outcomes.append(
+                    {
+                        "family": "vrp",
+                        "underlying": symbol,
+                        "status": "BLOCKED",
+                        "reason": "VRP_EXACT_IV30_OR_CALIBRATED_HAR_RV_PIN_UNAVAILABLE",
+                        "decision_eligibility_asserted": False,
+                    }
+                )
                 continue
             observation_id, surface_sha256, _surface_market_as_of = surface
             har_build_id = str(har[0])
@@ -1905,29 +1905,29 @@ class MedallionCaptureConsumer:
                 and float(previous[5]) == float(policy_minimum)
             )
             if previous is not None and same_inputs and previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
-                outcomes.append({
-                    "family": "vrp",
-                    "underlying": symbol,
-                    "status": "UNCHANGED_INPUTS",
-                    "build_id": None,
-                    "iv30_observation_id": observation_id,
-                    "har_rv_build_id": har_build_id,
-                    "decision_eligibility_asserted": False,
-                })
+                outcomes.append(
+                    {
+                        "family": "vrp",
+                        "underlying": symbol,
+                        "status": "UNCHANGED_INPUTS",
+                        "build_id": None,
+                        "iv30_observation_id": observation_id,
+                        "har_rv_build_id": har_build_id,
+                        "decision_eligibility_asserted": False,
+                    }
+                )
                 continue
-            if (
-                same_inputs
-                and previous is not None
-                and (captured_at - previous[0]).total_seconds() < interval_seconds
-            ):
-                outcomes.append({
-                    "family": "vrp",
-                    "underlying": symbol,
-                    "status": "RETRY_DEFERRED",
-                    "iv30_observation_id": observation_id,
-                    "har_rv_build_id": har_build_id,
-                    "decision_eligibility_asserted": False,
-                })
+            if same_inputs and previous is not None and (captured_at - previous[0]).total_seconds() < interval_seconds:
+                outcomes.append(
+                    {
+                        "family": "vrp",
+                        "underlying": symbol,
+                        "status": "RETRY_DEFERRED",
+                        "iv30_observation_id": observation_id,
+                        "har_rv_build_id": har_build_id,
+                        "decision_eligibility_asserted": False,
+                    }
+                )
                 continue
             error: str | None = None
             build_id: str | None = None
@@ -2875,13 +2875,15 @@ class MedallionCaptureConsumer:
             ).fetchone()
             if previous is not None and previous[1] is not None:
                 if previous[1] > newest_market:
-                    outcomes.append({
-                        "family": "option_chain",
-                        "symbol": symbol,
-                        "status": "OLDER_REVISION_IGNORED",
-                        "feature_revision_id": previous[0],
-                        "decision_eligibility_asserted": False,
-                    })
+                    outcomes.append(
+                        {
+                            "family": "option_chain",
+                            "symbol": symbol,
+                            "status": "OLDER_REVISION_IGNORED",
+                            "feature_revision_id": previous[0],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
                     continue
                 if previous[1] == newest_market and previous[0] != revision_id:
                     status = "AMBIGUOUS"
@@ -2901,15 +2903,17 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol, revision_id, newest_market, recorded_at, status, error],
             )
-            outcomes.append({
-                "family": "option_chain",
-                "symbol": symbol,
-                "status": status,
-                "feature_revision_id": revision_id,
-                "market_as_of": newest_market.isoformat(),
-                "reason": error,
-                "decision_eligibility_asserted": False,
-            })
+            outcomes.append(
+                {
+                    "family": "option_chain",
+                    "symbol": symbol,
+                    "status": status,
+                    "feature_revision_id": revision_id,
+                    "market_as_of": newest_market.isoformat(),
+                    "reason": error,
+                    "decision_eligibility_asserted": False,
+                }
+            )
         return outcomes
 
     def _run_decision_context_cycle(
@@ -2930,10 +2934,7 @@ class MedallionCaptureConsumer:
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
         if not warmup.enabled:
             return []
-        instruments = {
-            str(item.symbol): int(item.instrument_token)
-            for item in warmup.instruments
-        }
+        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
         symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
         outcomes: list[dict[str, object]] = []
         freshness_settings = self.decision_context_freshness_settings
@@ -2978,9 +2979,7 @@ class MedallionCaptureConsumer:
                 reasons.append("SPOT_FEATURES_PIN_UNAVAILABLE")
             configured_timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe)
-                    for item in warmup.policies
-                    if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe) for item in warmup.policies if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(configured_timeframes)
@@ -3096,30 +3095,23 @@ class MedallionCaptureConsumer:
                 and freshness_assessment is not None
                 and previous_policy_hash != freshness_assessment["policy_sha256"]
             )
-            freshness_allows_unchanged = (
-                not freshness_enabled
-                or (
-                    freshness_assessment is not None
-                    and freshness_assessment["all_fresh"] is True
-                    and not policy_changed
-                )
+            freshness_allows_unchanged = not freshness_enabled or (
+                freshness_assessment is not None and freshness_assessment["all_fresh"] is True and not policy_changed
             )
-            if (
-                previous is not None
-                and previous[2] == pin_document
-                and freshness_allows_unchanged
-            ):
+            if previous is not None and previous[2] == pin_document and freshness_allows_unchanged:
                 if previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}:
-                    outcomes.append({
-                        "family": "decision_context",
-                        "symbol": symbol,
-                        "status": "UNCHANGED_INPUTS",
-                        "bundle_id": previous[3],
-                        "freshness_policy_sha256": (
-                            freshness_assessment["policy_sha256"] if freshness_assessment else None
-                        ),
-                        "decision_eligibility_asserted": False,
-                    })
+                    outcomes.append(
+                        {
+                            "family": "decision_context",
+                            "symbol": symbol,
+                            "status": "UNCHANGED_INPUTS",
+                            "bundle_id": previous[3],
+                            "freshness_policy_sha256": (
+                                freshness_assessment["policy_sha256"] if freshness_assessment else None
+                            ),
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
                     if freshness_assessment is not None:
                         assert freshness_settings is not None
                         audit_id = hashlib.sha256(
@@ -3132,10 +3124,16 @@ class MedallionCaptureConsumer:
                             ON CONFLICT (audit_id) DO NOTHING
                             """,
                             [
-                                audit_id, symbol, captured_at, freshness_settings.policy_id,
-                                freshness_settings.policy_version, freshness_assessment["policy_sha256"],
-                                pin_document, json.dumps(freshness_assessment, sort_keys=True).encode(),
-                                "UNCHANGED_INPUTS", previous[3],
+                                audit_id,
+                                symbol,
+                                captured_at,
+                                freshness_settings.policy_id,
+                                freshness_settings.policy_version,
+                                freshness_assessment["policy_sha256"],
+                                pin_document,
+                                json.dumps(freshness_assessment, sort_keys=True).encode(),
+                                "UNCHANGED_INPUTS",
+                                previous[3],
                             ],
                         )
                     continue
@@ -3144,13 +3142,15 @@ class MedallionCaptureConsumer:
                     and not policy_changed
                     and freshness_allows_unchanged
                 ):
-                    outcomes.append({
-                        "family": "decision_context",
-                        "symbol": symbol,
-                        "status": "RETRY_DEFERRED",
-                        "reason": previous[1],
-                        "decision_eligibility_asserted": False,
-                    })
+                    outcomes.append(
+                        {
+                            "family": "decision_context",
+                            "symbol": symbol,
+                            "status": "RETRY_DEFERRED",
+                            "reason": previous[1],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
                     continue
             if reasons or set(pins) != set(medallion_decision_context.MEMBER_KEYS):
                 status = "BLOCKED"
@@ -3288,9 +3288,7 @@ class MedallionCaptureConsumer:
             token = instruments[symbol]
             timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe)
-                    for item in warmup.policies
-                    if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe) for item in warmup.policies if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(timeframes)
@@ -3390,13 +3388,14 @@ class MedallionCaptureConsumer:
             status = "COMPLETE" if complete else "INCOMPLETE"
             family_json = json.dumps(family_status, sort_keys=True, separators=(",", ":"))
             pins_json = json.dumps(pins, sort_keys=True, separators=(",", ":"))
-            document = json.dumps({
-                "symbol": symbol,
-                "checked_at": checked_at.astimezone(UTC).isoformat(),
-                "status": status,
-                "families": family_status,
-                "member_pins": pins,
-            },
+            document = json.dumps(
+                {
+                    "symbol": symbol,
+                    "checked_at": checked_at.astimezone(UTC).isoformat(),
+                    "status": status,
+                    "families": family_status,
+                    "member_pins": pins,
+                },
                 sort_keys=True,
                 separators=(",", ":"),
                 allow_nan=False,
@@ -3437,9 +3436,7 @@ class MedallionCaptureConsumer:
                     "status": status,
                     "coverage_id": coverage_id,
                     "verified_member_families": sorted(verified),
-                    "missing_or_invalid_families": sorted(
-                        set(medallion_decision_context.MEMBER_KEYS) - set(verified)
-                    ),
+                    "missing_or_invalid_families": sorted(set(medallion_decision_context.MEMBER_KEYS) - set(verified)),
                     "decision_eligibility_asserted": False,
                 }
             )
@@ -4323,10 +4320,7 @@ class MedallionCaptureConsumer:
             conn,
             relay_root=self.decision_context_relay_root,
         )
-        return [
-            {"family": "decision_context_outbox", **item}
-            for item in reconciled + exported
-        ]
+        return [{"family": "decision_context_outbox", **item} for item in reconciled + exported]
 
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
@@ -4570,39 +4564,47 @@ class MedallionCaptureConsumer:
                     try:
                         outcomes.extend(self._run_vrp_gold_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "VRP_GOLD_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "VRP_GOLD_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     try:
                         outcomes.extend(self._run_decision_context_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "DECISION_CONTEXT_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "DECISION_CONTEXT_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     try:
                         outcomes.extend(self._run_gold_coverage_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "GOLD_COVERAGE_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "GOLD_COVERAGE_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     try:
                         outcomes.extend(self._run_decision_context_outbox_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "DECISION_CONTEXT_OUTBOX_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "DECISION_CONTEXT_OUTBOX_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     for outcome in outcomes:
                         outcome_identity = str(
                             outcome.get(

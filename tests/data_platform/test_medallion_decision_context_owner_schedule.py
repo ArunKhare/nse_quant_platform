@@ -14,6 +14,8 @@ from nse_quant.core.settings import MedallionDecisionContextFreshnessSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_capture_consumer as consumer_module,
+)
+from nse_quant.data_platform import (
     medallion_decision_context as context_module,
 )
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
@@ -126,9 +128,7 @@ def _schedule_store() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_context_owner_publishes_exact_six_pins_once_and_skips_unchanged(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_context_owner_publishes_exact_six_pins_once_and_skips_unchanged(tmp_path: Path, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     conn = _schedule_store()
     calls: list[dict[str, Any]] = []
@@ -166,9 +166,7 @@ def test_context_owner_publishes_exact_six_pins_once_and_skips_unchanged(
         conn.close()
 
 
-def test_context_owner_blocks_incomplete_member_set_without_partial_publish(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_context_owner_blocks_incomplete_member_set_without_partial_publish(tmp_path: Path, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     conn = _schedule_store()
     conn.execute("DELETE FROM medallion_audit.option_chain_gold_schedule")
@@ -317,9 +315,7 @@ def _settings(mode: str = "observe") -> MedallionDecisionContextFreshnessSetting
     return MedallionDecisionContextFreshnessSettings(mode=mode)
 
 
-def test_owner_rechecks_freshness_and_policy_change_forces_republication(
-    tmp_path: Any, monkeypatch: Any
-) -> None:
+def test_owner_rechecks_freshness_and_policy_change_forces_republication(tmp_path: Any, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     owner.trading_calendar = NSETradingCalendar()
     freshness_settings = _settings()
@@ -332,17 +328,19 @@ def test_owner_rechecks_freshness_and_policy_change_forces_republication(
         "verify_member",
         lambda _conn, **kwargs: _fresh_metadata(now)[kwargs["family"]],
     )
+
+    def publish(_conn: Any, **kwargs: Any) -> dict[str, Any]:
+        publish_calls.append(kwargs)
+        return {
+            "status": "PUBLISHED",
+            "bundle_id": str(len(publish_calls)) * 64,
+            "decision_eligibility_asserted": False,
+        }
+
     monkeypatch.setattr(
         consumer_module.medallion_decision_context,
         "publish",
-        lambda _conn, **kwargs: (
-            publish_calls.append(kwargs)
-            or {
-                "status": "PUBLISHED",
-                "bundle_id": str(len(publish_calls)) * 64,
-                "decision_eligibility_asserted": False,
-            }
-        ),
+        publish,
     )
     try:
         first = owner._run_decision_context_cycle(conn, now=now)
@@ -352,22 +350,16 @@ def test_owner_rechecks_freshness_and_policy_change_forces_republication(
         assert second[0]["status"] == "UNCHANGED_INPUTS"
         assert len(publish_calls) == 1
 
-        owner.decision_context_freshness_settings = freshness_settings.model_copy(
-            update={"policy_version": "2"}
-        )
+        owner.decision_context_freshness_settings = freshness_settings.model_copy(update={"policy_version": "2"})
         third = owner._run_decision_context_cycle(conn, now=now + timedelta(seconds=10))
         assert third[0]["status"] == "PUBLISHED"
         assert len(publish_calls) == 2
-        assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.decision_context_freshness_audit"
-        ).fetchone() == (3,)
+        assert conn.execute("SELECT count(*) FROM medallion_audit.decision_context_freshness_audit").fetchone() == (3,)
     finally:
         conn.close()
 
 
-def test_owner_enforce_mode_blocks_stale_member_without_publishing(
-    tmp_path: Any, monkeypatch: Any
-) -> None:
+def test_owner_enforce_mode_blocks_stale_member_without_publishing(tmp_path: Any, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     owner.trading_calendar = NSETradingCalendar()
     owner.decision_context_freshness_settings = _settings("enforce")

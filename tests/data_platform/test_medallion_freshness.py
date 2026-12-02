@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -37,10 +37,7 @@ def _metadata(
 
 
 def _pins() -> dict[str, str]:
-    return {
-        family: str(index) * 64
-        for index, family in enumerate(medallion_freshness.FAMILIES, start=1)
-    }
+    return {family: str(index) * 64 for index, family in enumerate(medallion_freshness.FAMILIES, start=1)}
 
 
 def test_policy_requires_all_family_limits_and_valid_mode() -> None:
@@ -52,10 +49,12 @@ def test_policy_requires_all_family_limits_and_valid_mode() -> None:
 
 def test_policy_hash_changes_when_configured_limits_change() -> None:
     first = _policy()
-    second = _policy(max_market_age_seconds={
-        **first.max_market_age_seconds,
-        "spot_features": 240,
-    })
+    second = _policy(
+        max_market_age_seconds={
+            **first.max_market_age_seconds,
+            "spot_features": 240,
+        }
+    )
     assert medallion_freshness.policy_sha256(first) != medallion_freshness.policy_sha256(second)
 
 
@@ -108,8 +107,8 @@ def test_multi_timeframe_uses_each_timeframes_own_completed_bucket_clock() -> No
 
 
 def test_daily_family_age_uses_configured_nse_sessions_and_special_sessions() -> None:
-    friday = datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc)
-    monday = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
+    friday = datetime(2026, 11, 27, 10, 0, tzinfo=UTC)
+    monday = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
     calendar = NSETradingCalendar(
         closed_dates={date(2026, 11, 30)},
         special_sessions=[
