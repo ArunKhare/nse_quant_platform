@@ -290,6 +290,48 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
     }, market, knowledge
 
 
+def test_context_binds_immutable_evidence_policy_and_six_evaluation_pins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    policy = {
+        "strategy_id": "iron_condor_monitor",
+        "strategy_config": {"strategy_type": "iron_condor", "enabled": True},
+        "policy_id": "iron-condor-evidence-policy",
+        "policy_version": "1",
+        "family_roles": {family: "observation" for family in context.medallion_evidence_registry.FAMILY_DEFINITIONS},
+    }
+    try:
+        receipt = context.publish(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+            feature_set_version="nse-decision-context-v1",
+            member_build_ids=pins,
+            evidence_policy=policy,
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        record = context.read(conn, bundle_id=receipt["bundle_id"])
+        evidence = record["payload"]["evidence"]
+        assert evidence["decision_eligibility_asserted"] is False
+        assert set(evidence["evaluations"]) == set(context.MEMBER_KEYS)
+        assert evidence["policy_snapshot"]["strategy_id"] == "iron_condor_monitor"
+        assert conn.execute('SELECT count(*) FROM "gold"."evidence_evaluations"').fetchone()[0] == 6
+        replayed = context.replay(
+            conn,
+            bundle_id=receipt["bundle_id"],
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        assert replayed["status"] == "REPLAYED"
+        assert replayed["bundle_id"] == receipt["bundle_id"]
+    finally:
+        conn.close()
+
+
 def test_context_publication_is_atomic_immutable_and_exactly_retryable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

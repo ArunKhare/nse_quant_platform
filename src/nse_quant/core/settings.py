@@ -780,6 +780,42 @@ class MedallionWarmupSettings(BaseModel):
 
 
 
+class MedallionEvidencePolicySettings(BaseModel):
+    """Versioned strategy policy assigning explicit roles to registered Gold evidence."""
+
+    enabled: bool = True
+    policy_id: str = "iron-condor-evidence-policy"
+    policy_version: str = "1"
+    family_roles: dict[str, str] = Field(
+        default_factory=lambda: {
+            "spot_features": "confirmation",
+            "multi_timeframe": "confirmation",
+            "har_rv": "observation",
+            "vrp": "hard_gate",
+            "institutional_regime": "hard_gate",
+            "option_chain": "observation",
+        }
+    )
+
+    @model_validator(mode="after")
+    def validate_evidence_policy(self) -> Self:
+        required = {
+            "spot_features", "multi_timeframe", "har_rv", "vrp",
+            "institutional_regime", "option_chain",
+        }
+        allowed = {
+            "hard_gate", "soft_score", "confirmation", "contradiction",
+            "observation", "veto", "risk_sizing",
+        }
+        if not self.policy_id.strip() or not self.policy_version.strip():
+            raise ValueError("medallion.evidence_policy identity is required")
+        if set(self.family_roles) != required or any(
+            not isinstance(role, str) or role not in allowed for role in self.family_roles.values()
+        ):
+            raise ValueError("medallion.evidence_policy must assign one supported role to every registered family")
+        return self
+
+
 class MedallionDecisionContextFreshnessSettings(BaseModel):
     """Versioned, configurable freshness policy for atomic Gold decision contexts."""
 
@@ -918,6 +954,7 @@ class MedallionSettings(BaseModel):
     execution: MedallionExecutionSettings = Field(default_factory=MedallionExecutionSettings)
     expansion: MedallionExpansionSettings = Field(default_factory=MedallionExpansionSettings)
     warmup: MedallionWarmupSettings = Field(default_factory=MedallionWarmupSettings)
+    evidence_policy: MedallionEvidencePolicySettings = Field(default_factory=MedallionEvidencePolicySettings)
     decision_context_freshness: MedallionDecisionContextFreshnessSettings = Field(
         default_factory=MedallionDecisionContextFreshnessSettings
     )

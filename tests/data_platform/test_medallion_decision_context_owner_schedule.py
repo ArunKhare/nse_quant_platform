@@ -166,6 +166,61 @@ def test_context_owner_publishes_exact_six_pins_once_and_skips_unchanged(tmp_pat
         conn.close()
 
 
+def test_owner_republishes_when_evidence_policy_snapshot_changes(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    owner = _owner(tmp_path)
+    policy = {
+        "strategy_id": "iron_condor_monitor",
+        "strategy_config": {"strategy_type": "iron_condor", "enabled": True},
+        "policy_id": "iron-condor-evidence-policy",
+        "policy_version": "1",
+        "family_roles": {
+            family: "observation" for family in context_module.medallion_evidence_registry.FAMILY_DEFINITIONS
+        },
+    }
+    owner.decision_context_evidence_policy = policy
+    conn = _schedule_store()
+    conn.execute("CREATE SCHEMA gold")
+    conn.execute("CREATE TABLE gold.decision_context_bundles (bundle_id VARCHAR, payload BLOB)")
+    old_bundle_id = "f" * 64
+    conn.execute(
+        "INSERT INTO gold.decision_context_bundles VALUES (?,?)",
+        [old_bundle_id, json.dumps({"evidence": {"policy_snapshot_id": "0" * 64}}).encode()],
+    )
+    pins = {
+        "spot_features": "1" * 64,
+        "multi_timeframe": "2" * 64,
+        "har_rv": "3" * 64,
+        "vrp": "4" * 64,
+        "institutional_regime": "5" * 64,
+        "option_chain": "6" * 64,
+    }
+    pin_document = json.dumps(pins, sort_keys=True, separators=(",", ":"))
+    now = datetime.now(UTC)
+    conn.execute(
+        "INSERT INTO medallion_audit.decision_context_schedule VALUES (?,?,?,?,?,?)",
+        ["NIFTY", now - timedelta(minutes=2), "PUBLISHED", pin_document, old_bundle_id, None],
+    )
+    calls: list[dict[str, Any]] = []
+
+    def publish(_conn: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        return {
+            "status": "PUBLISHED",
+            "bundle_id": "e" * 64,
+            "decision_eligibility_asserted": False,
+        }
+
+    monkeypatch.setattr(consumer_module.medallion_decision_context, "publish", publish)
+    try:
+        result = owner._run_decision_context_cycle(conn, now=now)
+        assert result[0]["status"] == "PUBLISHED"
+        assert calls[0]["evidence_policy"] == policy
+    finally:
+        conn.close()
+
+
 def test_context_owner_blocks_incomplete_member_set_without_partial_publish(tmp_path: Path, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     conn = _schedule_store()

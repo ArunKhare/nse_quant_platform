@@ -200,6 +200,7 @@ gates passed on 2026-12-02. This accepts the implementation/test tranche; it
 does not constitute sustained live-session freshness calibration or authorize
 switching the configured mode from `observe` to `enforce`.
 
+
 ### 3.5 MD-03 — verified decision-context relay archive and compaction
 
 The retention policy identity is `decision-context-relay-retention@1`.
@@ -234,6 +235,34 @@ Focused acceptance:
 `uv run pytest tests/data_platform/test_medallion_decision_context_relay.py tests/data_platform/test_medallion_runtime_settings.py -q`
 plus focused Ruff/mypy, full repository quality gates and archive restore
 inspection in the target environment.
+
+
+### 3.6 MD-03 — versioned evidence registry and policy-bound evaluations
+
+The six exact context families now have stable registry identities. The
+Medallion owner persists immutable, content-addressed strategy configuration
+and evidence-policy snapshots, then creates one immutable evaluation record per
+family/build/policy-role tuple. Each evaluation pins the exact source build and
+payload hash and records the assigned role. The context payload references all
+six evaluation IDs and the policy snapshot; read and exact replay verify those
+references against the persisted records.
+
+The initial iron-condor policy assigns spot features and multi-timeframe
+features as confirmations, HAR-RV and option-chain as observations, and VRP
+and institutional regime as hard-gate roles. These are policy classifications,
+not independent execution of gates: the registry records provenance and role
+only. It does not calculate scores, apply vetoes, size positions or grant
+eligibility. The context continues to assert decision_eligibility_asserted=false.
+
+Strategy identity is content-addressed from the exact configured strategy
+profile; policy identity includes the explicit policy ID/version and complete
+family-role map. A role or strategy configuration change creates a new policy
+snapshot and new evaluation IDs. Legacy context bundles without registry
+references remain readable and exactly replayable.
+
+Focused acceptance:
+uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_runtime_settings.py -q
+plus Ruff, mypy and full repository gates.
 
 ## 4. Sequential implementation order
 

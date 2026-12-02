@@ -11,7 +11,7 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform import medallion_regime_gold, medallion_vrp_gold
+from nse_quant.data_platform import medallion_evidence_registry, medallion_regime_gold, medallion_vrp_gold
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
@@ -548,6 +548,7 @@ def publish(
     feature_set_version: str,
     member_build_ids: dict[str, str],
     freshness_assessment: dict[str, Any] | None = None,
+    evidence_policy: dict[str, Any] | None = None,
     actor_id: str,
     code_revision: str,
 ) -> dict[str, Any]:
@@ -609,6 +610,13 @@ def publish(
                 knowledge_cutoff=knowledge,
             )
         members[family] = member
+    bundle_evidence = (
+        medallion_evidence_registry.persist_bundle_evidence(
+            conn, symbol=symbol, members=members, policy=evidence_policy
+        )
+        if evidence_policy is not None
+        else None
+    )
     member_manifest = _canonical(
         {
             family: {
@@ -655,6 +663,8 @@ def publish(
     }
     if freshness_assessment is not None:
         payload_doc["freshness_assessment"] = freshness_assessment
+    if bundle_evidence is not None:
+        payload_doc["evidence"] = bundle_evidence
     payload = _canonical(payload_doc)
     payload_sha = _sha(payload)
     bundle_id = _sha(
@@ -867,6 +877,13 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
     _validate_freshness_assessment(document.get("freshness_assessment"), {
         family: str(members[family].get("build_id")) for family in MEMBER_KEYS
     })
+    if document.get("evidence") is not None:
+        try:
+            medallion_evidence_registry.verify_bundle_evidence(
+                conn, document["evidence"], symbol=str(symbol), members=document["members"]
+            )
+        except medallion_evidence_registry.EvidenceRegistryRejected as exc:
+            raise DecisionContextRejected("DECISION_CONTEXT_EVIDENCE_REGISTRY_INVALID") from exc
     expected_id = _sha(
         _canonical(
             [
@@ -979,6 +996,12 @@ def replay(
     stored = read(conn, bundle_id=bundle_id)
     document = stored["payload"]
     member_build_ids = {family: str(document["members"][family]["build_id"]) for family in MEMBER_KEYS}
+    evidence_document = document.get("evidence")
+    evidence_policy = (
+        evidence_document.get("policy_snapshot")
+        if isinstance(evidence_document, dict)
+        else None
+    )
     result = publish(
         conn,
         symbol=str(stored["symbol"]),
@@ -988,6 +1011,7 @@ def replay(
         feature_set_version=str(stored["feature_set_version"]),
         member_build_ids=member_build_ids,
         freshness_assessment=document.get("freshness_assessment"),
+        evidence_policy=evidence_policy,
         actor_id=actor_id,
         code_revision=code_revision,
     )

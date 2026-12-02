@@ -149,6 +149,7 @@ class MedallionCaptureConsumer:
         vrp_minimum_by_underlying: dict[str, float] | None = None,
         decision_context_freshness_settings: MedallionDecisionContextFreshnessSettings | None = None,
         decision_context_relay_retention_settings: MedallionDecisionContextRelayRetentionSettings | None = None,
+        decision_context_evidence_policy: dict[str, object] | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -197,6 +198,7 @@ class MedallionCaptureConsumer:
         self.trading_calendar = trading_calendar
         self.decision_context_freshness_settings = decision_context_freshness_settings
         self.decision_context_relay_retention_settings = decision_context_relay_retention_settings
+        self.decision_context_evidence_policy = decision_context_evidence_policy
         self._last_decision_context_relay_compaction_at: float | None = None
         if (
             decision_context_freshness_settings is not None
@@ -1274,6 +1276,7 @@ class MedallionCaptureConsumer:
                     knowledge_cutoff=knowledge_cutoff,
                     feature_set_version=feature_set_version,
                     member_build_ids=member_build_ids,
+                    evidence_policy=self.decision_context_evidence_policy,
                     actor_id=self.actor,
                     code_revision=self.code_revision,
                 )
@@ -3100,10 +3103,48 @@ class MedallionCaptureConsumer:
                 and freshness_assessment is not None
                 and previous_policy_hash != freshness_assessment["policy_sha256"]
             )
+            evidence_policy_changed = False
+            if previous is not None and previous[3]:
+                current_evidence_policy_id = None
+                if self.decision_context_evidence_policy is not None:
+                    from nse_quant.data_platform import medallion_evidence_registry
+
+                    current_evidence_policy_id = medallion_evidence_registry.normalize_policy_snapshot(
+                        self.decision_context_evidence_policy
+                    )["snapshot_id"]
+                has_context_table = conn.execute(
+                    """
+                    SELECT 1 FROM information_schema.tables
+                    WHERE table_schema='gold' AND table_name='decision_context_bundles'
+                    LIMIT 1
+                    """
+                ).fetchone()
+                if has_context_table is not None:
+                    prior_bundle = conn.execute(
+                        'SELECT payload FROM "gold"."decision_context_bundles" WHERE bundle_id=?',
+                        [previous[3]],
+                    ).fetchone()
+                    prior_evidence_policy_id = None
+                    if prior_bundle is not None:
+                        try:
+                            prior_payload = json.loads(bytes(prior_bundle[0]))
+                        except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
+                            prior_payload = {}
+                        prior_evidence = prior_payload.get("evidence") if isinstance(prior_payload, dict) else None
+                        if isinstance(prior_evidence, dict):
+                            prior_evidence_policy_id = prior_evidence.get("policy_snapshot_id")
+                    evidence_policy_changed = prior_evidence_policy_id != current_evidence_policy_id
+                else:
+                    evidence_policy_changed = current_evidence_policy_id is not None
             freshness_allows_unchanged = not freshness_enabled or (
                 freshness_assessment is not None and freshness_assessment["all_fresh"] is True and not policy_changed
             )
-            if previous is not None and previous[2] == pin_document and freshness_allows_unchanged:
+            if (
+                previous is not None
+                and previous[2] == pin_document
+                and freshness_allows_unchanged
+                and not evidence_policy_changed
+            ):
                 if previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}:
                     outcomes.append(
                         {
@@ -3145,6 +3186,7 @@ class MedallionCaptureConsumer:
                 if (
                     (captured_at - previous[0]).total_seconds() < interval_seconds
                     and not policy_changed
+                    and not evidence_policy_changed
                     and freshness_allows_unchanged
                 ):
                     outcomes.append(
@@ -3181,6 +3223,7 @@ class MedallionCaptureConsumer:
                         feature_set_version="nse-decision-context-v1",
                         member_build_ids=pins,
                         freshness_assessment=freshness_assessment,
+                        evidence_policy=self.decision_context_evidence_policy,
                         actor_id=self.actor,
                         code_revision=self.code_revision,
                     )
@@ -4698,6 +4741,23 @@ def configured_consumer(
         and native_quack.port == configured.quack.port
     ):
         raise ValueError("Native surface and market-state Quack services require distinct loopback ports")
+    active_strategy_ids = [
+        strategy_id
+        for strategy_id in configured.safety.allowed_strategies
+        if strategy_id in configured.strategies and configured.strategies[strategy_id].enabled
+    ]
+    if settings.evidence_policy.enabled and len(active_strategy_ids) > 1:
+        raise ValueError("Evidence policy snapshot requires one active strategy, matching paper-loop selection")
+    evidence_policy = None
+    if settings.evidence_policy.enabled and active_strategy_ids:
+        strategy_id = active_strategy_ids[0]
+        evidence_policy = {
+            "strategy_id": strategy_id,
+            "strategy_config": configured.strategies[strategy_id].model_dump(mode="json"),
+            "policy_id": settings.evidence_policy.policy_id,
+            "policy_version": settings.evidence_policy.policy_version,
+            "family_roles": dict(settings.evidence_policy.family_roles),
+        }
     return MedallionCaptureConsumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
@@ -4709,6 +4769,7 @@ def configured_consumer(
         warmup_settings=settings.warmup,
         decision_context_freshness_settings=settings.decision_context_freshness,
         decision_context_relay_retention_settings=settings.decision_context_relay_retention,
+        decision_context_evidence_policy=evidence_policy,
         vrp_minimum_by_underlying=vrp_minimum_by_underlying,
         trading_calendar=trading_calendar,
         native_surface_underlyings=(

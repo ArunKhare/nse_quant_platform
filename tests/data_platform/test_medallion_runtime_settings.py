@@ -53,6 +53,29 @@ def test_invalid_live_medallion_execution_is_rejected(execution):
         MedallionSettings(execution=MedallionExecutionSettings(**execution))
 
 
+
+def test_medallion_evidence_policy_defaults_and_rejects_incomplete_roles() -> None:
+    from nse_quant.core.settings import MedallionEvidencePolicySettings
+
+    policy = load_settings().medallion.evidence_policy
+    assert policy.enabled is True
+    assert policy.family_roles["vrp"] == "hard_gate"
+    assert policy.family_roles["har_rv"] == "observation"
+
+    with pytest.raises(ValueError, match="must assign one supported role"):
+        MedallionEvidencePolicySettings(family_roles={"spot_features": "hard_gate"})
+    with pytest.raises(ValueError):
+        MedallionEvidencePolicySettings(
+            family_roles={
+                "spot_features": ["hard_gate"],
+                "multi_timeframe": "confirmation",
+                "har_rv": "observation",
+                "vrp": "hard_gate",
+                "institutional_regime": "hard_gate",
+                "option_chain": "observation",
+            }
+        )
+
 def test_decision_context_relay_retention_defaults_to_disabled_and_is_configurable():
     from nse_quant.core.settings import MedallionDecisionContextRelayRetentionSettings
 

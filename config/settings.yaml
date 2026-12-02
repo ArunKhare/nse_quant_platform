@@ -321,6 +321,18 @@ medallion:
     underlyings: [NIFTY]
     max_forward_quote_age_seconds: 300
 
+  evidence_policy:
+    enabled: true
+    policy_id: iron-condor-evidence-policy
+    policy_version: "1"
+    family_roles:
+      spot_features: confirmation
+      multi_timeframe: confirmation
+      har_rv: observation
+      vrp: hard_gate
+      institutional_regime: hard_gate
+      option_chain: observation
+
   decision_context_freshness:
     enabled: true
     policy_id: medallion-freshness-policy
