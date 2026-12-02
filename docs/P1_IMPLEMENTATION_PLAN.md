@@ -1158,3 +1158,10 @@ cutoff compatibility. It deliberately does not define family-specific
 freshness thresholds or claim that an old but internally valid Gold build is
 fresh enough for a decision. Explicit freshness policy, retention/compaction
 and operational acceptance remain open; MD-03 is not yet complete.
+
+
+Focused coverage QA (PowerShell):
+
+    uv run pytest tests/data_platform/test_medallion_gold_coverage.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context_relay.py -q
+    uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_gold_coverage.py
+    uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py

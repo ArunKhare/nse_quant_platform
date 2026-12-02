@@ -1832,7 +1832,10 @@ class MedallionCaptureConsumer:
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("VRP_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
+        instruments = {
+            str(item.symbol): int(item.instrument_token)
+            for item in warmup.instruments
+        }
         candidates = [
             symbol for symbol in self.native_surface_underlyings
             if symbol in instruments
@@ -2924,7 +2927,12 @@ class MedallionCaptureConsumer:
         }
         symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
         outcomes: list[dict[str, object]] = []
-        success_states = {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}
+        success_states = {
+            "PUBLISHED",
+            "ALREADY_PUBLISHED",
+            "EXACT_RETRY",
+            "ALREADY_EXACT_RETRY",
+        }
         for symbol in symbols:
             token = instruments[symbol]
             pins: dict[str, str] = {}
@@ -3102,8 +3110,6 @@ class MedallionCaptureConsumer:
             outcomes.append(outcome)
         return outcomes
 
-
-
     def _run_gold_coverage_cycle(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -3133,41 +3139,73 @@ class MedallionCaptureConsumer:
                 [symbol],
             ).fetchone()
             if previous is not None and (checked_at - previous[0]).total_seconds() < interval_seconds:
-                outcomes.append({
-                    "family": "gold_coverage", "symbol": symbol, "status": "CHECK_DEFERRED",
-                    "last_checked_at": previous[0].isoformat(), "decision_eligibility_asserted": False,
-                })
+                outcomes.append(
+                    {
+                        "family": "gold_coverage",
+                        "symbol": symbol,
+                        "status": "CHECK_DEFERRED",
+                        "last_checked_at": previous[0].isoformat(),
+                        "decision_eligibility_asserted": False,
+                    }
+                )
                 continue
             token = instruments[symbol]
-            timeframes = tuple(dict.fromkeys(
-                str(item.timeframe) for item in warmup.policies
-                if item.analytics_family == "multi_timeframe_trend"
-            ))
+            timeframes = tuple(
+                dict.fromkeys(
+                    str(item.timeframe)
+                    for item in warmup.policies
+                    if item.analytics_family == "multi_timeframe_trend"
+                )
+            )
             timeframe_key = ",".join(timeframes)
             spot = conn.execute(
-                "SELECT last_build_id,last_status FROM medallion_audit.spot_features_gold_schedule "
-                "WHERE symbol=? AND instrument_token=?", [symbol, token],
+                """
+                SELECT last_build_id,last_status
+                FROM medallion_audit.spot_features_gold_schedule
+                WHERE symbol=? AND instrument_token=?
+                """,
+                [symbol, token],
             ).fetchone()
             multi = conn.execute(
-                "SELECT last_build_id,last_status FROM medallion_audit.multi_timeframe_gold_schedule "
-                "WHERE symbol=? AND instrument_token=? AND timeframe_key=?",
+                """
+                SELECT last_build_id,last_status
+                FROM medallion_audit.multi_timeframe_gold_schedule
+                WHERE symbol=? AND instrument_token=? AND timeframe_key=?
+                """,
                 [symbol, token, timeframe_key],
-            ).fetchone() if timeframe_key else None
+            ).fetchone()
+            if timeframe_key
+            else None
             har = conn.execute(
-                "SELECT last_build_id,last_status FROM medallion_audit.har_rv_gold_schedule "
-                "WHERE symbol=? AND instrument_token=?", [symbol, token],
+                """
+                SELECT last_build_id,last_status
+                FROM medallion_audit.har_rv_gold_schedule
+                WHERE symbol=? AND instrument_token=?
+                """,
+                [symbol, token],
             ).fetchone()
             vrp = conn.execute(
-                "SELECT last_build_id,last_status FROM medallion_audit.vrp_gold_schedule WHERE underlying=?",
+                """
+                SELECT last_build_id,last_status
+                FROM medallion_audit.vrp_gold_schedule WHERE underlying=?
+                """,
                 [symbol],
             ).fetchone()
             regime = conn.execute(
-                "SELECT last_build_id,last_status FROM medallion_audit.institutional_regime_gold_schedule "
-                "WHERE underlying=?", [symbol],
+                """
+                SELECT last_build_id,last_status
+                FROM medallion_audit.institutional_regime_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
             ).fetchone()
             option = conn.execute(
-                "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule "
-                "WHERE underlying=?", [symbol],
+                """
+                SELECT feature_revision_id,last_status
+                FROM medallion_audit.option_chain_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
             ).fetchone()
             schedules = {
                 "spot_features": spot,
@@ -3187,19 +3225,27 @@ class MedallionCaptureConsumer:
                 state = str(state_value) if state_value is not None else "MISSING"
                 accepted = {"PUBLISHED"} if family == "option_chain" else success_states
                 if not build_id or state not in accepted:
-                    family_status[family] = {"status": "MISSING", "reason": f"SCHEDULE_{state}"}
+                    family_status[family] = {
+                        "status": "MISSING",
+                        "reason": f"SCHEDULE_{state}",
+                    }
                     continue
                 try:
                     member = medallion_decision_context.verify_member(
-                        conn, family=family, build_id=build_id, symbol=symbol,
-                        instrument_token=token, market_as_of=checked_at,
+                        conn,
+                        family=family,
+                        build_id=build_id,
+                        symbol=symbol,
+                        instrument_token=token,
+                        market_as_of=checked_at,
                         knowledge_cutoff=checked_at,
                     )
                     verified[family] = member
                     family_status[family] = {"status": "VERIFIED", "reason": ""}
                 except Exception as exc:
                     family_status[family] = {
-                        "status": "INVALID", "reason": f"{type(exc).__name__}:{str(exc)[:240]}",
+                        "status": "INVALID",
+                        "reason": f"{type(exc).__name__}:{str(exc)[:240]}",
                     }
             pins = {family: member["build_id"] for family, member in verified.items()}
             complete = set(verified) == set(medallion_decision_context.MEMBER_KEYS)
@@ -3212,7 +3258,11 @@ class MedallionCaptureConsumer:
                 "status": status,
                 "families": family_status,
                 "member_pins": pins,
-            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            },
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
             coverage_id = hashlib.sha256(document.encode("utf-8")).hexdigest()
             conn.execute("BEGIN TRANSACTION")
             try:
@@ -3242,12 +3292,19 @@ class MedallionCaptureConsumer:
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
-            outcomes.append({
-                "family": "gold_coverage", "symbol": symbol, "status": status,
-                "coverage_id": coverage_id, "verified_member_families": sorted(verified),
-                "missing_or_invalid_families": sorted(set(medallion_decision_context.MEMBER_KEYS) - set(verified)),
-                "decision_eligibility_asserted": False,
-            })
+            outcomes.append(
+                {
+                    "family": "gold_coverage",
+                    "symbol": symbol,
+                    "status": status,
+                    "coverage_id": coverage_id,
+                    "verified_member_families": sorted(verified),
+                    "missing_or_invalid_families": sorted(
+                        set(medallion_decision_context.MEMBER_KEYS) - set(verified)
+                    ),
+                    "decision_eligibility_asserted": False,
+                }
+            )
         return outcomes
 
     def _process_live_option_stream_bronze_on_connection(
