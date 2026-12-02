@@ -1,0 +1,814 @@
+"""Atomic point-in-time decision-context publication in the Medallion owner store.
+
+The bundle is a publication/read boundary, not a trading authorization. Every
+member is an exact immutable Gold build or exact option-chain feature revision.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from nse_quant.data_platform import medallion_regime_gold, medallion_vrp_gold
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
+from nse_quant.data_platform.medallion_multi_timeframe_gold import (
+    COMMAND as MULTI_TIMEFRAME_COMMAND,
+    read_multi_timeframe_gold,
+)
+from nse_quant.data_platform.medallion_spot_features_gold import (
+    COMMAND as SPOT_FEATURES_COMMAND,
+    read_spot_features_gold,
+)
+from nse_quant.data_platform.option_stream_gold import (
+    COMMAND as OPTION_CHAIN_COMMAND,
+    VERSION as OPTION_CHAIN_VERSION,
+)
+
+VERSION = "medallion-decision-context@1"
+COMMAND = "medallion.publish_decision_context@1"
+MEMBER_KEYS = (
+    "spot_features",
+    "multi_timeframe",
+    "har_rv",
+    "vrp",
+    "institutional_regime",
+    "option_chain",
+)
+MEMBER_COMMANDS = {
+    "spot_features": SPOT_FEATURES_COMMAND,
+    "multi_timeframe": MULTI_TIMEFRAME_COMMAND,
+    "har_rv": "medallion.publish_har_rv_gold@2",
+    "vrp": "medallion.publish_vrp_gold@1",
+    "institutional_regime": "medallion.publish_institutional_regime_gold@1",
+    "option_chain": OPTION_CHAIN_COMMAND,
+}
+
+
+class DecisionContextRejected(ValueError):
+    """A point-in-time context cannot be verified or atomically published."""
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
+    ).encode("utf-8")
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _pin(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _clock(value: object, field: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise DecisionContextRejected(f"DECISION_CONTEXT_{field}_MUST_BE_AWARE")
+    return value.astimezone(UTC)
+
+
+def _iso(value: object, field: str) -> str:
+    return _clock(value, field).isoformat()
+
+
+def initialize(conn: Any) -> None:
+    """Initialize immutable bundle, active-head and transactional outbox tables."""
+    AuditLedger(conn).initialize()
+    conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
+    conn.execute(
+        'CREATE TABLE IF NOT EXISTS "gold"."decision_context_schema_versions" '
+        "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
+    )
+    versions = conn.execute(
+        'SELECT version,definition FROM "gold"."decision_context_schema_versions"'
+    ).fetchall()
+    if versions and versions != [(1, VERSION)]:
+        raise DecisionContextRejected("DECISION_CONTEXT_SCHEMA_UNSUPPORTED")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS "gold"."decision_context_bundles" (
+            bundle_id VARCHAR PRIMARY KEY,
+            version VARCHAR NOT NULL,
+            symbol VARCHAR NOT NULL,
+            instrument_token BIGINT NOT NULL,
+            market_as_of TIMESTAMPTZ NOT NULL,
+            knowledge_cutoff TIMESTAMPTZ NOT NULL,
+            publication_seq BIGINT NOT NULL,
+            feature_set_version VARCHAR NOT NULL,
+            member_manifest_sha256 VARCHAR NOT NULL,
+            members BLOB NOT NULL,
+            payload BLOB NOT NULL,
+            payload_sha256 VARCHAR NOT NULL,
+            job_id VARCHAR NOT NULL,
+            published_at TIMESTAMPTZ NOT NULL,
+            publication_asserted BOOLEAN NOT NULL,
+            decision_eligibility_asserted BOOLEAN NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS "gold"."decision_context_heads" (
+            symbol VARCHAR PRIMARY KEY,
+            bundle_id VARCHAR NOT NULL,
+            publication_seq BIGINT NOT NULL,
+            market_as_of TIMESTAMPTZ NOT NULL,
+            knowledge_cutoff TIMESTAMPTZ NOT NULL,
+            published_at TIMESTAMPTZ NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS medallion_audit.decision_context_outbox (
+            event_id VARCHAR PRIMARY KEY,
+            bundle_id VARCHAR NOT NULL,
+            symbol VARCHAR NOT NULL,
+            publication_seq BIGINT NOT NULL,
+            payload_sha256 VARCHAR NOT NULL,
+            status VARCHAR NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            delivered_at TIMESTAMPTZ
+        )
+        """
+    )
+    expected = (
+        "bundle_id", "version", "symbol", "instrument_token", "market_as_of",
+        "knowledge_cutoff", "publication_seq", "feature_set_version",
+        "member_manifest_sha256", "members", "payload", "payload_sha256",
+        "job_id", "published_at", "publication_asserted",
+        "decision_eligibility_asserted",
+    )
+    actual = tuple(
+        str(row[1])
+        for row in conn.execute(
+            "PRAGMA table_info('gold.decision_context_bundles')"
+        ).fetchall()
+    )
+    if actual != expected:
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_SCHEMA_UNSUPPORTED")
+    if not versions:
+        if conn.execute(
+            'SELECT 1 FROM "gold"."decision_context_bundles" LIMIT 1'
+        ).fetchone():
+            raise DecisionContextRejected("DECISION_CONTEXT_PARTIAL_SCHEMA_NOT_ADOPTABLE")
+        conn.execute(
+            'INSERT INTO "gold"."decision_context_schema_versions" VALUES (1,?)',
+            [VERSION],
+        )
+
+
+def _verify_job(
+    conn: Any,
+    *,
+    job_id: object,
+    expected_command: str,
+    knowledge_cutoff: datetime,
+) -> None:
+    if not isinstance(job_id, str) or not job_id:
+        raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_JOB_MISSING")
+    jobs = conn.execute(
+        """
+        SELECT command_name, actor_id, code_revision, created_at
+        FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    events = conn.execute(
+        """
+        SELECT event_index,state,recorded_at
+        FROM medallion_audit.job_events
+        WHERE job_id=? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    if (
+        len(jobs) != 1
+        or jobs[0][0] != expected_command
+        or not isinstance(jobs[0][1], str)
+        or not jobs[0][1]
+        or not isinstance(jobs[0][2], str)
+        or len(jobs[0][2]) != 40
+        or any(char not in "0123456789abcdef" for char in jobs[0][2])
+        or not isinstance(jobs[0][3], datetime)
+        or jobs[0][3].tzinfo is None
+        or [(row[0], row[1]) for row in events]
+        != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+        or any(
+            not isinstance(row[2], datetime)
+            or row[2].tzinfo is None
+            or row[2].astimezone(UTC) > knowledge_cutoff
+            for row in events
+        )
+        or jobs[0][3].astimezone(UTC) > knowledge_cutoff
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_AUDIT_INVALID")
+
+
+def _option_chain_member(
+    conn: Any,
+    *,
+    feature_revision_id: str,
+    symbol: str,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> dict[str, Any]:
+    if not _pin(feature_revision_id):
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_BUILD_ID_INVALID")
+    rows = conn.execute(
+        """
+        SELECT silver_revision_id, feature_context, feature_context_sha256, recorded_at
+        FROM gold.option_chain_feature_sets
+        WHERE feature_revision_id=? LIMIT 2
+        """,
+        [feature_revision_id],
+    ).fetchall()
+    attempts = conn.execute(
+        """
+        SELECT job_id,recorded_at FROM gold.option_chain_feature_attempts
+        WHERE feature_revision_id=? LIMIT 2
+        """,
+        [feature_revision_id],
+    ).fetchall()
+    observations = conn.execute(
+        """
+        SELECT feature_ordinal,feature_record,recorded_at
+        FROM gold.option_chain_feature_observations
+        WHERE feature_revision_id=? ORDER BY feature_ordinal
+        """,
+        [feature_revision_id],
+    ).fetchall()
+    if len(rows) != 1 or len(attempts) != 1 or len(observations) != 1:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_LINEAGE_INVALID")
+    silver_revision, raw_value, digest, recorded_at = rows[0]
+    raw = bytes(raw_value)
+    if (
+        not _pin(str(silver_revision))
+        or not _pin(str(digest))
+        or _sha(raw) != digest
+        or observations[0][0] != 0
+        or bytes(observations[0][1]) != raw
+        or observations[0][2] != recorded_at
+        or attempts[0][1] != recorded_at
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_INTEGRITY_FAILURE")
+    try:
+        document = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_PAYLOAD_INVALID") from exc
+    if _canonical(document) != raw:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_NONCANONICAL")
+    feature = document.get("feature")
+    bronze = document.get("bronze_pins")
+    if (
+        document.get("version") != OPTION_CHAIN_VERSION
+        or document.get("silver_revision_id") != silver_revision
+        or document.get("silver_audit_verified") is not True
+        or not isinstance(feature, dict)
+        or feature.get("underlying") != symbol
+        or feature.get("quality_status") != "VALID"
+        or feature.get("decision_eligibility_asserted") is not False
+        or not isinstance(bronze, dict)
+        or any(not isinstance(bronze.get(key), str) or not bronze[key] for key in (
+            "snapshot_id", "capture_event_id", "envelope_hash",
+            "recording_fingerprint", "source_label",
+        ))
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_CONTEXT_INVALID")
+    try:
+        event_time = datetime.fromisoformat(str(feature["ts"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_EVENT_TIME_INVALID") from exc
+    event_clock = _clock(event_time, "OPTION_CHAIN_EVENT_TIME")
+    recorded_clock = _clock(recorded_at, "OPTION_CHAIN_RECORDED_AT")
+    if event_clock > market_as_of or recorded_clock > knowledge_cutoff:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_OUTSIDE_CUTOFF")
+    feature_context_sha = str(digest)
+    expected_id = _sha(
+        _canonical(
+            [
+                OPTION_CHAIN_VERSION,
+                silver_revision,
+                document.get("silver_context_sha256"),
+                bronze.get("recording_fingerprint"),
+            ]
+        )
+    )
+    if expected_id != feature_revision_id:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_BUILD_ID_MISMATCH")
+    job_id = attempts[0][0]
+    _verify_job(
+        conn,
+        job_id=job_id,
+        expected_command=OPTION_CHAIN_COMMAND,
+        knowledge_cutoff=knowledge_cutoff,
+    )
+    return {
+        "build_id": feature_revision_id,
+        "version": OPTION_CHAIN_VERSION,
+        "payload_sha256": feature_context_sha,
+        "source_manifest_sha256": str(document.get("silver_context_sha256")),
+        "source_pins": {
+            "silver_revision_id": silver_revision,
+            "bronze_pins": bronze,
+        },
+        "payload": document,
+        "job_id": job_id,
+        "market_as_of": event_clock,
+        "knowledge_cutoff": recorded_clock,
+        "published_at": recorded_clock,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def _gold_member(
+    conn: Any,
+    *,
+    family: str,
+    build_id: str,
+    symbol: str,
+    instrument_token: int,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> dict[str, Any]:
+    if family == "spot_features":
+        record = read_spot_features_gold(conn, build_id=build_id)
+        payload = record["payload"]
+        member_market = _clock(record["market_as_of"], "SPOT_MARKET_AS_OF")
+        member_knowledge = _clock(record["as_of"], "SPOT_KNOWLEDGE_CUTOFF")
+        published = conn.execute(
+            'SELECT published_at FROM "gold"."spot_feature_builds" WHERE build_id=?',
+            [build_id],
+        ).fetchone()
+        manifest = record["source_manifest_sha256"]
+        source_pins = record["source_pins"]
+        job_id = record["job_id"]
+        version = payload.get("version") if isinstance(payload, dict) else None
+        eligible = record["decision_eligibility_asserted"]
+    elif family == "multi_timeframe":
+        record = read_multi_timeframe_gold(conn, build_id=build_id)
+        payload = record["payload"]
+        member_market = _clock(record["market_as_of"], "MULTI_MARKET_AS_OF")
+        member_knowledge = _clock(record["knowledge_cutoff"], "MULTI_KNOWLEDGE_CUTOFF")
+        published = conn.execute(
+            'SELECT published_at FROM "gold"."multi_timeframe_builds" WHERE build_id=?',
+            [build_id],
+        ).fetchone()
+        manifest = record["source_manifest_sha256"]
+        source_pins = record["source_pins"]
+        job_id = record["job_id"]
+        version = payload.get("version") if isinstance(payload, dict) else None
+        eligible = record["decision_eligibility_asserted"]
+    elif family == "har_rv":
+        record = read_har_rv_gold(conn, build_id=build_id)
+        payload = record["payload"]
+        member_market = _clock(record["market_as_of"], "HAR_RV_MARKET_AS_OF")
+        member_knowledge = _clock(record["knowledge_cutoff"], "HAR_RV_KNOWLEDGE_CUTOFF")
+        published = (record["published_at"],)
+        manifest = record["source_manifest_sha256"]
+        source_pins = record["source_pins"]
+        job_id = record["job_id"]
+        version = payload.get("version") if isinstance(payload, dict) else None
+        eligible = record["decision_eligibility_asserted"]
+    elif family == "vrp":
+        record = medallion_vrp_gold.read_vrp_gold(conn, build_id=build_id)
+        payload = record["payload"]
+        member_market = _clock(record["market_as_of"], "VRP_MARKET_AS_OF")
+        member_knowledge = _clock(record["knowledge_cutoff"], "VRP_KNOWLEDGE_CUTOFF")
+        published = conn.execute(
+            'SELECT published_at FROM "gold"."vrp_builds" WHERE build_id=?',
+            [build_id],
+        ).fetchone()
+        manifest = _sha(_canonical({
+            "iv30_observation_id": record["iv30_observation_id"],
+            "iv30_surface_sha256": record["iv30_surface_sha256"],
+            "har_rv_build_id": record["har_rv_build_id"],
+            "payload_sha256": record["payload_sha256"],
+        }))
+        source_pins = {
+            "iv30_observation_id": record["iv30_observation_id"],
+            "iv30_surface_sha256": record["iv30_surface_sha256"],
+            "har_rv_build_id": record["har_rv_build_id"],
+            "har_rv_payload_sha256": record["har_rv_payload_sha256"],
+        }
+        job_id = record["job_id"]
+        version = payload.get("version") if isinstance(payload, dict) else None
+        eligible = record["decision_eligibility_asserted"]
+    elif family == "institutional_regime":
+        record = medallion_regime_gold.read(conn, build_id=build_id)
+        payload = record["payload"]
+        member_market = _clock(payload.get("market_as_of"), "REGIME_MARKET_AS_OF")
+        member_knowledge = _clock(payload.get("knowledge_cutoff"), "REGIME_KNOWLEDGE_CUTOFF")
+        published = (record["published_at"],)
+        manifest = payload.get("source_manifest_sha256")
+        source_pins = payload.get("source_pins")
+        job_id = record["job_id"]
+        version = payload.get("version")
+        eligible = record["decision_eligibility_asserted"]
+    else:
+        raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_FAMILY_UNSUPPORTED")
+    if (
+        not isinstance(payload, dict)
+        or payload.get("instrument", f"NSE:{symbol}") != f"NSE:{symbol}"
+        or payload.get("instrument_token", instrument_token) != instrument_token
+        or eligible is not False
+        or not _pin(manifest)
+        or not isinstance(source_pins, (list, dict))
+        or not isinstance(job_id, str)
+        or not isinstance(version, str)
+        or published is None
+        or len(published) != 1
+    ):
+        raise DecisionContextRejected(f"DECISION_CONTEXT_{family.upper()}_MEMBER_INVALID")
+    published_clock = _clock(published[0], f"{family.upper()}_PUBLISHED_AT")
+    if (
+        member_market > market_as_of
+        or member_knowledge > knowledge_cutoff
+        or published_clock > knowledge_cutoff
+    ):
+        raise DecisionContextRejected(f"DECISION_CONTEXT_{family.upper()}_OUTSIDE_CUTOFF")
+    _verify_job(
+        conn,
+        job_id=job_id,
+        expected_command=MEMBER_COMMANDS[family],
+        knowledge_cutoff=knowledge_cutoff,
+    )
+    return {
+        "build_id": build_id,
+        "version": version,
+        "payload_sha256": record["payload_sha256"],
+        "source_manifest_sha256": manifest,
+        "source_pins": source_pins,
+        "payload": payload,
+        "job_id": job_id,
+        "market_as_of": member_market,
+        "knowledge_cutoff": member_knowledge,
+        "published_at": published_clock,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def publish(
+    conn: Any,
+    *,
+    symbol: str,
+    instrument_token: int,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+    feature_set_version: str,
+    member_build_ids: dict[str, str],
+    actor_id: str,
+    code_revision: str,
+) -> dict[str, Any]:
+    """Atomically publish one complete context and its active head/outbox intent."""
+    if (
+        not isinstance(symbol, str)
+        or not symbol
+        or symbol != symbol.strip()
+        or symbol != symbol.upper()
+        or any(character.isspace() for character in symbol)
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_SYMBOL_INVALID")
+    if type(instrument_token) is not int or instrument_token <= 0:
+        raise DecisionContextRejected("DECISION_CONTEXT_INSTRUMENT_TOKEN_INVALID")
+    if not isinstance(feature_set_version, str) or not feature_set_version.strip():
+        raise DecisionContextRejected("DECISION_CONTEXT_FEATURE_SET_VERSION_REQUIRED")
+    if not isinstance(actor_id, str) or not actor_id.strip():
+        raise DecisionContextRejected("DECISION_CONTEXT_ACTOR_REQUIRED")
+    if (
+        not isinstance(code_revision, str)
+        or len(code_revision) != 40
+        or any(character not in "0123456789abcdef" for character in code_revision)
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_CODE_REVISION_INVALID")
+    market = _clock(market_as_of, "MARKET_AS_OF")
+    knowledge = _clock(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
+    now = datetime.now(UTC)
+    if market > knowledge or knowledge > now:
+        raise DecisionContextRejected("DECISION_CONTEXT_CUTOFF_ORDER_INVALID")
+    if (
+        not isinstance(member_build_ids, dict)
+        or set(member_build_ids) != set(MEMBER_KEYS)
+        or any(not _pin(value) for value in member_build_ids.values())
+        or len(set(member_build_ids.values())) != len(MEMBER_KEYS)
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_EXACT_MEMBER_PINS_REQUIRED")
+
+    initialize(conn)
+    members: dict[str, Any] = {}
+    for family in MEMBER_KEYS:
+        build_id = member_build_ids[family]
+        if family == "option_chain":
+            member = _option_chain_member(
+                conn,
+                feature_revision_id=build_id,
+                symbol=symbol,
+                market_as_of=market,
+                knowledge_cutoff=knowledge,
+            )
+        else:
+            member = _gold_member(
+                conn,
+                family=family,
+                build_id=build_id,
+                symbol=symbol,
+                instrument_token=instrument_token,
+                market_as_of=market,
+                knowledge_cutoff=knowledge,
+            )
+        members[family] = member
+    member_manifest = _canonical(
+        {
+            family: {
+                "build_id": member["build_id"],
+                "version": member["version"],
+                "payload_sha256": member["payload_sha256"],
+                "source_manifest_sha256": member["source_manifest_sha256"],
+                "job_id": member["job_id"],
+                "market_as_of": _iso(member["market_as_of"], "MEMBER_MARKET_AS_OF"),
+                "knowledge_cutoff": _iso(member["knowledge_cutoff"], "MEMBER_KNOWLEDGE_CUTOFF"),
+                "published_at": _iso(member["published_at"], "MEMBER_PUBLISHED_AT"),
+                "source_pins": member["source_pins"],
+            }
+            for family, member in members.items()
+        }
+    )
+    member_manifest_sha = _sha(member_manifest)
+    payload_doc = {
+        "version": VERSION,
+        "symbol": symbol,
+        "instrument": f"NSE:{symbol}",
+        "instrument_token": instrument_token,
+        "market_as_of": market.isoformat(),
+        "knowledge_cutoff": knowledge.isoformat(),
+        "feature_set_version": feature_set_version,
+        "members": {
+            family: {
+                "build_id": member["build_id"],
+                "version": member["version"],
+                "payload_sha256": member["payload_sha256"],
+                "source_manifest_sha256": member["source_manifest_sha256"],
+                "job_id": member["job_id"],
+                "market_as_of": _iso(member["market_as_of"], "MEMBER_MARKET_AS_OF"),
+                "knowledge_cutoff": _iso(member["knowledge_cutoff"], "MEMBER_KNOWLEDGE_CUTOFF"),
+                "published_at": _iso(member["published_at"], "MEMBER_PUBLISHED_AT"),
+                "source_pins": member["source_pins"],
+                "payload": member["payload"],
+            }
+            for family, member in members.items()
+        },
+        "member_manifest_sha256": member_manifest_sha,
+        "publication_asserted": True,
+        "decision_eligibility_asserted": False,
+    }
+    payload = _canonical(payload_doc)
+    payload_sha = _sha(payload)
+    bundle_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                symbol,
+                instrument_token,
+                market.isoformat(),
+                knowledge.isoformat(),
+                feature_set_version,
+                member_manifest_sha,
+                payload_sha,
+            ]
+        )
+    )
+    existing = conn.execute(
+        'SELECT payload_sha256 FROM "gold"."decision_context_bundles" WHERE bundle_id=?',
+        [bundle_id],
+    ).fetchone()
+    if existing is not None:
+        if existing[0] != payload_sha:
+            raise DecisionContextRejected("DECISION_CONTEXT_IMMUTABLE_BUNDLE_CONFLICT")
+        read(conn, bundle_id=bundle_id)
+        return {
+            "status": "ALREADY_PUBLISHED",
+            "bundle_id": bundle_id,
+            "payload_sha256": payload_sha,
+            "decision_eligibility_asserted": False,
+        }
+
+    head = conn.execute(
+        """
+        SELECT publication_seq,market_as_of,knowledge_cutoff
+        FROM "gold"."decision_context_heads" WHERE symbol=?
+        """,
+        [symbol],
+    ).fetchone()
+    if head is not None and (
+        market < _clock(head[1], "HEAD_MARKET_AS_OF")
+        or knowledge < _clock(head[2], "HEAD_KNOWLEDGE_CUTOFF")
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_PUBLICATION_WOULD_ROLL_BACK_HEAD")
+    sequence = int(head[0]) + 1 if head is not None else 1
+    published_at = datetime.now(UTC)
+    ledger = AuditLedger(conn)
+    job_id = ledger.plan_job(
+        command_name=COMMAND,
+        actor_id=actor_id,
+        scope_ref=f"NSE:{symbol}:{market.isoformat()}",
+        code_revision=code_revision,
+        config_hash=member_manifest_sha,
+    )
+    with ledger.execution(job_id):
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            conn.execute(
+                'INSERT INTO "gold"."decision_context_bundles" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                [
+                    bundle_id, VERSION, symbol, instrument_token, market, knowledge,
+                    sequence, feature_set_version, member_manifest_sha, member_manifest,
+                    payload, payload_sha, job_id, published_at, True, False,
+                ],
+            )
+            conn.execute(
+                """
+                INSERT INTO "gold"."decision_context_heads"
+                    (symbol,bundle_id,publication_seq,market_as_of,knowledge_cutoff,published_at)
+                VALUES (?,?,?,?,?,?)
+                ON CONFLICT (symbol) DO UPDATE SET
+                    bundle_id=excluded.bundle_id,
+                    publication_seq=excluded.publication_seq,
+                    market_as_of=excluded.market_as_of,
+                    knowledge_cutoff=excluded.knowledge_cutoff,
+                    published_at=excluded.published_at
+                """,
+                [symbol, bundle_id, sequence, market, knowledge, published_at],
+            )
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.decision_context_outbox
+                    (event_id,bundle_id,symbol,publication_seq,payload_sha256,status,created_at,delivered_at)
+                VALUES (?,?,?,?,?,'PENDING',?,NULL)
+                """,
+                [bundle_id, bundle_id, symbol, sequence, payload_sha, published_at],
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    return {
+        "status": "PUBLISHED",
+        "bundle_id": bundle_id,
+        "payload_sha256": payload_sha,
+        "publication_seq": sequence,
+        "published_at": published_at,
+        "job_id": job_id,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
+    """Read one exact context bundle and verify its immutable publication record."""
+    if not _pin(bundle_id):
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_ID_INVALID")
+    row = conn.execute(
+        """
+        SELECT version,symbol,instrument_token,market_as_of,knowledge_cutoff,
+               publication_seq,feature_set_version,member_manifest_sha256,
+               members,payload,payload_sha256,job_id,published_at,
+               publication_asserted,decision_eligibility_asserted
+        FROM "gold"."decision_context_bundles" WHERE bundle_id=?
+        """,
+        [bundle_id],
+    ).fetchone()
+    if row is None:
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_NOT_FOUND")
+    (
+        version, symbol, token, market, knowledge, sequence, feature_set,
+        manifest, members_value, payload_value, payload_sha, job_id,
+        published_at, publication, eligible,
+    ) = row
+    members_raw, payload = bytes(members_value), bytes(payload_value)
+    if (
+        version != VERSION
+        or publication is not True
+        or eligible is not False
+        or _sha(members_raw) != manifest
+        or _sha(payload) != payload_sha
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_INTEGRITY_FAILURE")
+    try:
+        members = json.loads(members_raw)
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_PAYLOAD_INVALID") from exc
+    if (
+        _canonical(members) != members_raw
+        or _canonical(document) != payload
+        or set(members) != set(MEMBER_KEYS)
+        or document.get("version") != VERSION
+        or document.get("symbol") != symbol
+        or document.get("instrument_token") != token
+        or document.get("market_as_of") != _clock(market, "MARKET_AS_OF").isoformat()
+        or document.get("knowledge_cutoff") != _clock(knowledge, "KNOWLEDGE_CUTOFF").isoformat()
+        or document.get("feature_set_version") != feature_set
+        or document.get("member_manifest_sha256") != manifest
+        or document.get("publication_asserted") is not True
+        or document.get("decision_eligibility_asserted") is not False
+        or set(document.get("members", {})) != set(MEMBER_KEYS)
+        or any(
+            document["members"][family].get("build_id") != members[family].get("build_id")
+            or document["members"][family].get("payload_sha256") != members[family].get("payload_sha256")
+            for family in MEMBER_KEYS
+        )
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_SEMANTIC_MISMATCH")
+    expected_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                symbol,
+                token,
+                _clock(market, "MARKET_AS_OF").isoformat(),
+                _clock(knowledge, "KNOWLEDGE_CUTOFF").isoformat(),
+                feature_set,
+                manifest,
+                payload_sha,
+            ]
+        )
+    )
+    if expected_id != bundle_id:
+        raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_IDENTITY_MISMATCH")
+    _verify_job(
+        conn,
+        job_id=job_id,
+        expected_command=COMMAND,
+        knowledge_cutoff=_clock(published_at, "PUBLISHED_AT"),
+    )
+    outbox = conn.execute(
+        """
+        SELECT bundle_id,publication_seq,payload_sha256,status
+        FROM medallion_audit.decision_context_outbox WHERE event_id=?
+        """,
+        [bundle_id],
+    ).fetchall()
+    if len(outbox) != 1 or outbox[0] != (bundle_id, sequence, payload_sha, "PENDING"):
+        raise DecisionContextRejected("DECISION_CONTEXT_OUTBOX_MISSING_OR_INVALID")
+    return {
+        "bundle_id": bundle_id,
+        "symbol": symbol,
+        "instrument_token": token,
+        "market_as_of": market,
+        "knowledge_cutoff": knowledge,
+        "publication_seq": sequence,
+        "feature_set_version": feature_set,
+        "members": document["members"],
+        "member_manifest_sha256": manifest,
+        "payload": document,
+        "payload_sha256": payload_sha,
+        "job_id": job_id,
+        "published_at": published_at,
+        "publication_asserted": True,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def read_head(conn: Any, *, symbol: str) -> dict[str, Any]:
+    """Resolve only the explicitly published head; no latest-Gold discovery."""
+    row = conn.execute(
+        """
+        SELECT bundle_id FROM "gold"."decision_context_heads" WHERE symbol=?
+        """,
+        [symbol],
+    ).fetchone()
+    if row is None:
+        raise DecisionContextRejected("DECISION_CONTEXT_HEAD_NOT_FOUND")
+    return read(conn, bundle_id=str(row[0]))
+
+
+def pending_outbox(conn: Any, *, limit: int = 100) -> list[dict[str, Any]]:
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise DecisionContextRejected("DECISION_CONTEXT_OUTBOX_LIMIT_INVALID")
+    rows = conn.execute(
+        """
+        SELECT event_id,bundle_id,symbol,publication_seq,payload_sha256,created_at
+        FROM medallion_audit.decision_context_outbox
+        WHERE status='PENDING'
+        ORDER BY created_at,event_id LIMIT ?
+        """,
+        [limit],
+    ).fetchall()
+    return [
+        {
+            "event_id": row[0],
+            "bundle_id": row[1],
+            "symbol": row[2],
+            "publication_seq": row[3],
+            "payload_sha256": row[4],
+            "created_at": row[5],
+        }
+        for row in rows
+    ]
