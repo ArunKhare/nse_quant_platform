@@ -277,6 +277,8 @@ class DecisionEventPublisher:
                         sock = self._socket.create_connection((self.host, self.port), timeout=1.0)
                         sock.settimeout(2.0)
                         sock.sendall(json.dumps({"token": self.token}).encode("utf-8") + b"\n")
+                        if sock.recv(128) != b'{"status":"ok"}\n':
+                            raise OSError("decision_event_authentication_rejected")
                         self._connected.set()
                     except OSError:
                         if sock is not None:
@@ -354,6 +356,8 @@ class DecisionEventServer:
                 if not isinstance(supplied, str) or not owner._hmac.compare_digest(supplied, owner.token):
                     owner._set_fault("DECISION_EVENT_AUTH_REJECTED")
                     return
+                self.wfile.write(b'{"status":"ok"}\n')
+                self.wfile.flush()
                 while True:
                     raw = self.rfile.readline(1_048_577)
                     if not raw:
