@@ -321,6 +321,45 @@ medallion:
     underlyings: [NIFTY]
     max_forward_quote_age_seconds: 300
 
+  decision_context_freshness:
+    enabled: true
+    policy_id: medallion-freshness-policy
+    policy_version: "1"
+    # observe records stale/missing/invalid states without blocking publication.
+    # Change to enforce only after reviewing owner-produced freshness evidence.
+    mode: observe
+    max_market_age_seconds:
+      spot_features: 180
+      multi_timeframe: 3900
+      har_rv: 86400
+      vrp: 300
+      institutional_regime: 86400
+      option_chain: 300
+    max_knowledge_age_seconds:
+      spot_features: 180
+      multi_timeframe: 3900
+      har_rv: 86400
+      vrp: 300
+      institutional_regime: 86400
+      option_chain: 300
+    max_publication_lag_seconds:
+      spot_features: 60
+      multi_timeframe: 60
+      har_rv: 300
+      vrp: 60
+      institutional_regime: 300
+      option_chain: 60
+    max_age_by_timeframe_seconds:
+      1m: 180
+      15m: 1200
+      60m: 3900
+    max_age_sessions:
+      har_rv: 1
+      institutional_regime: 1
+    max_knowledge_age_sessions:
+      har_rv: 1
+      institutional_regime: 1
+
   # Warmup is opt-in. Never infer the instrument universe from index_instrument_tokens.
   # Populate explicit symbol/token pairs and versioned policies before enabling.
   warmup:

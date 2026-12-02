@@ -22,10 +22,15 @@ import duckdb
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.core.constants import IST
-from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackSettings
+from nse_quant.core.settings import (
+    MedallionDecisionContextFreshnessSettings,
+    MedallionWarmupSettings,
+    NativeSurfaceQuackSettings,
+)
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_decision_context,
+    medallion_freshness,
     medallion_decision_context_relay,
     medallion_india_vix_history,
     medallion_native_option_chain_bronze,
@@ -140,6 +145,7 @@ class MedallionCaptureConsumer:
         option_stream_bronze_db: Path | None = None,
         india_vix_history_path: Path | None = None,
         vrp_minimum_by_underlying: dict[str, float] | None = None,
+        decision_context_freshness_settings: MedallionDecisionContextFreshnessSettings | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -186,6 +192,9 @@ class MedallionCaptureConsumer:
         ):
             raise ValueError("VRP_GOLD_MINIMUM_POLICY_INVALID")
         self.trading_calendar = trading_calendar
+        self.decision_context_freshness_settings = decision_context_freshness_settings
+        if decision_context_freshness_settings is not None and decision_context_freshness_settings.enabled and trading_calendar is None:
+            raise ValueError("Enabled decision-context freshness requires the governed NSE trading calendar")
         self.native_surface_underlyings = native_surface_underlyings
         self.kite_forward_provider = kite_forward_provider
         self.native_surface_quack_settings = native_surface_quack_settings
@@ -2927,6 +2936,25 @@ class MedallionCaptureConsumer:
         }
         symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
         outcomes: list[dict[str, object]] = []
+        freshness_settings = self.decision_context_freshness_settings
+        freshness_enabled = freshness_settings is not None and freshness_settings.enabled
+        if freshness_enabled:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.decision_context_freshness_audit (
+                    audit_id VARCHAR PRIMARY KEY,
+                    symbol VARCHAR NOT NULL,
+                    evaluated_at TIMESTAMPTZ NOT NULL,
+                    policy_id VARCHAR NOT NULL,
+                    policy_version VARCHAR NOT NULL,
+                    policy_sha256 VARCHAR NOT NULL,
+                    member_pins VARCHAR NOT NULL,
+                    assessment BLOB NOT NULL,
+                    outcome_status VARCHAR NOT NULL,
+                    bundle_id VARCHAR
+                )
+                """
+            )
         success_states = {
             "PUBLISHED",
             "ALREADY_PUBLISHED",
@@ -3024,17 +3052,98 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol],
             ).fetchone()
-            if previous is not None and previous[2] == pin_document:
+            freshness_assessment: dict[str, object] | None = None
+            previous_policy_hash: str | None = None
+            if freshness_enabled:
+                assert freshness_settings is not None
+                member_metadata: dict[str, dict[str, object]] = {}
+                invalid_families: dict[str, str] = {}
+                for family, build_id in pins.items():
+                    try:
+                        member_metadata[family] = medallion_decision_context.verify_member(
+                            conn,
+                            family=family,
+                            build_id=build_id,
+                            symbol=symbol,
+                            instrument_token=token,
+                            market_as_of=captured_at,
+                            knowledge_cutoff=captured_at,
+                        )
+                    except Exception as exc:
+                        invalid_families[family] = f"{type(exc).__name__}:{str(exc)[:240]}"
+                freshness_assessment = medallion_freshness.evaluate(
+                    freshness_settings,
+                    member_metadata=member_metadata,
+                    member_pins=pins,
+                    invalid_families=invalid_families,
+                    market_as_of=captured_at,
+                    knowledge_cutoff=captured_at,
+                    calendar=cast(NSETradingCalendar, self.trading_calendar),
+                    timeframes=configured_timeframes,
+                )
+                latest_assessment = conn.execute(
+                    """
+                    SELECT policy_sha256 FROM medallion_audit.decision_context_freshness_audit
+                    WHERE symbol=? ORDER BY evaluated_at DESC LIMIT 1
+                    """,
+                    [symbol],
+                ).fetchone()
+                previous_policy_hash = str(latest_assessment[0]) if latest_assessment else None
+                if freshness_assessment["publication_allowed"] is not True:
+                    reasons.append("DECISION_CONTEXT_FRESHNESS_POLICY_BLOCKED")
+            policy_changed = (
+                freshness_enabled
+                and freshness_assessment is not None
+                and previous_policy_hash != freshness_assessment["policy_sha256"]
+            )
+            freshness_allows_unchanged = (
+                not freshness_enabled
+                or (
+                    freshness_assessment is not None
+                    and freshness_assessment["all_fresh"] is True
+                    and not policy_changed
+                )
+            )
+            if (
+                previous is not None
+                and previous[2] == pin_document
+                and freshness_allows_unchanged
+            ):
                 if previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}:
                     outcomes.append({
                         "family": "decision_context",
                         "symbol": symbol,
                         "status": "UNCHANGED_INPUTS",
                         "bundle_id": previous[3],
+                        "freshness_policy_sha256": (
+                            freshness_assessment["policy_sha256"] if freshness_assessment else None
+                        ),
                         "decision_eligibility_asserted": False,
                     })
+                    if freshness_assessment is not None:
+                        assert freshness_settings is not None
+                        audit_id = hashlib.sha256(
+                            f"{symbol}|{captured_at.isoformat()}|{freshness_assessment['policy_sha256']}|{pin_document}".encode()
+                        ).hexdigest()
+                        conn.execute(
+                            """
+                            INSERT INTO medallion_audit.decision_context_freshness_audit
+                            VALUES (?,?,?,?,?,?,?,?,?,?)
+                            ON CONFLICT (audit_id) DO NOTHING
+                            """,
+                            [
+                                audit_id, symbol, captured_at, freshness_settings.policy_id,
+                                freshness_settings.policy_version, freshness_assessment["policy_sha256"],
+                                pin_document, json.dumps(freshness_assessment, sort_keys=True).encode(),
+                                "UNCHANGED_INPUTS", previous[3],
+                            ],
+                        )
                     continue
-                if (captured_at - previous[0]).total_seconds() < interval_seconds:
+                if (
+                    (captured_at - previous[0]).total_seconds() < interval_seconds
+                    and not policy_changed
+                    and freshness_allows_unchanged
+                ):
                     outcomes.append({
                         "family": "decision_context",
                         "symbol": symbol,
@@ -3066,6 +3175,7 @@ class MedallionCaptureConsumer:
                         knowledge_cutoff=captured_at,
                         feature_set_version="nse-decision-context-v1",
                         member_build_ids=pins,
+                        freshness_assessment=freshness_assessment,
                         actor_id=self.actor,
                         code_revision=self.code_revision,
                     )
@@ -3107,6 +3217,32 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol, captured_at, status, pin_document, bundle_id, error],
             )
+            if freshness_assessment is not None:
+                assert freshness_settings is not None
+                audit_id = hashlib.sha256(
+                    f"{symbol}|{captured_at.isoformat()}|{freshness_assessment['policy_sha256']}|{pin_document}".encode()
+                ).hexdigest()
+                conn.execute(
+                    """
+                    INSERT INTO medallion_audit.decision_context_freshness_audit
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT (audit_id) DO NOTHING
+                    """,
+                    [
+                        audit_id,
+                        symbol,
+                        captured_at,
+                        freshness_settings.policy_id,
+                        freshness_settings.policy_version,
+                        freshness_assessment["policy_sha256"],
+                        pin_document,
+                        json.dumps(freshness_assessment, sort_keys=True).encode(),
+                        status,
+                        bundle_id,
+                    ],
+                )
+                outcome["freshness"] = freshness_assessment
+                outcome["freshness_policy_sha256"] = freshness_assessment["policy_sha256"]
             outcomes.append(outcome)
         return outcomes
 
@@ -4542,6 +4678,7 @@ def configured_consumer(
         code_revision=code_revision,
         poll_seconds=poll_seconds,
         warmup_settings=settings.warmup,
+        decision_context_freshness_settings=settings.decision_context_freshness,
         vrp_minimum_by_underlying=vrp_minimum_by_underlying,
         trading_calendar=trading_calendar,
         native_surface_underlyings=(

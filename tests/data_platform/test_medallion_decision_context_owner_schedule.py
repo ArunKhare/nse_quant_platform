@@ -10,7 +10,12 @@ from typing import Any, cast
 
 import duckdb
 
-from nse_quant.data_platform import medallion_capture_consumer as consumer_module
+from nse_quant.core.settings import MedallionDecisionContextFreshnessSettings
+from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import (
+    medallion_capture_consumer as consumer_module,
+    medallion_decision_context as context_module,
+)
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 
 
@@ -279,5 +284,114 @@ def test_option_chain_schedule_blocks_newer_nonvalid_feature_revision(
         assert conn.execute(
             "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule"
         ).fetchone() == (None, "BLOCKED")
+    finally:
+        conn.close()
+
+
+def _fresh_metadata(now: datetime, *, spot_age_seconds: int = 1) -> dict[str, dict[str, object]]:
+    result: dict[str, dict[str, object]] = {}
+    for index, family in enumerate(context_module.MEMBER_KEYS, start=1):
+        member_market = now - timedelta(seconds=spot_age_seconds if family == "spot_features" else 1)
+        member_knowledge = now - timedelta(seconds=1)
+        result[family] = {
+            "family": family,
+            "build_id": str(index) * 64,
+            "market_as_of": member_market.isoformat(),
+            "knowledge_cutoff": member_knowledge.isoformat(),
+            "published_at": (now - timedelta(milliseconds=500)).isoformat(),
+            "timeframe_market_as_of": (
+                {
+                    "1m": member_market.isoformat(),
+                    "15m": member_market.isoformat(),
+                    "60m": member_market.isoformat(),
+                }
+                if family == "multi_timeframe"
+                else {}
+            ),
+            "decision_eligibility_asserted": False,
+        }
+    return result
+
+
+def _settings(mode: str = "observe") -> MedallionDecisionContextFreshnessSettings:
+    return MedallionDecisionContextFreshnessSettings(mode=mode)
+
+
+def test_owner_rechecks_freshness_and_policy_change_forces_republication(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    owner = _owner(tmp_path)
+    owner.trading_calendar = NSETradingCalendar()
+    freshness_settings = _settings()
+    owner.decision_context_freshness_settings = freshness_settings
+    conn = _schedule_store()
+    now = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+    publish_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "verify_member",
+        lambda _conn, **kwargs: _fresh_metadata(now)[kwargs["family"]],
+    )
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "publish",
+        lambda _conn, **kwargs: (
+            publish_calls.append(kwargs)
+            or {
+                "status": "PUBLISHED",
+                "bundle_id": str(len(publish_calls)) * 64,
+                "decision_eligibility_asserted": False,
+            }
+        ),
+    )
+    try:
+        first = owner._run_decision_context_cycle(conn, now=now)
+        assert first[0]["status"] == "PUBLISHED"
+        assert first[0]["freshness"]["all_fresh"] is True
+        second = owner._run_decision_context_cycle(conn, now=now + timedelta(seconds=5))
+        assert second[0]["status"] == "UNCHANGED_INPUTS"
+        assert len(publish_calls) == 1
+
+        owner.decision_context_freshness_settings = freshness_settings.model_copy(
+            update={"policy_version": "2"}
+        )
+        third = owner._run_decision_context_cycle(conn, now=now + timedelta(seconds=10))
+        assert third[0]["status"] == "PUBLISHED"
+        assert len(publish_calls) == 2
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.decision_context_freshness_audit"
+        ).fetchone() == (3,)
+    finally:
+        conn.close()
+
+
+def test_owner_enforce_mode_blocks_stale_member_without_publishing(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    owner = _owner(tmp_path)
+    owner.trading_calendar = NSETradingCalendar()
+    owner.decision_context_freshness_settings = _settings("enforce")
+    conn = _schedule_store()
+    now = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+    publish_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "verify_member",
+        lambda _conn, **kwargs: _fresh_metadata(now, spot_age_seconds=181)[kwargs["family"]],
+    )
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "publish",
+        lambda _conn, **kwargs: publish_calls.append(kwargs),
+    )
+    try:
+        result = owner._run_decision_context_cycle(conn, now=now)
+        assert result[0]["status"] == "BLOCKED"
+        assert "DECISION_CONTEXT_FRESHNESS_POLICY_BLOCKED" in result[0]["reason"]
+        assert result[0]["freshness"]["families"]["spot_features"]["status"] == "STALE"
+        assert publish_calls == []
+        assert conn.execute(
+            "SELECT outcome_status FROM medallion_audit.decision_context_freshness_audit"
+        ).fetchone() == ("BLOCKED",)
     finally:
         conn.close()

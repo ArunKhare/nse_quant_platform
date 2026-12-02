@@ -780,6 +780,98 @@ class MedallionWarmupSettings(BaseModel):
 
 
 
+class MedallionDecisionContextFreshnessSettings(BaseModel):
+    """Versioned, configurable freshness policy for atomic Gold decision contexts."""
+
+    enabled: bool = True
+    policy_id: str = "medallion-freshness-policy"
+    policy_version: str = "1"
+    mode: str = "observe"
+    max_market_age_seconds: dict[str, int] = Field(
+        default_factory=lambda: {
+            "spot_features": 180,
+            "multi_timeframe": 3900,
+            "har_rv": 86400,
+            "vrp": 300,
+            "institutional_regime": 86400,
+            "option_chain": 300,
+        }
+    )
+    max_knowledge_age_seconds: dict[str, int] = Field(
+        default_factory=lambda: {
+            "spot_features": 180,
+            "multi_timeframe": 3900,
+            "har_rv": 86400,
+            "vrp": 300,
+            "institutional_regime": 86400,
+            "option_chain": 300,
+        }
+    )
+    max_publication_lag_seconds: dict[str, int] = Field(
+        default_factory=lambda: {
+            "spot_features": 60,
+            "multi_timeframe": 60,
+            "har_rv": 300,
+            "vrp": 60,
+            "institutional_regime": 300,
+            "option_chain": 60,
+        }
+    )
+    max_age_by_timeframe_seconds: dict[str, int] = Field(
+        default_factory=lambda: {"1m": 180, "15m": 1200, "60m": 3900}
+    )
+    max_age_sessions: dict[str, int] = Field(
+        default_factory=lambda: {"har_rv": 1, "institutional_regime": 1}
+    )
+    max_knowledge_age_sessions: dict[str, int] = Field(
+        default_factory=lambda: {"har_rv": 1, "institutional_regime": 1}
+    )
+
+    @field_validator(
+        "max_market_age_seconds",
+        "max_knowledge_age_seconds",
+        "max_publication_lag_seconds",
+        "max_age_by_timeframe_seconds",
+        "max_age_sessions",
+        "max_knowledge_age_sessions",
+    )
+    @classmethod
+    def validate_positive_freshness_limits(cls, values: dict[str, int]) -> dict[str, int]:
+        if not values or any(type(value) is not int or value <= 0 for value in values.values()):
+            raise ValueError("medallion decision-context freshness limits must be positive integers")
+        if any(not key or key != key.strip() for key in values):
+            raise ValueError("medallion decision-context freshness keys must be non-empty and trimmed")
+        return values
+
+    @model_validator(mode="after")
+    def validate_policy(self) -> Self:
+        families = {
+            "spot_features",
+            "multi_timeframe",
+            "har_rv",
+            "vrp",
+            "institutional_regime",
+            "option_chain",
+        }
+        if any(
+            not isinstance(value, str) or not value or value != value.strip()
+            for value in (self.policy_id, self.policy_version)
+        ):
+            raise ValueError("medallion decision-context freshness policy identity is required")
+        if self.mode not in {"observe", "enforce"}:
+            raise ValueError("medallion decision-context freshness mode must be observe or enforce")
+        for field_name in (
+            "max_market_age_seconds",
+            "max_knowledge_age_seconds",
+            "max_publication_lag_seconds",
+        ):
+            if set(getattr(self, field_name)) != families:
+                raise ValueError(f"medallion decision-context freshness {field_name} must define all six families")
+        if set(self.max_age_sessions) - families or set(self.max_knowledge_age_sessions) - families:
+            raise ValueError("medallion decision-context session limits contain an unsupported family")
+        return self
+
+
 class NativeSurfaceReferenceSettings(BaseModel):
     """Opt-in owner acquisition for NSE calendar, Kite forwards and RBI IV30 inputs."""
 
@@ -817,6 +909,9 @@ class MedallionSettings(BaseModel):
     execution: MedallionExecutionSettings = Field(default_factory=MedallionExecutionSettings)
     expansion: MedallionExpansionSettings = Field(default_factory=MedallionExpansionSettings)
     warmup: MedallionWarmupSettings = Field(default_factory=MedallionWarmupSettings)
+    decision_context_freshness: MedallionDecisionContextFreshnessSettings = Field(
+        default_factory=MedallionDecisionContextFreshnessSettings
+    )
     native_surface: NativeSurfaceReferenceSettings = Field(default_factory=NativeSurfaceReferenceSettings)
 
     @model_validator(mode="after")

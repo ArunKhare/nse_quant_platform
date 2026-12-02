@@ -167,6 +167,37 @@ The original OP-03 separate decisions/paper-orders ownership, VR-01 strict
 requirements remain traceable even where the evolved sequence groups them or
 does not repeat their IDs. See the crosswalk in `docs/ROADMAP.md`.
 
+### 3.4 MD-03 — configurable decision-context freshness policy
+
+The Medallion owner now accepts a typed, versioned
+`medallion.decision_context_freshness` policy. The policy is configurable
+without code changes and records a canonical SHA-256 identity, per-family
+market age, knowledge age and publication-lag limits, timeframe-specific MTF
+limits, and NSE-session limits for daily HAR-RV and institutional-regime
+families.
+
+The initial configuration uses `observe` mode. It persists exact member pins,
+policy identity/hash, per-family measured ages, limits, status and reasons in
+`medallion_audit.decision_context_freshness_audit`, and embeds the assessment
+in newly published immutable context payloads. `enforce` mode blocks context
+publication when any required family is stale, missing, invalid or deferred.
+The unchanged-pin shortcut now runs only after freshness is reevaluated; a
+policy hash change forces a new assessment/publication. Freshness remains a
+publication-quality control only and never asserts decision or execution
+eligibility.
+
+The daily family age clock uses the governed NSE calendar, including
+configured holidays and special sessions. MTF thresholds are resolved for
+every timeframe in the exact configured Gold artifact; an unconfigured
+timeframe is invalid. The MTF Gold builder remains responsible for selecting
+completed bars only; freshness does not relax or replace its completed-bar
+contract.
+
+Focused tests cover policy validation, canonical policy identity, family
+freshness, timeframe-specific limits, session-aware daily age and fail-closed
+future/invalid clocks. Local Windows QA and full repository quality gates
+remain operator acceptance.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.

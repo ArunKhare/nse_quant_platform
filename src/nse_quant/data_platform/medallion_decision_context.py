@@ -69,6 +69,51 @@ def _pin(value: object) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
+def _validate_freshness_assessment(
+    assessment: object,
+    member_build_ids: dict[str, str],
+) -> None:
+    if assessment is None:
+        return
+    if not isinstance(assessment, dict):
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_ASSESSMENT_INVALID")
+    policy = assessment.get("policy")
+    families = assessment.get("families")
+    policy_hash = assessment.get("policy_sha256")
+    mode = assessment.get("mode")
+    if (
+        not isinstance(policy, dict)
+        or not isinstance(families, dict)
+        or set(families) != set(MEMBER_KEYS)
+        or not _pin(policy_hash)
+        or _sha(_canonical(policy)) != policy_hash
+        or policy.get("policy_id") != assessment.get("policy_id")
+        or policy.get("policy_version") != assessment.get("policy_version")
+        or policy.get("mode") != mode
+        or mode not in {"observe", "enforce"}
+        or assessment.get("decision_eligibility_asserted") is not False
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_ASSESSMENT_INVALID")
+    all_fresh = True
+    for family in MEMBER_KEYS:
+        item = families[family]
+        if (
+            not isinstance(item, dict)
+            or item.get("build_id") != member_build_ids[family]
+            or item.get("status") not in {"FRESH", "STALE", "MISSING", "INVALID", "DEFERRED"}
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_MEMBER_MISMATCH")
+        all_fresh = all_fresh and item["status"] == "FRESH"
+    if assessment.get("all_fresh") is not all_fresh:
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_SUMMARY_MISMATCH")
+    has_deferred = any(item["status"] == "DEFERRED" for item in families.values())
+    expected_allowed = all_fresh or (mode == "observe" and not has_deferred)
+    if assessment.get("publication_allowed") is not expected_allowed:
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_PUBLICATION_POLICY_MISMATCH")
+    if not expected_allowed:
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_POLICY_BLOCKED")
+
+
 def _clock(value: object, field: str) -> datetime:
     if isinstance(value, str):
         try:
@@ -502,6 +547,7 @@ def publish(
     knowledge_cutoff: datetime,
     feature_set_version: str,
     member_build_ids: dict[str, str],
+    freshness_assessment: dict[str, Any] | None = None,
     actor_id: str,
     code_revision: str,
 ) -> dict[str, Any]:
@@ -538,6 +584,7 @@ def publish(
         or len(set(member_build_ids.values())) != len(MEMBER_KEYS)
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_EXACT_MEMBER_PINS_REQUIRED")
+    _validate_freshness_assessment(freshness_assessment, member_build_ids)
 
     initialize(conn)
     members: dict[str, Any] = {}
@@ -606,6 +653,8 @@ def publish(
         "publication_asserted": True,
         "decision_eligibility_asserted": False,
     }
+    if freshness_assessment is not None:
+        payload_doc["freshness_assessment"] = freshness_assessment
     payload = _canonical(payload_doc)
     payload_sha = _sha(payload)
     bundle_id = _sha(
@@ -781,6 +830,11 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         or document.get("knowledge_cutoff") != _clock(knowledge, "KNOWLEDGE_CUTOFF").isoformat()
         or document.get("feature_set_version") != feature_set
         or document.get("member_manifest_sha256") != manifest
+        or (document.get("freshness_assessment") is not None and (
+            not isinstance(document.get("freshness_assessment"), dict)
+            or document["freshness_assessment"].get("decision_eligibility_asserted") is not False
+            or not _pin(document["freshness_assessment"].get("policy_sha256"))
+        ))
         or document.get("publication_asserted") is not True
         or document.get("decision_eligibility_asserted") is not False
         or set(document.get("members", {})) != set(MEMBER_KEYS)
@@ -810,6 +864,9 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
     }
     if _canonical(payload_manifest) != members_raw:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_MANIFEST_MISMATCH")
+    _validate_freshness_assessment(document.get("freshness_assessment"), {
+        family: str(members[family].get("build_id")) for family in MEMBER_KEYS
+    })
     expected_id = _sha(
         _canonical(
             [
@@ -930,6 +987,7 @@ def replay(
         knowledge_cutoff=_clock(stored["knowledge_cutoff"], "KNOWLEDGE_CUTOFF"),
         feature_set_version=str(stored["feature_set_version"]),
         member_build_ids=member_build_ids,
+        freshness_assessment=document.get("freshness_assessment"),
         actor_id=actor_id,
         code_revision=code_revision,
     )
@@ -975,6 +1033,16 @@ def verify_member(
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_FAMILY_UNSUPPORTED")
     if member.get("build_id") != build_id or member.get("decision_eligibility_asserted") is not False:
         raise DecisionContextRejected("DECISION_CONTEXT_COVERAGE_MEMBER_INVALID")
+    timeframe_market_as_of: dict[str, str] = {}
+    if family == "multi_timeframe":
+        payload = member.get("payload")
+        features = payload.get("timeframes_features") if isinstance(payload, dict) else None
+        if isinstance(features, dict):
+            for timeframe, item in features.items():
+                if isinstance(timeframe, str) and isinstance(item, dict) and item.get("latest_bucket_end") is not None:
+                    timeframe_market_as_of[timeframe] = _iso(
+                        item["latest_bucket_end"], "MULTI_TIMEFRAME_BUCKET_END"
+                    )
     return {
         "family": family,
         "build_id": build_id,
@@ -983,5 +1051,6 @@ def verify_member(
         "market_as_of": _iso(member["market_as_of"], "COVERAGE_MEMBER_MARKET_AS_OF"),
         "knowledge_cutoff": _iso(member["knowledge_cutoff"], "COVERAGE_MEMBER_KNOWLEDGE_CUTOFF"),
         "published_at": _iso(member["published_at"], "COVERAGE_MEMBER_PUBLISHED_AT"),
+        "timeframe_market_as_of": timeframe_market_as_of,
         "decision_eligibility_asserted": False,
     }
