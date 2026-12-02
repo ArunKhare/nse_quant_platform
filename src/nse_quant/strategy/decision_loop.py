@@ -414,10 +414,9 @@ class DecisionLoop:
             return self.handle_kill_switch()
         symbol = self.settings.market_data.default_symbol
 
-        # A live consumer with no open positions must establish decision-context
-        # eligibility before touching the transitional feature/evidence stores.
-        # If positions exist, retain the existing monitor/exit path below, then
-        # apply the same fail-closed entry gate before any new proposal is built.
+        # The live context-only consumer must establish the published context
+        # before any legacy feature/evidence read. Open positions are monitored
+        # only from complete, fresh Gold leg quotes; there is no legacy fallback.
         if self.decision_context_provider is not None and not self.positions.get_open_strategy_positions():
             try:
                 decision_context = self.decision_context_provider(symbol, decision_ts)
