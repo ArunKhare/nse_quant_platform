@@ -146,22 +146,36 @@ The implemented chain includes:
 - Exact replay.
 - Final P3 acceptance.
 
-### 5.5 P4 - Controlled execution
+### 5.5 P4 - Controlled execution governance
 
-P4 is complete.
+The P4 governance-envelope workflow is implemented, but this must not be
+interpreted as completion of the application broker runtime or production live
+execution.
 
-The implemented chain includes:
+The native controlled-execution gateway validates an admitted decision and
+authorization fields. The P4 completion function validates supplied order,
+fill, margin, reconciliation and exit facts and creates an immutable,
+replayable governance envelope. It does not itself submit a Kite order, obtain
+a broker acknowledgement, reconcile live broker state, or manage an actual
+partial fill.
 
-- Existing controlled execution gateway.
-- Kite order placement integration.
-- Reconciliation.
-- Margin.
-- Partial fills.
-- Rule-based exits.
-- Immutable execution envelope.
-- Execution fingerprint.
-- Exact replay.
-- Final P4 acceptance.
+The current application KiteBroker remains a non-executing placeholder, and
+the current native gateway returns a placeholder order identity rather than
+calling the authenticated Kite order API. Therefore the following runtime
+requirements remain open:
+
+- Actual authenticated Kite order placement, modification and cancellation.
+- Broker acknowledgements, order/trade/position updates and ambiguous-submit
+  recovery using stable idempotency identity.
+- Live funds/margin retrieval and pre-trade enforcement.
+- Actual partial-fill and multi-leg residual exposure handling.
+- Broker/local order, trade, position and margin reconciliation.
+- Rule-based live exits, kill-switch behavior and restart recovery.
+- End-to-end live operational acceptance and separately authorized pilot.
+
+The immutable P4 governance envelope, fingerprint and exact replay remain
+useful evidence artifacts; they are not substitutes for these runtime
+capabilities.
 
 ### 5.6 P5 - Expansion
 
@@ -180,6 +194,12 @@ The implemented chain includes:
 - Final P5 acceptance.
 
 ## 6. Important distinction
+
+The P4 completion statement above refers to the governance-envelope workflow,
+not a functioning live broker adapter. The current application runtime still
+requires actual Kite API integration and end-to-end operational acceptance.
+The shared target now explicitly includes paper and live execution, with paper
+as the default and live disabled until those gates are complete.
 
 Completing P0-P5 coding does not mean the platform is production-cutover authorized.
 
