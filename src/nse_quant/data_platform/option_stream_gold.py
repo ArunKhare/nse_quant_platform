@@ -273,6 +273,55 @@ def _feature_record(row: dict[str, Any]) -> dict[str, Any]:
         straddle = atm_call["ltp"] + atm_put["ltp"]
         if spot:
             expected_move = straddle / spot
+
+    # This is a versioned Gold serving projection of exact normalized Silver
+    # marks, not a replacement for Bronze/Silver source observations.
+    quote_marks: list[dict[str, Any]] = []
+    for observation in row["observations"]:
+        token = observation.get("instrument_token")
+        lot_size = observation.get("lot_size")
+        tradingsymbol = observation.get("tradingsymbol")
+        strike = observation.get("strike")
+        expiry = observation.get("expiry")
+        option_type = observation.get("option_type")
+        if (
+            type(token) is not int
+            or token <= 0
+            or type(lot_size) is not int
+            or lot_size <= 0
+            or not isinstance(tradingsymbol, str)
+            or not tradingsymbol
+            or not isinstance(expiry, dt.date)
+            or not isinstance(strike, (int, float))
+            or isinstance(strike, bool)
+            or option_type not in {"CE", "PE"}
+        ):
+            continue
+        quote_marks.append(
+            {
+                "ts": observation["ts"],
+                "underlying": observation["underlying"],
+                "expiry": expiry,
+                "strike": float(strike),
+                "option_type": option_type,
+                "tradingsymbol": tradingsymbol,
+                "instrument_token": token,
+                "lot_size": lot_size,
+                "spot": observation["spot"],
+                "ltp": observation["ltp"],
+                "bid": observation["bid"],
+                "ask": observation["ask"],
+                "volume": observation["volume"],
+                "oi": observation["oi"],
+                "iv": observation["iv"],
+                "delta": observation["delta"],
+                "gamma": observation["gamma"],
+                "vega": observation["vega"],
+                "theta": observation["theta"],
+                "quote_status": observation["quote_status"],
+                "quality_status": observation["quality_status"],
+            }
+        )
     return {
         "version": VERSION,
         "ts": row["ts"],
