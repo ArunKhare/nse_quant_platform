@@ -875,6 +875,30 @@ class MedallionCaptureConsumer:
             )
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS medallion_audit.option_chain_gold_schedule (
+                    underlying VARCHAR PRIMARY KEY,
+                    feature_revision_id VARCHAR,
+                    market_as_of TIMESTAMPTZ,
+                    recorded_at TIMESTAMPTZ NOT NULL,
+                    last_status VARCHAR NOT NULL,
+                    last_error VARCHAR
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.decision_context_schedule (
+                    symbol VARCHAR PRIMARY KEY,
+                    last_attempt_at TIMESTAMPTZ NOT NULL,
+                    last_status VARCHAR NOT NULL,
+                    member_pins VARCHAR NOT NULL,
+                    last_bundle_id VARCHAR,
+                    last_error VARCHAR
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS medallion_audit.har_rv_gold_schedule (
                     symbol VARCHAR NOT NULL,
                     instrument_token BIGINT NOT NULL,
@@ -2717,6 +2741,312 @@ class MedallionCaptureConsumer:
             "decision_eligibility_asserted": False,
         }
 
+    def _record_option_chain_feature_schedule(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        silver_revision_ids: list[str],
+    ) -> list[dict[str, object]]:
+        """Persist exact live option-chain feature revisions as owner schedule pins."""
+        if not silver_revision_ids:
+            return []
+        placeholders = ",".join("?" for _ in silver_revision_ids)
+        rows = conn.execute(
+            f"""
+            SELECT feature_revision_id, feature_context, recorded_at
+            FROM gold.option_chain_feature_sets
+            WHERE silver_revision_id IN ({placeholders})
+            ORDER BY recorded_at, feature_revision_id
+            """,
+            silver_revision_ids,
+        ).fetchall()
+        by_symbol: dict[str, list[tuple[str, datetime, datetime]]] = {}
+        for feature_revision_id, raw_context, recorded_at in rows:
+            if not isinstance(feature_revision_id, str) or len(feature_revision_id) != 64:
+                continue
+            document = json.loads(bytes(raw_context))
+            feature = document.get("feature")
+            if not isinstance(feature, dict) or feature.get("quality_status") != "VALID":
+                continue
+            symbol = feature.get("underlying")
+            event_value = feature.get("ts")
+            if not isinstance(symbol, str) or not symbol or symbol != symbol.strip() or symbol != symbol.upper():
+                continue
+            if not isinstance(event_value, str):
+                continue
+            event_at = datetime.fromisoformat(event_value)
+            if event_at.tzinfo is None or event_at.utcoffset() is None:
+                continue
+            if not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None:
+                continue
+            by_symbol.setdefault(symbol, []).append(
+                (feature_revision_id, event_at.astimezone(UTC), recorded_at.astimezone(UTC))
+            )
+
+        outcomes: list[dict[str, object]] = []
+        for symbol, candidates in sorted(by_symbol.items()):
+            newest_market = max(item[1] for item in candidates)
+            newest = [item for item in candidates if item[1] == newest_market]
+            unique_ids = {item[0] for item in newest}
+            if len(unique_ids) != 1:
+                status = "AMBIGUOUS"
+                revision_id = None
+                recorded_at = max(item[2] for item in newest)
+                error = "MULTIPLE_OPTION_CHAIN_REVISIONS_AT_IDENTICAL_MARKET_TIME"
+            else:
+                revision_id = next(iter(unique_ids))
+                recorded_at = max(item[2] for item in newest)
+                status = "PUBLISHED"
+                error = None
+            previous = conn.execute(
+                """
+                SELECT feature_revision_id, market_as_of
+                FROM medallion_audit.option_chain_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
+            ).fetchone()
+            if previous is not None and previous[1] is not None:
+                if previous[1] > newest_market:
+                    outcomes.append({
+                        "family": "option_chain",
+                        "symbol": symbol,
+                        "status": "OLDER_REVISION_IGNORED",
+                        "feature_revision_id": previous[0],
+                        "decision_eligibility_asserted": False,
+                    })
+                    continue
+                if previous[1] == newest_market and previous[0] != revision_id:
+                    status = "AMBIGUOUS"
+                    revision_id = None
+                    error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.option_chain_gold_schedule
+                    (underlying, feature_revision_id, market_as_of, recorded_at, last_status, last_error)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (underlying) DO UPDATE SET
+                    feature_revision_id=excluded.feature_revision_id,
+                    market_as_of=excluded.market_as_of,
+                    recorded_at=excluded.recorded_at,
+                    last_status=excluded.last_status,
+                    last_error=excluded.last_error
+                """,
+                [symbol, revision_id, newest_market, recorded_at, status, error],
+            )
+            outcomes.append({
+                "family": "option_chain",
+                "symbol": symbol,
+                "status": status,
+                "feature_revision_id": revision_id,
+                "market_as_of": newest_market.isoformat(),
+                "reason": error,
+                "decision_eligibility_asserted": False,
+            })
+        return outcomes
+
+    def _run_decision_context_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+        interval_seconds: int = 60,
+    ) -> list[dict[str, object]]:
+        """Select exact owner-scheduled Gold pins and atomically publish complete contexts."""
+        captured_at = now or datetime.now(UTC)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("DECISION_CONTEXT_OWNER_CLOCK_MUST_BE_AWARE")
+        if interval_seconds <= 0:
+            raise ValueError("DECISION_CONTEXT_SCHEDULE_INTERVAL_INVALID")
+        if self.warmup_settings is None:
+            return []
+        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        if not warmup.enabled:
+            return []
+        instruments = {
+            str(item.symbol): int(item.instrument_token)
+            for item in warmup.instruments
+        }
+        symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
+        outcomes: list[dict[str, object]] = []
+        success_states = {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}
+        for symbol in symbols:
+            token = instruments[symbol]
+            pins: dict[str, str] = {}
+            reasons: list[str] = []
+            spot = conn.execute(
+                """
+                SELECT last_build_id,last_status FROM medallion_audit.spot_features_gold_schedule
+                WHERE symbol=? AND instrument_token=?
+                """,
+                [symbol, token],
+            ).fetchone()
+            if spot is not None and spot[0] and spot[1] in success_states:
+                pins["spot_features"] = str(spot[0])
+            else:
+                reasons.append("SPOT_FEATURES_PIN_UNAVAILABLE")
+            configured_timeframes = tuple(
+                dict.fromkeys(
+                    str(item.timeframe)
+                    for item in warmup.policies
+                    if item.analytics_family == "multi_timeframe_trend"
+                )
+            )
+            timeframe_key = ",".join(configured_timeframes)
+            multi_rows = (
+                conn.execute(
+                    """
+                    SELECT last_build_id,last_status
+                    FROM medallion_audit.multi_timeframe_gold_schedule
+                    WHERE symbol=? AND instrument_token=? AND timeframe_key=?
+                    """,
+                    [symbol, token, timeframe_key],
+                ).fetchall()
+                if timeframe_key
+                else []
+            )
+            if len(multi_rows) == 1 and multi_rows[0][0] and multi_rows[0][1] in success_states:
+                pins["multi_timeframe"] = str(multi_rows[0][0])
+            else:
+                reasons.append("MULTI_TIMEFRAME_PIN_MISSING_OR_AMBIGUOUS")
+            har = conn.execute(
+                """
+                SELECT last_build_id,last_status FROM medallion_audit.har_rv_gold_schedule
+                WHERE symbol=? AND instrument_token=?
+                """,
+                [symbol, token],
+            ).fetchone()
+            if har is not None and har[0] and har[1] in success_states:
+                pins["har_rv"] = str(har[0])
+            else:
+                reasons.append("HAR_RV_PIN_UNAVAILABLE")
+            vrp = conn.execute(
+                """
+                SELECT last_build_id,last_status FROM medallion_audit.vrp_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
+            ).fetchone()
+            if vrp is not None and vrp[0] and vrp[1] in success_states:
+                pins["vrp"] = str(vrp[0])
+            else:
+                reasons.append("VRP_PIN_UNAVAILABLE")
+            regime = conn.execute(
+                """
+                SELECT last_build_id,last_status FROM medallion_audit.institutional_regime_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
+            ).fetchone()
+            if regime is not None and regime[0] and regime[1] in success_states:
+                pins["institutional_regime"] = str(regime[0])
+            else:
+                reasons.append("INSTITUTIONAL_REGIME_PIN_UNAVAILABLE")
+            option = conn.execute(
+                """
+                SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
+            ).fetchone()
+            if option is not None and option[0] and option[1] == "PUBLISHED":
+                pins["option_chain"] = str(option[0])
+            else:
+                reasons.append("OPTION_CHAIN_PIN_UNAVAILABLE")
+            pin_document = json.dumps(pins, sort_keys=True, separators=(",", ":"))
+            previous = conn.execute(
+                """
+                SELECT last_attempt_at,last_status,member_pins,last_bundle_id
+                FROM medallion_audit.decision_context_schedule WHERE symbol=?
+                """,
+                [symbol],
+            ).fetchone()
+            if previous is not None and previous[2] == pin_document:
+                if previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
+                    outcomes.append({
+                        "family": "decision_context",
+                        "symbol": symbol,
+                        "status": "UNCHANGED_INPUTS",
+                        "bundle_id": previous[3],
+                        "decision_eligibility_asserted": False,
+                    })
+                    continue
+                if (captured_at - previous[0]).total_seconds() < interval_seconds:
+                    outcomes.append({
+                        "family": "decision_context",
+                        "symbol": symbol,
+                        "status": "RETRY_DEFERRED",
+                        "reason": previous[1],
+                        "decision_eligibility_asserted": False,
+                    })
+                    continue
+            if reasons or set(pins) != set(medallion_decision_context.MEMBER_KEYS):
+                status = "BLOCKED"
+                bundle_id = None
+                error = ",".join(reasons) or "DECISION_CONTEXT_EXACT_MEMBER_SET_INCOMPLETE"
+                outcome: dict[str, object] = {
+                    "family": "decision_context",
+                    "symbol": symbol,
+                    "status": status,
+                    "reason": error,
+                    "available_member_families": sorted(pins),
+                    "missing_member_families": sorted(set(medallion_decision_context.MEMBER_KEYS) - set(pins)),
+                    "decision_eligibility_asserted": False,
+                }
+            else:
+                try:
+                    receipt = medallion_decision_context.publish(
+                        conn,
+                        symbol=symbol,
+                        instrument_token=token,
+                        market_as_of=captured_at,
+                        knowledge_cutoff=captured_at,
+                        feature_set_version="nse-decision-context-v1",
+                        member_build_ids=pins,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                    )
+                    if receipt.get("decision_eligibility_asserted") is not False:
+                        raise RuntimeError("DECISION_CONTEXT_ELIGIBILITY_MUST_REMAIN_FALSE")
+                    status = str(receipt.get("status", "FAILED"))
+                    bundle_value = receipt.get("bundle_id")
+                    bundle_id = str(bundle_value) if bundle_value else None
+                    error = None
+                    outcome = {
+                        "family": "decision_context",
+                        "symbol": symbol,
+                        **receipt,
+                        "decision_eligibility_asserted": False,
+                    }
+                except Exception as exc:
+                    status = "BLOCKED"
+                    bundle_id = None
+                    error = f"{type(exc).__name__}:{str(exc)[:480]}"
+                    outcome = {
+                        "family": "decision_context",
+                        "symbol": symbol,
+                        "status": status,
+                        "reason": error,
+                        "member_pins": pins,
+                        "decision_eligibility_asserted": False,
+                    }
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.decision_context_schedule
+                    (symbol,last_attempt_at,last_status,member_pins,last_bundle_id,last_error)
+                VALUES (?,?,?,?,?,?)
+                ON CONFLICT (symbol) DO UPDATE SET
+                    last_attempt_at=excluded.last_attempt_at,
+                    last_status=excluded.last_status,
+                    member_pins=excluded.member_pins,
+                    last_bundle_id=excluded.last_bundle_id,
+                    last_error=excluded.last_error
+                """,
+                [symbol, captured_at, status, pin_document, bundle_id, error],
+            )
+            outcomes.append(outcome)
+        return outcomes
+
     def _process_live_option_stream_bronze_on_connection(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -3115,6 +3445,10 @@ class MedallionCaptureConsumer:
                 revision_ids=processed_revision_ids,
             )
             gold_built = int(gold_receipt["built"])
+            self._record_option_chain_feature_schedule(
+                conn,
+                silver_revision_ids=processed_revision_ids,
+            )
         return {
             "bronze_candidates": candidate_count,
             "bronze_migrated": bronze_migrated,
@@ -3606,6 +3940,7 @@ class MedallionCaptureConsumer:
                         or option_stream_outcome["gold_built"]
                     ):
                         outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
+                outcomes.extend(self._run_decision_context_cycle(conn))
                 return outcomes
             finally:
                 conn.close()
@@ -3819,6 +4154,15 @@ class MedallionCaptureConsumer:
                     except Exception as exc:
                         outcomes.append({
                             "status": "VRP_GOLD_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        })
+                    try:
+                        outcomes.extend(self._run_decision_context_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append({
+                            "status": "DECISION_CONTEXT_FAILED",
                             "error_type": type(exc).__name__,
                             "reason": str(exc)[:512],
                             "decision_eligibility_asserted": False,

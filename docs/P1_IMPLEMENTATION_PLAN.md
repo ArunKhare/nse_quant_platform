@@ -1050,14 +1050,26 @@ thresholds for the same underlying fail configuration rather than silently
 choosing one. This is still a research/evidence publication path and keeps
 decision eligibility false.
 
-Automatic six-family member selection and owner-cycle context publication,
-outbox relay/acknowledgement, paper_loop/dashboard consumption, and continuous
-coverage across all required families remain open. MD-03 is not complete.
+The owner now selects exact build IDs from the durable per-family schedules
+for all six members. The live option-chain processing path records the exact
+feature revision ID and market timestamp; equal-time distinct revisions are
+marked ambiguous and cannot be selected. Context assembly requires one
+successful MTF schedule for the currently configured timeframe set, successful
+spot/HAR-RV/VRP/regime schedules and one unambiguous valid option-chain pin.
+Missing or ambiguous families block publication; partial bundles are never
+created. The owner submits the six exact pins through the atomic context
+publisher using one owner-cycle market/knowledge cutoff, records the pin set
+and outcome for restart-safe retry/idempotency, and runs this path in both
+run_once and run_forever. Context publication remains research/evidence
+publication only; decision_eligibility_asserted stays false.
+
+Outbox relay/acknowledgement, paper_loop/dashboard consumption and proof of
+continuous Gold coverage remain open. MD-03 is not complete.
 
 **Focused QA (PowerShell):**
 
 ```powershell
-uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py tests/data_platform/test_medallion_vrp_owner_schedule.py -q
-uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_vrp_owner_schedule.py
-uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_vrp_owner_schedule.py
+uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py tests/data_platform/test_medallion_vrp_owner_schedule.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_vrp_owner_schedule.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_vrp_owner_schedule.py
 ```
