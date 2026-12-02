@@ -220,7 +220,7 @@ def _socket_readline(sock: Any, *, limit: int) -> bytes:
         if not chunk:
             raise OSError("decision_event_socket_closed_during_handshake")
         frame.extend(chunk)
-        if chunk == b"\\n":
+        if chunk == b"\n":
             return bytes(frame)
     raise OSError("decision_event_handshake_frame_too_large")
 
