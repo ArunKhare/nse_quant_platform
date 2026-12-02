@@ -161,6 +161,35 @@ Treat this as a no-backfill indication, not as a completed migration inventory:
 - Do not delete or redirect the legacy path until the consumer and rollback
   acceptance gates are met.
 
+### 4.0.1 Code-inspected retirement blockers — 2026-12-02
+
+The current source tree still has live consumers and writers for both the
+transitional operational `market_data.duckdb` and the older default
+`DuckDBStore()` database path. These are distinct stores and must not be
+collapsed into one retirement target.
+
+| Store/path | Active code dependency | Required cutover before retirement |
+|---|---|---|
+| `operational/market_data.duckdb` | `src/nse_quant/market_data/kite_stream.py` opens `open_market_data_store()` and persists option-chain snapshots, spot candles/features and related capture state while also submitting durable journal observations | Move every required provider observation to the durable journal/Medallion intake path; verify exact source clocks, quote/chain completeness and capture durability without the DuckDB writer |
+| `operational/market_data.duckdb` | `scripts/run_paper_loop.py` opens the market-data store and supplies `PersistedChainSnapshotProvider` to the live `DecisionLoop` | Replace persisted-store chain reads with a validated immutable Medallion/Quack context contract and prove point-in-time/restart behavior |
+| `operational/market_data.duckdb` | `DecisionLoop` constructs `FeatureStore`, `SpotFeatureService`, and `FeatureAvailabilityChecker`; `_build_features` and VRP/exit paths still read legacy market-data tables | Complete the six-member Gold strategy adapter, move open-position marking/exits to an approved context contract, and remove all direct legacy feature/availability/analytics reads |
+| Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` still instantiate the legacy default store and construct the legacy `DecisionLoop` without split-store ownership or a Medallion context provider | Retire or explicitly quarantine these compatibility entry points after a supported runner replaces them; verify dashboard and operational scripts no longer depend on the default monolith |
+
+The current live paper-loop guard is only a safety boundary: with no open
+positions it blocks before legacy feature reads; with existing positions it
+retains the legacy monitoring/exit path and blocks new proposals afterward.
+It does not make the market-data database unused. The active capture writer,
+persisted chain provider and open-position monitoring dependencies remain
+retirement blockers.
+
+**Retirement remains unauthorized.** Do not unlink, truncate, rename, redirect,
+or stop initializing either store as part of this tranche until each consumer
+is cut over, source-family reconciliation is clean, a verified backup/restore
+and rollback rehearsal is accepted, and a read-only final preflight confirms
+no active writer/reader dependency. The operator-reported empty state for
+`market_data.duckdb` is not sufficient evidence: current code can recreate
+the file and write to it.
+
 ### 4.1 Preserve as source observations
 
 | Source | Treatment | Required provenance |
