@@ -513,5 +513,5 @@ def read_received_contexts(
                 "decision_eligibility_asserted": False,
             }
         )
-    records.sort(key=lambda item: (item["publication_seq"], item["received_at"]), reverse=True)
+    records.sort(key=lambda item: item["received_at"], reverse=True)
     return records[:limit]
