@@ -195,8 +195,10 @@ contract.
 
 Focused tests cover policy validation, canonical policy identity, family
 freshness, timeframe-specific limits, session-aware daily age and fail-closed
-future/invalid clocks. Local Windows QA and full repository quality gates
-remain operator acceptance.
+future/invalid clocks. User-confirmed Windows QA and full repository quality
+gates passed on 2026-12-02. This accepts the implementation/test tranche; it
+does not constitute sustained live-session freshness calibration or authorize
+switching the configured mode from `observe` to `enforce`.
 
 ## 4. Sequential implementation order
 

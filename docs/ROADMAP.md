@@ -167,7 +167,7 @@ predictive value must be evaluated before observational items are promoted to
 active decision roles.
 
 
-### Roadmap items 9–17 — implementation reconciliation (2026-12-01)
+### Roadmap items 9–17 — implementation reconciliation (2026-12-02)
 
 The numbers and names below retain the existing roadmap labels. Status is
 based on the current branch implementation, not on whether an earlier plan
@@ -176,23 +176,30 @@ called the item planned or open.
 | Item | Existing roadmap work | Reconciled status | Implementation evidence and remaining boundary |
 |---:|---|---|---|
 | 9 | Evidence Registry and Policy Framework | Partial | `EvidencePolicy` and `EvidencePluginRunner` provide configured plugin modes and fault-contained evaluation. A central immutable, versioned evidence-definition registry, strategy-versioned role resolution and persisted policy-evaluation snapshots are not established by these components. |
-| 10 | Decision Evidence Bundle | Partial — FS4 complete | FS4 availability-aware Gold retrieval, lineage-pinned bundles and exact replay are implemented. The broader atomic context binding Gold builds, regimes, evidence evaluation IDs, strategy/policy versions, quality/freshness, market-as-of and knowledge cutoff is not yet the common published contract consumed by all clients. |
+| 10 | Decision Evidence Bundle | Partial — FS4, atomic six-family context and freshness policy implemented | FS4 availability-aware Gold retrieval, lineage-pinned bundles and exact replay remain implemented. The Medallion owner now publishes an atomic, immutable six-family context with exact Gold member IDs, common market/knowledge cutoffs, audit lineage, canonical manifest and configurable freshness assessment/policy hash. The bundle is delivered through the durable relay and received by `paper_loop`; decision eligibility remains false. Evidence evaluation IDs and strategy/policy-version snapshots are not yet bound into this common context, and the paper decision loop has not migrated to consume it as its sole analytical input. |
 | 11 | Decision-loop migration to published Gold | Partial | The paper loop has published market-state and native-IV30 serving paths, but `DecisionLoop` still uses the legacy `FeatureStore`/feature-building path and `run_paper_loop.py` retains `market_data_store_path`. It does not consume one complete published Gold decision context as its sole analytical input. |
 | 12 | Legacy `market_data.duckdb` retirement | Not authorized; blocked by item 11 and migration acceptance | Keep the compatibility store and its references until every reader/writer is inventoried, consumers are cut over, exact replay/parity and recovery/rollback are accepted. No deletion or writer redirection is authorized. |
 | 13 | Data-root and candle policy | Partial | `TRADING_DATA_ROOT` rebases Parquet and Medallion roots; provider 1m intake and session-aware completed-bar resampling exist. Full path/subprocess audit, durable restart cursor, common live/offline resampling and governed official-calendar update process remain. |
-| 14 | Remaining MD-01–03, PT-01/TF-01 and EV-01 | Reconcile by existing labels; not a new workstream | MD-01 implementation and local QA are user-confirmed; operational recovery/multi-day acceptance remains. MD-02 implementation and local QA are user-confirmed; MD2-03..MD2-06 source/replay/lineage/recovery acceptance remains operator-run. MD-03 has substantial Silver/Gold and native analytics implementation but the continuous publication contract is incomplete. PT-01 and TF-01 are partial; EV-01 remains open for full writer/destination audit and collision protection. |
-| 15 | Decision Intelligence Dashboard | Partial | The existing Dash operations console and live-snapshot visibility are implemented. The target read-only dashboard consuming the same published Gold decision context and policy/evidence evaluations as `paper_loop` is not demonstrated. |
+| 14 | Remaining MD-01–03, PT-01/TF-01 and EV-01 | Reconcile by existing labels; not a new workstream | MD-01 implementation and local QA are user-confirmed; operational recovery/multi-day acceptance remains. MD-02 implementation and local QA are user-confirmed; MD2-03..MD2-06 source/replay/lineage/recovery acceptance remains operator-run. MD-03 now has atomic six-family context publication, durable relay/inbox, read-only dashboard receipt visibility, continuous coverage verification and configurable family freshness assessment; freshness implementation and full local QA were user-confirmed 2026-12-02. MD-03 remains incomplete until sustained complete Gold coverage and the broader evidence/policy context plus decision-loop consumer migration are accepted. PT-01 and TF-01 remain partial; EV-01 remains open for full writer/destination audit and collision protection. |
+| 15 | Decision Intelligence Dashboard | Partial — shared published-context visibility implemented | The Dash console reads receipt-confirmed immutable context from the same relay event delivered to `paper_loop`, without opening either DuckDB or deriving decisions. It displays the six exact family build IDs, bundle identity, market/knowledge cutoffs and receipt time, and explicitly shows decision eligibility as FALSE. It does not yet display the per-family freshness assessment, evidence evaluation results or strategy/policy impact; those remain required for the full decision-intelligence view. |
 | 16 | Documentation and governance | Ongoing | Charter, migration contracts, implementation plans and roadmap exist. Their status statements and acceptance distinctions are being reconciled; keep the requirement crosswalk and source-of-truth hierarchy current. |
 | 17 | Evidence calibration and research | Partial | Evidence plugins, experiments, walk-forward validation, robustness and regime-review foundations exist. Formal evidence-family calibration, correlation/double-counting analysis and incremental predictive-value acceptance remain. |
 
 **MD-03 completion test:** the native option-chain-to-Black-76 Gold path now
 has owner-managed exact source/reference resolution, continuous owner-cycle
 invocation, durable publication receipts, idempotent replay and restart-safe
-status. The remaining MD-03 closure criteria are complete Gold coverage for
-the approved analytics families and one atomic, point-in-time published
-feature/evidence context. The option-chain feature Gold and native S2 Silver
-records are not substitutes for that common context. No eligibility or
-live-trading authority is implied.
+status. The atomic six-family point-in-time context, durable paper-loop relay,
+read-only receipt-confirmed dashboard visibility and configurable family
+freshness assessment are implemented and user-QA accepted (2026-12-02).
+Freshness policy is configurable and currently starts in `observe` mode;
+`enforce` blocks publication for any non-fresh required family. Freshness is a
+publication-quality control, not decision or execution eligibility. The
+remaining MD-03 closure criteria are sustained complete Gold coverage for all
+approved analytics families, binding evidence evaluation IDs and
+strategy/policy-version snapshots into the common context, and migrating the
+paper decision loop to consume that context as its sole analytical input.
+The option-chain feature Gold and native S2 Silver records are not substitutes
+for the common context. No eligibility or live-trading authority is implied.
 
 ## Milestone 1 — Paper decision loop
 
