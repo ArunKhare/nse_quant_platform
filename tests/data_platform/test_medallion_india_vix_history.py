@@ -94,3 +94,34 @@ def test_changed_file_with_same_dates_is_not_silently_merged(tmp_path: Path) -> 
         )
         with pytest.raises(IndiaVixHistoryRejected, match="MULTIPLE_SOURCE_VARIANTS"):
             read_eod_history(conn, as_of=datetime(2026, 12, 2, 4, tzinfo=UTC))
+
+
+
+def test_updated_full_history_file_accepts_identical_overlap_and_appends_new_sessions(tmp_path: Path) -> None:
+    db = tmp_path / "medallion.duckdb"
+    source = tmp_path / "india_vix.csv"
+    source.write_text(HEADER + ROWS, encoding="utf-8")
+    _database(db)
+    first_import = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
+    second_import = datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
+    with duckdb.connect(str(db)) as conn:
+        first = import_csv(
+            conn, path=source, actor_id="owner", code_revision="c" * 40,
+            imported_at=first_import,
+        )
+        source.write_text(
+            HEADER + ROWS + "04-Jan-2019,16.79,17.2,16.5,16.9,16.79,0.11,0.65\\n",
+            encoding="utf-8",
+        )
+        second = import_csv(
+            conn, path=source, actor_id="owner", code_revision="c" * 40,
+            imported_at=second_import,
+        )
+        history = read_eod_history(conn, as_of=datetime(2026, 12, 2, 5, tzinfo=UTC))
+        assert first["status"] == "IMPORTED"
+        assert second["status"] == "IMPORTED"
+        assert len(history) == 5
+        assert history[0]["source_file_sha256"] == second["source_file_sha256"]
+        assert history[0]["source_variant_count"] == 2
+        assert history[-1]["trade_date"].isoformat() == "2019-01-04"
+        assert history[-1]["close"] == 16.9

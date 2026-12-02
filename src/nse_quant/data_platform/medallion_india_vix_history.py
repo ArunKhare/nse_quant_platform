@@ -219,9 +219,9 @@ def read_eod_history(conn: Any, *, as_of: datetime,
                      source_file_sha256: str | None = None) -> tuple[dict[str, Any], ...]:
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise IndiaVixHistoryRejected("VIX_AS_OF_MUST_BE_AWARE")
-    query = f"""SELECT trade_date,close,source_file_sha256,capture_event_id,envelope_hash,
-        payload_hash,quality_state,recorded_at FROM {SILVER}
-        WHERE trade_date < ? AND recorded_at <= ?"""
+    query = f"""SELECT trade_date,close,open,high,low,previous_close,change_value,percent_change,
+        quality_state,source_file_sha256,capture_event_id,envelope_hash,payload_hash,recorded_at
+        FROM {SILVER} WHERE trade_date < ? AND recorded_at <= ?"""
     args: list[Any] = [as_of.astimezone(IST).date(), as_of]
     if source_file_sha256 is not None:
         query += " AND source_file_sha256=?"
@@ -229,13 +229,28 @@ def read_eod_history(conn: Any, *, as_of: datetime,
     query += " ORDER BY trade_date,recorded_at,source_file_sha256"
     rows = conn.execute(query, args).fetchall()
     result: list[dict[str, Any]] = []
-    seen: set[date] = set()
+    by_session: dict[date, list[tuple[Any, ...]]] = {}
     for row in rows:
-        if row[0] in seen:
+        by_session.setdefault(row[0], []).append(row)
+    for session, variants in sorted(by_session.items()):
+        # Updated full-history CSVs legitimately repeat unchanged observations.
+        # Conflicting values remain ambiguous and fail closed; identical values
+        # resolve to the latest knowledge-time revision with deterministic ties.
+        canonical_values = tuple(variants[0][1:9])
+        if any(tuple(row[1:9]) != canonical_values for row in variants[1:]):
             raise IndiaVixHistoryRejected("VIX_MULTIPLE_SOURCE_VARIANTS_FOR_SESSION")
-        seen.add(row[0])
-        result.append({"trade_date": row[0], "close": float(row[1]), "source": "india_vix_eod",
-            "source_file_sha256": row[2], "capture_event_id": row[3], "envelope_hash": row[4],
-            "payload_hash": row[5], "quality_state": row[6], "recorded_at": row[7],
-            "decision_eligibility_asserted": False})
+        selected = max(variants, key=lambda row: (row[13], row[9]))
+        result.append({
+            "trade_date": session,
+            "close": float(selected[1]),
+            "source": "india_vix_eod",
+            "source_file_sha256": selected[9],
+            "capture_event_id": selected[10],
+            "envelope_hash": selected[11],
+            "payload_hash": selected[12],
+            "quality_state": selected[8],
+            "recorded_at": selected[13],
+            "source_variant_count": len(variants),
+            "decision_eligibility_asserted": False,
+        })
     return tuple(result)
