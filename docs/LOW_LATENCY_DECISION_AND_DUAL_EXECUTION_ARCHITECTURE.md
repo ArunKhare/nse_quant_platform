@@ -127,7 +127,7 @@ No step authorizes live trading merely because its code or unit tests pass. Live
 
 ## 11. Current implementation gap
 
-As of 2026-12-02, the current branch's scripts/run_paper_loop.py is explicitly paper-only, KiteBroker is a non-executing placeholder, the native controlled-execution gateway returns a placeholder order ID rather than calling Kite, and the current MD-03 PR keeps decision eligibility false and live execution disabled. Existing P4 completion envelopes and authorization/readiness records are governance evidence; they are not proof that the current application runner can submit, manage and reconcile real Kite orders.
+As of 2026-12-02, the current branch's scripts/run_paper_loop.py is explicitly paper-only, KiteBroker is a non-executing placeholder, the native controlled-execution gateway returns a placeholder order ID rather than calling Kite, and the current MD-03 PR keeps decision eligibility false and live execution disabled. The current Kite provider capability declaration describes snapshot spot quotes and snapshot option chains; a streaming capability with tested sequencing, reconnect and gap recovery is not yet established by that declaration. Existing P4 completion envelopes and authorization/readiness records are governance evidence; they are not proof that the current application runner can submit, manage and reconcile real Kite orders.
 
 The current PR's receipt-confirmed Gold context integration is useful for the governed decision-context boundary, but it is not yet the event-driven hot path described here. The standalone option-chain cohort assembler is also not yet integrated into owner publication or multi-expiry monitoring.
 
