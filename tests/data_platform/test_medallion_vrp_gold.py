@@ -16,6 +16,12 @@ from nse_quant.research.har_realized_volatility import (
 )
 
 
+def _payload_datetime(payload: dict[str, object], key: str) -> datetime:
+    value = payload.get(key)
+    assert isinstance(value, str)
+    return datetime.fromisoformat(value)
+
+
 def _inputs(as_of: datetime):
     surface_as_of = as_of - timedelta(seconds=30)
     source_time = surface_as_of - timedelta(seconds=10)
@@ -70,11 +76,11 @@ def _inputs(as_of: datetime):
         "payload": har_payload,
         "payload_sha256": "4" * 64,
         "source_manifest_sha256": "5" * 64,
-        "as_of": datetime.fromisoformat(har_payload["as_of"]),
-        "market_as_of": datetime.fromisoformat(har_payload["market_as_of"]),
-        "knowledge_cutoff": datetime.fromisoformat(har_payload["knowledge_cutoff"]),
-        "evaluated_at": datetime.fromisoformat(har_payload["evaluated_at"]),
-        "published_at": datetime.fromisoformat(har_payload["published_at"]),
+        "as_of": _payload_datetime(har_payload, "as_of"),
+        "market_as_of": _payload_datetime(har_payload, "market_as_of"),
+        "knowledge_cutoff": _payload_datetime(har_payload, "knowledge_cutoff"),
+        "evaluated_at": _payload_datetime(har_payload, "evaluated_at"),
+        "published_at": _payload_datetime(har_payload, "published_at"),
     }
     return recording, iv_result, har_record
 
