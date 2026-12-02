@@ -462,6 +462,7 @@ class DecisionLoop:
                 "legacy_analytics_read": False,
             }
 
+        monitoring_context: dict[str, Any] | None = None
         if self.decision_context_provider is not None:
             try:
                 monitoring_context = self.decision_context_provider(symbol, decision_ts)
