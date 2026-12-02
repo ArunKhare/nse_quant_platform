@@ -194,16 +194,19 @@ def test_decision_audit_persists_exact_gold_evaluation_and_policy_pins() -> None
 def _strategy_context_document() -> dict[str, Any]:
     families = {
         "spot_features": {
+            "version": "spot-features@1",
             "instrument": "NSE:NIFTY",
             "features": {"close": 24000.0, "realized_volatility_21d_annualized": 0.16},
             "decision_eligibility_asserted": False,
         },
         "multi_timeframe": {
+            "version": "multi-timeframe@1",
             "instrument": "NSE:NIFTY",
             "timeframes_features": {"15m": {"trend": "UP"}, "1h": {"trend": "FLAT"}},
             "decision_eligibility_asserted": False,
         },
         "har_rv": {
+            "version": "har-rv@2",
             "instrument": "NSE:NIFTY",
             "daily_rv": {"annualized_realized_volatility_21d": 0.12},
             "har_rv_forecast": {
@@ -214,6 +217,7 @@ def _strategy_context_document() -> dict[str, Any]:
             "decision_eligibility_asserted": False,
         },
         "vrp": {
+            "version": "vrp@1",
             "underlying": "NIFTY",
             "gate": {
                 "available": True,
@@ -224,13 +228,16 @@ def _strategy_context_document() -> dict[str, Any]:
             "decision_eligibility_asserted": False,
         },
         "institutional_regime": {
+            "version": "institutional-regime@1",
             "underlying": "NIFTY",
             "result": {"available": True, "regime_label": "TRENDING_BULL"},
             "decision_eligibility_asserted": False,
         },
         "option_chain": {
+            "version": "option_chain_features@2",
             "bronze_pins": {"snapshot_id": "c" * 64},
             "feature": {
+                "version": "option_chain_features@2",
                 "underlying": "NIFTY",
                 "expiry": "2026-12-10",
                 "ts": "2026-12-02T08:00:00+00:00",
@@ -260,6 +267,7 @@ def _strategy_context_document() -> dict[str, Any]:
                 "payload_sha256": f"{index + 11:064x}",
                 "source_manifest_sha256": f"{index + 21:064x}",
                 "job_id": f"{family}-job",
+                "version": payload["version"],
                 "decision_eligibility_asserted": False,
                 "payload": payload,
             }
