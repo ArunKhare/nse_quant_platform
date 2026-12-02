@@ -8,6 +8,7 @@ the two ownership domains without cross-process DuckDB access.
 from __future__ import annotations
 
 import hashlib
+from itertools import islice
 import json
 import os
 from datetime import UTC, datetime
@@ -472,8 +473,11 @@ def read_received_contexts(
             return []
         if not directory.is_dir():
             raise DecisionContextRelayRejected("RELAY_DIRECTORY_INVALID")
+    event_paths = list(islice(events_dir.glob("*.json"), MAX_BATCH + 1))
+    if len(event_paths) > MAX_BATCH:
+        raise DecisionContextRelayRejected("RELAY_READ_EVENT_LIMIT_EXCEEDED")
     records: list[dict[str, Any]] = []
-    for event_path in sorted(events_dir.glob("*.json"), key=lambda item: item.name):
+    for event_path in sorted(event_paths, key=lambda item: item.name):
         event = _read_event(event_path)
         receipt_path = receipts_dir / f"{event['event_id']}.json"
         if not receipt_path.exists():

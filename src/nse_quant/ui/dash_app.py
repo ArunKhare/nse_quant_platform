@@ -844,14 +844,24 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
         payload = context.get("payload") or {}
         members = payload.get("members") or {}
         rows = []
-        for family in ("spot_features", "multi_timeframe", "har_rv", "vrp", "institutional_regime", "option_chain"):
+        for family in (
+            "spot_features",
+            "multi_timeframe",
+            "har_rv",
+            "vrp",
+            "institutional_regime",
+            "option_chain",
+        ):
             member = members.get(family) or {}
             build_id = member.get("build_id", "UNAVAILABLE")
             rows.append([family.replace("_", " ").title(), str(build_id)])
         cards.append(
             html.Div(
                 [
-                    html.H3(f"{context.get('symbol', 'UNKNOWN')} · publication {context.get('publication_seq', '—')}"),
+                    html.H3(
+                        f"{context.get('symbol', 'UNKNOWN')} · "
+                        f"publication {context.get('publication_seq', '—')}"
+                    ),
                     html.P(f"Bundle: {context.get('bundle_id', '—')}"),
                     html.P(f"Market as of: {format_time(payload.get('market_as_of'))}"),
                     html.P(f"Knowledge cutoff: {format_time(payload.get('knowledge_cutoff'))}"),
@@ -870,6 +880,7 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
             )
         )
     return html.Div(cards)
+
 
 def run() -> None:
     app.run(
