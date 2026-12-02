@@ -107,9 +107,14 @@ branch status must be read from the implementation evidence above:
   idempotent retries and fail-closed blocks across restarts. The option-stream
   Gold feature builder still does not publish a decision bundle, native S2
   surface recordings remain Silver evidence, and complete Gold coverage for
-  spot/candles, multi-timeframe features, RV/HAR-RV, VRP and regimes plus the
-  atomic common published context are not yet demonstrated. MD-03 must not be
-  marked complete until those existing contract requirements are covered.
+  spot/candles, multi-timeframe features, RV/HAR-RV, VRP and regimes is not
+  yet demonstrated. An atomic decision-context v1 publisher now exists: it
+  requires exact IDs for six Gold/feature families, validates common market and
+  knowledge cutoffs, and commits the immutable bundle, active head and outbox
+  intent in one Medallion-owner transaction. Its API is not yet automatically
+  scheduled or consumed by paper_loop/dashboard; VRP scheduling and continuous
+  family coverage remain open. MD-03 must not be marked complete until those
+  existing contract requirements are covered.
 - MD2-03..MD2-06 remain separate MD-02 source/replay/lineage/recovery
   acceptance gates. Their acceptance runner exists, but operator execution
   against actual configured sources is not evidenced here. These gates do not

@@ -1012,6 +1012,44 @@ sessions from canonical historical 1-minute Silver candles, reads point-in-time
 India VIX EOD history and constructs 40-session Black-76 RR25 history. It pins
 the four source manifests and fails closed when any source gate is unavailable.
 The scheduler persists per-underlying attempts in `medallion_audit` and runs in
-both bounded `run_once` and continuous owner cycles. This implementation is
-pending focused and full local QA. Continuous regime coverage and atomic
-common-context publication therefore remain open.
+both bounded `run_once` and continuous owner cycles. The user confirmed
+focused and full QA passed on 2026-12-02. Continuous regime coverage and atomic
+common-context publication were still separate acceptance requirements.
+
+
+### MD-03 — atomic decision-context publication contract v1
+
+\`medallion_decision_context.py\` adds the shared point-in-time publication
+boundary. The Medallion owner initializes and writes the bundle through its
+single-writer connection. A publication requires exact immutable member IDs
+for all six current families: spot features, multi-timeframe features, HAR-RV,
+VRP, institutional regime and option-chain features. It does not discover
+"latest" builds or silently omit a missing family.
+
+Each member is read through its native integrity reader (or the option-chain
+feature revision verifier), bound to the requested symbol/instrument, checked
+for successful audit lineage and constrained by the common \`market_as_of\` and
+\`knowledge_cutoff\`. The bundle retains full member payloads, source pins,
+revision/build IDs, job IDs, publication clocks and a canonical SHA-256
+manifest. It rejects out-of-bound members and attempts to move the active
+symbol head backwards.
+
+One owner transaction inserts the immutable bundle, advances the per-symbol
+head and writes the transactional outbox intent. Exact retries are idempotent.
+The exact reader verifies the bundle, head and outbox; replay revalidates all
+six exact member builds. Bundle publication is asserted, but
+\`decision_eligibility_asserted\` remains false.
+
+This is the publication contract only. It does not yet automatically select
+member builds, schedule VRP Gold, assemble/publish bundles from each owner
+cycle, relay/acknowledge the outbox, or migrate \`paper_loop\`/dashboard
+consumers. Continuous Gold coverage for every required family and
+decision-loop admission remain separate gates. MD-03 is not complete.
+
+**Focused QA (PowerShell):**
+
+\`\`\`powershell
+uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py
+\`\`\`
