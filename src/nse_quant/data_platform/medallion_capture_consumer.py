@@ -970,6 +970,21 @@ class MedallionCaptureConsumer:
             ensure_silver(conn)
             initialize_option_chain_gold(conn)
             register_option_chain_gold_contract(conn)
+            existing_option_revisions = [
+                str(row[0])
+                for row in conn.execute(
+                    """
+                    SELECT silver_revision_id
+                    FROM gold.option_chain_feature_sets
+                    ORDER BY recorded_at DESC, feature_revision_id DESC
+                    LIMIT 5000
+                    """
+                ).fetchall()
+            ]
+            self._record_option_chain_feature_schedule(
+                conn,
+                silver_revision_ids=existing_option_revisions,
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.option_stream_bronze_migrations (
@@ -2760,13 +2775,13 @@ class MedallionCaptureConsumer:
             """,
             silver_revision_ids,
         ).fetchall()
-        by_symbol: dict[str, list[tuple[str, datetime, datetime]]] = {}
+        by_symbol: dict[str, list[tuple[str, datetime, datetime, bool, str]]] = {}
         for feature_revision_id, raw_context, recorded_at in rows:
             if not isinstance(feature_revision_id, str) or len(feature_revision_id) != 64:
                 continue
             document = json.loads(bytes(raw_context))
             feature = document.get("feature")
-            if not isinstance(feature, dict) or feature.get("quality_status") != "VALID":
+            if not isinstance(feature, dict):
                 continue
             symbol = feature.get("underlying")
             event_value = feature.get("ts")
@@ -2779,8 +2794,15 @@ class MedallionCaptureConsumer:
                 continue
             if not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None:
                 continue
+            quality_status = str(feature.get("quality_status", "MISSING"))
             by_symbol.setdefault(symbol, []).append(
-                (feature_revision_id, event_at.astimezone(UTC), recorded_at.astimezone(UTC))
+                (
+                    feature_revision_id,
+                    event_at.astimezone(UTC),
+                    recorded_at.astimezone(UTC),
+                    quality_status == "VALID",
+                    quality_status,
+                )
             )
 
         outcomes: list[dict[str, object]] = []
@@ -2793,6 +2815,11 @@ class MedallionCaptureConsumer:
                 revision_id = None
                 recorded_at = max(item[2] for item in newest)
                 error = "MULTIPLE_OPTION_CHAIN_REVISIONS_AT_IDENTICAL_MARKET_TIME"
+            elif not newest[0][3]:
+                status = "BLOCKED"
+                revision_id = None
+                recorded_at = newest[0][2]
+                error = f"OPTION_CHAIN_FEATURE_QUALITY_NOT_VALID:{newest[0][4]}"
             else:
                 revision_id = next(iter(unique_ids))
                 recorded_at = max(item[2] for item in newest)

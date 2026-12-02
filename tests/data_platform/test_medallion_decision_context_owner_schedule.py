@@ -231,3 +231,53 @@ def test_option_chain_schedule_marks_same_time_distinct_revisions_ambiguous(
         ).fetchone() == (None, "AMBIGUOUS")
     finally:
         conn.close()
+
+
+def test_option_chain_schedule_blocks_newer_nonvalid_feature_revision(
+    tmp_path: Path,
+) -> None:
+    owner = _owner(tmp_path)
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA gold")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE gold.option_chain_feature_sets (
+            feature_revision_id VARCHAR, silver_revision_id VARCHAR,
+            feature_context BLOB, recorded_at TIMESTAMPTZ
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.option_chain_gold_schedule (
+            underlying VARCHAR PRIMARY KEY, feature_revision_id VARCHAR,
+            market_as_of TIMESTAMPTZ, recorded_at TIMESTAMPTZ,
+            last_status VARCHAR, last_error VARCHAR
+        )
+        """
+    )
+    market = datetime.now(UTC) - timedelta(seconds=2)
+    recorded = datetime.now(UTC)
+    document = {
+        "feature": {
+            "underlying": "NIFTY",
+            "ts": market.isoformat(),
+            "quality_status": "QUARANTINED",
+        }
+    }
+    conn.execute(
+        "INSERT INTO gold.option_chain_feature_sets VALUES (?,?,?,?)",
+        ["7" * 64, "8" * 64, json.dumps(document).encode(), recorded],
+    )
+    try:
+        result = owner._record_option_chain_feature_schedule(
+            conn,
+            silver_revision_ids=["8" * 64],
+        )
+        assert result[0]["status"] == "BLOCKED"
+        assert conn.execute(
+            "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule"
+        ).fetchone() == (None, "BLOCKED")
+    finally:
+        conn.close()

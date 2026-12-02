@@ -1052,8 +1052,10 @@ decision eligibility false.
 
 The owner now selects exact build IDs from the durable per-family schedules
 for all six members. The live option-chain processing path records the exact
-feature revision ID and market timestamp; equal-time distinct revisions are
-marked ambiguous and cannot be selected. Context assembly requires one
+feature revision ID and market timestamp; the owner reconciles a bounded set of
+retained revisions on startup and advances the head from live batches. Equal-
+time distinct revisions are marked ambiguous, and newer non-VALID feature
+revisions block the prior head. Context assembly requires one
 successful MTF schedule for the currently configured timeframe set, successful
 spot/HAR-RV/VRP/regime schedules and one unambiguous valid option-chain pin.
 Missing or ambiguous families block publication; partial bundles are never
