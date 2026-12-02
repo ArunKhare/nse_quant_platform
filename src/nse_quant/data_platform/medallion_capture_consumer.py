@@ -26,6 +26,7 @@ from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackS
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
     medallion_india_vix_history,
+    medallion_decision_context,
     medallion_native_option_chain_bronze,
     medallion_native_option_chain_silver,
     medallion_regime_gold,
@@ -818,6 +819,7 @@ class MedallionCaptureConsumer:
             initialize_har_rv_gold(conn)
             initialize_vrp_gold(conn)
             medallion_regime_gold.initialize(conn)
+            medallion_decision_context.initialize(conn)
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.institutional_regime_gold_schedule (
@@ -1117,6 +1119,41 @@ class MedallionCaptureConsumer:
                 return {
                     **receipt,
                     "analytics_version": "medallion-vrp-gold@1",
+                    "owner_managed": True,
+                    "decision_eligibility_asserted": False,
+                }
+            finally:
+                conn.close()
+
+    def publish_decision_context(
+        self,
+        *,
+        symbol: str,
+        instrument_token: int,
+        market_as_of: datetime,
+        knowledge_cutoff: datetime,
+        feature_set_version: str,
+        member_build_ids: dict[str, str],
+    ) -> dict[str, Any]:
+        """Publish one exact-pinned common context through the sole Medallion owner."""
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                receipt = medallion_decision_context.publish(
+                    conn,
+                    symbol=symbol,
+                    instrument_token=instrument_token,
+                    market_as_of=market_as_of,
+                    knowledge_cutoff=knowledge_cutoff,
+                    feature_set_version=feature_set_version,
+                    member_build_ids=member_build_ids,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+                if receipt.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("DECISION_CONTEXT_ELIGIBILITY_MUST_REMAIN_FALSE")
+                return {
+                    **receipt,
                     "owner_managed": True,
                     "decision_eligibility_asserted": False,
                 }
