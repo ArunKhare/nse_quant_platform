@@ -128,7 +128,9 @@ def test_multi_timeframe_gold_fails_closed_on_source_gap() -> None:
         result = _build(conn, as_of)
         assert result["status"] == "INCOMPLETE_SOURCE_COVERAGE"
         assert result["decision_eligibility_asserted"] is False
-        assert conn.execute('SELECT count(*) FROM "gold"."multi_timeframe_builds"').fetchone()[0] == 0
+        row = conn.execute('SELECT count(*) FROM "gold"."multi_timeframe_builds"').fetchone()
+        assert row is not None
+        assert row[0] == 0
     finally:
         conn.close()
 
