@@ -544,6 +544,38 @@ class DecisionLoop:
                             "decision_context": context_audit,
                         }
 
+        if self.context_only_mode:
+            open_positions = self.positions.get_open_strategy_positions()
+            context_status = (
+                "decision_context_unavailable"
+                if monitoring_context is None
+                else "gold_context_position_monitoring_unavailable"
+            )
+            context_reason = (
+                "receipt_confirmed_fresh_context_unavailable"
+                if monitoring_context is None
+                else "gold_leg_quote_coverage_or_quality_incomplete"
+            )
+            context_audit = _build_decision_context_audit(
+                monitoring_context,
+                status=context_status,
+                reason=context_reason,
+                legacy_analytics_read=False,
+            )
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_context_position_monitoring_blocked",
+                payload=context_audit,
+            )
+            return {
+                "status": context_status,
+                "symbol": symbol,
+                "open_positions": len(open_positions),
+                "reason": context_reason,
+                "legacy_analytics_read": False,
+                "decision_context": context_audit,
+            }
+
         spot_feature_snapshot = self.feature_service.latest(symbol)
         provider_token = self._resolve_spot_instrument_token(symbol)
         availability = self.availability_checker.evaluate(
