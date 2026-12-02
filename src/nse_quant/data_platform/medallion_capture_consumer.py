@@ -43,6 +43,7 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualif
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform import medallion_india_vix_history
 from nse_quant.data_platform.medallion_har_rv_gold import (
     initialize_har_rv_gold,
     publish_har_rv_gold,
@@ -130,6 +131,7 @@ class MedallionCaptureConsumer:
         kite_forward_provider: KiteMatchedFuturesForwardProvider | None = None,
         native_surface_quack_settings: NativeSurfaceQuackSettings | None = None,
         option_stream_bronze_db: Path | None = None,
+        india_vix_history_path: Path | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -169,6 +171,9 @@ class MedallionCaptureConsumer:
         if option_stream_path is not None and option_stream_path.is_symlink():
             raise ValueError("Option-stream Bronze path must not be a symlink")
         self.option_stream_bronze_db = option_stream_path.resolve() if option_stream_path is not None else None
+        if india_vix_history_path is not None and india_vix_history_path.is_symlink():
+            raise ValueError("India VIX history source path must not be a symlink")
+        self.india_vix_history_path = india_vix_history_path.resolve() if india_vix_history_path is not None else None
         if bool(getattr(native_surface_quack_settings, "enabled", False)) and not native_surface_underlyings:
             raise ValueError("Native surface Quack serving requires an enabled native surface underlying scope")
         if bool(getattr(warmup_settings, "enabled", False)) and trading_calendar is None:
@@ -1167,6 +1172,36 @@ class MedallionCaptureConsumer:
         except BaseException:
             silver.close()
             raise
+
+    def _run_india_vix_history_import_cycle(self, conn: duckdb.DuckDBPyConnection) -> dict[str, object] | None:
+        """Import the configured immutable historical VIX file through the owner."""
+        source = self.india_vix_history_path
+        if source is None:
+            return None
+        if not source.is_file():
+            return {
+                "status": "BLOCKED",
+                "family": "india_vix_history",
+                "reason": "configured_source_file_unavailable",
+                "source_path": str(source),
+                "decision_eligibility_asserted": False,
+            }
+        try:
+            result = medallion_india_vix_history.import_csv(
+                conn,
+                path=source,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
+            )
+            return {"family": "india_vix_history", **result}
+        except Exception as exc:
+            return {
+                "status": "FAILED",
+                "family": "india_vix_history",
+                "error_type": type(exc).__name__,
+                "reason": str(exc)[:512],
+                "decision_eligibility_asserted": False,
+            }
 
     def _run_spot_features_gold_cycle(
         self,
@@ -3034,6 +3069,9 @@ class MedallionCaptureConsumer:
             try:
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                vix_outcome = self._run_india_vix_history_import_cycle(conn)
+                if vix_outcome is not None:
+                    outcomes.append(vix_outcome)
                 outcomes.extend(self._run_warmup_cycle(conn))
                 outcomes.extend(self._run_spot_features_gold_cycle(conn))
                 outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
@@ -3076,6 +3114,7 @@ class MedallionCaptureConsumer:
                         token=token,
                     )
                 silver = self._open_reference_silver()
+                self._active_owner_connection = conn
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
                 last_reference_success_day: date | None = None
@@ -3088,6 +3127,9 @@ class MedallionCaptureConsumer:
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                    vix_outcome = self._run_india_vix_history_import_cycle(conn)
+                    if vix_outcome is not None and vix_outcome.get("status") != "EXACT_RETRY":
+                        outcomes.append(vix_outcome)
                     outcomes.extend(self._run_warmup_cycle(conn))
                     try:
                         outcomes.extend(self._run_spot_features_gold_cycle(conn))
@@ -3316,5 +3358,9 @@ def configured_consumer(
         native_surface_quack_settings=native_quack,
         option_stream_bronze_db=(
             Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
+        ),
+        india_vix_history_path=(
+            Path(os.environ["NSE_INDIA_VIX_HISTORY_CSV"]).expanduser()
+            if os.environ.get("NSE_INDIA_VIX_HISTORY_CSV") else None
         ),
     )

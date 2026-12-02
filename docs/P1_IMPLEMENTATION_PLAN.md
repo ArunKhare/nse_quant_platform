@@ -945,3 +945,44 @@ This is software integration only. Real Quack extension/service startup,
 cross-process owner-to-paper consumption, restart/recovery and freshness
 acceptance must be exercised in the configured target environment. No
 decision eligibility or live execution authority is granted.
+
+
+### MD-03 — historical India VIX Bronze/Silver source
+
+The Medallion store owner now accepts an optional historical India VIX CSV path
+through `NSE_INDIA_VIX_HISTORY_CSV`. The adapter validates the exact NSE
+eight-column header, strict unique ascending session dates, finite numeric
+values, positive EOD closes and OHLC relationships. The source file is retained
+as one exact Bronze input artifact; each source row is separately retained as a
+Bronze event and normalized into `silver.india_vix_eod_history` with file hash,
+Bronze event/envelope/payload pins, source row number, source date text and
+quality state. Exact file retries are idempotent.
+
+Rows with zero Open/High/Low/Prev. Close but a valid positive Close are retained
+as `partial_ohlc_close_valid`. Their EOD Close remains usable for the v5
+India-VIX IVP/IVR history; the OHLC fields are not repaired or used for price
+action. A changed source file that introduces another value for an existing
+session is retained as a separate source variant and point-in-time history
+retrieval fails closed rather than selecting one silently.
+
+The uploaded consolidated source was inspected: 1,960 rows from 2019-01-01
+through 2026-11-27, with two partial-OHLC rows (2021-02-12 and 2021-03-30),
+no duplicate dates and no missing Close values. Its SHA-256 is
+`808753a8d23ab0248743c5db298bca71518d8917c6c796deff44e02974f6c7ba`.
+The source file itself is an operator-supplied input and is not committed to
+the repository.
+
+**Runtime configuration (PowerShell):**
+
+```powershell
+$env:NSE_INDIA_VIX_HISTORY_CSV = "C:\Projects\nse_quant_platform\data\indiavix\india_vix_consolidated_2019-2026.csv"
+uv run python scripts/run_medallion_store_owner.py --code-revision <40-char-git-sha> --once
+```
+
+This implements the historical VIX Bronze/Silver source only. It does not by
+itself close regime Gold or atomic common-context publication. The latest
+uploaded EOD observation (2026-11-27) is five calendar days old as of
+2026-12-02, beyond v5's four-day maximum; v5 must remain unavailable until a
+fresh EOD close is present. The source also does not supply the required
+40-observation native Black-76 RR25 history. No legacy proxy or ATM
+put/call-skew substitution is permitted. These source gates remain fail-closed.
