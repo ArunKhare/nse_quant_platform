@@ -61,7 +61,7 @@ def _member_payload(
 
 
 def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, Any]:
-    """Project six exact Gold families into a typed, observation-only strategy view.
+    """Project six exact Gold families into a normalized, observation-only strategy view.
 
     The result is suitable for diagnostics and downstream adapter development.
     It is not a strategy decision, position mark, risk approval or order input.
