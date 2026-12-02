@@ -1040,16 +1040,24 @@ The exact reader verifies the bundle, head and outbox; replay revalidates all
 six exact member builds. Bundle publication is asserted, but
 `decision_eligibility_asserted` remains false.
 
-This is the publication contract only. It does not yet automatically select
-member builds, schedule VRP Gold, assemble/publish bundles from each owner
-cycle, relay/acknowledge the outbox, or migrate `paper_loop`/dashboard
-consumers. Continuous Gold coverage for every required family and
-decision-loop admission remain separate gates. MD-03 is not complete.
+The owner now persists the latest exact S2 observation ID and digest per
+underlying, and runs a durable VRP Gold schedule against that pin plus the
+successful HAR-RV schedule build ID. The scheduler records exact input pins,
+status, attempt time and immutable build ID; unchanged successful inputs are
+not rebuilt, while failed inputs are retried after a bounded interval. The
+configured VRP minimum is taken from enabled strategy profiles; conflicting
+thresholds for the same underlying fail configuration rather than silently
+choosing one. This is still a research/evidence publication path and keeps
+decision eligibility false.
+
+Automatic six-family member selection and owner-cycle context publication,
+outbox relay/acknowledgement, paper_loop/dashboard consumption, and continuous
+coverage across all required families remain open. MD-03 is not complete.
 
 **Focused QA (PowerShell):**
 
 ```powershell
-uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py -q
+uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py tests/data_platform/test_medallion_vrp_owner_schedule.py -q
 uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py
 uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py
 ```

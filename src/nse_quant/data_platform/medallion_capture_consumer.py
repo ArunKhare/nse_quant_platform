@@ -138,6 +138,7 @@ class MedallionCaptureConsumer:
         native_surface_quack_settings: NativeSurfaceQuackSettings | None = None,
         option_stream_bronze_db: Path | None = None,
         india_vix_history_path: Path | None = None,
+        vrp_minimum_by_underlying: dict[str, float] | None = None,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -169,6 +170,17 @@ class MedallionCaptureConsumer:
         self.code_revision = code_revision
         self.poll_seconds = poll_seconds
         self.warmup_settings = warmup_settings
+        self.vrp_minimum_by_underlying = dict(vrp_minimum_by_underlying or {})
+        if any(
+            not symbol
+            or symbol != symbol.strip()
+            or symbol != symbol.upper()
+            or not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not 0.0 <= float(value) < float("inf")
+            for symbol, value in self.vrp_minimum_by_underlying.items()
+        ):
+            raise ValueError("VRP_GOLD_MINIMUM_POLICY_INVALID")
         self.trading_calendar = trading_calendar
         self.native_surface_underlyings = native_surface_underlyings
         self.kite_forward_provider = kite_forward_provider
@@ -820,6 +832,31 @@ class MedallionCaptureConsumer:
             initialize_vrp_gold(conn)
             medallion_regime_gold.initialize(conn)
             medallion_decision_context.initialize(conn)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.native_iv30_surface_schedule (
+                    underlying VARCHAR PRIMARY KEY,
+                    observation_id VARCHAR NOT NULL,
+                    surface_sha256 VARCHAR NOT NULL,
+                    market_as_of TIMESTAMPTZ NOT NULL,
+                    recorded_at TIMESTAMPTZ NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.vrp_gold_schedule (
+                    underlying VARCHAR PRIMARY KEY,
+                    last_attempt_at TIMESTAMPTZ NOT NULL,
+                    last_status VARCHAR NOT NULL,
+                    last_build_id VARCHAR,
+                    last_error VARCHAR,
+                    iv30_observation_id VARCHAR NOT NULL,
+                    iv30_surface_sha256 VARCHAR NOT NULL,
+                    har_rv_build_id VARCHAR NOT NULL
+                )
+                """
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.institutional_regime_gold_schedule (
@@ -1704,6 +1741,171 @@ class MedallionCaptureConsumer:
             outcomes.append(outcome)
         return outcomes
 
+    def _run_vrp_gold_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+        interval_seconds: int = 300,
+        max_underlyings: int = 5,
+    ) -> list[dict[str, object]]:
+        """Publish due VRP Gold from exact persisted S2 and HAR-RV build pins."""
+        if not self.native_surface_underlyings or self.warmup_settings is None:
+            return []
+        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        if not warmup.enabled:
+            return []
+        if interval_seconds <= 0 or max_underlyings <= 0:
+            raise ValueError("VRP_GOLD_SCHEDULE_BOUNDS_INVALID")
+        captured_at = now or datetime.now(UTC)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("VRP_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
+        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
+        candidates = [
+            symbol for symbol in self.native_surface_underlyings
+            if symbol in instruments
+        ][:max_underlyings]
+        outcomes: list[dict[str, object]] = []
+        for symbol in candidates:
+            policy_minimum = self.vrp_minimum_by_underlying.get(symbol)
+            if policy_minimum is None:
+                outcomes.append({
+                    "family": "vrp",
+                    "underlying": symbol,
+                    "status": "BLOCKED",
+                    "reason": "VRP_MINIMUM_POLICY_NOT_CONFIGURED",
+                    "decision_eligibility_asserted": False,
+                })
+                continue
+            surface = conn.execute(
+                """
+                SELECT observation_id, surface_sha256, market_as_of
+                FROM medallion_audit.native_iv30_surface_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
+            ).fetchone()
+            har = conn.execute(
+                """
+                SELECT last_build_id, last_status
+                FROM medallion_audit.har_rv_gold_schedule
+                WHERE symbol=? AND instrument_token=?
+                """,
+                [symbol, instruments[symbol]],
+            ).fetchone()
+            if surface is None or har is None or not har[0] or har[1] not in {
+                "PUBLISHED", "ALREADY_PUBLISHED"
+            }:
+                outcomes.append({
+                    "family": "vrp",
+                    "underlying": symbol,
+                    "status": "BLOCKED",
+                    "reason": "VRP_EXACT_IV30_OR_CALIBRATED_HAR_RV_PIN_UNAVAILABLE",
+                    "decision_eligibility_asserted": False,
+                })
+                continue
+            observation_id, surface_sha256, _surface_market_as_of = surface
+            har_build_id = str(har[0])
+            previous = conn.execute(
+                """
+                SELECT last_attempt_at,last_status,iv30_observation_id,
+                       iv30_surface_sha256,har_rv_build_id
+                FROM medallion_audit.vrp_gold_schedule
+                WHERE underlying=?
+                """,
+                [symbol],
+            ).fetchone()
+            same_inputs = previous is not None and previous[2:] == (
+                observation_id, surface_sha256, har_build_id
+            )
+            if same_inputs and previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
+                outcomes.append({
+                    "family": "vrp",
+                    "underlying": symbol,
+                    "status": "UNCHANGED_INPUTS",
+                    "build_id": None,
+                    "iv30_observation_id": observation_id,
+                    "har_rv_build_id": har_build_id,
+                    "decision_eligibility_asserted": False,
+                })
+                continue
+            if (
+                same_inputs
+                and previous is not None
+                and (captured_at - previous[0]).total_seconds() < interval_seconds
+            ):
+                outcomes.append({
+                    "family": "vrp",
+                    "underlying": symbol,
+                    "status": "RETRY_DEFERRED",
+                    "iv30_observation_id": observation_id,
+                    "har_rv_build_id": har_build_id,
+                    "decision_eligibility_asserted": False,
+                })
+                continue
+            error: str | None = None
+            build_id: str | None = None
+            try:
+                receipt = publish_vrp_gold(
+                    conn,
+                    underlying=symbol,
+                    iv30_observation_id=str(observation_id),
+                    iv30_surface_sha256=str(surface_sha256),
+                    har_rv_build_id=har_build_id,
+                    as_of=captured_at,
+                    evaluated_at=datetime.now(UTC),
+                    configured_minimum_vrp=float(policy_minimum),
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    max_iv30_age_seconds=300.0,
+                    max_daily_close_age_days=5,
+                )
+                if receipt.get("decision_eligibility_asserted") is not False:
+                    raise RuntimeError("VRP_GOLD_DECISION_ELIGIBILITY_MUST_REMAIN_FALSE")
+                status = str(receipt.get("status", "FAILED"))
+                build_value = receipt.get("build_id")
+                build_id = str(build_value) if build_value else None
+                outcome: dict[str, object] = {
+                    "family": "vrp",
+                    "underlying": symbol,
+                    **receipt,
+                    "iv30_observation_id": observation_id,
+                    "iv30_surface_sha256": surface_sha256,
+                    "har_rv_build_id": har_build_id,
+                    "decision_eligibility_asserted": False,
+                }
+            except Exception as exc:
+                status = "FAILED"
+                error = f"{type(exc).__name__}:{str(exc)[:480]}"
+                outcome = {
+                    "family": "vrp",
+                    "underlying": symbol,
+                    "status": status,
+                    "reason": error,
+                    "iv30_observation_id": observation_id,
+                    "har_rv_build_id": har_build_id,
+                    "decision_eligibility_asserted": False,
+                }
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.vrp_gold_schedule
+                    (underlying,last_attempt_at,last_status,last_build_id,last_error,
+                     iv30_observation_id,iv30_surface_sha256,har_rv_build_id)
+                VALUES (?,?,?,?,?,?,?,?)
+                ON CONFLICT (underlying) DO UPDATE SET
+                    last_attempt_at=excluded.last_attempt_at,
+                    last_status=excluded.last_status,
+                    last_build_id=excluded.last_build_id,
+                    last_error=excluded.last_error,
+                    iv30_observation_id=excluded.iv30_observation_id,
+                    iv30_surface_sha256=excluded.iv30_surface_sha256,
+                    har_rv_build_id=excluded.har_rv_build_id
+                """,
+                [symbol,captured_at,status,build_id,error,observation_id,surface_sha256,har_build_id],
+            )
+            outcomes.append(outcome)
+        return outcomes
+
     def _run_rbi_reference_data_cycle(
         self,
         bronze: duckdb.DuckDBPyConnection,
@@ -2438,6 +2640,20 @@ class MedallionCaptureConsumer:
         )
         if receipt.get("conflicted") is not False:
             raise ValueError("NATIVE_SURFACE_RECORDING_CONFLICTED")
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.native_iv30_surface_schedule
+                (underlying, observation_id, surface_sha256, market_as_of, recorded_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (underlying) DO UPDATE SET
+                observation_id = excluded.observation_id,
+                surface_sha256 = excluded.surface_sha256,
+                market_as_of = excluded.market_as_of,
+                recorded_at = excluded.recorded_at
+            WHERE excluded.market_as_of >= medallion_audit.native_iv30_surface_schedule.market_as_of
+            """,
+            [underlying, observation_id, expected_sha256, as_of, datetime.now(UTC)],
+        )
         quack_receipt_sha256: str | None = None
         if quack_publisher is not None:
             quack_receipt_sha256 = quack_publisher.publish_medallion(
@@ -3355,6 +3571,7 @@ class MedallionCaptureConsumer:
                 outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
                 outcomes.extend(self._run_har_rv_gold_cycle(conn))
                 outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
+                outcomes.extend(self._run_vrp_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
                     option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
                         conn,
@@ -3575,6 +3792,15 @@ class MedallionCaptureConsumer:
                                 "decision_eligibility_asserted": False,
                             }
                         )
+                    try:
+                        outcomes.extend(self._run_vrp_gold_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append({
+                            "status": "VRP_GOLD_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        })
                     for outcome in outcomes:
                         outcome_identity = str(
                             outcome.get(
@@ -3621,6 +3847,19 @@ def configured_consumer(
             max_quote_age=timedelta(seconds=settings.native_surface.max_forward_quote_age_seconds),
         )
     native_quack = configured.native_surface_quack if enable_native_surface else None
+    vrp_minimum_by_underlying: dict[str, float] = {}
+    for profile in configured.strategies.values():
+        if not profile.enabled:
+            continue
+        minimum = float(profile.vrp_gate.minimum_vrp)
+        for symbol in profile.underlyings:
+            previous = vrp_minimum_by_underlying.get(symbol)
+            if previous is not None and previous != minimum:
+                raise ValueError(
+                    f"Conflicting enabled strategy VRP minimums for {symbol}; "
+                    "one shared VRP Gold policy cannot represent both"
+                )
+            vrp_minimum_by_underlying[symbol] = minimum
     if (
         native_quack is not None
         and native_quack.enabled
@@ -3637,6 +3876,7 @@ def configured_consumer(
         code_revision=code_revision,
         poll_seconds=poll_seconds,
         warmup_settings=settings.warmup,
+        vrp_minimum_by_underlying=vrp_minimum_by_underlying,
         trading_calendar=trading_calendar,
         native_surface_underlyings=(
             tuple(settings.native_surface.underlyings)
