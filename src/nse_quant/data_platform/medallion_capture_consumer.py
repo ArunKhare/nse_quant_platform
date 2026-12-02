@@ -1255,12 +1255,20 @@ class MedallionCaptureConsumer:
                 """
             ).fetchall()
         }
-        due = [
+        due_candidates = [
             underlying
             for underlying in self.native_surface_underlyings
             if scheduled.get(underlying) is None
             or (captured_at - scheduled[underlying]).total_seconds() >= interval_seconds
-        ][:max_underlyings]
+        ]
+        due = sorted(
+            due_candidates,
+            key=lambda underlying: (
+                scheduled.get(underlying) is not None,
+                scheduled.get(underlying) or datetime.min.replace(tzinfo=UTC),
+                underlying,
+            ),
+        )[:max_underlyings]
         outcomes: list[dict[str, object]] = []
         for underlying in due:
             status = "FAILED"

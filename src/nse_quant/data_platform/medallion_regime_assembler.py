@@ -23,7 +23,7 @@ DAILY_BAR_COUNT = 268
 DAILY_MINUTES = 375
 RR25_HISTORY_COUNT = 40
 VIX_HISTORY_COUNT = 120
-MAX_SURFACE_RECORDS = 10_000
+MAX_SURFACE_RECORDS = 1_000
 
 
 class RegimeSourceUnavailable(ValueError):
@@ -48,8 +48,47 @@ def _surface_records(
     as_of: datetime,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     rows = conn.execute(
-        'SELECT scope, digest FROM "silver"."s2_surface_variants" ORDER BY scope, digest LIMIT ?',
-        [MAX_SURFACE_RECORDS + 1],
+        """
+        WITH candidates AS (
+            SELECT
+                scope,
+                digest,
+                try_cast(
+                    json_extract_string(CAST(body AS VARCHAR), '$.policy.as_of')
+                    AS TIMESTAMPTZ
+                ) AS surface_time,
+                json_extract_string(
+                    CAST(body AS VARCHAR),
+                    '$.bundle.evidence.premiums[0].underlying'
+                ) AS underlying
+            FROM "silver"."s2_surface_variants"
+        ),
+        scoped AS (
+            SELECT
+                scope,
+                digest,
+                surface_time,
+                CAST(surface_time AT TIME ZONE 'Asia/Kolkata' AS DATE) AS session_date
+            FROM candidates
+            WHERE underlying = ? AND surface_time IS NOT NULL AND surface_time <= ?
+        ),
+        ranked AS (
+            SELECT
+                scope,
+                digest,
+                surface_time,
+                dense_rank() OVER (
+                    PARTITION BY session_date ORDER BY surface_time DESC
+                ) AS session_rank
+            FROM scoped
+        )
+        SELECT scope, digest
+        FROM ranked
+        WHERE session_rank = 1
+        ORDER BY surface_time DESC, scope, digest
+        LIMIT ?
+        """,
+        [underlying, as_of, MAX_SURFACE_RECORDS + 1],
     ).fetchall()
     if len(rows) > MAX_SURFACE_RECORDS:
         raise RegimeSourceUnavailable("native_surface_record_bound_exceeded")
