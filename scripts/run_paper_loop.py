@@ -25,6 +25,10 @@ from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform import medallion_decision_context_relay
+from nse_quant.data_platform.medallion_decision_context_cache import (
+    MedallionDecisionContextCache,
+    warmup_decision_context,
+)
 from nse_quant.data_platform.native_surface_quack import (
     QuackNativeSurfaceIV30Provider,
     connect_native_surface_reader,
@@ -210,6 +214,12 @@ def parse_args() -> argparse.Namespace:
         help="Allow strategy testing while NSE is closed",
     )
     parser.add_argument(
+        "--context-warmup-seconds",
+        type=float,
+        default=10.0,
+        help="Maximum bounded wait for a fresh receipt-confirmed Gold context at startup",
+    )
+    parser.add_argument(
         "--replay-file",
         default=None,
         help=("Run against a saved chain-snapshot replay JSON instead of live Kite data"),
@@ -277,6 +287,8 @@ def main() -> int:
         )
     if args.allow_stale_features and not replay_mode:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
+    if args.context_warmup_seconds < 0:
+        raise ValueError("--context-warmup-seconds must be non-negative")
 
     heartbeat: RedisProcessHeartbeatWorker | None = None
     decision_event_server: DecisionEventServer | None = None
@@ -294,6 +306,7 @@ def main() -> int:
     market_store: Any | None = None
     decisions_store: Any | None = None
     paper_orders_store: Any | None = None
+    decision_context_cache: MedallionDecisionContextCache | None = None
 
     try:
         if replay_mode:
@@ -420,6 +433,30 @@ def main() -> int:
         lifecycle_errors = PositionRepository(paper_orders_store.conn).validate_lifecycle_consistency()
         if lifecycle_errors:
             raise RuntimeError("paper_orders_startup_reconciliation_failed: " + ";".join(lifecycle_errors))
+        if not replay_mode:
+            relay_root = settings.medallion.root_path / "decision_context_relay"
+            decision_context_cache = MedallionDecisionContextCache(
+                relay_root=relay_root,
+                max_age_seconds=float(settings.runtime.stale_seconds),
+            )
+            warmup_started = time.perf_counter()
+            warm_context = warmup_decision_context(
+                cache=decision_context_cache,
+                decisions_conn=decisions_store.conn,
+                relay_root=relay_root,
+                symbol=settings.market_data.default_symbol,
+                timeout_seconds=float(args.context_warmup_seconds),
+            )
+            print(
+                "Medallion decision-context warmup:",
+                {
+                    "status": "READY" if warm_context is not None else "WAITING_FAIL_CLOSED",
+                    "elapsed_seconds": round(time.perf_counter() - warmup_started, 3),
+                    "cache": decision_context_cache.diagnostics(),
+                    "decision_eligibility_granted": False,
+                },
+                flush=True,
+            )
         broker = PaperBroker()
         kill_switch = KillSwitch()
         notifier = Notifier() if settings.notifier.enabled else NullNotifier()
@@ -461,15 +498,8 @@ def main() -> int:
             paper_orders_store=paper_orders_store,
             surface_iv30_provider=surface_iv30_provider,
             decision_context_provider=(
-                (
-                    lambda symbol, as_of: read_received_decision_context(
-                        relay_root=settings.medallion.root_path / "decision_context_relay",
-                        symbol=symbol,
-                        as_of=as_of,
-                        max_age_seconds=float(settings.runtime.stale_seconds),
-                    )
-                )
-                if not replay_mode
+                (lambda symbol, as_of: decision_context_cache.get(symbol, as_of))
+                if decision_context_cache is not None
                 else None
             ),
         )
@@ -509,7 +539,7 @@ def main() -> int:
             f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
         )
 
-        feature_snapshot = loop.feature_service.latest(primary_symbol)
+        feature_snapshot = loop.feature_service.latest(primary_symbol) if replay_mode else None
 
         if feature_snapshot is not None:
             feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
@@ -645,6 +675,8 @@ def main() -> int:
                     for relay_outcome in relay_outcomes:
                         if relay_outcome.get("status") == "RECEIVED":
                             print("Decision-context relay:", relay_outcome)
+                    if decision_context_cache is not None:
+                        decision_context_cache.refresh()
                 except Exception as exc:  # noqa: BLE001
                     print(
                         "Decision-context relay deferred; no trading eligibility is granted:",
