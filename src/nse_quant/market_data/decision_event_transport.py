@@ -355,7 +355,7 @@ class DecisionEventServer:
         class Handler(socketserver.StreamRequestHandler):
             def handle(self) -> None:
                 auth_line = self.rfile.readline(4097)
-                if len(auth_line) > 4096 or not auth_line.endswith(b"\\n"):
+                if len(auth_line) > 4096 or not auth_line.endswith(b"\n"):
                     owner._set_fault("DECISION_EVENT_AUTH_FRAME_INVALID")
                     return
                 try:
@@ -367,6 +367,7 @@ class DecisionEventServer:
                 if not isinstance(supplied, str) or not owner._hmac.compare_digest(supplied, owner.token):
                     owner._set_fault("DECISION_EVENT_AUTH_REJECTED")
                     return
+                owner._connected.set()
                 self.wfile.write(b'{"status":"ok"}\n')
                 self.wfile.flush()
                 while True:
