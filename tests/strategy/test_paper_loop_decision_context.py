@@ -9,7 +9,7 @@ import pytest
 
 from nse_quant.data_platform import medallion_decision_context_relay
 from scripts.run_paper_loop import read_received_decision_context
-from nse_quant.strategy.decision_loop import DecisionLoop
+from nse_quant.strategy.decision_loop import DecisionLoop, _build_decision_context_audit
 
 
 def _record(
@@ -119,3 +119,64 @@ def test_live_context_gate_runs_before_legacy_analytics_when_no_positions() -> N
     assert len(events) == 1
     assert events[0]["event_type"] == "decision_context_entry_gate"
     assert events[0]["payload"]["legacy_analytics_read"] is False
+
+def test_decision_audit_persists_exact_gold_evaluation_and_policy_pins() -> None:
+    record = {
+        "bundle_id": "a" * 64,
+        "payload_sha256": "b" * 64,
+        "publication_seq": 7,
+        "symbol": "NIFTY",
+        "payload": {
+            "symbol": "NIFTY",
+            "market_as_of": "2026-12-02T08:00:00+00:00",
+            "knowledge_cutoff": "2026-12-02T08:00:01+00:00",
+            "feature_set_version": "decision-features@1",
+            "member_manifest_sha256": "c" * 64,
+            "members": {
+                "spot_features": {
+                    "build_id": "d" * 64,
+                    "version": "spot@1",
+                    "payload_sha256": "e" * 64,
+                    "source_manifest_sha256": "f" * 64,
+                    "job_id": "spot-job",
+                    "source_pins": {"silver_revision": "silver-1"},
+                    "payload": {"large": "payload-not-copied"},
+                },
+            },
+            "evidence": {
+                "registry_version": "evidence-registry@1",
+                "policy_snapshot_id": "1" * 64,
+                "policy_snapshot_sha256": "2" * 64,
+                "policy_snapshot": {
+                    "strategy_id": "iron_condor_monitor",
+                    "strategy_version_id": "3" * 64,
+                    "policy_id": "paper-policy",
+                    "policy_version": "1.0.0",
+                },
+                "evaluations": {
+                    "spot_features": {
+                        "evaluation_id": "4" * 64,
+                        "evaluation_sha256": "5" * 64,
+                        "source_build_id": "d" * 64,
+                        "source_payload_sha256": "e" * 64,
+                        "role": "required",
+                    },
+                },
+            },
+        },
+    }
+
+    audit = _build_decision_context_audit(
+        record,
+        status="decision_context_not_eligible",
+        reason="policy_not_approved",
+        legacy_analytics_read=False,
+    )
+
+    assert audit["bundle_id"] == "a" * 64
+    assert audit["member_pins"]["spot_features"]["build_id"] == "d" * 64
+    assert audit["evaluation_pins"]["spot_features"]["evaluation_id"] == "4" * 64
+    assert audit["policy_snapshot_id"] == "1" * 64
+    assert audit["strategy_version_id"] == "3" * 64
+    assert audit["legacy_analytics_read"] is False
+    assert "payload" not in audit["member_pins"]["spot_features"]
