@@ -253,9 +253,11 @@ KiteBroker is a non-executing placeholder; the native controlled-execution
 gateway returns a placeholder order identity rather than placing an order;
 and the current MD-03 PR is not an event-driven hot path. Existing P4
 governance/completion envelopes do not prove working broker integration or
-production acceptance. The current Kite capability declaration also needs an
-explicit, tested streaming-feed capability before the event-driven path can be
-claimed complete.
+production acceptance. kite_stream already uses KiteTicker for spot ticks and subscribed option
+quote refresh, but provider_registry currently declares snapshot acquisition
+rather than streaming, and run_paper_loop consumes published snapshots instead
+of direct tick events. The streaming capability contract and downstream
+event-driven decision transport still need implementation and tests.
 
 Delivery order is sequential: streaming ingress and recovery; hot-state and
 immutable context serving; warmup-gated incremental decision runtime; shared
