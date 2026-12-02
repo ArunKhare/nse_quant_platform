@@ -36,14 +36,10 @@ from nse_quant.data_platform.native_surface_quack import (
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
 from nse_quant.market_data.decision_event_transport import DecisionEventServer
-from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
 from nse_quant.market_data.market_state_history import MarketStateHistoryError
 from nse_quant.market_data.market_state_publication import MarketStateSnapshotError
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
-from nse_quant.market_data.published_snapshot_provider import (
-    PublishedMarketStateError,
-    PublishedMarketStateProvider,
-)
+from nse_quant.market_data.published_snapshot_provider import PublishedMarketStateError
 from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
     QuackSnapshotSession,
@@ -214,6 +210,12 @@ def parse_args() -> argparse.Namespace:
         help="Allow strategy testing while NSE is closed",
     )
     parser.add_argument(
+        "--context-poll-seconds",
+        type=float,
+        default=1.0,
+        help="Maximum wait between durable relay polls in the live Medallion consumer",
+    )
+    parser.add_argument(
         "--context-warmup-seconds",
         type=float,
         default=10.0,
@@ -289,6 +291,8 @@ def main() -> int:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
     if args.context_warmup_seconds < 0:
         raise ValueError("--context-warmup-seconds must be non-negative")
+    if args.context_poll_seconds <= 0:
+        raise ValueError("--context-poll-seconds must be positive")
 
     heartbeat: RedisProcessHeartbeatWorker | None = None
     decision_event_server: DecisionEventServer | None = None
@@ -298,11 +302,8 @@ def main() -> int:
         process_lock.acquire()
 
     replay_directory: tempfile.TemporaryDirectory | None = None
-    active_snapshot_id: str | None = None
-    snapshot_payload: dict[str, Any] | None = None
-    published_provider: PublishedMarketStateProvider | None = None
     surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None
-    provider: ReplayMarketDataProvider | PublishedMarketStateProvider
+    provider: ReplayMarketDataProvider | None
     market_store: Any | None = None
     decisions_store: Any | None = None
     paper_orders_store: Any | None = None
@@ -843,7 +844,11 @@ def main() -> int:
                 else:
                     decision_event_wakeup.wait(settings.runtime.loop_interval_seconds)
             else:
-                time.sleep(settings.runtime.loop_interval_seconds)
+                time.sleep(
+                    args.context_poll_seconds
+                    if not replay_mode
+                    else settings.runtime.loop_interval_seconds
+                )
 
     except KeyboardInterrupt:
         print("Paper loop interrupted.")
@@ -892,7 +897,8 @@ def main() -> int:
             )
         finally:
             try:
-                market_store.close()
+                if market_store is not None:
+                    market_store.close()
             finally:
                 try:
                     decisions_store.close()
