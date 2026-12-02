@@ -323,7 +323,7 @@ def publish_spot_features_gold(
             raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_PAYLOAD_INVALID") from exc
         instant = candle_ts.astimezone(UTC)
         day = instant.astimezone(IST).date()
-        o, h, l, c = (_finite(opened), _finite(high), _finite(low), _finite(close))
+        o, h, low_value, c = (_finite(opened), _finite(high), _finite(low), _finite(close))
         source_candle_ts = (
             normalize_kite_rest_timestamp(source_document.get("date"), field="date")
             if isinstance(source_document, dict)
@@ -338,14 +338,14 @@ def publish_spot_features_gold(
             or source_document.get("interval") != "1m"
             or _finite(source_document.get("open")) != o
             or _finite(source_document.get("high")) != h
-            or _finite(source_document.get("low")) != l
+            or _finite(source_document.get("low")) != low_value
             or _finite(source_document.get("close")) != c
             or source_document.get("volume") != volume
         ):
             raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_PAYLOAD_PROJECTION_MISMATCH")
-        if min(o, h, l, c) <= 0 or h < max(o, c, l) or l > min(c, h, o):
+        if min(o, h, low_value, c) <= 0 or h < max(o, c, low_value) or low_value > min(c, h, o):
             raise SpotFeaturesGoldRejected("SPOT_FEATURE_SOURCE_OHLC_INVALID")
-        by_day.setdefault(day, {})[instant] = (o, h, l, c, volume)
+        by_day.setdefault(day, {})[instant] = (o, h, low_value, c, volume)
         lineage_by_day.setdefault(day, []).append(
             (
                 source_id, revision_id, payload_hash, event_id, envelope_hash,
@@ -362,7 +362,7 @@ def publish_spot_features_gold(
         expected = _expected_minutes(session)
         day_rows = by_day.get(day, {})
         lineage = lineage_by_day.get(day, [])
-        if len(day_rows) != len(expected) or len(lineage) != len(expected) or set(day_rows) != set(expected):
+        if len(day_rows) != low_valueen(expected) or len(lineage) != low_valueen(expected) or set(day_rows) != set(expected):
             return {
                 "status": "INCOMPLETE_SOURCE_COVERAGE",
                 "session_date": day.isoformat(),
