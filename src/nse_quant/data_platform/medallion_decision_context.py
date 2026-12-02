@@ -945,3 +945,43 @@ def replay(
         "payload_sha256": stored["payload_sha256"],
         "decision_eligibility_asserted": False,
     }
+
+
+def verify_member(
+    conn: Any,
+    *,
+    family: str,
+    build_id: str,
+    symbol: str,
+    instrument_token: int,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> dict[str, Any]:
+    """Verify one exact Gold build/revision without publishing a context."""
+    market = _clock(market_as_of, "COVERAGE_MARKET_AS_OF")
+    knowledge = _clock(knowledge_cutoff, "COVERAGE_KNOWLEDGE_CUTOFF")
+    if family == "option_chain":
+        member = _option_chain_member(
+            conn, feature_revision_id=build_id, symbol=symbol,
+            market_as_of=market, knowledge_cutoff=knowledge,
+        )
+    elif family in MEMBER_KEYS:
+        member = _gold_member(
+            conn, family=family, build_id=build_id, symbol=symbol,
+            instrument_token=instrument_token, market_as_of=market,
+            knowledge_cutoff=knowledge,
+        )
+    else:
+        raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_FAMILY_UNSUPPORTED")
+    if member.get("build_id") != build_id or member.get("decision_eligibility_asserted") is not False:
+        raise DecisionContextRejected("DECISION_CONTEXT_COVERAGE_MEMBER_INVALID")
+    return {
+        "family": family,
+        "build_id": build_id,
+        "version": member["version"],
+        "payload_sha256": member["payload_sha256"],
+        "market_as_of": _iso(member["market_as_of"], "COVERAGE_MEMBER_MARKET_AS_OF"),
+        "knowledge_cutoff": _iso(member["knowledge_cutoff"], "COVERAGE_MEMBER_KNOWLEDGE_CUTOFF"),
+        "published_at": _iso(member["published_at"], "COVERAGE_MEMBER_PUBLISHED_AT"),
+        "decision_eligibility_asserted": False,
+    }

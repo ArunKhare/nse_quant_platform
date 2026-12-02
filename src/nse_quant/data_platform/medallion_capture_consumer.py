@@ -838,6 +838,30 @@ class MedallionCaptureConsumer:
             medallion_decision_context.initialize(conn)
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS medallion_audit.gold_coverage_checks (
+                    coverage_id VARCHAR PRIMARY KEY,
+                    symbol VARCHAR NOT NULL,
+                    checked_at TIMESTAMPTZ NOT NULL,
+                    status VARCHAR NOT NULL,
+                    family_status_json VARCHAR NOT NULL,
+                    member_pins_json VARCHAR NOT NULL,
+                    decision_eligibility_asserted BOOLEAN NOT NULL
+                        CHECK (decision_eligibility_asserted = FALSE)
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS medallion_audit.gold_coverage_schedule (
+                    symbol VARCHAR PRIMARY KEY,
+                    last_checked_at TIMESTAMPTZ NOT NULL,
+                    last_coverage_id VARCHAR NOT NULL,
+                    last_status VARCHAR NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS medallion_audit.native_iv30_surface_schedule (
                     underlying VARCHAR PRIMARY KEY,
                     observation_id VARCHAR NOT NULL,
@@ -3078,6 +3102,154 @@ class MedallionCaptureConsumer:
             outcomes.append(outcome)
         return outcomes
 
+
+
+    def _run_gold_coverage_cycle(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+        interval_seconds: int = 60,
+    ) -> list[dict[str, object]]:
+        """Continuously verify exact scheduled builds across all six Gold families."""
+        checked_at = now or datetime.now(UTC)
+        if checked_at.tzinfo is None or checked_at.utcoffset() is None:
+            raise ValueError("GOLD_COVERAGE_CLOCK_MUST_BE_AWARE")
+        if interval_seconds <= 0:
+            raise ValueError("GOLD_COVERAGE_INTERVAL_INVALID")
+        if self.warmup_settings is None:
+            return []
+        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        if not warmup.enabled:
+            return []
+        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
+        symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
+        outcomes: list[dict[str, object]] = []
+        success_states = {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}
+        for symbol in symbols:
+            previous = conn.execute(
+                "SELECT last_checked_at,last_coverage_id,last_status "
+                "FROM medallion_audit.gold_coverage_schedule WHERE symbol=?",
+                [symbol],
+            ).fetchone()
+            if previous is not None and (checked_at - previous[0]).total_seconds() < interval_seconds:
+                outcomes.append({
+                    "family": "gold_coverage", "symbol": symbol, "status": "CHECK_DEFERRED",
+                    "last_checked_at": previous[0].isoformat(), "decision_eligibility_asserted": False,
+                })
+                continue
+            token = instruments[symbol]
+            timeframes = tuple(dict.fromkeys(
+                str(item.timeframe) for item in warmup.policies
+                if item.analytics_family == "multi_timeframe_trend"
+            ))
+            timeframe_key = ",".join(timeframes)
+            spot = conn.execute(
+                "SELECT last_build_id,last_status FROM medallion_audit.spot_features_gold_schedule "
+                "WHERE symbol=? AND instrument_token=?", [symbol, token],
+            ).fetchone()
+            multi = conn.execute(
+                "SELECT last_build_id,last_status FROM medallion_audit.multi_timeframe_gold_schedule "
+                "WHERE symbol=? AND instrument_token=? AND timeframe_key=?",
+                [symbol, token, timeframe_key],
+            ).fetchone() if timeframe_key else None
+            har = conn.execute(
+                "SELECT last_build_id,last_status FROM medallion_audit.har_rv_gold_schedule "
+                "WHERE symbol=? AND instrument_token=?", [symbol, token],
+            ).fetchone()
+            vrp = conn.execute(
+                "SELECT last_build_id,last_status FROM medallion_audit.vrp_gold_schedule WHERE underlying=?",
+                [symbol],
+            ).fetchone()
+            regime = conn.execute(
+                "SELECT last_build_id,last_status FROM medallion_audit.institutional_regime_gold_schedule "
+                "WHERE underlying=?", [symbol],
+            ).fetchone()
+            option = conn.execute(
+                "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule "
+                "WHERE underlying=?", [symbol],
+            ).fetchone()
+            schedules = {
+                "spot_features": spot,
+                "multi_timeframe": multi,
+                "har_rv": har,
+                "vrp": vrp,
+                "institutional_regime": regime,
+                "option_chain": option,
+            }
+            verified: dict[str, dict[str, Any]] = {}
+            family_status: dict[str, dict[str, str]] = {}
+            for family in medallion_decision_context.MEMBER_KEYS:
+                row = schedules[family]
+                build_value = row[0] if row is not None else None
+                state_value = row[1] if row is not None else None
+                build_id = str(build_value) if build_value else ""
+                state = str(state_value) if state_value is not None else "MISSING"
+                accepted = {"PUBLISHED"} if family == "option_chain" else success_states
+                if not build_id or state not in accepted:
+                    family_status[family] = {"status": "MISSING", "reason": f"SCHEDULE_{state}"}
+                    continue
+                try:
+                    member = medallion_decision_context.verify_member(
+                        conn, family=family, build_id=build_id, symbol=symbol,
+                        instrument_token=token, market_as_of=checked_at,
+                        knowledge_cutoff=checked_at,
+                    )
+                    verified[family] = member
+                    family_status[family] = {"status": "VERIFIED", "reason": ""}
+                except Exception as exc:
+                    family_status[family] = {
+                        "status": "INVALID", "reason": f"{type(exc).__name__}:{str(exc)[:240]}",
+                    }
+            pins = {family: member["build_id"] for family, member in verified.items()}
+            complete = set(verified) == set(medallion_decision_context.MEMBER_KEYS)
+            status = "COMPLETE" if complete else "INCOMPLETE"
+            family_json = json.dumps(family_status, sort_keys=True, separators=(",", ":"))
+            pins_json = json.dumps(pins, sort_keys=True, separators=(",", ":"))
+            document = json.dumps({
+                "symbol": symbol,
+                "checked_at": checked_at.astimezone(UTC).isoformat(),
+                "status": status,
+                "families": family_status,
+                "member_pins": pins,
+            }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            coverage_id = hashlib.sha256(document.encode("utf-8")).hexdigest()
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO medallion_audit.gold_coverage_checks
+                        (coverage_id,symbol,checked_at,status,family_status_json,
+                         member_pins_json,decision_eligibility_asserted)
+                    VALUES (?,?,?,?,?,?,FALSE)
+                    ON CONFLICT (coverage_id) DO NOTHING
+                    """,
+                    [coverage_id, symbol, checked_at, status, family_json, pins_json],
+                )
+                conn.execute(
+                    """
+                    INSERT INTO medallion_audit.gold_coverage_schedule
+                        (symbol,last_checked_at,last_coverage_id,last_status)
+                    VALUES (?,?,?,?)
+                    ON CONFLICT (symbol) DO UPDATE SET
+                        last_checked_at=excluded.last_checked_at,
+                        last_coverage_id=excluded.last_coverage_id,
+                        last_status=excluded.last_status
+                    """,
+                    [symbol, checked_at, coverage_id, status],
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            outcomes.append({
+                "family": "gold_coverage", "symbol": symbol, "status": status,
+                "coverage_id": coverage_id, "verified_member_families": sorted(verified),
+                "missing_or_invalid_families": sorted(set(medallion_decision_context.MEMBER_KEYS) - set(verified)),
+                "decision_eligibility_asserted": False,
+            })
+        return outcomes
+
     def _process_live_option_stream_bronze_on_connection(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -3990,6 +4162,7 @@ class MedallionCaptureConsumer:
                     ):
                         outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
                 outcomes.extend(self._run_decision_context_cycle(conn))
+                outcomes.extend(self._run_gold_coverage_cycle(conn))
                 outcomes.extend(self._run_decision_context_outbox_cycle(conn))
                 return outcomes
             finally:
@@ -4213,6 +4386,15 @@ class MedallionCaptureConsumer:
                     except Exception as exc:
                         outcomes.append({
                             "status": "DECISION_CONTEXT_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        })
+                    try:
+                        outcomes.extend(self._run_gold_coverage_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append({
+                            "status": "GOLD_COVERAGE_FAILED",
                             "error_type": type(exc).__name__,
                             "reason": str(exc)[:512],
                             "decision_eligibility_asserted": False,

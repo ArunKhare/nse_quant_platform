@@ -1134,3 +1134,27 @@ Focused QA (PowerShell):
     uv run pytest tests/data_platform/test_medallion_decision_context_relay.py tests/ui/test_dashboard_regime_vocabulary.py -q
     uv run ruff check src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/ui/dash_app.py tests/data_platform/test_medallion_decision_context_relay.py
     uv run mypy src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/ui/dash_app.py
+
+
+### MD-03 — continuous six-family Gold coverage verification
+
+The Medallion owner now verifies the exact scheduled build/revision for each
+of the six published context families: spot features, multi-timeframe, HAR-RV,
+VRP, institutional regime and option chain. It calls the existing immutable
+Gold/revision readers and audit-lineage checks; it does not infer an artifact
+from timestamps or substitute an older build when the current scheduled pin
+is missing, unsuccessful or invalid.
+
+Each evaluation writes a content-addressed record to
+medallion_audit.gold_coverage_checks, including per-family status and exact
+verified build IDs. A per-symbol schedule bounds checks to one per 60 seconds
+and survives owner restart. Coverage is COMPLETE only when all six exact
+members verify; otherwise it is INCOMPLETE with missing/invalid families
+identified. The owner runs this check in both run_once and run_forever. The
+ledger schema enforces decision_eligibility_asserted = FALSE.
+
+This tranche verifies existence, integrity, audit lineage and point-in-time
+cutoff compatibility. It deliberately does not define family-specific
+freshness thresholds or claim that an old but internally valid Gold build is
+fresh enough for a decision. Explicit freshness policy, retention/compaction
+and operational acceptance remain open; MD-03 is not yet complete.
