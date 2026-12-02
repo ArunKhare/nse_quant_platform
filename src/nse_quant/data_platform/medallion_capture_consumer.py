@@ -2989,7 +2989,7 @@ class MedallionCaptureConsumer:
                 [symbol],
             ).fetchone()
             if previous is not None and previous[2] == pin_document:
-                if previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
+                if previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}:
                     outcomes.append({
                         "family": "decision_context",
                         "symbol": symbol,
