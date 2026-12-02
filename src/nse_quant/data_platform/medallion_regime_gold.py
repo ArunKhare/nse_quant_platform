@@ -105,7 +105,10 @@ def _inputs(value: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     optional = {"previous_iv_state", "previous_skew", "minimum_confidence", "max_surface_age_seconds"}
     if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
         raise InstitutionalRegimeGoldRejected("REGIME_CLASSIFIER_INPUT_FIELDS_INVALID")
-    plain = _plain(value)
+    plain_value = _plain(value)
+    if not isinstance(plain_value, dict):
+        raise InstitutionalRegimeGoldRejected("REGIME_CLASSIFIER_INPUTS_INVALID")
+    plain: dict[str, Any] = plain_value
     cutoff = _clock(plain["as_of"], "AS_OF")
     surface_time = _clock(plain["surface_time"], "SURFACE_TIME")
     if surface_time > cutoff:
