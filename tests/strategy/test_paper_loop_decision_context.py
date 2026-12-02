@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from nse_quant.data_platform import medallion_decision_context_relay
+from nse_quant.strategy import decision_loop as decision_loop_module
 from nse_quant.strategy.decision_loop import DecisionLoop, _build_decision_context_audit
 from nse_quant.strategy.medallion_context_adapter import (
     MedallionStrategyContextRejected,
@@ -373,3 +374,72 @@ def test_gold_metrics_build_canonical_market_features_without_legacy_reads() -> 
     assert features.realized_vol == 0.12
     assert features.expected_move_points == pytest.approx(289.2)
     assert features.diagnostics["decision_eligibility_asserted"] is False
+
+
+
+def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[dict[str, Any]] = []
+    position = SimpleNamespace(
+        strategy_position_id="position-1",
+        underlying="NIFTY",
+        expiry=date(2026, 12, 10),
+    )
+    leg = SimpleNamespace(
+        instrument=SimpleNamespace(
+            option_type=SimpleNamespace(value="CE"),
+            strike=24100.0,
+            expiry=date(2026, 12, 10),
+        )
+    )
+    quote = SimpleNamespace(
+        instrument=SimpleNamespace(
+            option_type=SimpleNamespace(value="CE"),
+            strike=24100.0,
+        )
+    )
+    snapshot = SimpleNamespace(
+        ts=datetime(2026, 12, 2, 8, 0, tzinfo=UTC),
+        expiry=date(2026, 12, 10),
+        quotes=[quote],
+    )
+    loop = DecisionLoop.__new__(DecisionLoop)
+    loop.settings = SimpleNamespace(market_data=SimpleNamespace(default_symbol="NIFTY"))
+    loop.kill_switch = SimpleNamespace(is_active=lambda: False)
+    loop.positions = SimpleNamespace(
+        get_open_strategy_positions=lambda: [position],
+        get_leg_positions=lambda _position_id: [leg],
+    )
+    loop.decision_context_provider = lambda _symbol, _as_of: {
+        "bundle_id": "a" * 64,
+        "payload_sha256": "b" * 64,
+        "publication_seq": 3,
+        "decision_eligibility_asserted": False,
+        "payload": _strategy_context_document(),
+    }
+    loop.quality_checker = SimpleNamespace(
+        assess=lambda _snapshot, now: SimpleNamespace(is_usable=True)
+    )
+    loop.decisions = SimpleNamespace(
+        save_system_event=lambda **kwargs: events.append(kwargs),
+    )
+    loop.run_id = "test-run"
+    loop._monitor_open_positions = lambda **_kwargs: ([{"status": "open"}], 0)
+    monkeypatch.setattr(
+        decision_loop_module,
+        "build_chain_snapshot_from_medallion_context",
+        lambda _document: snapshot,
+    )
+    monkeypatch.setattr(
+        decision_loop_module,
+        "build_market_features_from_medallion_context",
+        lambda _document: object(),
+    )
+
+    result = loop.run_once(as_of=datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC))
+
+    assert result["status"] == "monitoring_open_positions_gold_context"
+    assert result["legacy_analytics_read"] is False
+    assert result["position_outcomes"] == [{"status": "open"}]
+    assert events[0]["event_type"] == "decision_context_position_monitoring"
