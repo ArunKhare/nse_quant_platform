@@ -1058,6 +1058,6 @@ coverage across all required families remain open. MD-03 is not complete.
 
 ```powershell
 uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_regime_gold.py tests/data_platform/test_medallion_vrp_owner_schedule.py -q
-uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py
-uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_vrp_owner_schedule.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_vrp_owner_schedule.py
 ```

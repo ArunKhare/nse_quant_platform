@@ -853,7 +853,8 @@ class MedallionCaptureConsumer:
                     last_error VARCHAR,
                     iv30_observation_id VARCHAR NOT NULL,
                     iv30_surface_sha256 VARCHAR NOT NULL,
-                    har_rv_build_id VARCHAR NOT NULL
+                    har_rv_build_id VARCHAR NOT NULL,
+                    configured_minimum_vrp DOUBLE NOT NULL
                 )
                 """
             )
@@ -1809,14 +1810,16 @@ class MedallionCaptureConsumer:
             previous = conn.execute(
                 """
                 SELECT last_attempt_at,last_status,iv30_observation_id,
-                       iv30_surface_sha256,har_rv_build_id
+                       iv30_surface_sha256,har_rv_build_id,configured_minimum_vrp
                 FROM medallion_audit.vrp_gold_schedule
                 WHERE underlying=?
                 """,
                 [symbol],
             ).fetchone()
-            same_inputs = previous is not None and previous[2:] == (
-                observation_id, surface_sha256, har_build_id
+            same_inputs = (
+                previous is not None
+                and previous[2:5] == (observation_id, surface_sha256, har_build_id)
+                and float(previous[5]) == float(policy_minimum)
             )
             if same_inputs and previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
                 outcomes.append({
@@ -1890,8 +1893,8 @@ class MedallionCaptureConsumer:
                 """
                 INSERT INTO medallion_audit.vrp_gold_schedule
                     (underlying,last_attempt_at,last_status,last_build_id,last_error,
-                     iv30_observation_id,iv30_surface_sha256,har_rv_build_id)
-                VALUES (?,?,?,?,?,?,?,?)
+                     iv30_observation_id,iv30_surface_sha256,har_rv_build_id,configured_minimum_vrp)
+                VALUES (?,?,?,?,?,?,?,?,?)
                 ON CONFLICT (underlying) DO UPDATE SET
                     last_attempt_at=excluded.last_attempt_at,
                     last_status=excluded.last_status,
@@ -1899,9 +1902,10 @@ class MedallionCaptureConsumer:
                     last_error=excluded.last_error,
                     iv30_observation_id=excluded.iv30_observation_id,
                     iv30_surface_sha256=excluded.iv30_surface_sha256,
-                    har_rv_build_id=excluded.har_rv_build_id
+                    har_rv_build_id=excluded.har_rv_build_id,
+                    configured_minimum_vrp=excluded.configured_minimum_vrp
                 """,
-                [symbol,captured_at,status,build_id,error,observation_id,surface_sha256,har_build_id],
+                [symbol,captured_at,status,build_id,error,observation_id,surface_sha256,har_build_id,float(policy_minimum)],
             )
             outcomes.append(outcome)
         return outcomes
@@ -2640,20 +2644,24 @@ class MedallionCaptureConsumer:
         )
         if receipt.get("conflicted") is not False:
             raise ValueError("NATIVE_SURFACE_RECORDING_CONFLICTED")
-        conn.execute(
-            """
-            INSERT INTO medallion_audit.native_iv30_surface_schedule
-                (underlying, observation_id, surface_sha256, market_as_of, recorded_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (underlying) DO UPDATE SET
-                observation_id = excluded.observation_id,
-                surface_sha256 = excluded.surface_sha256,
-                market_as_of = excluded.market_as_of,
-                recorded_at = excluded.recorded_at
-            WHERE excluded.market_as_of >= medallion_audit.native_iv30_surface_schedule.market_as_of
-            """,
-            [underlying, observation_id, expected_sha256, as_of, datetime.now(UTC)],
-        )
+        existing_surface = conn.execute(
+            "SELECT market_as_of FROM medallion_audit.native_iv30_surface_schedule WHERE underlying=?",
+            [underlying],
+        ).fetchone()
+        if existing_surface is None or as_of >= existing_surface[0]:
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.native_iv30_surface_schedule
+                    (underlying, observation_id, surface_sha256, market_as_of, recorded_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (underlying) DO UPDATE SET
+                    observation_id = excluded.observation_id,
+                    surface_sha256 = excluded.surface_sha256,
+                    market_as_of = excluded.market_as_of,
+                    recorded_at = excluded.recorded_at
+                """,
+                [underlying, observation_id, expected_sha256, as_of, datetime.now(UTC)],
+            )
         quack_receipt_sha256: str | None = None
         if quack_publisher is not None:
             quack_receipt_sha256 = quack_publisher.publish_medallion(

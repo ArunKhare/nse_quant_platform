@@ -56,7 +56,7 @@ def _connection() -> duckdb.DuckDBPyConnection:
             underlying VARCHAR PRIMARY KEY, last_attempt_at TIMESTAMPTZ,
             last_status VARCHAR, last_build_id VARCHAR, last_error VARCHAR,
             iv30_observation_id VARCHAR, iv30_surface_sha256 VARCHAR,
-            har_rv_build_id VARCHAR
+            har_rv_build_id VARCHAR, configured_minimum_vrp DOUBLE
         )
         """
     )
@@ -99,8 +99,8 @@ def test_vrp_scheduler_uses_exact_surface_and_har_pins_and_skips_unchanged(
         assert second[0]["status"] == "UNCHANGED_INPUTS"
         assert len(calls) == 1
         assert conn.execute(
-            "SELECT last_status,last_build_id FROM medallion_audit.vrp_gold_schedule WHERE underlying='NIFTY'"
-        ).fetchone() == ("PUBLISHED", "4" * 64)
+            "SELECT last_status,last_build_id,configured_minimum_vrp FROM medallion_audit.vrp_gold_schedule WHERE underlying='NIFTY'"
+        ).fetchone() == ("PUBLISHED", "4" * 64, 0.0)
     finally:
         conn.close()
 
