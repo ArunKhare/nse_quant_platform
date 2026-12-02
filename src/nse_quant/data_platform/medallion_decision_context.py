@@ -257,7 +257,6 @@ def _option_chain_member(
         or observations[0][0] != 0
         or bytes(observations[0][1]) != raw
         or observations[0][2] != recorded_at
-        or attempts[0][1] != recorded_at
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_INTEGRITY_FAILURE")
     try:
@@ -276,7 +275,9 @@ def _option_chain_member(
         or feature.get("underlying") != symbol
         or feature.get("quality_status") != "VALID"
         or feature.get("decision_eligibility_asserted") is not False
+        or not _pin(document.get("silver_context_sha256"))
         or not isinstance(bronze, dict)
+        or not _pin(bronze.get("recording_fingerprint"))
         or any(not isinstance(bronze.get(key), str) or not bronze[key] for key in (
             "snapshot_id", "capture_event_id", "envelope_hash",
             "recording_fingerprint", "source_label",
@@ -289,9 +290,15 @@ def _option_chain_member(
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_EVENT_TIME_INVALID") from exc
     event_clock = _clock(event_time, "OPTION_CHAIN_EVENT_TIME")
     recorded_clock = _clock(recorded_at, "OPTION_CHAIN_RECORDED_AT")
-    if event_clock > market_as_of or recorded_clock > knowledge_cutoff:
+    attempt_clock = _clock(attempts[0][1], "OPTION_CHAIN_ATTEMPT_AT")
+    observation_clock = _clock(observations[0][2], "OPTION_CHAIN_OBSERVATION_AT")
+    if (
+        event_clock > market_as_of
+        or max(recorded_clock, attempt_clock, observation_clock) > knowledge_cutoff
+    ):
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_OUTSIDE_CUTOFF")
     feature_context_sha = str(digest)
+    publication_clock = max(recorded_clock, attempt_clock, observation_clock)
     expected_id = _sha(
         _canonical(
             [
@@ -323,8 +330,8 @@ def _option_chain_member(
         "payload": document,
         "job_id": job_id,
         "market_as_of": event_clock,
-        "knowledge_cutoff": recorded_clock,
-        "published_at": recorded_clock,
+        "knowledge_cutoff": publication_clock,
+        "published_at": publication_clock,
         "decision_eligibility_asserted": False,
     }
 
@@ -415,11 +422,20 @@ def _gold_member(
         eligible = record["decision_eligibility_asserted"]
     else:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_FAMILY_UNSUPPORTED")
+    identity_valid = (
+        payload.get("instrument") == f"NSE:{symbol}"
+        if family in {"spot_features", "multi_timeframe", "har_rv"}
+        else payload.get("underlying") == symbol
+    ) if isinstance(payload, dict) else False
     if (
         not isinstance(payload, dict)
-        or payload.get("instrument", f"NSE:{symbol}") != f"NSE:{symbol}"
-        or payload.get("instrument_token", instrument_token) != instrument_token
+        or not identity_valid
+        or (
+            payload.get("instrument_token") is not None
+            and payload.get("instrument_token") != instrument_token
+        )
         or eligible is not False
+        or not _pin(record.get("payload_sha256"))
         or not _pin(manifest)
         or not isinstance(source_pins, (list, dict))
         or not isinstance(job_id, str)
@@ -755,7 +771,11 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         """,
         [bundle_id],
     ).fetchall()
-    if len(outbox) != 1 or outbox[0] != (bundle_id, sequence, payload_sha, "PENDING"):
+    if (
+        len(outbox) != 1
+        or outbox[0][:3] != (bundle_id, sequence, payload_sha)
+        or outbox[0][3] not in {"PENDING", "DELIVERED"}
+    ):
         raise DecisionContextRejected("DECISION_CONTEXT_OUTBOX_MISSING_OR_INVALID")
     return {
         "bundle_id": bundle_id,
