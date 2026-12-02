@@ -358,7 +358,9 @@ class DecisionLoop:
         self.broker = broker
         self.run_id = run_id
         self._current_strategy_eligibility: dict[str, Any] | None = None
-        self.feature_store = None if context_only_mode else FeatureStore(store.conn)
+        # Cast the intentionally absent legacy services to their legacy types;
+        # context-only run_once returns before any of these can be accessed.
+        self.feature_store = cast(FeatureStore, None) if context_only_mode else FeatureStore(store.conn)
         self.decisions = DecisionRepository(self.decisions_store.conn)
         self.positions = PositionRepository(self.paper_orders_store.conn)
         self.risk = RiskEngine(
@@ -373,7 +375,7 @@ class DecisionLoop:
             stale_seconds=self.settings.runtime.stale_seconds,
         )
         self.feature_service = (
-            None
+            cast(SpotFeatureService, None)
             if context_only_mode
             else SpotFeatureService(
                 store=store,
@@ -384,7 +386,11 @@ class DecisionLoop:
             max_age_seconds=int(self.settings.runtime.stale_seconds),
         )
         self._spot_instrument_token_resolver = spot_instrument_token_resolver or self._default_spot_token_resolver
-        self.availability_checker = None if context_only_mode else FeatureAvailabilityChecker(store)
+        self.availability_checker = (
+            cast(FeatureAvailabilityChecker, None)
+            if context_only_mode
+            else FeatureAvailabilityChecker(store)
+        )
         self._live_snapshot_path = live_snapshot_path
         self.eligibility_alerts = EligibilityAlertManager(self.decisions)
         self.kill_switch = kill_switch or KillSwitch()
