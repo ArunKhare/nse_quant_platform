@@ -433,7 +433,11 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
         save_system_event=lambda **kwargs: events.append(kwargs),
     )
     loop.run_id = "test-run"
-    loop._monitor_open_positions = lambda **_kwargs: ([{"status": "open"}], 0)
+    monkeypatch.setattr(
+        loop,
+        "_monitor_open_positions",
+        lambda **_kwargs: ([{"status": "open"}], 0),
+    )
     monkeypatch.setattr(
         decision_loop_module,
         "build_chain_snapshot_from_medallion_context",
