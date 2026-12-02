@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 
 from nse_quant.data_platform import medallion_decision_context_relay
-from scripts.run_paper_loop import read_received_decision_context
 from nse_quant.strategy.decision_loop import DecisionLoop, _build_decision_context_audit
+from scripts.run_paper_loop import read_received_decision_context
 
 
 def _record(
@@ -119,6 +119,7 @@ def test_live_context_gate_runs_before_legacy_analytics_when_no_positions() -> N
     assert len(events) == 1
     assert events[0]["event_type"] == "decision_context_entry_gate"
     assert events[0]["payload"]["legacy_analytics_read"] is False
+
 
 def test_decision_audit_persists_exact_gold_evaluation_and_policy_pins() -> None:
     record = {
