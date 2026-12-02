@@ -259,6 +259,9 @@ def _strategy_context_document() -> dict[str, Any]:
             for index, (family, payload) in enumerate(families.items())
         },
         "evidence": {
+            "registry_version": "evidence-registry@1",
+            "policy_snapshot_id": "a" * 64,
+            "policy_snapshot_sha256": "b" * 64,
             "evaluations": {
                 family: {
                     "evaluation_id": str(index + 31) * 64,
