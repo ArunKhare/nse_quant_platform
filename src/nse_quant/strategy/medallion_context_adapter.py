@@ -1,0 +1,175 @@
+"""Read-only projection of immutable Medallion Gold into strategy inputs.
+
+This adapter deliberately does not grant decision eligibility or construct
+tradable option quotes. The current option-chain Gold contract contains
+aggregate feature observations, not the leg-level marks required by the
+paper-position lifecycle.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+from nse_quant.data_platform.medallion_decision_context import MEMBER_KEYS, VERSION
+
+
+class MedallionStrategyContextRejected(ValueError):
+    """A published decision context cannot be projected safely."""
+
+
+def _mapping(value: object, field: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise MedallionStrategyContextRejected(f"STRATEGY_CONTEXT_{field}_INVALID")
+    return value
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _member_payload(
+    members: Mapping[str, Any],
+    family: str,
+) -> Mapping[str, Any]:
+    member = _mapping(members.get(family), f"{family.upper()}_MEMBER")
+    if member.get("decision_eligibility_asserted") is not False:
+        raise MedallionStrategyContextRejected(
+            f"STRATEGY_CONTEXT_{family.upper()}_ELIGIBILITY_INVALID"
+        )
+    return _mapping(member.get("payload"), f"{family.upper()}_PAYLOAD")
+
+
+def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Project six exact Gold families into a typed, observation-only strategy view.
+
+    The result is suitable for diagnostics and downstream adapter development.
+    It is not a strategy decision, position mark, risk approval or order input.
+    """
+    if document.get("version") != VERSION:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_VERSION_UNSUPPORTED")
+    if document.get("publication_asserted") is not True:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_NOT_PUBLISHED")
+    if document.get("decision_eligibility_asserted") is not False:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_ELIGIBILITY_INVALID")
+
+    members = _mapping(document.get("members"), "MEMBERS")
+    if set(members) != set(MEMBER_KEYS):
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MEMBER_FAMILY_MISMATCH")
+
+    spot = _member_payload(members, "spot_features")
+    multi = _member_payload(members, "multi_timeframe")
+    har = _member_payload(members, "har_rv")
+    vrp = _member_payload(members, "vrp")
+    regime = _member_payload(members, "institutional_regime")
+    option = _member_payload(members, "option_chain")
+
+    symbol = document.get("symbol")
+    market_as_of = document.get("market_as_of")
+    knowledge_cutoff = document.get("knowledge_cutoff")
+    if not isinstance(symbol, str) or not symbol:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_SYMBOL_INVALID")
+    if not isinstance(market_as_of, str) or not isinstance(knowledge_cutoff, str):
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_CLOCKS_INVALID")
+    try:
+        market_clock = datetime.fromisoformat(market_as_of)
+        knowledge_clock = datetime.fromisoformat(knowledge_cutoff)
+    except ValueError as exc:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_CLOCKS_INVALID") from exc
+    if (
+        market_clock.tzinfo is None
+        or knowledge_clock.tzinfo is None
+        or market_clock > knowledge_clock
+    ):
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_CLOCK_ORDER_INVALID")
+
+    spot_features = _mapping(spot.get("features"), "SPOT_FEATURES")
+    timeframe_features = _mapping(multi.get("timeframes_features"), "TIMEFRAME_FEATURES")
+    har_forecast = _mapping(har.get("har_rv_forecast"), "HAR_RV_FORECAST")
+    vrp_gate = _mapping(vrp.get("gate"), "VRP_GATE")
+    regime_result = _mapping(regime.get("result"), "REGIME_RESULT")
+    option_feature = _mapping(option.get("feature"), "OPTION_CHAIN_FEATURE")
+
+    if (
+        spot.get("instrument") != f"NSE:{symbol}"
+        or multi.get("instrument") != f"NSE:{symbol}"
+        or har.get("instrument") != f"NSE:{symbol}"
+        or regime.get("underlying") != symbol
+        or option_feature.get("underlying") != symbol
+        or option_feature.get("quality_status") != "VALID"
+    ):
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MEMBER_SYMBOL_MISMATCH")
+
+    quote_marks = option_feature.get("quotes")
+    quote_marks_available = isinstance(quote_marks, list) and bool(quote_marks)
+    unsupported: list[str] = []
+    if document.get("decision_eligibility_asserted") is not True:
+        unsupported.append("decision_eligibility_not_asserted")
+    if not quote_marks_available:
+        unsupported.append("gold_option_chain_has_no_leg_level_quote_marks")
+    if har_forecast.get("gate_eligible") is not True:
+        unsupported.append("har_rv_forecast_is_diagnostic_only")
+    if regime_result.get("available") is not True:
+        unsupported.append("institutional_regime_unavailable")
+    if vrp_gate.get("available") is not True:
+        unsupported.append("vrp_gate_unavailable")
+
+    return {
+        "adapter_version": "medallion-strategy-context-adapter@1",
+        "symbol": symbol,
+        "market_as_of": market_clock.isoformat(),
+        "knowledge_cutoff": knowledge_clock.isoformat(),
+        "feature_set_version": document.get("feature_set_version"),
+        "market_features": {
+            "spot": _number(option_feature.get("spot")),
+            "expiry": option_feature.get("expiry"),
+            "atm_iv": _number(option_feature.get("atm_iv")),
+            "pcr": _number(option_feature.get("pcr")),
+            "total_call_oi": option_feature.get("call_oi"),
+            "total_put_oi": option_feature.get("put_oi"),
+            "expected_move_pct": _number(option_feature.get("expected_move")),
+            "daily_close": _number(spot_features.get("close")),
+            "daily_rv21_annualized": _number(
+                spot_features.get("realized_volatility_21d_annualized")
+            ),
+        },
+        "multi_timeframe": dict(timeframe_features),
+        "har_rv": {
+            "forecast_annualized_volatility": _number(
+                har_forecast.get("forecast_annualized_volatility")
+            ),
+            "diagnostic_only": har_forecast.get("diagnostic_only"),
+            "gate_eligible": har_forecast.get("gate_eligible"),
+        },
+        "vrp": {
+            "available": vrp_gate.get("available"),
+            "passed": vrp_gate.get("passed"),
+            "variance_risk_premium": _number(
+                vrp_gate.get("variance_risk_premium")
+            ),
+            "reasons": list(vrp_gate.get("reasons", []))
+            if isinstance(vrp_gate.get("reasons"), list)
+            else [],
+        },
+        "institutional_regime": {
+            "available": regime_result.get("available"),
+            "regime_label": regime_result.get("regime_label"),
+            "reason": regime_result.get("reason"),
+        },
+        "option_chain": {
+            "expiry": option_feature.get("expiry"),
+            "timestamp": option_feature.get("ts"),
+            "observation_count": option_feature.get("observation_count"),
+            "quote_marks_available": quote_marks_available,
+        },
+        "member_build_ids": {
+            family: _mapping(members[family], f"{family.upper()}_MEMBER").get("build_id")
+            for family in MEMBER_KEYS
+        },
+        "evidence": document.get("evidence"),
+        "decision_eligibility_asserted": False,
+        "execution_ready": False,
+        "unsupported_reasons": unsupported,
+    }
