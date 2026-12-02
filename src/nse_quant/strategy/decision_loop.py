@@ -100,6 +100,8 @@ from nse_quant.strategy.iron_condor import IronCondorMonitor
 from nse_quant.strategy.medallion_context_adapter import (
     MedallionStrategyContextRejected,
     adapt_medallion_decision_context,
+    build_chain_snapshot_from_medallion_context,
+    build_market_features_from_medallion_context,
 )
 from nse_quant.strategy.timing_filters import MultiTimeframeTimingFilter
 
@@ -438,6 +440,86 @@ class DecisionLoop:
                 "decision_context": context_audit,
                 "legacy_analytics_read": False,
             }
+
+        if self.decision_context_provider is not None:
+            try:
+                monitoring_context = self.decision_context_provider(symbol, decision_ts)
+            except Exception:  # noqa: BLE001
+                monitoring_context = None
+            monitoring_payload = (
+                monitoring_context.get("payload")
+                if isinstance(monitoring_context, dict)
+                else None
+            )
+            if (
+                isinstance(monitoring_payload, dict)
+                and monitoring_payload.get("publication_asserted") is True
+                and monitoring_payload.get("decision_eligibility_asserted") is False
+            ):
+                try:
+                    gold_snapshot = build_chain_snapshot_from_medallion_context(monitoring_payload)
+                    gold_features = build_market_features_from_medallion_context(monitoring_payload)
+                except MedallionStrategyContextRejected:
+                    gold_snapshot = None
+                    gold_features = None
+                if gold_snapshot is not None and gold_features is not None:
+                    open_positions = self.positions.get_open_strategy_positions()
+                    quote_keys = {
+                        (
+                            quote.instrument.option_type.value,
+                            quote.instrument.strike,
+                        )
+                        for quote in gold_snapshot.quotes
+                    }
+                    coverage_complete = bool(open_positions)
+                    for position in open_positions:
+                        leg_positions = self.positions.get_leg_positions(
+                            position.strategy_position_id
+                        )
+                        if (
+                            position.underlying != symbol
+                            or position.expiry != gold_snapshot.expiry
+                            or not leg_positions
+                            or any(
+                                (
+                                    leg.instrument.option_type.value,
+                                    leg.instrument.strike,
+                                ) not in quote_keys
+                                for leg in leg_positions
+                            )
+                        ):
+                            coverage_complete = False
+                            break
+                    gold_quality = (
+                        self.quality_checker.assess(gold_snapshot, now=decision_ts)
+                        if coverage_complete
+                        else None
+                    )
+                    if coverage_complete and gold_quality is not None and gold_quality.is_usable:
+                        outcomes, stale_marks = self._monitor_open_positions(
+                            snapshot=gold_snapshot,
+                            features=gold_features,
+                            quality=gold_quality,
+                        )
+                        context_audit = _build_decision_context_audit(
+                            monitoring_context,
+                            status="gold_context_position_monitoring",
+                            reason="complete_fresh_leg_quote_coverage",
+                            legacy_analytics_read=False,
+                        )
+                        self.decisions.save_system_event(
+                            run_id=self.run_id,
+                            event_type="decision_context_position_monitoring",
+                            payload=context_audit,
+                        )
+                        return {
+                            "status": "monitoring_open_positions_gold_context",
+                            "symbol": symbol,
+                            "position_outcomes": outcomes,
+                            "stale_marks": stale_marks,
+                            "legacy_analytics_read": False,
+                            "decision_context": context_audit,
+                        }
 
         spot_feature_snapshot = self.feature_service.latest(symbol)
         provider_token = self._resolve_spot_instrument_token(symbol)
