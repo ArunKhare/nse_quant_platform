@@ -275,13 +275,13 @@ def assemble_regime_inputs(
         raise RegimeSourceUnavailable("india_vix_history_file_revision_mismatch")
     eod_close = DailyValue(
         session=eod_close_row["trade_date"],
-        value=float(eod_close_row["close"]) / 100.0,
+        value=float(eod_close_row["close"]),
         source="india_vix_eod",
     )
     eod_history = tuple(
         DailyValue(
             session=row["trade_date"],
-            value=float(row["close"]) / 100.0,
+            value=float(row["close"]),
             source="india_vix_eod",
         )
         for row in eod_history_rows
