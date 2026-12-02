@@ -120,8 +120,13 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
     ):
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MEMBER_SYMBOL_MISMATCH")
 
-    quote_marks = option_feature.get("quotes")
-    quote_marks_available = isinstance(quote_marks, list) and bool(quote_marks)
+    quote_marks = option_feature.get("quote_marks")
+    quote_marks_available = (
+        option_feature.get("quote_marks_complete") is True
+        and isinstance(quote_marks, list)
+        and bool(quote_marks)
+        and len(quote_marks) == option_feature.get("observation_count")
+    )
     unsupported = ["decision_eligibility_not_asserted"]
     evidence = document.get("evidence")
     if not isinstance(evidence, Mapping):
@@ -210,6 +215,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             "expiry": option_feature.get("expiry"),
             "timestamp": option_feature.get("ts"),
             "observation_count": option_feature.get("observation_count"),
+            "quote_mark_count": len(quote_marks) if isinstance(quote_marks, list) else 0,
             "quote_marks_available": quote_marks_available,
         },
         "member_build_ids": {
