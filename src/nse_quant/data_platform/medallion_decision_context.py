@@ -206,14 +206,13 @@ def _verify_job(
         or (expected_config_hash is not None and jobs[0][5] != expected_config_hash)
         or [(row[0], row[1]) for row in events]
         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+        or any(
+            not isinstance(row[2], datetime) or row[2].tzinfo is None
+            for row in events
+        )
         or (
             knowledge_cutoff is not None
-            and any(
-                not isinstance(row[2], datetime)
-                or row[2].tzinfo is None
-                or row[2].astimezone(UTC) > knowledge_cutoff
-                for row in events
-            )
+            and any(row[2].astimezone(UTC) > knowledge_cutoff for row in events)
         )
         or (
             knowledge_cutoff is not None
@@ -749,7 +748,11 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_PAYLOAD_INVALID") from exc
     if (
-        _canonical(members) != members_raw
+        not isinstance(members, dict)
+        or not isinstance(document, dict)
+        or not isinstance(document.get("members"), dict)
+        or any(not isinstance(document["members"].get(family), dict) for family in MEMBER_KEYS)
+        or _canonical(members) != members_raw
         or _canonical(document) != payload
         or set(members) != set(MEMBER_KEYS)
         or document.get("version") != VERSION
@@ -769,6 +772,25 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         )
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_BUNDLE_SEMANTIC_MISMATCH")
+    payload_manifest = {
+        family: {
+            key: document["members"][family].get(key)
+            for key in (
+                "build_id",
+                "version",
+                "payload_sha256",
+                "source_manifest_sha256",
+                "job_id",
+                "market_as_of",
+                "knowledge_cutoff",
+                "published_at",
+                "source_pins",
+            )
+        }
+        for family in MEMBER_KEYS
+    }
+    if _canonical(payload_manifest) != members_raw:
+        raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_MANIFEST_MISMATCH")
     expected_id = _sha(
         _canonical(
             [
