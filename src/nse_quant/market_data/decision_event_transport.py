@@ -190,3 +190,228 @@ class MarketEventContinuity:
     @property
     def fault(self) -> str | None:
         return self._fault
+
+
+class DecisionEventTransportError(RuntimeError):
+    """Authenticated event-channel continuity failure."""
+
+
+def _event_to_wire(event: MarketEventEnvelope) -> bytes:
+    value = {
+        "session_id": event.session_id,
+        "sequence": event.sequence,
+        "instrument_token": event.instrument_token,
+        "received_at": event.received_at.isoformat(),
+        "exchange_ts": event.exchange_ts.isoformat() if event.exchange_ts else None,
+        "payload_json": event.payload_json,
+    }
+    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+
+
+def _event_from_wire(raw: bytes) -> MarketEventEnvelope:
+    value = json.loads(raw)
+    received_at = datetime.fromisoformat(str(value["received_at"]))
+    exchange_value = value.get("exchange_ts")
+    exchange_ts = datetime.fromisoformat(str(exchange_value)) if exchange_value else None
+    return MarketEventEnvelope(
+        session_id=str(value["session_id"]),
+        sequence=int(value["sequence"]),
+        instrument_token=int(value["instrument_token"]),
+        received_at=received_at,
+        exchange_ts=exchange_ts,
+        payload_json=str(value["payload_json"]),
+    )
+
+
+class DecisionEventPublisher:
+    """Background TCP publisher; provider callbacks only enqueue bounded events."""
+
+    def __init__(
+        self, *, host: str, port: int, token: str, session_id: str,
+        maxsize: int = 8192, connect_retry_seconds: float = 0.5,
+    ) -> None:
+        import socket
+
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("decision_event_transport_must_bind_to_loopback")
+        if not token or len(token) < 32 or not 1 <= port <= 65535:
+            raise ValueError("decision_event_transport_configuration_invalid")
+        if connect_retry_seconds <= 0:
+            raise ValueError("decision_event_connect_retry_must_be_positive")
+        self.host = host
+        self.port = port
+        self.token = token
+        self._socket = socket
+        self._retry = connect_retry_seconds
+        self.events = MarketEventQueue(session_id=session_id, maxsize=maxsize)
+        self._stop = threading.Event()
+        self._connected = threading.Event()
+        self._fault_lock = threading.Lock()
+        self._fault: str | None = None
+        self._thread = threading.Thread(target=self._run, name="decision-event-publisher", daemon=True)
+        self._thread.start()
+
+    def publish(
+        self, instrument_token: int, normalized_tick: dict[str, Any], *, received_at: datetime,
+    ) -> MarketEventEnvelope | None:
+        if self.fault is not None:
+            return None
+        return self.events.publish(instrument_token, normalized_tick, received_at=received_at)
+
+    def latch_fault(self, reason: str) -> None:
+        with self._fault_lock:
+            if self._fault is None:
+                self._fault = reason
+        self._stop.set()
+
+    def _run(self) -> None:
+        sock = None
+        try:
+            while not self._stop.is_set():
+                if sock is None:
+                    try:
+                        sock = self._socket.create_connection((self.host, self.port), timeout=1.0)
+                        sock.settimeout(2.0)
+                        sock.sendall(json.dumps({"token": self.token}).encode("utf-8") + b"\n")
+                        self._connected.set()
+                    except OSError:
+                        if sock is not None:
+                            sock.close()
+                        sock = None
+                        self._stop.wait(self._retry)
+                        continue
+                event = self.events.get_nowait()
+                if event is None:
+                    self._stop.wait(0.01)
+                    continue
+                try:
+                    sock.sendall(_event_to_wire(event))
+                    self.events.task_done()
+                except OSError:
+                    self.events.task_done()
+                    self.latch_fault("DECISION_EVENT_SOCKET_SEND_FAILED")
+                    break
+        except Exception as exc:  # noqa: BLE001
+            self.latch_fault(f"DECISION_EVENT_PUBLISHER_FAILED:{type(exc).__name__}")
+        finally:
+            self._connected.clear()
+            if sock is not None:
+                sock.close()
+
+    def close(self, *, timeout: float = 2.0) -> None:
+        self._stop.set()
+        self._thread.join(timeout=timeout)
+        if self._thread.is_alive():
+            self.latch_fault("DECISION_EVENT_PUBLISHER_SHUTDOWN_TIMEOUT")
+
+    @property
+    def connected(self) -> bool:
+        return self._connected.is_set()
+
+    @property
+    def fault(self) -> str | None:
+        with self._fault_lock:
+            return self._fault
+
+
+class DecisionEventServer:
+    """Authenticated loopback receiver with session sequence continuity checks."""
+
+    def __init__(self, *, host: str, port: int, token: str, on_event: Any) -> None:
+        import hmac
+        import socketserver
+
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("decision_event_transport_must_bind_to_loopback")
+        if not token or len(token) < 32 or not 0 <= port <= 65535:
+            raise ValueError("decision_event_transport_configuration_invalid")
+        self.token = token
+        self.on_event = on_event
+        self._hmac = hmac
+        self._lock = threading.Lock()
+        self._fault: str | None = None
+        self._continuity: MarketEventContinuity | None = None
+        self._last_event: MarketEventEnvelope | None = None
+        self._stopping = False
+        owner = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self) -> None:
+                auth_line = self.rfile.readline(4097)
+                try:
+                    auth = json.loads(auth_line)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    owner._set_fault("DECISION_EVENT_AUTH_FRAME_INVALID")
+                    return
+                supplied = auth.get("token") if isinstance(auth, dict) else None
+                if not isinstance(supplied, str) or not owner._hmac.compare_digest(supplied, owner.token):
+                    owner._set_fault("DECISION_EVENT_AUTH_REJECTED")
+                    return
+                while True:
+                    raw = self.rfile.readline(1_048_577)
+                    if not raw:
+                        if not owner._stopping:
+                            owner._set_fault("DECISION_EVENT_CLIENT_DISCONNECTED")
+                        return
+                    if len(raw) > 1_048_576 or not raw.endswith(b"\n"):
+                        owner._set_fault("DECISION_EVENT_FRAME_INVALID")
+                        return
+                    try:
+                        owner._accept(_event_from_wire(raw))
+                    except Exception as exc:  # noqa: BLE001
+                        reason = str(exc) if isinstance(exc, DecisionEventTransportError) else type(exc).__name__
+                        owner._set_fault(reason)
+                        return
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+            request_queue_size = 1
+
+        self._server = Server((host, port), Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread: threading.Thread | None = None
+
+    def _set_fault(self, reason: str) -> None:
+        with self._lock:
+            if self._fault is None and not self._stopping:
+                self._fault = reason
+
+    def _accept(self, event: MarketEventEnvelope) -> None:
+        with self._lock:
+            if self._fault is not None:
+                raise DecisionEventTransportError(self._fault)
+            if self._continuity is None:
+                if event.sequence != 1:
+                    raise DecisionEventTransportError("DECISION_EVENT_INITIAL_SEQUENCE_INVALID")
+                self._continuity = MarketEventContinuity(session_id=event.session_id)
+            if not self._continuity.accept(event):
+                raise DecisionEventTransportError(self._continuity.fault or "DECISION_EVENT_CONTINUITY_REJECTED")
+            self._last_event = event
+        self.on_event(event)
+
+    def start(self) -> None:
+        if self._thread is not None:
+            raise RuntimeError("decision_event_server_already_started")
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, kwargs={"poll_interval": 0.1},
+            name="decision-event-server", daemon=True,
+        )
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stopping = True
+        self._server.shutdown()
+        self._server.server_close()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    @property
+    def fault(self) -> str | None:
+        with self._lock:
+            return self._fault
+
+    @property
+    def last_event(self) -> MarketEventEnvelope | None:
+        with self._lock:
+            return self._last_event
