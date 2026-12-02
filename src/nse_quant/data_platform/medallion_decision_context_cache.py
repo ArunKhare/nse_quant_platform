@@ -117,12 +117,14 @@ class MedallionDecisionContextCache:
             return None
         market_as_of = _aware_clock(payload.get("market_as_of"))
         knowledge_cutoff = _aware_clock(payload.get("knowledge_cutoff"))
-        if market_as_of is None or knowledge_cutoff is None:
+        received_at = _aware_clock(record.get("received_at"))
+        if market_as_of is None or knowledge_cutoff is None or received_at is None:
             return None
         age = (cutoff - market_as_of).total_seconds()
         if (
             market_as_of > cutoff
             or knowledge_cutoff > cutoff
+            or received_at > cutoff
             or age < 0
             or age > self.max_age_seconds
         ):
