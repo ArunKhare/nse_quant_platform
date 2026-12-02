@@ -1825,7 +1825,7 @@ class MedallionCaptureConsumer:
                 and previous[2:5] == (observation_id, surface_sha256, har_build_id)
                 and float(previous[5]) == float(policy_minimum)
             )
-            if same_inputs and previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
+            if previous is not None and same_inputs and previous[1] in {"PUBLISHED", "ALREADY_PUBLISHED"}:
                 outcomes.append({
                     "family": "vrp",
                     "underlying": symbol,
