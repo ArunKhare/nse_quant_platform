@@ -25,6 +25,7 @@ from nse_quant.core.constants import IST
 from nse_quant.core.settings import MedallionWarmupSettings, NativeSurfaceQuackSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    medallion_india_vix_history,
     medallion_native_option_chain_bronze,
     medallion_native_option_chain_silver,
     native_surface_recording,
@@ -43,7 +44,6 @@ from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualif
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
-from nse_quant.data_platform import medallion_india_vix_history
 from nse_quant.data_platform.medallion_har_rv_gold import (
     initialize_har_rv_gold,
     publish_har_rv_gold,
@@ -61,13 +61,13 @@ from nse_quant.data_platform.medallion_multi_timeframe_gold import (
 from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     evaluate_medallion_multi_timeframe_warmup,
 )
-from nse_quant.data_platform.medallion_vrp_gold import (
-    initialize_vrp_gold,
-    publish_vrp_gold,
-)
 from nse_quant.data_platform.medallion_spot_features_gold import (
     initialize_spot_features_gold,
     publish_spot_features_gold,
+)
+from nse_quant.data_platform.medallion_vrp_gold import (
+    initialize_vrp_gold,
+    publish_vrp_gold,
 )
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
@@ -1319,9 +1319,7 @@ class MedallionCaptureConsumer:
         policy_settings = list(warmup.policies)
         timeframes = tuple(
             dict.fromkeys(
-                str(item.timeframe)
-                for item in policy_settings
-                if item.analytics_family == "multi_timeframe_trend"
+                str(item.timeframe) for item in policy_settings if item.analytics_family == "multi_timeframe_trend"
             )
         )
         if not timeframes:
@@ -1342,11 +1340,11 @@ class MedallionCaptureConsumer:
             ).fetchall()
         }
         due = [
-            item for item in instruments
+            item
+            for item in instruments
             if scheduled.get((str(item.symbol), int(item.instrument_token), timeframe_key)) is None
-            or (
-                captured_at - scheduled[(str(item.symbol), int(item.instrument_token), timeframe_key)]
-            ).total_seconds() >= interval_seconds
+            or (captured_at - scheduled[(str(item.symbol), int(item.instrument_token), timeframe_key)]).total_seconds()
+            >= interval_seconds
         ][:max_instruments]
         outcomes: list[dict[str, object]] = []
         for instrument in due:
@@ -1354,26 +1352,37 @@ class MedallionCaptureConsumer:
             token = int(instrument.instrument_token)
             try:
                 result = publish_multi_timeframe_gold(
-                    conn, symbol=symbol, instrument_token=token,
-                    timeframes=timeframes, as_of=captured_at,
-                    evaluated_at=datetime.now(UTC), calendar=calendar,
-                    actor_id=self.actor, code_revision=self.code_revision,
+                    conn,
+                    symbol=symbol,
+                    instrument_token=token,
+                    timeframes=timeframes,
+                    as_of=captured_at,
+                    evaluated_at=datetime.now(UTC),
+                    calendar=calendar,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
                 )
                 status = str(result.get("status", "FAILED"))
                 build_id = result.get("build_id")
                 error = result.get("reason")
                 outcome: dict[str, object] = {
-                    "family": "multi_timeframe", "symbol": symbol,
-                    "instrument_token": token, "timeframes": list(timeframes), **result,
+                    "family": "multi_timeframe",
+                    "symbol": symbol,
+                    "instrument_token": token,
+                    "timeframes": list(timeframes),
+                    **result,
                 }
             except Exception as exc:
                 status = "FAILED"
                 build_id = None
                 error = f"{type(exc).__name__}:{str(exc)[:512]}"
                 outcome = {
-                    "family": "multi_timeframe", "symbol": symbol,
-                    "instrument_token": token, "timeframes": list(timeframes),
-                    "status": status, "reason": error,
+                    "family": "multi_timeframe",
+                    "symbol": symbol,
+                    "instrument_token": token,
+                    "timeframes": list(timeframes),
+                    "status": status,
+                    "reason": error,
                     "decision_eligibility_asserted": False,
                 }
             conn.execute(
@@ -1406,7 +1415,8 @@ class MedallionCaptureConsumer:
         if not warmup.enabled:
             return []
         policies = [
-            item for item in warmup.policies
+            item
+            for item in warmup.policies
             if item.analytics_family == "realized_volatility" and item.timeframe == "1d"
         ]
         if not policies:
@@ -1433,11 +1443,11 @@ class MedallionCaptureConsumer:
             ).fetchall()
         }
         due = [
-            item for item in instruments
+            item
+            for item in instruments
             if scheduled.get((str(item.symbol), int(item.instrument_token))) is None
-            or (
-                captured_at - scheduled[(str(item.symbol), int(item.instrument_token))]
-            ).total_seconds() >= interval_seconds
+            or (captured_at - scheduled[(str(item.symbol), int(item.instrument_token))]).total_seconds()
+            >= interval_seconds
         ][:max_instruments]
         outcomes: list[dict[str, object]] = []
         for instrument in due:
@@ -1445,26 +1455,35 @@ class MedallionCaptureConsumer:
             token = int(instrument.instrument_token)
             try:
                 result = publish_har_rv_gold(
-                    conn, symbol=symbol, instrument_token=token,
-                    as_of=captured_at, evaluated_at=datetime.now(UTC),
-                    calendar=calendar, actor_id=self.actor,
+                    conn,
+                    symbol=symbol,
+                    instrument_token=token,
+                    as_of=captured_at,
+                    evaluated_at=datetime.now(UTC),
+                    calendar=calendar,
+                    actor_id=self.actor,
                     code_revision=self.code_revision,
                 )
                 status = str(result.get("status", "FAILED"))
                 build_id = result.get("build_id")
                 error = result.get("reason")
                 outcome: dict[str, object] = {
-                    "family": "har_rv", "symbol": symbol,
-                    "instrument_token": token, **result,
+                    "family": "har_rv",
+                    "symbol": symbol,
+                    "instrument_token": token,
+                    **result,
                 }
             except Exception as exc:
                 status = "FAILED"
                 build_id = None
                 error = f"{type(exc).__name__}:{str(exc)[:512]}"
                 outcome = {
-                    "family": "har_rv", "symbol": symbol,
-                    "instrument_token": token, "status": status,
-                    "reason": error, "decision_eligibility_asserted": False,
+                    "family": "har_rv",
+                    "symbol": symbol,
+                    "instrument_token": token,
+                    "status": status,
+                    "reason": error,
+                    "decision_eligibility_asserted": False,
                 }
             conn.execute(
                 """
@@ -1751,8 +1770,7 @@ class MedallionCaptureConsumer:
         if (
             len(jobs) != 1
             or jobs[0] != ("medallion.normalize_native_option_chain@2", parent_job_id, lineage_sha256)
-            or [(row[0], row[1]) for row in events]
-            != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
+            or [(row[0], row[1]) for row in events] != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
         ):
             raise ValueError("BLACK76_NATIVE_SILVER_AUDIT_INVALID")
         return str(revision_id), str(job_id)
@@ -1803,8 +1821,7 @@ class MedallionCaptureConsumer:
             if (
                 not isinstance(snapshot, dict)
                 or snapshot.get("underlying") != underlying
-                or datetime.fromisoformat(str(snapshot["ts"])).astimezone(UTC)
-                != source_as_of.astimezone(UTC)
+                or datetime.fromisoformat(str(snapshot["ts"])).astimezone(UTC) != source_as_of.astimezone(UTC)
                 or snapshot.get("is_market_open") is not True
                 or not isinstance(snapshot.get("quotes"), list)
             ):
@@ -1880,9 +1897,7 @@ class MedallionCaptureConsumer:
             "snapshots": retained_pins,
         }
         source_version = research_gold_black76.SOURCE_VERSION
-        artifact_id = research_gold_black76._sha(
-            research_gold_black76._canonical([source_version, source_pins])
-        )
+        artifact_id = research_gold_black76._sha(research_gold_black76._canonical([source_version, source_pins]))
         artifact: dict[str, Any] = {
             "version": source_version,
             "artifact_id": artifact_id,
@@ -1985,9 +2000,15 @@ class MedallionCaptureConsumer:
                     error_message=NULL
                 """,
                 [
-                    underlying, source_snapshot_ts, source_artifact["artifact_id"], source_digest,
-                    receipt["artifact_id"], receipt["artifact_sha256"], status,
-                    attempted_at, completed_at,
+                    underlying,
+                    source_snapshot_ts,
+                    source_artifact["artifact_id"],
+                    source_digest,
+                    receipt["artifact_id"],
+                    receipt["artifact_sha256"],
+                    status,
+                    attempted_at,
+                    completed_at,
                 ],
             )
             return {
@@ -2025,8 +2046,15 @@ class MedallionCaptureConsumer:
                 error_message=excluded.error_message
             """,
             [
-                underlying, source_snapshot_ts, source_artifact_id, source_digest,
-                status, attempted_at, failure_completed_at, error_type, error_message,
+                underlying,
+                source_snapshot_ts,
+                source_artifact_id,
+                source_digest,
+                status,
+                attempted_at,
+                failure_completed_at,
+                error_type,
+                error_message,
             ],
         )
         return {
@@ -2340,14 +2368,20 @@ class MedallionCaptureConsumer:
                             or target_pin[0][5] != existing_receipt[2]
                         ):
                             raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_RECEIPT_REPLAY_MISMATCH")
-                        silver_exists = conn.execute(
-                            "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                            [revision_id],
-                        ).fetchone() is not None
-                        gold_exists = conn.execute(
-                            "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                            [revision_id],
-                        ).fetchone() is not None
+                        silver_exists = (
+                            conn.execute(
+                                "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
+                                [revision_id],
+                            ).fetchone()
+                            is not None
+                        )
+                        gold_exists = (
+                            conn.execute(
+                                "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                                [revision_id],
+                            ).fetchone()
+                            is not None
+                        )
                         if silver_exists and gold_exists:
                             continue
                     payload = read_bronze_payload(
@@ -2592,14 +2626,20 @@ class MedallionCaptureConsumer:
                 envelope_hash=envelope_hash,
                 recording_fingerprint=source_fingerprint,
             )
-            silver_exists = conn.execute(
-                "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                [revision_id],
-            ).fetchone() is not None
-            gold_exists = conn.execute(
-                "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                [revision_id],
-            ).fetchone() is not None
+            silver_exists = (
+                conn.execute(
+                    "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
+                    [revision_id],
+                ).fetchone()
+                is not None
+            )
+            gold_exists = (
+                conn.execute(
+                    "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                    [revision_id],
+                ).fetchone()
+                is not None
+            )
             if silver_exists and gold_exists:
                 continue
             result = build_silver_snapshot(
@@ -2739,11 +2779,25 @@ class MedallionCaptureConsumer:
                         raise ValueError("OPTION_STREAM_HISTORICAL_SOURCE_EVENT_AMBIGUOUS")
                     metadata = metadata_rows[0]
                     (
-                        source_name, capture_session_id, source_record_id, received_at,
-                        exchange_ts, payload_format, origin_kind, envelope_json,
-                        source_batch_key, source_first_job_id, source_recorded_at, source_sequence,
-                        source_batch_job_id, batch_fingerprint, source_batch_committed_at,
-                        input_file_hash, input_events, inserted_variants, exact_retries,
+                        source_name,
+                        capture_session_id,
+                        source_record_id,
+                        received_at,
+                        exchange_ts,
+                        payload_format,
+                        origin_kind,
+                        envelope_json,
+                        source_batch_key,
+                        source_first_job_id,
+                        source_recorded_at,
+                        source_sequence,
+                        source_batch_job_id,
+                        batch_fingerprint,
+                        source_batch_committed_at,
+                        input_file_hash,
+                        input_events,
+                        inserted_variants,
+                        exact_retries,
                         conflict_variants,
                     ) = metadata
                     if (
@@ -2810,20 +2864,20 @@ class MedallionCaptureConsumer:
                         or [(row[0], row[1]) for row in source_history]
                         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
                         or not (
-                            source_audit[0][5]
-                            <= source_history[0][2]
-                            <= source_history[1][2]
-                            <= source_history[2][2]
-                            and received_at <= source_recorded_at <= source_batch_committed_at
-                            <= source_history[2][2]
+                            source_audit[0][5] <= source_history[0][2] <= source_history[1][2] <= source_history[2][2]
+                            and received_at <= source_recorded_at <= source_batch_committed_at <= source_history[2][2]
                             and source_sequence is not None
                             and source_sequence > 0
                         )
                         or len(migration_ledger) != 1
                         or migration_ledger[0]
                         != (
-                            snapshot_id, capture_event_id, envelope_hash,
-                            source_fingerprint, "SUCCEEDED", None,
+                            snapshot_id,
+                            capture_event_id,
+                            envelope_hash,
+                            source_fingerprint,
+                            "SUCCEEDED",
+                            None,
                         )
                     ):
                         raise ValueError("OPTION_STREAM_HISTORICAL_SOURCE_AUDIT_INVALID")
@@ -2870,7 +2924,9 @@ class MedallionCaptureConsumer:
                         json.dumps(
                             [
                                 "option-stream-historical-sidecar-to-unified@1",
-                                source_batch_key, capture_event_id, envelope_hash,
+                                source_batch_key,
+                                capture_event_id,
+                                envelope_hash,
                             ],
                             separators=(",", ":"),
                         ).encode()
@@ -2929,11 +2985,20 @@ class MedallionCaptureConsumer:
                                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 [
-                                    capture_event_id, envelope_hash, source_batch_key,
-                                    source_fingerprint, source_first_job_id, source_recorded_at,
-                                    source_sequence, source_batch_committed_at,
-                                    target_rows[0][1], target_rows[0][2], target_rows[0][0],
-                                    migration_job_id, "MIGRATED", datetime.now(UTC),
+                                    capture_event_id,
+                                    envelope_hash,
+                                    source_batch_key,
+                                    source_fingerprint,
+                                    source_first_job_id,
+                                    source_recorded_at,
+                                    source_sequence,
+                                    source_batch_committed_at,
+                                    target_rows[0][1],
+                                    target_rows[0][2],
+                                    target_rows[0][0],
+                                    migration_job_id,
+                                    "MIGRATED",
+                                    datetime.now(UTC),
                                 ],
                             )
                         bronze_migrated += 1
@@ -2971,18 +3036,25 @@ class MedallionCaptureConsumer:
                             raise ValueError("OPTION_STREAM_HISTORICAL_TARGET_REPLAY_MISMATCH")
                         bronze_skipped += 1
 
-                    silver_exists = conn.execute(
-                        "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                        [revision_id],
-                    ).fetchone() is not None
-                    gold_exists = conn.execute(
-                        "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                        [revision_id],
-                    ).fetchone() is not None
+                    silver_exists = (
+                        conn.execute(
+                            "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
+                            [revision_id],
+                        ).fetchone()
+                        is not None
+                    )
+                    gold_exists = (
+                        conn.execute(
+                            "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
+                            [revision_id],
+                        ).fetchone()
+                        is not None
+                    )
                     if silver_exists and gold_exists:
                         continue
                     result = build_silver_snapshot(
-                        None, conn,
+                        None,
+                        conn,
                         source_label=source_label,
                         snapshot_id=snapshot_id,
                         capture_event_id=capture_event_id,
@@ -3006,7 +3078,10 @@ class MedallionCaptureConsumer:
             from nse_quant.data_platform.option_stream_gold import build_option_chain_features
 
             gold_receipt = build_option_chain_features(
-                conn, conn, actor_id=self.actor, code_revision=self.code_revision,
+                conn,
+                conn,
+                actor_id=self.actor,
+                code_revision=self.code_revision,
                 revision_ids=processed_revision_ids,
             )
             gold_built = int(gold_receipt["built"])
@@ -3134,30 +3209,36 @@ class MedallionCaptureConsumer:
                     try:
                         outcomes.extend(self._run_spot_features_gold_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "SPOT_FEATURES_GOLD_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "SPOT_FEATURES_GOLD_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     try:
                         outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "MULTI_TIMEFRAME_GOLD_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "MULTI_TIMEFRAME_GOLD_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     try:
                         outcomes.extend(self._run_har_rv_gold_cycle(conn))
                     except Exception as exc:
-                        outcomes.append({
-                            "status": "HAR_RV_GOLD_FAILED",
-                            "error_type": type(exc).__name__,
-                            "reason": str(exc)[:512],
-                            "decision_eligibility_asserted": False,
-                        })
+                        outcomes.append(
+                            {
+                                "status": "HAR_RV_GOLD_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     if self.option_stream_bronze_db is not None:
                         try:
                             option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
@@ -3354,6 +3435,7 @@ def configured_consumer(
         ),
         india_vix_history_path=(
             Path(os.environ["NSE_INDIA_VIX_HISTORY_CSV"]).expanduser()
-            if os.environ.get("NSE_INDIA_VIX_HISTORY_CSV") else None
+            if os.environ.get("NSE_INDIA_VIX_HISTORY_CSV")
+            else None
         ),
     )
