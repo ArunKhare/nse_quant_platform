@@ -811,7 +811,8 @@ class DecisionLoop:
                     context_status = "decision_context_unavailable"
                     context_reason = "receipt_confirmed_context_missing"
                 elif (
-                    context_payload.get("publication_asserted") is not True
+                    not isinstance(decision_context, dict)
+                    or context_payload.get("publication_asserted") is not True
                     or context_payload.get("decision_eligibility_asserted") is not True
                     or decision_context.get("decision_eligibility_asserted") is not True
                 ):
