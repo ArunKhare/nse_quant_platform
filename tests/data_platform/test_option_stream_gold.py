@@ -88,3 +88,30 @@ def test_rejects_count_mismatch(tmp_path):
     )
     with pytest.raises(ValueError, match="SILVER_OBSERVATION_COUNT_MISMATCH"):
         build_option_chain_features(silver, target, actor_id="tester", code_revision="test")
+
+
+
+def test_quote_mark_projection_is_incomplete_when_contract_identity_is_missing(tmp_path):
+    silver, target = _setup(tmp_path)
+    _insert_revision(silver, "c" * 64)
+    silver.execute(
+        """
+        UPDATE silver.silver.option_stream_observations
+        SET instrument_token=NULL
+        WHERE revision_id=? AND source_ordinal=1
+        """,
+        ["c" * 64],
+    )
+
+    build_option_chain_features(silver, target, actor_id="tester", code_revision="test")
+    row = target.execute(
+        "SELECT feature_context FROM gold.gold.option_chain_feature_sets"
+    ).fetchone()
+    assert row is not None
+    import json
+
+    document = json.loads(bytes(row[0]))
+    feature = document["feature"]
+    assert feature["observation_count"] == 2
+    assert len(feature["quote_marks"]) == 1
+    assert feature["quote_marks_complete"] is False
