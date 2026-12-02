@@ -160,11 +160,16 @@ def warmup_decision_context(
         raise ValueError("decision_context_warmup_timing_invalid")
     deadline = time.monotonic() + timeout_seconds
     while True:
-        medallion_decision_context_relay.consume_pending(
-            decisions_conn,
-            relay_root=relay_root,
-        )
-        cache.refresh()
+        try:
+            medallion_decision_context_relay.consume_pending(
+                decisions_conn,
+                relay_root=relay_root,
+            )
+            cache.refresh()
+        except Exception:
+            # Startup warmup must not prevent position monitoring from starting.
+            # The normal relay cycle retries and records the operational fault.
+            pass
         record = cache.get(symbol, datetime.now(UTC))
         if record is not None:
             return record
