@@ -13,6 +13,7 @@ from nse_quant.strategy.medallion_context_adapter import (
     MedallionStrategyContextRejected,
     adapt_medallion_decision_context,
     build_chain_snapshot_from_medallion_context,
+    build_market_features_from_medallion_context,
 )
 from scripts.run_paper_loop import read_received_decision_context
 
@@ -203,6 +204,7 @@ def _strategy_context_document() -> dict[str, Any]:
         },
         "har_rv": {
             "instrument": "NSE:NIFTY",
+            "daily_rv": {"annualized_realized_volatility_21d": 0.12},
             "har_rv_forecast": {
                 "forecast_annualized_volatility": 0.14,
                 "diagnostic_only": True,
@@ -359,3 +361,15 @@ def test_gold_quote_marks_build_exact_typed_chain_snapshot() -> None:
     assert len(snapshot.quotes) == 2
     assert snapshot.quotes[0].instrument.instrument_token == 9001
     assert snapshot.quotes[0].exchange_ts == snapshot.ts
+
+
+
+def test_gold_metrics_build_canonical_market_features_without_legacy_reads() -> None:
+    features = build_market_features_from_medallion_context(_strategy_context_document())
+
+    assert features.underlying == "NIFTY"
+    assert features.spot == 24100.0
+    assert features.atm_iv == 0.18
+    assert features.realized_vol == 0.12
+    assert features.expected_move_points == pytest.approx(289.2)
+    assert features.diagnostics["decision_eligibility_asserted"] is False
