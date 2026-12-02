@@ -27,6 +27,9 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
         ),
         trading_calendar=cast(Any, object()),
         native_surface_underlyings=("NIFTY",),
+        # Coverage tests exercise Gold membership, not live native-surface capture.
+        # Supply a sentinel provider to satisfy the owner's enabled-surface contract.
+        kite_forward_provider=cast(Any, object()),
     )
 
 
