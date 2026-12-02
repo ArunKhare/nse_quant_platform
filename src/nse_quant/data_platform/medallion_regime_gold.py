@@ -170,11 +170,17 @@ def publish(conn: Any, *, underlying: str, inputs: dict[str, Any], source_pins: 
             market_as_of: datetime, knowledge_cutoff: datetime, evaluated_at: datetime,
             actor_id: str, code_revision: str) -> dict[str, Any]:
     """Classify, pin and immutably persist one v5 observation."""
-    if not isinstance(underlying,str) or not underlying or underlying != underlying.strip() or underlying != underlying.upper():
+    if (
+        not isinstance(underlying, str) or not underlying
+        or underlying != underlying.strip() or underlying != underlying.upper()
+    ):
         raise InstitutionalRegimeGoldRejected("REGIME_UNDERLYING_INVALID")
     if not isinstance(actor_id,str) or not actor_id.strip():
         raise InstitutionalRegimeGoldRejected("REGIME_ACTOR_INVALID")
-    if not isinstance(code_revision,str) or len(code_revision)!=40 or any(c not in "0123456789abcdef" for c in code_revision):
+    if (
+        not isinstance(code_revision, str) or len(code_revision) != 40
+        or any(char not in "0123456789abcdef" for char in code_revision)
+    ):
         raise InstitutionalRegimeGoldRejected("REGIME_CODE_REVISION_INVALID")
     plain, typed = _inputs(inputs)
     cutoff = typed["as_of"]
@@ -185,7 +191,10 @@ def publish(conn: Any, *, underlying: str, inputs: dict[str, Any], source_pins: 
         raise InstitutionalRegimeGoldRejected("REGIME_POINT_IN_TIME_ORDER_INVALID")
     pin_doc = _pins(source_pins)
     result = classify(**typed)
-    if result.get("classifier_version") != CLASSIFIER_VERSION or result.get("decision_eligibility_asserted") is not False:
+    if (
+        result.get("classifier_version") != CLASSIFIER_VERSION
+        or result.get("decision_eligibility_asserted") is not False
+    ):
         raise InstitutionalRegimeGoldRejected("REGIME_CLASSIFIER_OUTPUT_INVALID")
     pin_raw, input_raw = _json(pin_doc), _json(plain)
     manifest = _sha(pin_raw)
@@ -197,7 +206,9 @@ def publish(conn: Any, *, underlying: str, inputs: dict[str, Any], source_pins: 
     build_id = _sha(_json([VERSION,underlying,market.isoformat(),cutoff.isoformat(),knowledge.isoformat(),
                            manifest,_sha(input_raw),payload_sha]))
     initialize(conn)
-    old = conn.execute('SELECT payload_sha256,source_manifest_sha256 FROM "gold"."institutional_regime_builds" WHERE build_id=?',
+    old = conn.execute(
+        'SELECT payload_sha256,source_manifest_sha256 '
+        'FROM "gold"."institutional_regime_builds" WHERE build_id=?',
                        [build_id]).fetchone()
     if old is not None:
         if old != (payload_sha,manifest):
@@ -212,7 +223,9 @@ def publish(conn: Any, *, underlying: str, inputs: dict[str, Any], source_pins: 
     with ledger.execution(job):
         conn.execute("BEGIN TRANSACTION")
         try:
-            conn.execute('INSERT INTO "gold"."institutional_regime_builds" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            conn.execute(
+                'INSERT INTO "gold"."institutional_regime_builds" '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 [build_id,VERSION,CLASSIFIER_VERSION,underlying,market,cutoff,knowledge,evaluated,manifest,
                  pin_raw,input_raw,payload,payload_sha,bool(result["available"]),result.get("regime_label"),
                  job,datetime.now(UTC),False,False])
@@ -238,7 +251,11 @@ def read(conn: Any, *, build_id: str) -> dict[str, Any]:
     (version,classifier,underlying,market,cutoff,knowledge,manifest,pins_v,inputs_v,payload_v,
      payload_sha,available,label,job,published,publication,eligible) = row
     pins, inputs, payload = bytes(pins_v),bytes(inputs_v),bytes(payload_v)
-    if version!=VERSION or classifier!=CLASSIFIER_VERSION or publication is not False or eligible is not False or _sha(pins)!=manifest or _sha(payload)!=payload_sha:
+    if (
+        version != VERSION or classifier != CLASSIFIER_VERSION
+        or publication is not False or eligible is not False
+        or _sha(pins) != manifest or _sha(payload) != payload_sha
+    ):
         raise InstitutionalRegimeGoldRejected("REGIME_GOLD_INTEGRITY_FAILURE")
     try:
         pdoc,idoc,doc=json.loads(pins),json.loads(inputs),json.loads(payload)
@@ -247,7 +264,8 @@ def read(conn: Any, *, build_id: str) -> dict[str, Any]:
     if (_json(pdoc)!=pins or _json(idoc)!=inputs or _json(doc)!=payload or doc.get("version")!=VERSION
         or doc.get("underlying")!=underlying or doc.get("source_pins")!=pdoc or doc.get("classifier_inputs")!=idoc
         or doc.get("source_manifest_sha256")!=manifest or doc.get("publication_asserted") is not False
-        or doc.get("decision_eligibility_asserted") is not False or doc.get("result",{}).get("available") is not available
+        or doc.get("decision_eligibility_asserted") is not False
+        or doc.get("result", {}).get("available") is not available
         or doc.get("result",{}).get("regime_label")!=label):
         raise InstitutionalRegimeGoldRejected("REGIME_GOLD_CONTEXT_MISMATCH")
     expected=_sha(_json([VERSION,underlying,_clock(market,"MARKET_AS_OF").isoformat(),
@@ -255,9 +273,19 @@ def read(conn: Any, *, build_id: str) -> dict[str, Any]:
         manifest,_sha(inputs),payload_sha]))
     if expected!=build_id:
         raise InstitutionalRegimeGoldRejected("REGIME_BUILD_ID_MISMATCH")
-    jobs=conn.execute("SELECT command_name,actor_id,scope_ref,config_hash FROM medallion_audit.jobs WHERE job_id=? LIMIT 2",[job]).fetchall()
-    events=conn.execute("SELECT state FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index",[job]).fetchall()
-    if len(jobs)!=1 or jobs[0][0]!=COMMAND or not jobs[0][1] or jobs[0][2]!=f"NSE:{underlying}:{_clock(cutoff,'AS_OF').isoformat()}" or jobs[0][3]!=manifest or not events or events[-1][0]!="SUCCEEDED":
+    jobs = conn.execute(
+        "SELECT command_name,actor_id,scope_ref,config_hash "
+        "FROM medallion_audit.jobs WHERE job_id=? LIMIT 2", [job]
+    ).fetchall()
+    events = conn.execute(
+        "SELECT state FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index", [job]
+    ).fetchall()
+    expected_scope = f"NSE:{underlying}:{_clock(cutoff, 'AS_OF').isoformat()}"
+    if (
+        len(jobs) != 1 or jobs[0][0] != COMMAND or not jobs[0][1]
+        or jobs[0][2] != expected_scope or jobs[0][3] != manifest
+        or not events or events[-1][0] != "SUCCEEDED"
+    ):
         raise InstitutionalRegimeGoldRejected("REGIME_GOLD_AUDIT_INVALID")
     return {"build_id":build_id,"payload":doc,"payload_sha256":payload_sha,"job_id":job,
             "published_at":published,"available":available,"regime_label":label,
@@ -268,7 +296,10 @@ def replay(conn: Any, *, build_id: str) -> dict[str, Any]:
     """Reconstruct typed inputs and rerun the exact v5 classifier."""
     stored=read(conn,build_id=build_id)
     plain,typed=_inputs(stored["payload"]["classifier_inputs"])
-    if _json(plain)!=_json(stored["payload"]["classifier_inputs"]) or _json(classify(**typed))!=_json(stored["payload"]["result"]):
+    if (
+        _json(plain) != _json(stored["payload"]["classifier_inputs"])
+        or _json(classify(**typed)) != _json(stored["payload"]["result"])
+    ):
         raise InstitutionalRegimeGoldRejected("REGIME_EXACT_REPLAY_MISMATCH")
     return {"status":"REPLAYED","build_id":build_id,"payload_sha256":stored["payload_sha256"],
             "decision_eligibility_asserted":False}
