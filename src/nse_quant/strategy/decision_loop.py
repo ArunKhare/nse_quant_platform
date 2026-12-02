@@ -225,8 +225,8 @@ class DecisionLoop:
         if context_only_mode:
             if store is not None:
                 raise ValueError("context_only_DecisionLoop_must_not_receive_market_data_store")
-            stores = (decisions_store, paper_orders_store)
-            connections = tuple(getattr(item, "conn", None) for item in stores)
+            context_stores = (decisions_store, paper_orders_store)
+            connections = tuple(getattr(item, "conn", None) for item in context_stores)
             if any(connection is None for connection in connections):
                 raise ValueError("context_only_DecisionLoop_requires_owned_operational_stores")
             if len({id(connection) for connection in connections}) != 2:
@@ -234,8 +234,8 @@ class DecisionLoop:
         elif split_store_mode:
             if chain_snapshot_provider is None:
                 raise ValueError("split-store DecisionLoop requires an explicit chain_snapshot_provider")
-            stores = (store, decisions_store, paper_orders_store)
-            connections = tuple(getattr(item, "conn", None) for item in stores)
+            split_stores = (store, decisions_store, paper_orders_store)
+            connections = tuple(getattr(item, "conn", None) for item in split_stores)
             if any(connection is None for connection in connections):
                 raise ValueError("split-store DecisionLoop requires three connection-owning store adapters")
             if len({id(connection) for connection in connections}) != 3:
@@ -439,6 +439,7 @@ class DecisionLoop:
                     not isinstance(decision_context, dict)
                     or context_payload.get("publication_asserted") is not True
                     or context_payload.get("decision_eligibility_asserted") is not True
+                    or not isinstance(decision_context, dict)
                     or decision_context.get("decision_eligibility_asserted") is not True
                 ):
                     context_status = "decision_context_not_eligible"
