@@ -236,7 +236,7 @@ class DecisionEventPublisher:
     ) -> None:
         import socket
 
-        if host not in {"127.0.0.1", "localhost", "::1"}:
+        if host != "127.0.0.1":
             raise ValueError("decision_event_transport_must_bind_to_loopback")
         if not token or len(token) < 32 or not 1 <= port <= 65535:
             raise ValueError("decision_event_transport_configuration_invalid")
@@ -269,7 +269,7 @@ class DecisionEventPublisher:
         self._stop.set()
 
     def _run(self) -> None:
-        sock = None
+        sock: Any | None = None
         try:
             while not self._stop.is_set():
                 if sock is None:
@@ -330,7 +330,7 @@ class DecisionEventServer:
         import hmac
         import socketserver
 
-        if host not in {"127.0.0.1", "localhost", "::1"}:
+        if host != "127.0.0.1":
             raise ValueError("decision_event_transport_must_bind_to_loopback")
         if not token or len(token) < 32 or not 0 <= port <= 65535:
             raise ValueError("decision_event_transport_configuration_invalid")
@@ -347,6 +347,9 @@ class DecisionEventServer:
         class Handler(socketserver.StreamRequestHandler):
             def handle(self) -> None:
                 auth_line = self.rfile.readline(4097)
+                if len(auth_line) > 4096 or not auth_line.endswith(b"\\n"):
+                    owner._set_fault("DECISION_EVENT_AUTH_FRAME_INVALID")
+                    return
                 try:
                     auth = json.loads(auth_line)
                 except (json.JSONDecodeError, UnicodeDecodeError):
@@ -412,7 +415,8 @@ class DecisionEventServer:
 
     def close(self) -> None:
         self._stopping = True
-        self._server.shutdown()
+        if self._thread is not None:
+            self._server.shutdown()
         self._server.server_close()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
