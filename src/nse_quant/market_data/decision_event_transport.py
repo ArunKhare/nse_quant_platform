@@ -56,12 +56,16 @@ class MarketEventEnvelope:
         received_at: datetime,
         normalized_tick: dict[str, Any],
     ) -> MarketEventEnvelope:
+        if received_at.tzinfo is None or received_at.utcoffset() is None:
+            raise ValueError("market_event_received_at_must_be_aware")
         exchange_value = normalized_tick.get("exchange_ts") or normalized_tick.get("trade_ts")
         exchange_ts = exchange_value
         if isinstance(exchange_value, str):
             exchange_ts = datetime.fromisoformat(exchange_value)
         if exchange_ts is not None and not isinstance(exchange_ts, datetime):
             raise ValueError("market_event_exchange_ts_invalid")
+        if exchange_ts is not None and (exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None):
+            raise ValueError("market_event_exchange_ts_must_be_aware")
         payload_json = json.dumps(
             normalized_tick,
             sort_keys=True,
@@ -280,6 +284,9 @@ class DecisionEventPublisher:
                         sock = None
                         self._stop.wait(self._retry)
                         continue
+                if self.events.fault is not None:
+                    self.latch_fault(self.events.fault)
+                    break
                 event = self.events.get_nowait()
                 if event is None:
                     self._stop.wait(0.01)
