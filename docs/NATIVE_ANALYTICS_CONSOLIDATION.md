@@ -512,6 +512,27 @@ policy snapshot ID/hash, strategy version ID, policy identity and per-family
 evaluation IDs/hashes/source pins/roles. This provides an inspectable record of
 the context considered by the live consumer even while it remains ineligible.
 
+A read-only `medallion-strategy-context-adapter@1` now validates and projects
+the six Gold families into one strategy-facing observation document:
+- option-chain aggregate spot/expiry/ATM-IV/PCR/OI/expected-move fields become
+  the option-market feature projection;
+- spot Gold daily close/realized-volatility and multi-timeframe Gold interval
+  features remain separate contextual inputs;
+- HAR-RV retains its diagnostic-only and non-gate-eligible semantics;
+- VRP retains its native gate result as evidence, not as independent trading
+  authority;
+- institutional regime retains availability/label/reason as classified context.
+
+The adapter checks exact family scope, member-level false eligibility,
+symbol coherence, and point-in-time clock awareness/order. Its output always
+sets `decision_eligibility_asserted=false` and `execution_ready=false`.
+This is intentional: the current option-chain Gold member contains aggregate
+features, not individual option-leg quote marks, and the paper position
+lifecycle requires those marks to value each open leg. The adapter therefore
+does not construct a synthetic `ChainSnapshot`, does not fabricate quote
+marks, and is not used to authorize an entry or exit. The audit stores this
+observation-only projection alongside the exact immutable pins.
+
 This is a safety guard and first consumer-wiring step, **not completion of the
 DecisionLoop migration**. The legacy feature services and evidence plugins are
 still present and remain necessary for existing-position monitoring. The six
