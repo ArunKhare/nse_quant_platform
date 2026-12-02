@@ -172,12 +172,14 @@ def _verify_job(
     job_id: object,
     expected_command: str,
     knowledge_cutoff: datetime | None,
+    expected_scope: str | None = None,
+    expected_config_hash: str | None = None,
 ) -> None:
     if not isinstance(job_id, str) or not job_id:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_JOB_MISSING")
     jobs = conn.execute(
         """
-        SELECT command_name, actor_id, code_revision, created_at
+        SELECT command_name, actor_id, code_revision, created_at, scope_ref, config_hash
         FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
         """,
         [job_id],
@@ -200,6 +202,8 @@ def _verify_job(
         or any(char not in "0123456789abcdef" for char in jobs[0][2])
         or not isinstance(jobs[0][3], datetime)
         or jobs[0][3].tzinfo is None
+        or (expected_scope is not None and jobs[0][4] != expected_scope)
+        or (expected_config_hash is not None and jobs[0][5] != expected_config_hash)
         or [(row[0], row[1]) for row in events]
         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
         or (
@@ -322,6 +326,8 @@ def _option_chain_member(
         job_id=job_id,
         expected_command=OPTION_CHAIN_COMMAND,
         knowledge_cutoff=knowledge_cutoff,
+        expected_scope=f"sha256:{feature_revision_id}",
+        expected_config_hash=feature_context_sha,
     )
     return {
         "build_id": feature_revision_id,
@@ -461,6 +467,22 @@ def _gold_member(
         job_id=job_id,
         expected_command=MEMBER_COMMANDS[family],
         knowledge_cutoff=knowledge_cutoff,
+        expected_scope=(
+            f"NSE:{symbol}:{payload['session_date']}"
+            if family == "spot_features"
+            else (
+                f"NSE:{symbol}:{','.join(payload['timeframes'])}:{member_market.isoformat()}"
+                if family == "multi_timeframe"
+                else (
+                    f"NSE:{symbol}:{member_market.isoformat()}"
+                    if family == "har_rv"
+                    else None
+                )
+            )
+        ),
+        expected_config_hash=(
+            manifest if family in {"spot_features", "multi_timeframe", "har_rv"} else None
+        ),
     )
     return {
         "build_id": build_id,
