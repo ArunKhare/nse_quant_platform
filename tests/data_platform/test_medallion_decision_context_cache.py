@@ -114,3 +114,16 @@ def test_cache_requires_timezone_aware_decision_clock(
     cache = _cache(monkeypatch, [])
     with pytest.raises(ValueError, match="timezone_aware"):
         cache.get("NIFTY", datetime(2026, 12, 2, 8, 0))
+
+
+def test_cache_rejects_receipt_created_after_decision_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC)
+    record = _record(sequence=1)
+    record["received_at"] = (now + timedelta(seconds=1)).isoformat()
+    cache = _cache(monkeypatch, [record])
+
+    cache.refresh()
+
+    assert cache.get("NIFTY", now) is None
