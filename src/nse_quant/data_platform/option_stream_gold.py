@@ -450,7 +450,8 @@ def build_option_chain_features(
         observations = silver.execute(
             f"""
             SELECT source_ordinal, ts, underlying, expiry, strike, option_type,
-                   spot, ltp, bid, ask, volume, oi, iv, quality_status
+                   tradingsymbol, instrument_token, lot_size, spot, ltp, bid, ask,
+                   volume, oi, iv, delta, gamma, vega, theta, quote_status, quality_status
             FROM {obs_table}
             WHERE revision_id=?
             ORDER BY source_ordinal
@@ -466,6 +467,9 @@ def build_option_chain_features(
             "expiry",
             "strike",
             "option_type",
+            "tradingsymbol",
+            "instrument_token",
+            "lot_size",
             "spot",
             "ltp",
             "bid",
@@ -473,6 +477,11 @@ def build_option_chain_features(
             "volume",
             "oi",
             "iv",
+            "delta",
+            "gamma",
+            "vega",
+            "theta",
+            "quote_status",
             "quality_status",
         ]
         rows = [dict(zip(names, row, strict=True)) for row in observations]
