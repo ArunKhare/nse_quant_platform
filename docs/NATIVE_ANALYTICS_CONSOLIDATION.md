@@ -1,7 +1,7 @@
 # Native Analytics Storage Reconciliation
 
-**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold (QA passed), native multi-timeframe Gold (QA passed), and calibrated HAR-RV Gold v2 plus exact-pinned native VRP Gold (implementation committed; QA pending). The broader MD-03 contract remains open for native regimes and atomic common point-in-time publication. No sidecar retirement or writer cutover is authorized.  
-**Branch:** `feat/md02-native-surface-integration`  
+**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold (QA passed), native multi-timeframe Gold (QA passed), and calibrated HAR-RV Gold v2 plus exact-pinned native VRP Gold (implementation committed; QA pending). The current MD-03 consumer branch adds option-chain Gold v2 quote marks and conditional Gold-backed paper-position monitoring; its focused Windows QA is pending. The broader Item 11/12 cutover remains open, new-entry eligibility remains false, and no sidecar retirement or writer cutover is authorized.  
+**Branch:** `feat/md3-decision-context-cutover`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
 ## 1. Decision
