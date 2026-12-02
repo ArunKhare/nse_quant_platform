@@ -97,6 +97,10 @@ from nse_quant.strategy.canonical_risk_context import (
 )
 from nse_quant.strategy.exit_engine import ExitEngine
 from nse_quant.strategy.iron_condor import IronCondorMonitor
+from nse_quant.strategy.medallion_context_adapter import (
+    MedallionStrategyContextRejected,
+    adapt_medallion_decision_context,
+)
 from nse_quant.strategy.timing_filters import MultiTimeframeTimingFilter
 
 logger = logging.getLogger(__name__)
@@ -155,6 +159,12 @@ def _build_decision_context_audit(
             }
     policy = evidence_doc.get("policy_snapshot")
     policy_doc = policy if isinstance(policy, dict) else {}
+    try:
+        strategy_projection = adapt_medallion_decision_context(document)
+        strategy_projection_status = "PROJECTED_OBSERVATION_ONLY"
+    except MedallionStrategyContextRejected as exc:
+        strategy_projection = None
+        strategy_projection_status = str(exc)
     return {
         "status": status,
         "reason": reason,
@@ -175,6 +185,8 @@ def _build_decision_context_audit(
         "policy_id": policy_doc.get("policy_id"),
         "policy_version": policy_doc.get("policy_version"),
         "evaluation_pins": evaluation_pins,
+        "strategy_projection_status": strategy_projection_status,
+        "strategy_context_projection": strategy_projection,
         "decision_eligibility_asserted": False,
         "legacy_analytics_read": legacy_analytics_read,
     }
