@@ -171,7 +171,7 @@ def _verify_job(
     *,
     job_id: object,
     expected_command: str,
-    knowledge_cutoff: datetime,
+    knowledge_cutoff: datetime | None,
 ) -> None:
     if not isinstance(job_id, str) or not job_id:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_JOB_MISSING")
@@ -202,13 +202,19 @@ def _verify_job(
         or jobs[0][3].tzinfo is None
         or [(row[0], row[1]) for row in events]
         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
-        or any(
-            not isinstance(row[2], datetime)
-            or row[2].tzinfo is None
-            or row[2].astimezone(UTC) > knowledge_cutoff
-            for row in events
+        or (
+            knowledge_cutoff is not None
+            and any(
+                not isinstance(row[2], datetime)
+                or row[2].tzinfo is None
+                or row[2].astimezone(UTC) > knowledge_cutoff
+                for row in events
+            )
         )
-        or jobs[0][3].astimezone(UTC) > knowledge_cutoff
+        or (
+            knowledge_cutoff is not None
+            and jobs[0][3].astimezone(UTC) > knowledge_cutoff
+        )
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_AUDIT_INVALID")
 
@@ -762,7 +768,7 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         conn,
         job_id=job_id,
         expected_command=COMMAND,
-        knowledge_cutoff=_clock(published_at, "PUBLISHED_AT"),
+        knowledge_cutoff=None,
     )
     outbox = conn.execute(
         """
