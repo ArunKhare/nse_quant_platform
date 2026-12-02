@@ -371,39 +371,13 @@ def main() -> int:
             print("Native Black-76 IV30 provider:", native_iv30_provider_status)
             if settings.universe.underlying != settings.market_data.default_symbol:
                 raise ValueError("universe underlying and market-data capture symbol must match")
-            published_provider = PublishedMarketStateProvider(
-                required_expiries=settings.analytics.expiries_per_snapshot,
-            )
-            provider = published_provider
-            market_data_root = market_data_store_path().parent.parent
-            market_state_root = market_data_root / "market_state"
-            if settings.quack.enabled:
-                quack_session = connect_reader(
-                    f"quack:127.0.0.1:{settings.quack.port}",
-                    str(settings.quack.token),
-                )
-            snapshot_payload = read_published_market_state_payload(
-                market_state_root=market_state_root,
-                max_age_seconds=float(settings.runtime.stale_seconds),
-                quack_session=quack_session,
-                quack_max_age_seconds=(
-                    settings.quack.max_age_seconds if quack_session is not None else None
-                ),
-            )
-            market_store = open_market_state_snapshot_store(
-                market_state_root,
-                snapshot_payload,
-                max_age_seconds=float(settings.runtime.stale_seconds),
-                settings=settings,
-            )
-            published_provider.update(snapshot_payload)
-            active_snapshot_id = str(snapshot_payload["snapshot_id"])
-            spot_token = published_provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
             if symbols[0] != settings.market_data.default_symbol:
-                raise ValueError("requested symbol does not match the configured market-state capture symbol")
-            print("Published market-state root:", market_state_root)
-            print("Published market-state snapshot:", active_snapshot_id)
-            print("Live spot token:", settings.market_data.default_symbol, spot_token)
+                raise ValueError("requested symbol does not match the configured Medallion underlying")
+            # Live analytics come only from receipt-confirmed published Medallion
+            # context. Do not open market-state snapshots or the transitional DB.
+            provider = None
+            spot_token = None
+            print("Analytical input: receipt-confirmed six-family Medallion Gold context")
 
         stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
         stale_feature_max_age_seconds = 7 * 24 * 60 * 60
@@ -428,7 +402,7 @@ def main() -> int:
             if replay_directory is not None
             else open_paper_orders_store()
         )
-        if market_store is None or decisions_store is None or paper_orders_store is None:
+        if (replay_mode and market_store is None) or decisions_store is None or paper_orders_store is None:
             raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
         lifecycle_errors = PositionRepository(paper_orders_store.conn).validate_lifecycle_consistency()
         if lifecycle_errors:
@@ -483,7 +457,7 @@ def main() -> int:
                 required_expiries=settings.analytics.expiries_per_snapshot,
             )
             if replay_mode
-            else provider
+            else None
         )
         loop = DecisionLoop(
             store=market_store,
@@ -502,6 +476,7 @@ def main() -> int:
                 if decision_context_cache is not None
                 else None
             ),
+            context_only_mode=not replay_mode,
         )
 
         primary_symbol = symbols[0]
@@ -536,7 +511,7 @@ def main() -> int:
             f"Run ID: {run_id}\n"
             f"Symbol: {primary_symbol}\n"
             f"Duration: {args.seconds}s\n"
-            f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
+            f"Mode: {'isolated-replay' if replay_mode else 'medallion-context-paper'}",
         )
 
         feature_snapshot = loop.feature_service.latest(primary_symbol) if replay_mode else None
@@ -581,7 +556,7 @@ def main() -> int:
                 process_lock.release()
         raise
 
-    if market_store is None or decisions_store is None or paper_orders_store is None:
+    if (replay_mode and market_store is None) or decisions_store is None or paper_orders_store is None:
         raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
 
     loop_failed = False
