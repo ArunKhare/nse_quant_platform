@@ -614,6 +614,7 @@ def main() -> int:
             capture_thread.start()
         end_time = time.monotonic() + args.seconds
         result: dict[str, Any] = {}
+        last_decision_snapshot_id: str | None = None
         candle_minute: datetime | None = None
         spot_price: float | None = None
 
@@ -708,19 +709,26 @@ def main() -> int:
                         if isinstance(spot_price_value, (int, float)):
                             spot_price = float(spot_price_value)
 
-                if decision_event_server is not None and not snapshot_updated:
+                if decision_event_server is not None and (
+                    not decision_event_server.connected
+                    or decision_event_server.last_event is None
+                    or snapshot_id == last_decision_snapshot_id
+                ):
                     result = {
-                        "status": "awaiting_new_market_snapshot",
+                        "status": "awaiting_decision_event_or_new_snapshot",
                         "symbol": primary_symbol,
                         "event_id": (
                             decision_event_server.last_event.event_id
                             if decision_event_server.last_event is not None
                             else None
                         ),
+                        "event_transport_connected": decision_event_server.connected,
                     }
                 else:
                     with db_lock:
                         result = loop.run_once()
+                    if decision_event_server is not None:
+                        last_decision_snapshot_id = snapshot_id
                 print(result)
 
             except (
