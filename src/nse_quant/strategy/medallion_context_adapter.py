@@ -123,6 +123,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         or har.get("instrument") != f"NSE:{symbol}"
         or regime.get("underlying") != symbol
         or option_feature.get("underlying") != symbol
+        or option_feature.get("version") != option.get("version")
         or option_feature.get("quality_status") != "VALID"
     ):
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MEMBER_SYMBOL_MISMATCH")
