@@ -110,7 +110,7 @@ def test_updated_full_history_file_accepts_identical_overlap_and_appends_new_ses
             imported_at=first_import,
         )
         source.write_text(
-            HEADER + ROWS + "13-Feb-2021,23.045,23.5,22.8,23.1,23.045,0.055,0.24\\n",
+            HEADER + ROWS + "13-Feb-2021,23.045,23.5,22.8,23.1,23.045,0.055,0.24\n",
             encoding="utf-8",
         )
         second = import_csv(
@@ -124,4 +124,4 @@ def test_updated_full_history_file_accepts_identical_overlap_and_appends_new_ses
         assert history[0]["source_file_sha256"] == second["source_file_sha256"]
         assert history[0]["source_variant_count"] == 2
         assert history[-1]["trade_date"].isoformat() == "2021-02-13"
-        assert history[-1]["close"] == 16.9
+        assert history[-1]["close"] == 23.1
