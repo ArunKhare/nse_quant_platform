@@ -72,42 +72,38 @@ Medallion pipeline. The decision loop consumes published Gold context; it does
 not depend on a mutable market-data database.
 
 ```text
-Kite provider
-    |
-    v
-kite_stream — sole live market-data capture owner
-    |
-    v
-durable append-only capture handoff / intake journal
-    |
-    v
-Bronze -> Silver -> Gold
-    |        |       |
-    |        |       +-- spot features, option analytics, IV30, RV/VRP,
-    |        |           regimes, and other versioned analytical outputs
-    |        |
-    |        +-- normalized, validated, source-linked observations
-    |
-    +-- immutable original observations and capture provenance
+Kite provider / streaming session
+              |
+              v
+kite_stream — sole live market-data owner
+              |
+        normalize + sequence
+              |
+       +------+-----------------------------+
+       |                                    |
+       v                                    v
+bounded low-latency event path       durable capture handoff
+       |                                    |
+       v                                    v
+decision runtime / hot state         Medallion store owner
+       |                              Bronze -> Silver -> Gold
+       |                                    |
+       |                              immutable Gold context
+       |                                    |
+       +--------- latest valid context -----+
                      |
-                     v
-       atomic, point-in-time published decision context
+             strategy + pre-trade risk
                      |
-              +------+------+
-              |             |
-              v             v
-       decision runtime / paper_loop     dashboard
-              |                              |
-       strategy + pre-trade risk             |
-              |                              |
-       execution mode router                 |
-          /          \\                       |
-         v            v                       v
-    PaperBroker    KiteBroker          published context
-         |            |
-         +------ order lifecycle ------+
-                      |
-          decisions.duckdb + paper_orders.duckdb
+              execution mode router
+                  /        \\
+                 v          v
+           PaperBroker   KiteBroker
+                 |          |
+                 +-- order lifecycle --+
+                            |
+             decisions.duckdb + paper_orders.duckdb
+                            |
+                        dashboard
 ```
 
 The capture handoff is a bounded, durable transport/recovery boundary, not a
@@ -123,8 +119,8 @@ The target contains exactly three primary DuckDB databases:
 | Database | Owner | Responsibility |
 |---|---|---|
 | `medallion.duckdb` | Medallion store owner | Bronze, Silver, Gold, evidence evaluations, publication manifests and versioned feature bundles |
-| `decisions.duckdb` | `paper_loop` | Decisions, consumed evidence, policy snapshots, eligibility and decision audit |
-| `paper_orders.duckdb` | `paper_loop` | Paper orders, fills, positions, exits and order lifecycle |
+| `decisions.duckdb` | execution runtime (`paper_loop` process) | Decisions, consumed evidence, policy snapshots, eligibility, authorization and decision audit |
+| `paper_orders.duckdb` | execution runtime (`paper_loop` process) | Paper/live order intents, broker acknowledgements, fills, positions, exits and order lifecycle |
 
 Bronze, Silver and Gold are separate schemas and governed write contracts
 inside `medallion.duckdb`; they are not separate primary databases in the
@@ -204,8 +200,9 @@ acceptance, Quack activation or production authorization.
 - Quack, when enabled, serves only its exact authorized snapshot contracts;
   its service owns its own serving files/slots and does not become the
   authoritative Medallion store.
-- `paper_loop` is the sole writer of `decisions.duckdb` and
-  `paper_orders.duckdb`. The dashboard does not write to either database.
+- The execution runtime (`paper_loop` process) is the sole writer of
+  `decisions.duckdb` and `paper_orders.duckdb` in both paper and live modes.
+  The dashboard does not write to either database.
 - Redis must not be used to coordinate DuckDB writer ownership or replace
   operating-system/process locks.
 - Tests use isolated temporary stores and must not access live operational
