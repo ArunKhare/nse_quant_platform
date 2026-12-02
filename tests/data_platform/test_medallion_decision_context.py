@@ -23,13 +23,19 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _job(ledger: AuditLedger, command: str, scope: str) -> str:
+def _job(
+    ledger: AuditLedger,
+    command: str,
+    scope: str,
+    *,
+    config_hash: str = "b" * 64,
+) -> str:
     job_id = ledger.plan_job(
         command_name=command,
         actor_id="context-test",
         scope_ref=scope,
         code_revision="a" * 40,
-        config_hash="b" * 64,
+        config_hash=config_hash,
     )
     with ledger.execution(job_id):
         pass
@@ -83,8 +89,28 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
         "institutional_regime": context.MEMBER_COMMANDS["institutional_regime"],
     }
     job_ids = {
-        family: _job(ledger, command, f"NSE:NIFTY:{family}")
-        for family, command in commands.items()
+        "spot_features": _job(
+            ledger,
+            commands["spot_features"],
+            f"NSE:NIFTY:{market.date().isoformat()}",
+            config_hash="a" * 64,
+        ),
+        "multi_timeframe": _job(
+            ledger,
+            commands["multi_timeframe"],
+            f"NSE:NIFTY:15m,60m:{market.isoformat()}",
+            config_hash="c" * 64,
+        ),
+        "har_rv": _job(
+            ledger,
+            commands["har_rv"],
+            f"NSE:NIFTY:{market.isoformat()}",
+            config_hash="d" * 64,
+        ),
+        "vrp": _job(ledger, commands["vrp"], "NSE:NIFTY:vrp"),
+        "institutional_regime": _job(
+            ledger, commands["institutional_regime"], "NSE:NIFTY:regime"
+        ),
     }
 
     silver_revision = "e" * 64
@@ -119,7 +145,10 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
         )
     )
     option_job = _job(
-        ledger, context.OPTION_CHAIN_COMMAND, f"sha256:{option_id}"
+        ledger,
+        context.OPTION_CHAIN_COMMAND,
+        f"sha256:{option_id}",
+        config_hash=_sha(option_raw),
     )
     job_ids["option_chain"] = option_job
     knowledge = datetime.now(UTC)
