@@ -555,3 +555,28 @@ blocked by the false eligibility contract. The remaining cutover must remove
 that fallback only after all-position coverage, point-in-time replay, mark
 parity, freshness, restart, rollback and all-consumer acceptance gates pass.
 No legacy database or sidecar is deleted by this step.
+
+
+## Multi-expiry option-chain cohort contract (2026-12-02)
+
+A first, additive cohort contract is now implemented in
+`medallion_option_chain_cohort.py`. It assembles a deterministic envelope
+from exact, already-published `option_chain_features@2` revisions. It does
+not mutate those revisions or promote their observations to a new source of
+truth. Each expiry retains its Gold build ID, payload hash, source-manifest
+hash, job ID, Silver revision/context hash and Bronze recording pins.
+
+The assembler enforces a shared underlying and point-in-time cutoff, unique
+expiry revisions, valid Silver audit status, complete quote-mark projections,
+expiry/timestamp coherence, valid contract identity and globally unique
+instrument tokens across the cohort. Expiries are canonically ordered and the
+cohort ID/payload hash are deterministic. The output remains explicitly
+`decision_eligibility_asserted=false`.
+
+This is the cohort data contract and deterministic assembler only. The live
+decision-context publisher still selects one option-chain feature revision,
+and `ChainSnapshot`/position monitoring still operate on one expiry at a
+time. The cohort is not yet wired into the published context or paper-loop
+monitoring. Do not remove the snapshot-history fallback or claim multi-expiry
+monitoring coverage until owner persistence/publication, per-expiry monitoring
+integration, mark parity, freshness, restart and replay tests are complete.
