@@ -346,7 +346,10 @@ class DecisionEventPublisher:
 class DecisionEventServer:
     """Authenticated loopback receiver with session sequence continuity checks."""
 
-    def __init__(self, *, host: str, port: int, token: str, on_event: Any) -> None:
+    def __init__(
+        self, *, host: str, port: int, token: str, on_event: Any,
+        on_fault: Any | None = None,
+    ) -> None:
         import hmac
         import socketserver
 
@@ -356,6 +359,7 @@ class DecisionEventServer:
             raise ValueError("decision_event_transport_configuration_invalid")
         self.token = token
         self.on_event = on_event
+        self.on_fault = on_fault
         self._hmac = hmac
         self._lock = threading.Lock()
         self._fault: str | None = None
@@ -409,10 +413,14 @@ class DecisionEventServer:
         self._thread: threading.Thread | None = None
 
     def _set_fault(self, reason: str) -> None:
+        notify = False
         with self._lock:
             self._connected.clear()
             if self._fault is None and not self._stopping:
                 self._fault = reason
+                notify = True
+        if notify and self.on_fault is not None:
+            self.on_fault(reason)
 
     def _accept(self, event: MarketEventEnvelope) -> None:
         with self._lock:
