@@ -1,0 +1,174 @@
+"""Low-latency receipt-confirmed decision-context cache for paper_loop.
+
+The cache is populated only from the durable relay after paper_loop has
+committed the inbox row and the matching receipt exists. It never opens
+Medallion DuckDB and never grants decision or execution eligibility.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nse_quant.data_platform import medallion_decision_context_relay
+
+_REQUIRED_FAMILIES = frozenset(
+    {
+        "spot_features",
+        "multi_timeframe",
+        "har_rv",
+        "vrp",
+        "institutional_regime",
+        "option_chain",
+    }
+)
+
+
+def _aware_clock(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+class MedallionDecisionContextCache:
+    """O(1) decision-time reads over a refreshed receipt-confirmed context cache."""
+
+    def __init__(
+        self,
+        *,
+        relay_root: Path,
+        max_age_seconds: float,
+        read_limit: int = 100,
+    ) -> None:
+        if max_age_seconds <= 0:
+            raise ValueError("decision_context_max_age_must_be_positive")
+        if not 1 <= read_limit <= 1000:
+            raise ValueError("decision_context_read_limit_invalid")
+        self.relay_root = relay_root
+        self.max_age_seconds = float(max_age_seconds)
+        self.read_limit = read_limit
+        self._lock = threading.RLock()
+        self._records: dict[str, dict[str, Any]] = {}
+        self._last_refresh_at: datetime | None = None
+        self._last_refresh_count = 0
+
+    def refresh(self) -> int:
+        """Refresh once from the durable relay; safe to call after inbox consumption."""
+        records = medallion_decision_context_relay.read_received_contexts(
+            relay_root=self.relay_root,
+            limit=self.read_limit,
+        )
+        latest: dict[str, dict[str, Any]] = {}
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            symbol = record.get("symbol")
+            payload = record.get("payload")
+            if not isinstance(symbol, str) or not symbol or not isinstance(payload, dict):
+                continue
+            members = payload.get("members")
+            if (
+                payload.get("symbol") != symbol
+                or payload.get("publication_asserted") is not True
+                or payload.get("decision_eligibility_asserted") is not False
+                or record.get("decision_eligibility_asserted") is not False
+                or not isinstance(members, dict)
+                or set(members) != _REQUIRED_FAMILIES
+            ):
+                continue
+            market_as_of = _aware_clock(payload.get("market_as_of"))
+            knowledge_cutoff = _aware_clock(payload.get("knowledge_cutoff"))
+            if market_as_of is None or knowledge_cutoff is None or market_as_of > knowledge_cutoff:
+                continue
+            current = latest.get(symbol)
+            sequence = record.get("publication_seq")
+            current_sequence = current.get("publication_seq", 0) if current else 0
+            if type(sequence) is not int or sequence <= current_sequence:
+                continue
+            latest[symbol] = record
+        with self._lock:
+            for symbol, record in latest.items():
+                current = self._records.get(symbol)
+                if current is None or record["publication_seq"] >= current.get("publication_seq", 0):
+                    self._records[symbol] = record
+            self._last_refresh_at = datetime.now(UTC)
+            self._last_refresh_count = len(latest)
+        return len(latest)
+
+    def get(self, symbol: str, as_of: datetime) -> dict[str, Any] | None:
+        """Return the cached point-in-time context only when still fresh."""
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("decision_context_as_of_must_be_timezone_aware")
+        cutoff = as_of.astimezone(UTC)
+        with self._lock:
+            record = self._records.get(symbol)
+        if record is None:
+            return None
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            return None
+        market_as_of = _aware_clock(payload.get("market_as_of"))
+        knowledge_cutoff = _aware_clock(payload.get("knowledge_cutoff"))
+        if market_as_of is None or knowledge_cutoff is None:
+            return None
+        age = (cutoff - market_as_of).total_seconds()
+        if (
+            market_as_of > cutoff
+            or knowledge_cutoff > cutoff
+            or age < 0
+            or age > self.max_age_seconds
+        ):
+            return None
+        return record
+
+    def diagnostics(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "cached_symbols": sorted(self._records),
+                "last_refresh_at": (
+                    self._last_refresh_at.isoformat() if self._last_refresh_at is not None else None
+                ),
+                "last_refresh_count": self._last_refresh_count,
+                "read_mode": "in_memory",
+                "decision_eligibility_granted": False,
+            }
+
+
+def warmup_decision_context(
+    *,
+    cache: MedallionDecisionContextCache,
+    decisions_conn: Any,
+    relay_root: Path,
+    symbol: str,
+    timeout_seconds: float,
+    poll_seconds: float = 0.25,
+) -> dict[str, Any] | None:
+    """Bounded startup warmup: receive, receipt, cache, then freshness-check.
+
+    Timeout is deliberately non-fatal. The caller starts in a fail-closed
+    state and retries on normal relay cycles; it must not block startup forever.
+    """
+    if timeout_seconds < 0 or poll_seconds <= 0:
+        raise ValueError("decision_context_warmup_timing_invalid")
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        medallion_decision_context_relay.consume_pending(
+            decisions_conn,
+            relay_root=relay_root,
+        )
+        cache.refresh()
+        record = cache.get(symbol, datetime.now(UTC))
+        if record is not None:
+            return record
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(poll_seconds, remaining))
