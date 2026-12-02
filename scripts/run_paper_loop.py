@@ -568,7 +568,7 @@ def main() -> int:
     capture_thread: threading.Thread | None = None
 
     try:
-        if not replay_mode and settings.decision_event_transport.enabled:
+        if replay_mode and settings.decision_event_transport.enabled:
             decision_event_server = DecisionEventServer(
                 host=settings.decision_event_transport.host,
                 port=settings.decision_event_transport.port,
