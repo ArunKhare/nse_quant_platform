@@ -59,6 +59,7 @@ class MedallionDecisionContextCache:
         self._records: dict[str, dict[str, Any]] = {}
         self._last_refresh_at: datetime | None = None
         self._last_refresh_count = 0
+        self._last_refresh_error: str | None = None
 
     def refresh(self) -> int:
         """Refresh once from the durable relay; safe to call after inbox consumption."""
@@ -101,6 +102,7 @@ class MedallionDecisionContextCache:
                     self._records[symbol] = record
             self._last_refresh_at = datetime.now(UTC)
             self._last_refresh_count = len(latest)
+            self._last_refresh_error = None
         return len(latest)
 
     def get(self, symbol: str, as_of: datetime) -> dict[str, Any] | None:
@@ -131,6 +133,11 @@ class MedallionDecisionContextCache:
             return None
         return record
 
+    def note_refresh_error(self, exc: Exception) -> None:
+        """Expose the last relay/cache refresh failure without failing startup."""
+        with self._lock:
+            self._last_refresh_error = f"{type(exc).__name__}: {str(exc)[:240]}"
+
     def diagnostics(self) -> dict[str, Any]:
         with self._lock:
             return {
@@ -139,6 +146,7 @@ class MedallionDecisionContextCache:
                     self._last_refresh_at.isoformat() if self._last_refresh_at is not None else None
                 ),
                 "last_refresh_count": self._last_refresh_count,
+                "last_refresh_error": self._last_refresh_error,
                 "read_mode": "in_memory",
                 "decision_eligibility_granted": False,
             }
@@ -168,10 +176,10 @@ def warmup_decision_context(
                 relay_root=relay_root,
             )
             cache.refresh()
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # Startup warmup must not prevent position monitoring from starting.
-            # The normal relay cycle retries and records the operational fault.
-            pass
+            # The normal relay cycle retries; retain the fault for startup diagnostics.
+            cache.note_refresh_error(exc)
         record = cache.get(symbol, datetime.now(UTC))
         if record is not None:
             return record
