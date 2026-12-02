@@ -568,6 +568,7 @@ def main() -> int:
                 port=settings.decision_event_transport.port,
                 token=str(settings.decision_event_transport.token),
                 on_event=lambda event: decision_event_wakeup.set(),
+                on_fault=lambda reason: decision_event_wakeup.set(),
             )
             decision_event_server.start()
             print(
