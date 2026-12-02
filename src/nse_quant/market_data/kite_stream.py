@@ -790,6 +790,7 @@ def main() -> int:
 
         def on_ticks(client, ticks):
             received_at = datetime.now(UTC)
+            decision_events: list[tuple[int, dict[str, Any]]] = []
             _submit_capture_intake_ticks(
                 capture_intake_worker,
                 ticks,
@@ -802,11 +803,7 @@ def main() -> int:
                     normalized_quote = quote.model_dump(mode="json")
                     state[token] = normalized_quote
                     if decision_event_publisher is not None:
-                        decision_event_publisher.publish(
-                            token,
-                            normalized_quote,
-                            received_at=received_at,
-                        )
+                        decision_events.append((token, normalized_quote))
                     if token == spot_token:
                         completed_spot_candles.extend(
                             aggregator.update(
