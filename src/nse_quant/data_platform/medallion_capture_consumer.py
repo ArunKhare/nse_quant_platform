@@ -50,13 +50,13 @@ from nse_quant.data_platform.medallion_har_rv_gold import (
     publish_har_rv_gold,
 )
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
-from nse_quant.data_platform.medallion_regime_assembler import (
-    RegimeSourceUnavailable,
-    assemble_regime_inputs,
-)
 from nse_quant.data_platform.medallion_market_candles import (
     initialize_market_candles_silver,
     normalize_historical_candle_session,
+)
+from nse_quant.data_platform.medallion_regime_assembler import (
+    RegimeSourceUnavailable,
+    assemble_regime_inputs,
 )
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
@@ -3389,7 +3389,6 @@ class MedallionCaptureConsumer:
                         )
                     try:
                         outcomes.extend(self._run_har_rv_gold_cycle(conn))
-                        outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -3520,6 +3519,17 @@ class MedallionCaptureConsumer:
                                     }:
                                         last_surface_snapshot_at[underlying] = str(surface_outcome["snapshot_as_of"])
                             next_surface_retry_at = time.monotonic() + 30.0
+                    try:
+                        outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
+                    except Exception as exc:
+                        outcomes.append(
+                            {
+                                "status": "INSTITUTIONAL_REGIME_GOLD_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     for outcome in outcomes:
                         outcome_identity = str(
                             outcome.get(

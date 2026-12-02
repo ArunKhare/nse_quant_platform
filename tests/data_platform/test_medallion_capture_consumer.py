@@ -1189,15 +1189,12 @@ def test_owner_black76_gold_schedule_is_durable_and_idempotent(tmp_path, monkeyp
         conn.close()
 
 
-
-
 def test_regime_owner_schedule_persists_blocked_source_and_respects_cadence(tmp_path):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
     consumer = _consumer(tmp_path, journal_root)
     consumer.native_surface_underlyings = ("NIFTY",)
     consumer.trading_calendar = NSETradingCalendar()
-    db_path = tmp_path / "medallion" / "medallion.duckdb"
     first_at = datetime(2026, 12, 2, 6, 0, tzinfo=UTC)
     conn, _store, _ledger = consumer._open_store()
     try:

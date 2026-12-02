@@ -183,7 +183,10 @@ def _daily_bars(
             volume=float(sum(int(row[9]) for row in candles)),
         )
         session_manifest = [
-            [str(row[0]), str(row[1]), str(row[2]), str(row[3]), row[4].isoformat()]
+            [
+                str(row[0]), str(row[1]), str(row[2]), str(row[3]),
+                row[4].isoformat(), _aware(row[10], "daily_candle_recorded_at_invalid").isoformat(),
+            ]
             for row in candles
         ]
         complete.append((bar, _sha(session_manifest)))
@@ -262,6 +265,7 @@ def assemble_regime_inputs(
     except (KeyError, TypeError, ValueError) as exc:
         raise RegimeSourceUnavailable("native_surface_result_shape_invalid") from exc
 
+    medallion_india_vix_history.initialize(conn)
     vix_rows = medallion_india_vix_history.read_eod_history(conn, as_of=cutoff)
     if len(vix_rows) < VIX_HISTORY_COUNT + 1:
         raise RegimeSourceUnavailable("insufficient_india_vix_eod_history")
