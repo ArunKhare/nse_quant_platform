@@ -107,6 +107,78 @@ def _isoformat_utc(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+def _build_decision_context_audit(
+    record: object,
+    *,
+    status: str,
+    reason: str,
+    legacy_analytics_read: bool,
+) -> dict[str, Any]:
+    """Project immutable Gold/evidence pins into the durable decisions audit."""
+    context = record if isinstance(record, dict) else {}
+    payload = context.get("payload")
+    document = payload if isinstance(payload, dict) else {}
+    members = document.get("members")
+    member_pins: dict[str, Any] = {}
+    if isinstance(members, dict):
+        for family, member in members.items():
+            if not isinstance(member, dict):
+                continue
+            member_pins[str(family)] = {
+                key: member.get(key)
+                for key in (
+                    "build_id",
+                    "version",
+                    "payload_sha256",
+                    "source_manifest_sha256",
+                    "job_id",
+                    "source_pins",
+                )
+            }
+    evidence = document.get("evidence")
+    evidence_doc = evidence if isinstance(evidence, dict) else {}
+    evaluations = evidence_doc.get("evaluations")
+    evaluation_pins = {
+        str(family): {
+            key: reference.get(key)
+            for key in (
+                "evaluation_id",
+                "evaluation_sha256",
+                "source_build_id",
+                "source_payload_sha256",
+                "role",
+            )
+        }
+        for family, reference in evaluations.items()
+        if isinstance(reference, dict)
+    } if isinstance(evaluations, dict) else {}
+    policy = evidence_doc.get("policy_snapshot")
+    policy_doc = policy if isinstance(policy, dict) else {}
+    return {
+        "status": status,
+        "reason": reason,
+        "bundle_id": context.get("bundle_id"),
+        "payload_sha256": context.get("payload_sha256"),
+        "symbol": document.get("symbol") or context.get("symbol"),
+        "market_as_of": document.get("market_as_of"),
+        "knowledge_cutoff": document.get("knowledge_cutoff"),
+        "publication_seq": context.get("publication_seq"),
+        "feature_set_version": document.get("feature_set_version"),
+        "member_manifest_sha256": document.get("member_manifest_sha256"),
+        "member_pins": member_pins,
+        "evidence_registry_version": evidence_doc.get("registry_version"),
+        "policy_snapshot_id": evidence_doc.get("policy_snapshot_id"),
+        "policy_snapshot_sha256": evidence_doc.get("policy_snapshot_sha256"),
+        "strategy_id": policy_doc.get("strategy_id"),
+        "strategy_version_id": policy_doc.get("strategy_version_id"),
+        "policy_id": policy_doc.get("policy_id"),
+        "policy_version": policy_doc.get("policy_version"),
+        "evaluation_pins": evaluation_pins,
+        "decision_eligibility_asserted": False,
+        "legacy_analytics_read": legacy_analytics_read,
+    }
+
+
 class DecisionLoop:
     def __init__(
         self,
@@ -336,22 +408,12 @@ class DecisionLoop:
                     context_status = "decision_context_contract_unapproved"
                     context_reason = "eligible_context_requires_approved_strategy_adapter"
 
-            context_audit = {
-                "status": context_status,
-                "reason": context_reason,
-                "bundle_id": (
-                    decision_context.get("bundle_id")
-                    if isinstance(decision_context, dict)
-                    else None
-                ),
-                "payload_sha256": (
-                    decision_context.get("payload_sha256")
-                    if isinstance(decision_context, dict)
-                    else None
-                ),
-                "decision_eligibility_asserted": False,
-                "legacy_analytics_read": False,
-            }
+            context_audit = _build_decision_context_audit(
+                decision_context,
+                status=context_status,
+                reason=context_reason,
+                legacy_analytics_read=False,
+            )
             self.decisions.save_system_event(
                 run_id=self.run_id,
                 event_type="decision_context_entry_gate",
@@ -604,21 +666,12 @@ class DecisionLoop:
                     context_status = "decision_context_contract_unapproved"
                     context_reason = "eligible_context_requires_approved_strategy_adapter"
 
-            context_audit = {
-                "status": context_status,
-                "reason": context_reason,
-                "bundle_id": (
-                    decision_context.get("bundle_id")
-                    if isinstance(decision_context, dict)
-                    else None
-                ),
-                "payload_sha256": (
-                    decision_context.get("payload_sha256")
-                    if isinstance(decision_context, dict)
-                    else None
-                ),
-                "decision_eligibility_asserted": False,
-            }
+            context_audit = _build_decision_context_audit(
+                decision_context,
+                status=context_status,
+                reason=context_reason,
+                legacy_analytics_read=False,
+            )
             self.decisions.save_system_event(
                 run_id=self.run_id,
                 event_type="decision_context_entry_gate",
