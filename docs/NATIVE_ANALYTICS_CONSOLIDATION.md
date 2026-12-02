@@ -499,10 +499,15 @@ received bundle identity and fails closed for new entries when context is
 missing, stale, or not decision-eligible. With no open positions, this gate now
 runs before `SpotFeatureService`, feature availability, legacy feature stores,
 or evidence plugins are read; the audit records
-`legacy_analytics_read=false`. When positions are already open, the existing
-market/position monitoring and exit path is retained, and the later entry gate
-records `legacy_analytics_read=true`. Isolated replay and legacy compatibility
-runners without the live context provider retain their existing behavior.
+`legacy_analytics_read=false`. When positions are already open, the loop first
+tries the exact Gold context path described below. If complete, fresh quote
+marks cover every open leg at the position expiry, it monitors and evaluates
+exits from that immutable context and records `legacy_analytics_read=false`.
+If the context is missing, incomplete, stale, or does not cover every leg, the
+existing legacy monitoring path remains a compatibility fallback; the later
+entry gate still blocks new proposals and records `legacy_analytics_read=true`.
+Isolated replay and legacy compatibility runners without the live context
+provider retain their existing behavior.
 
 The decisions audit now projects exact immutable context pins without copying
 the full Gold payload: bundle ID/hash and publication sequence, market and
@@ -524,22 +529,29 @@ the six Gold families into one strategy-facing observation document:
 - institutional regime retains availability/label/reason as classified context.
 
 The adapter checks exact family scope, member-level false eligibility,
-symbol coherence, and point-in-time clock awareness/order. Its output always
-sets `decision_eligibility_asserted=false` and `execution_ready=false`.
-This is intentional: the current option-chain Gold member contains aggregate
-features, not individual option-leg quote marks, and the paper position
-lifecycle requires those marks to value each open leg. The adapter therefore
-does not construct a synthetic `ChainSnapshot`, does not fabricate quote
-marks, and is not used to authorize an entry or exit. The audit stores this
-observation-only projection alongside the exact immutable pins.
+source build/evaluation/policy pin coherence, symbol coherence, and
+point-in-time clock awareness/order. It maps Gold metrics into the canonical
+`MarketFeatures` model without treating HAR-RV's diagnostic forecast as a
+gate input. Its output always sets
+`decision_eligibility_asserted=false` and `execution_ready=false`.
 
-This is a safety guard and first consumer-wiring step, **not completion of the
-DecisionLoop migration**. The legacy feature services and evidence plugins are
-still present and remain necessary for existing-position monitoring. The six
-Gold members have not yet been adapted into the strategy's canonical
-feature/evidence interfaces; no entry can be enabled merely by receiving a
-bundle. The remaining cutover must implement and test the versioned strategy
-adapter, switch exit/position monitoring to approved source context, and remove
-legacy analytics reads only after parity, replay, freshness, rollback and
-all-consumer acceptance gates pass. No legacy database or sidecar is deleted
-by this guard.
+To support safe existing-position valuation, option-chain Gold is now versioned
+as `option_chain_features@2`. Its feature context carries a complete-or-explicitly
+incomplete quote-mark projection with instrument token, trading symbol,
+expiry, strike, option type, lot size, LTP, bid/ask, volume, OI, IV/Greeks,
+source timestamp and quality status. These are projected from the exact
+normalized Silver revision; Bronze/Silver remain the source-of-truth layers.
+The adapter constructs a typed `ChainSnapshot` only when every quote mark is
+present, valid, unique and belongs to the same symbol/expiry/time cohort. The
+live loop uses that snapshot for existing-position monitoring only when every
+open leg is covered and the full quote cohort passes freshness checks. It does
+not fabricate missing marks or grant entry/exit authority; normal exit policy
+still decides whether a covered position should close.
+
+This is a staged consumer migration, **not completion of Item 11/12**. Gold
+monitoring is conditional and the legacy monitoring fallback remains active
+for uncovered or unavailable cohorts. New-entry strategy evaluation is still
+blocked by the false eligibility contract. The remaining cutover must remove
+that fallback only after all-position coverage, point-in-time replay, mark
+parity, freshness, restart, rollback and all-consumer acceptance gates pass.
+No legacy database or sidecar is deleted by this step.
