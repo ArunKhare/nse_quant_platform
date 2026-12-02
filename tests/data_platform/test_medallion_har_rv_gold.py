@@ -179,7 +179,9 @@ def test_har_rv_gold_does_not_publish_when_model_is_unavailable(monkeypatch) -> 
         as_of = _seed(conn)
         result = _build(conn, as_of)
         assert result["status"] == "HAR_MODEL_UNAVAILABLE"
-        assert conn.execute('SELECT count(*) FROM "gold"."har_rv_builds_v2"').fetchone()[0] == 0
+        row = conn.execute('SELECT count(*) FROM "gold"."har_rv_builds_v2"').fetchone()
+        assert row is not None
+        assert row[0] == 0
     finally:
         conn.close()
 
