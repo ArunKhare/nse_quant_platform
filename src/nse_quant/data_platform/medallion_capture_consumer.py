@@ -3166,16 +3166,18 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol, token],
             ).fetchone()
-            multi = conn.execute(
-                """
-                SELECT last_build_id,last_status
-                FROM medallion_audit.multi_timeframe_gold_schedule
-                WHERE symbol=? AND instrument_token=? AND timeframe_key=?
-                """,
-                [symbol, token, timeframe_key],
-            ).fetchone()
-            if timeframe_key
-            else None
+            multi = (
+                conn.execute(
+                    """
+                    SELECT last_build_id,last_status
+                    FROM medallion_audit.multi_timeframe_gold_schedule
+                    WHERE symbol=? AND instrument_token=? AND timeframe_key=?
+                    """,
+                    [symbol, token, timeframe_key],
+                ).fetchone()
+                if timeframe_key
+                else None
+            )
             har = conn.execute(
                 """
                 SELECT last_build_id,last_status
