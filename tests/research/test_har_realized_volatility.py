@@ -10,6 +10,8 @@ from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.research.har_realized_volatility import (
     HAR_RV_HORIZON_DAYS,
+    HAR_RV_FORECAST_SESSIONS,
+    HAR_FORECAST_SESSIONS,
     HAR_RV_MEASURE,
     HAR_RV_METHOD,
     HAR_RV_VERSION,
@@ -166,3 +168,8 @@ def test_store_reader_returns_only_bounded_point_in_time_one_minute_candles(tmp_
         ]
     finally:
         store.close()
+
+
+def test_har_rv_forecast_session_constant_contract() -> None:
+    assert HAR_RV_FORECAST_SESSIONS == 21
+    assert HAR_FORECAST_SESSIONS == HAR_RV_FORECAST_SESSIONS
