@@ -784,7 +784,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     expected_id = _sha(_canonical([
         VERSION, underlying, as_of_clock.isoformat(), knowledge_clock.isoformat(),
-        iv_id, iv_sha, har_id, har_sha, configured_minimum,
+        iv_id, iv_sha, iv_job, har_id, har_sha, configured_minimum,
         max_age, max_daily_age, digest,
     ]))
     if expected_id != build_id or not isinstance(job_id, str) or not job_id:
