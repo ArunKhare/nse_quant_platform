@@ -14,6 +14,7 @@ import plotly.graph_objects as go
 from dash import Dash, Input, Output, callback_context, dcc, html
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.live_snapshot import read_live_snapshot
 
@@ -724,6 +725,11 @@ app.layout = html.Div(
             html.Div(id="strategy-eligibility"),
             "Latest iron_condor_monitor regime and IV-rank eligibility",
         ),
+        section_card(
+            "Published Medallion decision context",
+            html.Div(id="decision-context"),
+            "Receipt-confirmed immutable Gold/feature pins delivered to paper_loop; read-only evidence view",
+        ),
         html.Div(id="data-quality"),
         section_card(
             "IV smile",
@@ -769,6 +775,7 @@ app.layout = html.Div(
     Output("safety-banner", "children"),
     Output("market-metrics", "children"),
     Output("strategy-eligibility", "children"),
+    Output("decision-context", "children"),
     Output("data-quality", "children"),
     Output("iv-smile", "figure"),
     Output("market-features", "children"),
@@ -777,11 +784,19 @@ app.layout = html.Div(
 )
 def refresh_dashboard(_n_intervals: int):
     snapshot = read_live_snapshot()
+    try:
+        contexts = medallion_decision_context_relay.read_received_contexts(
+            relay_root=settings.medallion.root_path / "decision_context_relay",
+        )
+        context_view = decision_context_section(contexts)
+    except Exception as exc:  # noqa: BLE001
+        context_view = empty_state(f"Medallion context unavailable: {type(exc).__name__}")
 
     return (
         safety_banner(snapshot),
         market_metric_cards(snapshot),
         strategy_eligibility_section(snapshot),
+        context_view,
         data_quality_section(snapshot),
         iv_smile_figure(snapshot),
         market_features_table(snapshot),
@@ -816,6 +831,45 @@ def control_kill_switch(
 
     return ""
 
+
+
+
+def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
+    """Render receipt-confirmed Medallion context without deriving decisions."""
+    if not contexts:
+        return empty_state("No receipt-confirmed Medallion decision context is available yet.")
+
+    cards: list[html.Div] = []
+    for context in contexts:
+        payload = context.get("payload") or {}
+        members = payload.get("members") or {}
+        rows = []
+        for family in ("spot_features", "multi_timeframe", "har_rv", "vrp", "institutional_regime", "option_chain"):
+            member = members.get(family) or {}
+            build_id = member.get("build_id", "UNAVAILABLE")
+            rows.append([family.replace("_", " ").title(), str(build_id)])
+        cards.append(
+            html.Div(
+                [
+                    html.H3(f"{context.get('symbol', 'UNKNOWN')} · publication {context.get('publication_seq', '—')}"),
+                    html.P(f"Bundle: {context.get('bundle_id', '—')}"),
+                    html.P(f"Market as of: {format_time(payload.get('market_as_of'))}"),
+                    html.P(f"Knowledge cutoff: {format_time(payload.get('knowledge_cutoff'))}"),
+                    html.P(f"Received by paper_loop: {format_time(context.get('received_at'))}"),
+                    data_table(["Context family", "Exact immutable build ID"], rows),
+                    html.P("Publication confirmed · decision eligibility asserted: FALSE"),
+                ],
+                style={
+                    "backgroundColor": "#0f172a",
+                    "border": f"1px solid {CARD_BORDER}",
+                    "borderRadius": "10px",
+                    "padding": "16px",
+                    "marginBottom": "12px",
+                    "overflowX": "auto",
+                },
+            )
+        )
+    return html.Div(cards)
 
 def run() -> None:
     app.run(

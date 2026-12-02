@@ -214,3 +214,41 @@ def test_relay_rejects_tampered_payload_and_mismatched_receipt(
     finally:
         source.close()
         decisions.close()
+
+
+def test_read_received_contexts_exposes_only_receipt_confirmed_contexts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        assert relay.read_received_contexts(relay_root=root) == []
+        relay.consume_pending(decisions, relay_root=root)
+        contexts = relay.read_received_contexts(relay_root=root)
+        assert len(contexts) == 1
+        assert contexts[0]["bundle_id"] == event["bundle_id"]
+        assert contexts[0]["payload"] == payload
+        assert contexts[0]["decision_eligibility_asserted"] is False
+    finally:
+        source.close()
+        decisions.close()
+
+
+def test_read_received_contexts_rejects_receipt_digest_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        relay.consume_pending(decisions, relay_root=root)
+        receipt_path = root / "receipts" / f"{event['event_id']}.json"
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["payload_sha256"] = "b" * 64
+        receipt_path.write_bytes(_canonical(receipt))
+        with pytest.raises(relay.DecisionContextRelayRejected, match="RECEIPT_EVENT_MISMATCH"):
+            relay.read_received_contexts(relay_root=root)
+    finally:
+        source.close()
+        decisions.close()

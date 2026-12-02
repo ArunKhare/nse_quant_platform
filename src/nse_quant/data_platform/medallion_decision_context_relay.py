@@ -441,3 +441,73 @@ def reconcile_receipts(
         except (DecisionContextRelayRejected, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             outcomes.append({"status": "REJECTED", "reason": str(exc)[:240], "file": path.name})
     return outcomes
+
+
+def read_received_contexts(
+    *,
+    relay_root: Path,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Read receipt-confirmed contexts for read-only consumers.
+
+    This function never creates directories, opens DuckDB, or mutates relay
+    files. A context is visible only after paper_loop has committed its inbox
+    row and written the matching durable receipt.
+    """
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise DecisionContextRelayRejected("RELAY_READ_LIMIT_INVALID")
+    root = relay_root.expanduser()
+    if root.is_symlink():
+        raise DecisionContextRelayRejected("RELAY_ROOT_MUST_NOT_BE_SYMLINK")
+    if not root.exists():
+        return []
+    if not root.is_dir():
+        raise DecisionContextRelayRejected("RELAY_ROOT_INVALID")
+    events_dir = root / "events"
+    receipts_dir = root / "receipts"
+    for directory in (events_dir, receipts_dir):
+        if directory.is_symlink():
+            raise DecisionContextRelayRejected("RELAY_DIRECTORY_MUST_NOT_BE_SYMLINK")
+        if not directory.exists():
+            return []
+        if not directory.is_dir():
+            raise DecisionContextRelayRejected("RELAY_DIRECTORY_INVALID")
+    records: list[dict[str, Any]] = []
+    for event_path in sorted(events_dir.glob("*.json"), key=lambda item: item.name):
+        event = _read_event(event_path)
+        receipt_path = receipts_dir / f"{event['event_id']}.json"
+        if not receipt_path.exists():
+            continue
+        if receipt_path.is_symlink() or not receipt_path.is_file():
+            raise DecisionContextRelayRejected("RELAY_RECEIPT_FILE_INVALID")
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise DecisionContextRelayRejected("RELAY_RECEIPT_JSON_INVALID") from exc
+        if (
+            not isinstance(receipt, dict)
+            or receipt.get("schema_version") != SCHEMA_VERSION
+            or receipt.get("receipt_type") != "decision_context.received"
+            or receipt.get("event_id") != event["event_id"]
+            or receipt.get("bundle_id") != event["bundle_id"]
+            or receipt.get("payload_sha256") != event["payload_sha256"]
+            or receipt.get("receiver_id") != RECEIVER_ID
+            or receipt.get("decision_eligibility_asserted") is not False
+        ):
+            raise DecisionContextRelayRejected("RELAY_RECEIPT_EVENT_MISMATCH")
+        received_at = _clock(receipt.get("received_at"), "RECEIPT_RECEIVED_AT")
+        records.append(
+            {
+                "event_id": event["event_id"],
+                "bundle_id": event["bundle_id"],
+                "symbol": event["symbol"],
+                "publication_seq": event["publication_seq"],
+                "payload_sha256": event["payload_sha256"],
+                "created_at": event["created_at"],
+                "received_at": received_at.isoformat(),
+                "payload": event["payload"],
+                "decision_eligibility_asserted": False,
+            }
+        )
+    records.sort(key=lambda item: (item["publication_seq"], item["received_at"]), reverse=True)
+    return records[:limit]

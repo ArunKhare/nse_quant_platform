@@ -1109,3 +1109,28 @@ uv run pytest tests/data_platform/test_medallion_decision_context.py tests/data_
 uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/persistence/operational_schema.py scripts/run_paper_loop.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context_relay.py tests/data_platform/test_medallion_vrp_owner_schedule.py tests/persistence/test_operational_schema_roles.py
 uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/persistence/operational_schema.py scripts/run_paper_loop.py
 ```
+
+
+### MD-03 — read-only dashboard visibility of published context
+
+The Dash operations console now reads receipt-confirmed event/receipt pairs
+from the durable relay spool. It does not open either operational or Medallion
+DuckDB, create relay directories, mutate files, or derive evidence/policy
+outcomes. A context appears only after the paper_loop inbox transaction has
+committed and its matching receipt has been written. The panel displays the
+symbol, publication sequence, bundle identity, market/knowledge cutoffs,
+receipt time and exact build ID for each of the six context families.
+
+The dashboard explicitly labels decision eligibility as FALSE. This is an
+inspection surface only; it does not feed the strategy loop, alter policy,
+change orders, or make a freshness/eligibility determination. Invalid event or
+receipt material is shown as an unavailable state rather than silently
+falling back to the live JSON snapshot. Dashboard consumption is implemented;
+continuous Gold coverage and explicit family freshness policy remain open, so
+MD-03 remains incomplete.
+
+Focused QA (PowerShell):
+
+    uv run pytest tests/data_platform/test_medallion_decision_context_relay.py tests/ui/test_dashboard_regime_vocabulary.py -q
+    uv run ruff check src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/ui/dash_app.py tests/data_platform/test_medallion_decision_context_relay.py
+    uv run mypy src/nse_quant/data_platform/medallion_decision_context_relay.py src/nse_quant/ui/dash_app.py
