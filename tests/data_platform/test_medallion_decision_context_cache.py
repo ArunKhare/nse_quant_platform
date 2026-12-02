@@ -25,6 +25,7 @@ def _record(
         "symbol": symbol,
         "publication_seq": sequence,
         "payload_sha256": "a" * 64,
+        "received_at": market.isoformat(),
         "decision_eligibility_asserted": False,
         "payload": {
             "symbol": symbol,
