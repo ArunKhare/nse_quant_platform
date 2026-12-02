@@ -849,7 +849,7 @@ P0 operational migration/acceptance remains distinct from P1 code work:
 - Migrate approved source observations and captured RV evidence.
 - Consolidate existing standalone Bronze/Silver/Gold and native-IV30 stores.
 - Rebuild current Silver/Gold artifacts from eligible source observations.
-- Move paper-loop consumers to published Gold context.
+- Run operational acceptance for the paper-loop published Gold consumer cutover (bounded warmup, receipt delivery, freshness, new-bundle cadence, and fail-closed behavior).
 - Move dashboard consumers to the same context.
 - Verify restart/recovery, multi-process operation, freshness, replay,
   rollback and failure behavior.
