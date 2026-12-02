@@ -212,6 +212,19 @@ def _event_to_wire(event: MarketEventEnvelope) -> bytes:
     return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
 
 
+def _socket_readline(sock: Any, *, limit: int) -> bytes:
+    """Read one bounded newline-terminated control frame from a TCP socket."""
+    frame = bytearray()
+    while len(frame) <= limit:
+        chunk = sock.recv(1)
+        if not chunk:
+            raise OSError("decision_event_socket_closed_during_handshake")
+        frame.extend(chunk)
+        if chunk == b"\\n":
+            return bytes(frame)
+    raise OSError("decision_event_handshake_frame_too_large")
+
+
 def _event_from_wire(raw: bytes) -> MarketEventEnvelope:
     value = json.loads(raw)
     received_at = datetime.fromisoformat(str(value["received_at"]))
