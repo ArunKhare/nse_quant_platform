@@ -1905,7 +1905,17 @@ class MedallionCaptureConsumer:
                     har_rv_build_id=excluded.har_rv_build_id,
                     configured_minimum_vrp=excluded.configured_minimum_vrp
                 """,
-                [symbol,captured_at,status,build_id,error,observation_id,surface_sha256,har_build_id,float(policy_minimum)],
+                [
+                    symbol,
+                    captured_at,
+                    status,
+                    build_id,
+                    error,
+                    observation_id,
+                    surface_sha256,
+                    har_build_id,
+                    float(policy_minimum),
+                ],
             )
             outcomes.append(outcome)
         return outcomes
