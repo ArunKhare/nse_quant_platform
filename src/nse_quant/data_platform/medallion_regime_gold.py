@@ -193,11 +193,14 @@ def publish(conn: Any, *, underlying: str, inputs: dict[str, Any], source_pins: 
     if market > cutoff or knowledge > cutoff or evaluated < cutoff:
         raise InstitutionalRegimeGoldRejected("REGIME_POINT_IN_TIME_ORDER_INVALID")
     pin_doc = _pins(source_pins)
-    result = classify(**typed)
+    classifier_result = classify(**typed)
     if (
-        result.get("classifier_version") != CLASSIFIER_VERSION
-        or result.get("decision_eligibility_asserted") is not False
+        classifier_result.get("classifier_version") != CLASSIFIER_VERSION
+        or classifier_result.get("decision_eligibility_asserted") is not False
     ):
+        raise InstitutionalRegimeGoldRejected("REGIME_CLASSIFIER_OUTPUT_INVALID")
+    result = _plain(classifier_result)
+    if not isinstance(result, dict):
         raise InstitutionalRegimeGoldRejected("REGIME_CLASSIFIER_OUTPUT_INVALID")
     pin_raw, input_raw = _json(pin_doc), _json(plain)
     manifest = _sha(pin_raw)
@@ -299,9 +302,10 @@ def replay(conn: Any, *, build_id: str) -> dict[str, Any]:
     """Reconstruct typed inputs and rerun the exact v5 classifier."""
     stored=read(conn,build_id=build_id)
     plain,typed=_inputs(stored["payload"]["classifier_inputs"])
+    replayed_result = _plain(classify(**typed))
     if (
         _json(plain) != _json(stored["payload"]["classifier_inputs"])
-        or _json(classify(**typed)) != _json(stored["payload"]["result"])
+        or _json(replayed_result) != _json(stored["payload"]["result"])
     ):
         raise InstitutionalRegimeGoldRejected("REGIME_EXACT_REPLAY_MISMATCH")
     return {"status":"REPLAYED","build_id":build_id,"payload_sha256":stored["payload_sha256"],
