@@ -496,18 +496,29 @@ not open `medallion.duckdb` and does not read Bronze or Silver.
 The existing relay contract explicitly requires
 `decision_eligibility_asserted=false`. Accordingly, `DecisionLoop` audits the
 received bundle identity and fails closed for new entries when context is
-missing, stale, or not decision-eligible. Existing position monitoring and
-exit handling continue before this new-entry gate. Isolated replay and legacy
-compatibility runners without the live context provider retain their existing
-behavior.
+missing, stale, or not decision-eligible. With no open positions, this gate now
+runs before `SpotFeatureService`, feature availability, legacy feature stores,
+or evidence plugins are read; the audit records
+`legacy_analytics_read=false`. When positions are already open, the existing
+market/position monitoring and exit path is retained, and the later entry gate
+records `legacy_analytics_read=true`. Isolated replay and legacy compatibility
+runners without the live context provider retain their existing behavior.
+
+The decisions audit now projects exact immutable context pins without copying
+the full Gold payload: bundle ID/hash and publication sequence, market and
+knowledge clocks, feature-set version, each member build/version/payload hash,
+source-manifest hash, job ID and source pins, plus evidence registry version,
+policy snapshot ID/hash, strategy version ID, policy identity and per-family
+evaluation IDs/hashes/source pins/roles. This provides an inspectable record of
+the context considered by the live consumer even while it remains ineligible.
 
 This is a safety guard and first consumer-wiring step, **not completion of the
 DecisionLoop migration**. The legacy feature services and evidence plugins are
-still present and are still used to calculate the current feature/exit context.
-The six Gold members have not yet been adapted into the strategy's canonical
+still present and remain necessary for existing-position monitoring. The six
+Gold members have not yet been adapted into the strategy's canonical
 feature/evidence interfaces; no entry can be enabled merely by receiving a
 bundle. The remaining cutover must implement and test the versioned strategy
-adapter, persist the exact consumed bundle/evaluation/policy pins in
-`decisions.duckdb`, and remove legacy analytics reads only after parity,
-replay, freshness, rollback and all-consumer acceptance gates pass. No
-legacy database or sidecar is deleted by this guard.
+adapter, switch exit/position monitoring to approved source context, and remove
+legacy analytics reads only after parity, replay, freshness, rollback and
+all-consumer acceptance gates pass. No legacy database or sidecar is deleted
+by this guard.
