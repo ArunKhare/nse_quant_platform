@@ -109,7 +109,7 @@ def test_live_reader_requires_positive_freshness_limit(monkeypatch: pytest.Monke
 
 
 def test_live_context_gate_runs_before_legacy_analytics_when_no_positions() -> None:
-    loop = DecisionLoop.__new__(DecisionLoop)
+    loop: Any = DecisionLoop.__new__(DecisionLoop)
     events: list[dict[str, Any]] = []
     loop.settings = SimpleNamespace(market_data=SimpleNamespace(default_symbol="NIFTY"))
     loop.kill_switch = SimpleNamespace(is_active=lambda: False)
@@ -404,7 +404,7 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
         expiry=date(2026, 12, 10),
         quotes=[quote],
     )
-    loop = DecisionLoop.__new__(DecisionLoop)
+    loop: Any = DecisionLoop.__new__(DecisionLoop)
     loop.settings = SimpleNamespace(market_data=SimpleNamespace(default_symbol="NIFTY"))
     loop.kill_switch = SimpleNamespace(is_active=lambda: False)
     loop.positions = SimpleNamespace(
