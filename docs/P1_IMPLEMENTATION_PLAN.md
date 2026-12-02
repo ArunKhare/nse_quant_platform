@@ -1278,3 +1278,50 @@ Focused coverage QA (PowerShell):
     uv run pytest tests/data_platform/test_medallion_gold_coverage.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context_relay.py -q
     uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_gold_coverage.py
     uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py
+
+### MD-03 — live paper-loop published-context consumer cutover
+
+The live scripts/run_paper_loop.py path now uses the receipt-confirmed
+published Medallion context as its only analytical input. It does not open
+market_data.duckdb, published market-state snapshots, or the legacy Quack
+market-state reader. Isolated replay remains on its separate copied
+market-data database.
+
+At startup, paper_loop performs a bounded decision-context warmup (default
+10 seconds, configurable with --context-warmup-seconds). Warmup consumes
+pending relay events into the decisions.duckdb inbox and waits for a fresh
+context with its durable receipt. A timeout or relay fault does not hold
+startup indefinitely; the consumer starts fail-closed and retries through
+its normal relay cycle.
+
+medallion_decision_context_cache.py maintains a process-local cache of the
+latest receipt-confirmed context per symbol. Cache refresh occurs only after
+a new durable receipt is written. The live runner polls the relay at the
+configurable --context-poll-seconds cadence (default 1 second), and the
+decision loop evaluates only when a new context bundle arrives. Decision-time
+reads are in-memory and freshness/point-in-time checked; no synchronous Gold
+build, Bronze/Silver read, or Medallion DuckDB access occurs in paper_loop.
+
+DecisionLoop(context_only_mode=True) does not construct legacy feature
+services, feature availability readers, or store-backed evidence plugins.
+It cannot fall through to legacy analytics. The current context contract
+continues to assert decision_eligibility_asserted=false, so new entries
+remain blocked. Existing positions are monitored and exited only when the
+published option-chain Gold family provides fresh, complete leg-level quote
+marks. If the marks are missing or incomplete, the loop records
+decision_context_position_monitoring_blocked; it does not fabricate marks
+or fall back to the transitional market-data store.
+
+Focused validation:
+
+```powershell
+uv run pytest tests/data_platform/test_medallion_decision_context_cache.py tests/strategy/test_paper_loop_decision_context.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context_cache.py src/nse_quant/strategy/decision_loop.py scripts/run_paper_loop.py tests/data_platform/test_medallion_decision_context_cache.py tests/strategy/test_paper_loop_decision_context.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context_cache.py src/nse_quant/strategy/decision_loop.py scripts/run_paper_loop.py
+```
+
+This cutover does not retire transitional market-data files or redirect any
+capture writer. Remaining item-11 acceptance includes sustained six-family
+coverage, Gold leg-level quote coverage for position monitoring, calibrated
+evidence/policy impact, and an explicitly approved strategy adapter before
+any future decision-eligibility change.
