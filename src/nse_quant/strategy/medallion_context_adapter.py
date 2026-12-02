@@ -349,6 +349,8 @@ def build_market_features_from_medallion_context(
         market_clock = datetime.fromisoformat(str(projection["option_chain"]["timestamp"]))
     except ValueError as exc:
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_CLOCK_INVALID") from exc
+    if market_clock.tzinfo is None or market_clock.utcoffset() is None:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_CLOCK_INVALID")
     expected_move_pct = market.get("expected_move_pct")
     return MarketFeatures(
         ts=market_clock,
