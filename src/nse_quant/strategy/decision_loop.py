@@ -455,6 +455,7 @@ class DecisionLoop:
                 isinstance(monitoring_payload, dict)
                 and monitoring_payload.get("publication_asserted") is True
                 and monitoring_payload.get("decision_eligibility_asserted") is False
+                and monitoring_context.get("decision_eligibility_asserted") is False
             ):
                 try:
                     gold_snapshot = build_chain_snapshot_from_medallion_context(monitoring_payload)
