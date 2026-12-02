@@ -986,3 +986,25 @@ uploaded EOD observation (2026-11-27) is five calendar days old as of
 fresh EOD close is present. The source also does not supply the required
 40-observation native Black-76 RR25 history. No legacy proxy or ATM
 put/call-skew substitution is permitted. These source gates remain fail-closed.
+
+
+### MD-03 — institutional regime v5 Gold persistence contract
+
+A dedicated `medallion_regime_gold.py` contract now persists complete typed
+v5 classifier inputs, four independently supplied SHA-256 source pins (native
+S2 surface recording, India VIX history file, canonical daily-candle manifest,
+and RR25-history manifest), the classifier result, point-in-time clocks,
+version identities and audit job in one immutable Gold build. Reads verify
+payload and source hashes, build identity and successful audit lineage.
+Exact replay reconstructs the typed inputs and reruns the v5 classifier.
+
+Complete and unavailable v5 observations may both be retained. Unavailable
+results remain explicitly unavailable. The classifier's provisional thresholds,
+minimum history requirements and strict internal-CM/Black-76 source rules are
+unchanged; this contract does not substitute ATM skew, live India VIX or a
+proxy. Decision eligibility remains false.
+
+This is the persistence/replay tranche only. The owner-cycle source assembler
+and scheduler that derive the required inputs and four source pins from
+governed Silver and existing Gold artifacts are still outstanding. Continuous
+regime coverage and atomic common-context publication therefore remain open.
