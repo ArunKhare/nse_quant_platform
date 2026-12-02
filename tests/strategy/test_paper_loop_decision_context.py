@@ -349,6 +349,7 @@ def test_gold_quote_marks_build_exact_typed_chain_snapshot() -> None:
             "tradingsymbol": "NIFTY26121024000PE",
         },
     ]
+    option_feature["observation_count"] = 2
     option_feature["quote_marks_complete"] = True
 
     snapshot = build_chain_snapshot_from_medallion_context(document)
