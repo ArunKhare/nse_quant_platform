@@ -1,9 +1,9 @@
 # NSE Quant Platform — Implementation Charter
 
 **Status:** Authoritative implementation contract  
-**Version:** 1.2.0  
+**Version:** 1.3.0  
 **Created:** 2026-11-22  
-**Last updated:** 2026-12-01  
+**Last updated:** 2026-12-02  
 **Owner:** Platform owner  
 
 This charter is the single source of truth for implementation decisions. It prevents architectural, regime, data, execution, and UI drift.
@@ -17,6 +17,7 @@ Build a modular, auditable NSE quantitative decision platform that supports:
 - Live market-data capture.
 - Operational decision-making.
 - Paper trading.
+- Live broker execution under explicit operational authorization.
 - Research and backtesting.
 - Governed Medallion data pipelines.
 - Versioned regime, feature, policy, and strategy artifacts.
@@ -44,12 +45,12 @@ INFO documents may contain informational guidance, external research, or propose
 
 | Decision | Locked value |
 |---|---|
-| Trading mode | Paper trading only |
-| Live trading | Disabled until explicit authorization |
+| Trading mode | Paper and live execution supported; paper is the default |
+| Live trading | Disabled by default; available only after explicit session authorization and all implementation/operational gates pass |
 | Primary tradable underlying | NIFTY |
 | Initial strategy | `iron_condor_monitor` |
-| Decision-loop interval | 15 seconds |
-| Option-chain capture interval | 30 seconds |
+| Decision-loop interval | Event-driven hot path; 15-second cadence is supervisory/slow-cycle only |
+| Option-chain capture interval | Streaming updates for the hot path; 30-second snapshot cadence is refresh/fallback only |
 | Cash stocks | Research/context only initially; fully tradeable later |
 | Stock options | Disabled |
 | Index options beyond NIFTY | Disabled |
@@ -95,12 +96,18 @@ Bronze -> Silver -> Gold
               +------+------+
               |             |
               v             v
-          paper_loop     dashboard
-              |
-       +------+------+
-       |             |
-       v             v
- decisions.duckdb  paper_orders.duckdb
+       decision runtime / paper_loop     dashboard
+              |                              |
+       strategy + pre-trade risk             |
+              |                              |
+       execution mode router                 |
+          /          \\                       |
+         v            v                       v
+    PaperBroker    KiteBroker          published context
+         |            |
+         +------ order lifecycle ------+
+                      |
+          decisions.duckdb + paper_orders.duckdb
 ```
 
 The capture handoff is a bounded, durable transport/recovery boundary, not a
@@ -138,13 +145,21 @@ databases and do not become authoritative stores.
 - The Medallion store owner consumes the durable capture handoff and owns all
   Bronze/Silver/Gold writes. It continuously normalizes observations, builds
   analytical outputs and publishes validated versions.
-- Gold publication is asynchronous relative to capture. The live decision
-  loop never waits synchronously for Bronze ingestion, Silver transformation
-  or Gold rebuilding.
-- `paper_loop` consumes only a validated, published, point-in-time decision
-  context through an approved read-only interface or immutable snapshot
-  transport. It does not query arbitrary latest rows or read mutable Bronze
-  or Silver data.
+- Gold publication is asynchronous relative to capture. The event-driven
+  decision runtime never waits synchronously for Bronze ingestion, Silver
+  transformation or Gold rebuilding.
+- The decision runtime consumes ordered live market events and maintains
+  incremental hot state, alongside the latest validated, published,
+  point-in-time Gold context snapshot through an approved read-only interface
+  or immutable snapshot transport. It does not query arbitrary latest rows or
+  read mutable Bronze or Silver data.
+- Strategy evaluation and pre-trade risk are shared by paper and live modes.
+  An explicit execution router selects exactly one adapter per process/session:
+  PaperBroker by default or the authenticated KiteBroker only after live
+  authorization and all operational gates pass.
+- The fast path is event-driven; it must not be implemented as a fixed
+  15-second polling loop. The 15-second cadence may remain for supervisory or
+  non-latency-sensitive tasks.
 - Missing, stale, incomplete, invalid or incoherent required inputs remain
   unavailable and are handled by explicit decision policy. No legacy fallback
   or synthetic value is permitted.
@@ -884,7 +899,9 @@ The following are prohibited without a charter amendment:
 - Appending RV, VRP, or trend to a regime label.
 - Allowing a cash-stock decision to consume an index-option regime as its own regime.
 - Letting a live decision synchronously depend on Bronze/Silver/Gold processing.
-- Enabling live trading without an explicit authorization stage.
+- Enabling live trading without explicit per-session authorization, a validated eligible decision, pre-trade risk approval, kill-switch checks, broker reconciliation and production operational acceptance.
+- Performing strategy evaluation by fixed-interval polling when a relevant live market event is available.
+- Blocking feed callbacks or decision evaluation on Medallion writes, analytics rebuilds, dashboard operations or optional telemetry.
 - Changing regime, feature, policy, or strategy behavior without a version bump.
 - Writing research conclusions into production decisions without versioned provenance.
 - Allowing multiple processes to write to the same DuckDB database.
@@ -896,8 +913,7 @@ The following are prohibited without a charter amendment:
 
 The following items remain informational or require separate approval; they are not implied by the P1 Redis work:
 
-- Sub-150 ms tick-to-order latency.
-- 50–500 decisions per second.
+- A specific numeric tick-to-decision or tick-to-order latency SLO, or throughput target, before representative target-environment benchmarks. Event-driven low-latency processing and separation from analytical work are binding architectural requirements.
 - Seven to ten years of 1-minute option history.
 - 100–150 trades per regime bucket.
 - Kafka, Redis Streams, Delta Lake, or Iceberg as additional authoritative ingestion/storage infrastructure.
@@ -923,6 +939,28 @@ Any change to this charter requires:
 No implementation may silently deviate from this charter.
 
 ## 20. Changelog
+
+### 1.3.0 — 2026-12-02
+
+- Reconciled the execution target to support both paper trading and live Kite
+  broker execution through a shared decision, risk and order-intent path;
+  paper remains the default and live remains disabled until separately
+  authorized after implementation and operational acceptance.
+- Replaced the fixed-interval decision target with an event-driven low-latency
+  hot path. The 15-second cadence is supervisory/slow-cycle only; 30-second
+  snapshots are refresh/fallback, not the fast-path market-event source.
+- Required the decision runtime to combine incremental live market state with
+  the latest immutable, validated Gold context without synchronous Medallion
+  queries or analytics rebuilds.
+- Required warmup readiness by instrument, analytics family and timeframe,
+  with restart reconstruction from durable Bronze/Silver. Warmup READY does
+  not grant strategy eligibility or execution authorization.
+- Required shared paper/live order intents, explicit session authorization,
+  idempotent broker submission, partial-fill lifecycle, margin/risk controls,
+  broker reconciliation, kill-switch handling and latency instrumentation.
+- Added `docs/LOW_LATENCY_DECISION_AND_DUAL_EXECUTION_ARCHITECTURE.md` as the
+  target design and acceptance sequence. No numeric latency SLO is claimed
+  until measured; no live execution is enabled by this amendment.
 
 ### 1.2.0 — 2026-11-30
 
