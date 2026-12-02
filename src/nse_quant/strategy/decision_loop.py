@@ -123,6 +123,7 @@ class DecisionLoop:
         decisions_store: Any | None = None,
         paper_orders_store: Any | None = None,
         surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None,
+        decision_context_provider: Callable[[str, datetime], dict[str, Any] | None] | None = None,
     ) -> None:
         self.settings = settings if settings is not None else get_settings()
         # Backward-compatible single-store mode remains for legacy runners.
@@ -159,6 +160,10 @@ class DecisionLoop:
         # Optional provider must replay one exact native surface recording against
         # its retained Bronze/Silver evidence. Absence is deliberately fail-closed.
         self.surface_iv30_provider = surface_iv30_provider
+        # Live paper-loop entry evaluation is gated by a receipt-confirmed,
+        # point-in-time Medallion context. The relay currently asserts that
+        # contexts are not decision-eligible, so receipt alone cannot enable entries.
+        self.decision_context_provider = decision_context_provider
         self._persist_feature_snapshots = not split_store_mode
 
         plugins: list[EvidencePlugin] = []
@@ -517,6 +522,62 @@ class DecisionLoop:
                     "open_positions": len(open_positions),
                     "position_outcomes": position_outcomes,
                     "persisted_option_rows": persisted_rows,
+                },
+            )
+
+        if self.decision_context_provider is not None:
+            try:
+                decision_context = self.decision_context_provider(symbol, decision_ts)
+            except Exception as exc:  # noqa: BLE001
+                decision_context = None
+                context_status = "decision_context_unavailable"
+                context_reason = f"decision_context_read_failed:{type(exc).__name__}"
+            else:
+                context_payload = decision_context.get("payload") if isinstance(decision_context, dict) else None
+                if not isinstance(context_payload, dict):
+                    context_status = "decision_context_unavailable"
+                    context_reason = "receipt_confirmed_context_missing"
+                elif (
+                    context_payload.get("publication_asserted") is not True
+                    or context_payload.get("decision_eligibility_asserted") is not True
+                    or decision_context.get("decision_eligibility_asserted") is not True
+                ):
+                    context_status = "decision_context_not_eligible"
+                    context_reason = "published_context_does_not_assert_decision_eligibility"
+                else:
+                    context_status = "decision_context_contract_unapproved"
+                    context_reason = "eligible_context_requires_approved_strategy_adapter"
+
+            context_audit = {
+                "status": context_status,
+                "reason": context_reason,
+                "bundle_id": (
+                    decision_context.get("bundle_id")
+                    if isinstance(decision_context, dict)
+                    else None
+                ),
+                "payload_sha256": (
+                    decision_context.get("payload_sha256")
+                    if isinstance(decision_context, dict)
+                    else None
+                ),
+                "decision_eligibility_asserted": False,
+            }
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_context_entry_gate",
+                payload=context_audit,
+            )
+            return self._finish_cycle(
+                status=context_status,
+                features=features,
+                data_quality=data_quality,
+                iv_history=iv_history,
+                extra={
+                    "decision_context": context_audit,
+                    "position_outcomes": position_outcomes,
+                    "persisted_option_rows": persisted_rows,
+                    "evidence": evidence,
                 },
             )
 
