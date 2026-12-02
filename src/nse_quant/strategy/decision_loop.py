@@ -269,8 +269,6 @@ class DecisionLoop:
 
         plugins: list[EvidencePlugin] = []
         if not context_only_mode:
-            plugins: list[EvidencePlugin] = []
-
             if self.settings.evidence.enabled:
                 mtf = self.settings.evidence.plugins.multi_timeframe
 
