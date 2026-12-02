@@ -191,7 +191,8 @@ def _daily_bars(
     rows = conn.execute(
         """
         SELECT source_observation_id, revision_id, payload_hash, envelope_hash,
-               candle_ts, open, high, low, close, volume, recorded_at
+               candle_ts, open, high, low, close, volume, recorded_at,
+               publication_asserted, decision_eligibility_asserted
         FROM "silver"."market_candles_1m"
         WHERE symbol = ? AND "interval" = '1m'
           AND source = 'kite_rest_historical'
@@ -210,6 +211,8 @@ def _daily_bars(
         revisions[stamp].append(row)
     selected: dict[datetime, tuple[Any, ...]] = {}
     for stamp, variants in revisions.items():
+        if any(row[11] is not False or row[12] is not False for row in variants):
+            raise RegimeSourceUnavailable("daily_candle_eligibility_flags_invalid")
         latest_recorded = max(_aware(row[10], "daily_candle_recorded_at_invalid") for row in variants)
         latest = [
             row for row in variants
@@ -246,6 +249,7 @@ def _daily_bars(
             [
                 str(row[0]), str(row[1]), str(row[2]), str(row[3]),
                 row[4].isoformat(), _aware(row[10], "daily_candle_recorded_at_invalid").isoformat(),
+                bool(row[11]), bool(row[12]),
             ]
             for row in candles
         ]
@@ -320,9 +324,25 @@ def assemble_regime_inputs(
     )
     surface_result = current_surface["result"]
     try:
+        surface_as_of = _aware(
+            datetime.fromisoformat(str(surface_result["as_of"])),
+            "native_surface_result_clock_invalid",
+        )
+        if (
+            surface_result["underlying"] != underlying
+            or surface_as_of != current_surface["surface_time"]
+            or surface_result["iv_source"] != "internal_cm"
+            or surface_result["mode"] != "observation"
+            or surface_result["decision_eligibility_asserted"] is not False
+            or surface_result["iv30"]["days"] != 30
+            or surface_result["iv90"]["days"] != 90
+        ):
+            raise RegimeSourceUnavailable("native_surface_result_contract_invalid")
         iv30 = float(surface_result["iv30"]["iv"])
         iv90 = float(surface_result["iv90"]["iv"])
         rr25 = float(surface_result["rr25"])
+    except RegimeSourceUnavailable:
+        raise
     except (KeyError, TypeError, ValueError) as exc:
         raise RegimeSourceUnavailable("native_surface_result_shape_invalid") from exc
 
@@ -332,6 +352,8 @@ def assemble_regime_inputs(
         raise RegimeSourceUnavailable("insufficient_india_vix_eod_history")
     eod_close_row = vix_rows[-1]
     eod_history_rows = vix_rows[-(VIX_HISTORY_COUNT + 1):-1]
+    if any(row.get("decision_eligibility_asserted") is not False for row in [*eod_history_rows, eod_close_row]):
+        raise RegimeSourceUnavailable("india_vix_history_eligibility_flags_invalid")
     file_pins = {
         str(row["source_file_sha256"])
         for row in [*eod_history_rows, eod_close_row]
