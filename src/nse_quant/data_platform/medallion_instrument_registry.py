@@ -179,6 +179,31 @@ def refresh_active_instrument_registry(
     cutoff = as_of.astimezone(UTC)
     rows = conn.execute(
         """
+        WITH successful_normalization_jobs AS (
+            SELECT normalization_job.job_id
+            FROM medallion_audit.jobs normalization_job
+            WHERE normalization_job.command_name=?
+              AND (
+                  SELECT event.state
+                  FROM medallion_audit.job_events event
+                  WHERE event.job_id=normalization_job.job_id
+                  ORDER BY event.event_index DESC
+                  LIMIT 1
+              )='SUCCEEDED'
+              AND EXISTS (
+                  SELECT 1
+                  FROM medallion_audit.jobs ingestion_job
+                  WHERE ingestion_job.job_id=normalization_job.parent_job_id
+                    AND ingestion_job.command_name=?
+                    AND (
+                        SELECT event.state
+                        FROM medallion_audit.job_events event
+                        WHERE event.job_id=ingestion_job.job_id
+                        ORDER BY event.event_index DESC
+                        LIMIT 1
+                    )='SUCCEEDED'
+              )
+        )
         SELECT c.symbol,c.instrument_token,max(c.candle_ts),max(c.recorded_at)
         FROM "silver"."market_candles_1m" c
         WHERE c."interval"='1m'
@@ -187,26 +212,14 @@ def refresh_active_instrument_registry(
           AND c.decision_eligibility_asserted=FALSE
           AND c.candle_ts>=? AND c.candle_ts<? AND c.candle_ts<=?
           AND c.recorded_at<=?
-          AND EXISTS (
-              SELECT 1 FROM medallion_audit.jobs n
-              WHERE n.job_id=c.job_id
-                AND n.command_name=?
-                AND (SELECT e.state FROM medallion_audit.job_events e
-                     WHERE e.job_id=n.job_id ORDER BY e.event_index DESC LIMIT 1)='SUCCEEDED'
-                AND EXISTS (
-                    SELECT 1 FROM medallion_audit.jobs p
-                    WHERE p.job_id=n.parent_job_id AND p.command_name=?
-                      AND (SELECT e.state FROM medallion_audit.job_events e
-                           WHERE e.job_id=p.job_id ORDER BY e.event_index DESC LIMIT 1)='SUCCEEDED'
-                )
-          )
+          AND c.job_id IN (SELECT job_id FROM successful_normalization_jobs)
         GROUP BY c.symbol,c.instrument_token
         ORDER BY c.symbol,c.instrument_token
         """,
         [
-            SOURCE, ORIGIN_KIND, session.opens_at.astimezone(UTC),
-            session.closes_at.astimezone(UTC), cutoff, cutoff,
-            NORMALIZE_COMMAND, INGEST_COMMAND,
+            NORMALIZE_COMMAND, INGEST_COMMAND, SOURCE, ORIGIN_KIND,
+            session.opens_at.astimezone(UTC), session.closes_at.astimezone(UTC),
+            cutoff, cutoff,
         ],
     ).fetchall()
     known_symbols = {
