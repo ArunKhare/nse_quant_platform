@@ -1,4 +1,4 @@
-"""Typed global settings with precedence: .env > YAML > defaults."""
+"""Typed global settings with precedence: environment > .env > YAML > defaults."""
 
 from __future__ import annotations
 
