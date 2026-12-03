@@ -47,6 +47,7 @@ RATE_COLUMNS = (
     "order_side",
     "calculation_basis",
     "rate",
+    "cap_amount",
     "taxable_base_codes",
     "schedule_version",
     "source_name",
@@ -327,7 +328,7 @@ def calculate_modeled_trade_costs(
             raise CohortInputError(f"order_id_missing_row_{row_number}")
 
     for row_number, row in enumerate(rates, start=2):
-        optional = {"effective_to", "taxable_base_codes"}
+        optional = {"effective_to", "cap_amount", "taxable_base_codes"}
         missing = [key for key in RATE_COLUMNS if key not in optional and not row.get(key, "").strip()]
         if missing:
             raise CohortInputError(f"rate_columns_missing_row_{row_number}:{','.join(missing)}")
@@ -343,8 +344,16 @@ def calculate_modeled_trade_costs(
             raise CohortInputError(f"rate_row_invalid_{row_number}") from exc
         if not math.isfinite(rate) or rate < 0:
             raise CohortInputError(f"rate_value_invalid_row_{row_number}")
+        if row["calculation_basis"] == "TURNOVER_PERCENT_CAPPED":
+            try:
+                cap_amount = float(row.get("cap_amount", ""))
+            except ValueError as exc:
+                raise CohortInputError(f"rate_cap_amount_invalid_row_{row_number}") from exc
+            if not math.isfinite(cap_amount) or cap_amount <= 0:
+                raise CohortInputError(f"rate_cap_amount_invalid_row_{row_number}")
         if row["calculation_basis"] not in (
             "TURNOVER_PERCENT",
+            "TURNOVER_PERCENT_CAPPED",
             "FLAT_PER_ORDER",
             "TAXABLE_BASE_PERCENT",
             "TURNOVER_BPS",
@@ -406,6 +415,9 @@ def calculate_modeled_trade_costs(
                 record["exit_slippage_estimate"] += amount
             elif basis == "TURNOVER_PERCENT":
                 amount = turnover * rate / 100
+            elif basis == "TURNOVER_PERCENT_CAPPED":
+                cap_amount = float(rate_row["cap_amount"])
+                amount = min(turnover * rate / 100, cap_amount)
             elif basis == "FLAT_PER_ORDER":
                 amount = rate
             elif basis == "TURNOVER_BPS":
