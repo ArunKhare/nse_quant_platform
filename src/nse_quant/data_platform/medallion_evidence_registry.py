@@ -726,6 +726,67 @@ def normalize_experiment_definition(
     }
 
 
+def _validate_research_artifact(
+    record_type: str,
+    artifact_id: str,
+    artifact_sha256: str,
+    payload: dict[str, Any],
+) -> None:
+    if record_type == "STRATEGY_VERSION":
+        strategy_id = payload.get("strategy_id")
+        strategy_config = payload.get("strategy_config")
+        config_sha = (
+            _sha(_canonical(strategy_config))
+            if isinstance(strategy_config, dict)
+            else None
+        )
+        if (
+            payload.get("version") != STRATEGY_VERSION_ARTIFACT_VERSION
+            or not isinstance(strategy_id, str)
+            or not isinstance(strategy_config, dict)
+            or payload.get("strategy_config_sha256") != config_sha
+            or payload.get("strategy_version_id") != _sha(_canonical([strategy_id, config_sha]))
+            or artifact_id != payload.get("strategy_version_id")
+            or payload.get("decision_eligibility_asserted") is not False
+            or payload.get("execution_authorized") is not False
+        ):
+            raise EvidenceRegistryRejected("RESEARCH_STRATEGY_ARTIFACT_INTEGRITY_FAILED")
+    elif record_type == "EXPERIMENT_DEFINITION":
+        experiment_id = payload.get("experiment_id")
+        strategy_version_id = payload.get("strategy_version_id")
+        definition = payload.get("definition")
+        definition_sha = (
+            _sha(_canonical(definition))
+            if isinstance(definition, dict)
+            else None
+        )
+        expected_id = _sha(
+            _canonical([
+                EXPERIMENT_DEFINITION_VERSION,
+                experiment_id,
+                strategy_version_id,
+                definition_sha,
+            ])
+        )
+        if (
+            payload.get("version") != EXPERIMENT_DEFINITION_VERSION
+            or not isinstance(experiment_id, str)
+            or not experiment_id
+            or not _pin(strategy_version_id)
+            or not isinstance(definition, dict)
+            or payload.get("definition_sha256") != definition_sha
+            or payload.get("experiment_version_id") != expected_id
+            or artifact_id != expected_id
+            or payload.get("decision_eligibility_asserted") is not False
+            or payload.get("execution_authorized") is not False
+        ):
+            raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_ARTIFACT_INTEGRITY_FAILED")
+    else:
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_ARTIFACT_TYPE_INVALID")
+    if not _pin(artifact_sha256) or artifact_sha256 != _sha(_canonical(payload)):
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_ARTIFACT_HASH_MISMATCH")
+
+
 def _persist_governance_record(
     conn: Any,
     *,
@@ -896,6 +957,20 @@ def record_research_approval(
     artifact_record = _read_governance_record(conn, str(artifact_rows[0][0]))
     if artifact_record is None or artifact_record[0] != artifact_type:
         raise EvidenceRegistryRejected("RESEARCH_APPROVAL_ARTIFACT_INVALID")
+    _validate_research_artifact(
+        artifact_record[0],
+        artifact_record[1],
+        artifact_record[2],
+        artifact_record[3],
+    )
+    if artifact_type == "EXPERIMENT_DEFINITION":
+        parent = verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=str(artifact_record[3]["strategy_version_id"]),
+        )
+        if parent.get("verified") is not True:
+            raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_NOT_APPROVED")
     prior_rows = conn.execute(
         """
         SELECT record_id FROM gold.research_governance_records
@@ -977,6 +1052,29 @@ def verify_research_approval(
         or artifact[2] != str(artifact_rows[0][1])
     ):
         raise EvidenceRegistryRejected("RESEARCH_ARTIFACT_INTEGRITY_FAILED")
+    _validate_research_artifact(
+        artifact[0],
+        artifact[1],
+        artifact[2],
+        artifact[3],
+    )
+    if artifact_type == "EXPERIMENT_DEFINITION":
+        parent = verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=str(artifact[3]["strategy_version_id"]),
+        )
+        if parent.get("verified") is not True:
+            return {
+                "verified": False,
+                "reason": "RESEARCH_EXPERIMENT_PARENT_STRATEGY_NOT_APPROVED",
+                "artifact_type": artifact_type,
+                "artifact_id": artifact_id,
+                "strategy_version_id": artifact[3]["strategy_version_id"],
+                "research_execution_permitted": False,
+                "decision_eligibility_asserted": False,
+                "execution_authorized": False,
+            }
     rows = conn.execute(
         """
         SELECT record_id FROM gold.research_governance_records
