@@ -1,4 +1,4 @@
-"""Typed global settings with precedence: .env > YAML > defaults."""
+"""Typed global settings with precedence: environment > .env > YAML > defaults."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from nse_quant.core.s2_input_settings import IndiaVixInputSettings
 
 CONFIG_DIR = Path("config")
 SETTINGS_YAML = CONFIG_DIR / "settings.yaml"
-Path(os.getenv("NSE_QUANT_SETTINGS", str(CONFIG_DIR / "settings.yaml")))
 
 class SafetySettings(BaseModel):
     dry_run: bool = True
@@ -958,6 +957,18 @@ class Settings(BaseSettings):
         env_nested_delimiter="__",  # Allows setting secrets via SECRETS__KITE_API_KEY
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """Apply deployment environment overrides above YAML-supplied init values."""
+        return env_settings, dotenv_settings, init_settings, file_secret_settings
+
     safety: SafetySettings = Field(default_factory=SafetySettings)
     universe: UniverseSettings = Field(default_factory=UniverseSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
@@ -982,64 +993,24 @@ class Settings(BaseSettings):
     debug: DebugSettings = Field(default_factory=DebugSettings)
     medallion: MedallionSettings = Field(default_factory=MedallionSettings)
 
-    @model_validator(mode="before")
-    @classmethod
-    def validate_safety_before(cls, data: Any) -> Any:
-        """Validates incoming configuration data before the full model object is instantiated."""
-        if not isinstance(data, dict):
-            return data
-
-        # Extract sub-dictionaries or use defaults if keys are missing
-        safety = data.get("safety", {})
-        runtime = data.get("runtime", {})
-        analytics = data.get("analytics", {})
-        risk = data.get("risk", {})
-
-        # 1. Check Safety Rules
-        # Handle both dictionary objects and pre-parsed instances (if mixed in tests)
-        trading_enabled = (
-            safety.get("trading_enabled", False)
-            if isinstance(safety, dict)
-            else getattr(safety, "trading_enabled", False)
-        )
-        dry_run = safety.get("dry_run", True) if isinstance(safety, dict) else getattr(safety, "dry_run", True)
-        paper_trading = (
-            safety.get("paper_trading", True) if isinstance(safety, dict) else getattr(safety, "paper_trading", True)
-        )
-
-        if trading_enabled and (dry_run or paper_trading):
+    @model_validator(mode="after")
+    def validate_safety(self) -> Self:
+        """Validate safety and numeric constraints after Pydantic has parsed all sources."""
+        if self.safety.trading_enabled and (self.safety.dry_run or self.safety.paper_trading):
             raise ValueError("Live mode requires DRY_RUN=false and PAPER_TRADING=false")
-        if trading_enabled:
+        if self.safety.trading_enabled:
             raise ValueError("Live trading is blocked in this milestone")
 
-        # 2. Check Runtime Timing
-        stale_seconds = (
-            runtime.get("stale_seconds", 15.0) if isinstance(runtime, dict) else getattr(runtime, "stale_seconds", 15.0)
-        )
-        loop_interval_seconds = (
-            runtime.get("loop_interval_seconds", 15)
-            if isinstance(runtime, dict)
-            else getattr(runtime, "loop_interval_seconds", 15)
-        )
-
-        if stale_seconds <= 0 or loop_interval_seconds <= 0:
+        if self.runtime.stale_seconds <= 0 or self.runtime.loop_interval_seconds <= 0:
             raise ValueError("Runtime timing must be positive")
 
-        # 3. Check Analytics Constraints
-        min_iv_rank = (
-            analytics.get("min_iv_rank", 40) if isinstance(analytics, dict) else getattr(analytics, "min_iv_rank", 40)
-        )
-        if not 0 <= min_iv_rank <= 100:
+        if not 0 <= self.analytics.min_iv_rank <= 100:
             raise ValueError("min_iv_rank must be 0-100")
 
-        # 4. Check Risk Constraints
-        max_lots_per_order = (
-            risk.get("max_lots_per_order", 2) if isinstance(risk, dict) else getattr(risk, "max_lots_per_order", 2)
-        )
-        if max_lots_per_order < 1:
+        if self.risk.max_lots_per_order < 1:
             raise ValueError("max_lots_per_order must be >=1")
 
-        return data
+        return self
 
     @model_validator(mode="after")
     def validate_candle_intervals(self) -> Self:
@@ -1212,10 +1183,14 @@ def _apply_trading_data_root(settings: Settings) -> Settings:
     return settings.model_copy(update={"storage": storage, "medallion": medallion})
 
 def load_settings(path: str | Path | None = None) -> Settings:
-    # Read the YAML file dictionary
-    yaml_data = _load_yaml(Path(path) if path else SETTINGS_YAML)
+    """Load YAML settings, with explicit path > NSE_QUANT_SETTINGS > default path.
 
-    # BaseSettings automatically merges kwargs, files, and environment variables
+    Environment variables and .env values override YAML values through the
+    Settings source ordering; secrets remain environment-only.
+    """
+    configured_path = path if path is not None else os.environ.get("NSE_QUANT_SETTINGS")
+    settings_path = Path(configured_path) if configured_path is not None else SETTINGS_YAML
+    yaml_data = _load_yaml(settings_path)
     return _apply_trading_data_root(Settings(**yaml_data))
 
 def get_settings(path: str | Path | None = None) -> Settings:

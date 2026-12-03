@@ -1,7 +1,7 @@
 # Low-Latency Decision and Dual-Mode Execution Architecture
 
-**Status:** Target architecture; implementation and operational acceptance are pending  
-**Date:** 2026-12-02  
+**Status:** Target architecture; bounded event transport and receipt-confirmed Medallion context consumption are implemented; incremental hot path and operational acceptance remain pending  
+**Date:** 2026-12-03  
 **Authority:** Implementation Charter 1.3.0  
 **Scope:** Shared live decision engine, paper execution, and authorized live Kite execution
 

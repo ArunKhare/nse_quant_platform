@@ -16,7 +16,7 @@ runtime:
   loop_interval_seconds: 15
   market_closed_wait_seconds: 60
   enforce_market_hours: true
-  allow_out_of_hours_testing: true
+  allow_out_of_hours_testing: false
 
 storage:
   # Legacy monolithic compatibility path; not an operational-store target.
@@ -256,8 +256,8 @@ llm_enrichment:
     min_confidence: 0
     allowed_symbols: []
 quack:
-  # Disabled by default; enable only after platform-specific Quack acceptance.
-  enabled: true
+  # Disabled until platform-specific Quack acceptance is complete.
+  enabled: false
   port: 8765
   memory_limit: 512MB
   threads: 2
@@ -266,7 +266,7 @@ quack:
 native_surface_quack:
   # Separate authenticated endpoint owned by the Medallion writer process.
   # Enable with NATIVE_SURFACE_QUACK__ENABLED=true and provide its token via .env.
-  enabled: true
+  enabled: false
   port: 8766
   memory_limit: 512MB
   threads: 2
@@ -375,15 +375,15 @@ medallion:
   decision_context_relay_retention:
     # Opt-in: enable only after validating archive location, backup and recovery.
     # Unacknowledged events and operational inbox/audit records are never deleted.
-    enabled: true
+    enabled: false
     hot_retention_days: 30
     max_events_per_cycle: 100
     interval_seconds: 3600
 
-  # Warmup is opt-in. Never infer the instrument universe from index_instrument_tokens.
-  # Populate explicit symbol/token pairs and versioned policies before enabling.
+  # Warmup is opt-in. Active instruments are discovered from the audited Silver registry.
+  # The legacy instruments list is ignored; approve versioned policies before enabling.
   warmup:
-    enabled: true
+    enabled: false
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     instruments: []

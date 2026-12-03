@@ -1,6 +1,8 @@
 # Platform Architecture and Implementation Discussion Record
 
-Status: discussion record, not an authorization to release held work, enable live trading, or close native gates.
+Status: historical discussion record, not an authorization to release held work, enable live trading, or close native gates.
+
+**Current-state reconciliation (2026-12-03):** Sections below preserve earlier discussion snapshots unless explicitly updated. The current implementation baseline is the receipt-confirmed, context-only Medallion consumer in `scripts/run_paper_loop.py`, with a background relay/cache worker and no legacy analytical fallback. This is a code-level consumer cutover, not full MD-03 completion, platform production acceptance, legacy-store retirement, strategy eligibility, or live-execution authorization. Use `docs/IMPLEMENTATION_CHARTER.md`, `docs/ROADMAP.md`, `docs/MEDALLION_ANALYTICS_WARMUP_CONFIGURATION.md`, and the migration/consolidation plans for current status.
 
 ## 1. Purpose
 
@@ -10,10 +12,10 @@ This document records the architecture and implementation discussion for the NSE
 
 The platform has two related but distinct paths:
 
-1. The legacy paper decision loop, which is the currently operational application path.
-2. The native Medallion path, which is the target data, evidence, governance, and replay architecture.
+1. The paper decision application, whose live runner now consumes receipt-confirmed published Medallion context in context-only mode.
+2. The Medallion owner path, which supplies the durable Bronze/Silver/Gold, evidence, governance, publication, and replay architecture.
 
-The recent P0-P5 governance work strengthens the native Medallion path. It does not replace the legacy paper loop, does not close all native gates, and does not authorize production cutover or live trading.
+The MD-03 consumer cutover is implemented and local QA was user-confirmed passed on 2026-12-03. It does not close all MD-03 gates, authorize legacy-store retirement, grant strategy eligibility, or authorize live trading.
 
 ## 3. Architecture
 
@@ -53,7 +55,7 @@ Kite
   -> DuckDB
 ```
 
-This remains the currently running application path for the NIFTY paper decision loop and Dash UI.
+Historical note: this diagram describes the earlier legacy analytics path. The current non-replay `run_paper_loop.py` consumes receipt-confirmed Medallion decision context through the background relay/cache worker and does not fall back to legacy analytics. Replay remains separately isolated.
 
 ### 3.3 Relationship
 
@@ -63,8 +65,8 @@ They are not separate systems:
 
 - `data_platform` is the Medallion and governance core.
 - The other `src/nse_quant` folders provide the application runtime.
-- The legacy paper loop remains the currently running application path.
-- The native Medallion path is the target architecture.
+- The paper-loop application is the current decision consumer; its live context-only path consumes receipt-confirmed published Medallion context.
+- The Medallion owner is the durable analytical/evidence producer and sole Medallion writer.
 
 ## 4. Source package responsibilities
 
@@ -219,7 +221,7 @@ Package QA is not platform acceptance.
 
 ### 7.1 Current state
 
-The current configuration is valid for the legacy paper loop and evidence plugins, but it is not yet a complete Medallion configuration.
+The current configuration includes dedicated top-level Medallion settings as well as legacy application, strategy, and evidence-plugin settings. The typed model and YAML loading path are implemented in `src/nse_quant/core/settings.py` and `config/settings.yaml`. Production opt-ins must remain disabled until their separate acceptance gates are met.
 
 `config/settings.yaml` and `src/nse_quant/core/settings.py` configure:
 
@@ -238,7 +240,7 @@ The current configuration is valid for the legacy paper loop and evidence plugin
 - Evidence plugins.
 - Debug.
 
-They do not yet expose a dedicated top-level Medallion section for Bronze, Silver, Gold, publication, admission, governance, native execution, or expansion.
+They expose the Medallion sections for Bronze, Silver, Gold, publication, admission, governance, execution, expansion, warmup, evidence policy, decision-context freshness, relay retention, and native-surface configuration. Dataset schemas, versions, write policies, validation, and replay remain module-local contracts.
 
 ### 7.2 Where Medallion contracts live
 
@@ -283,9 +285,7 @@ Contracts enforce:
 
 ### 7.3 Where Medallion settings live
 
-Medallion settings currently live mostly inside individual data-platform modules as module-local constants, versions, commands, contracts, domains, and tables.
-
-They are not centralized in `config/settings.yaml` or `src/nse_quant/core/settings.py`.
+Operational Medallion settings are centralized in `config/settings.yaml` and typed by `src/nse_quant/core/settings.py`. Dataset contracts, schema versions, write policies, validation, and replay remain in the individual data-platform modules.
 
 ### 7.4 Recommended hybrid design
 
@@ -307,7 +307,7 @@ This means:
 
 ### 7.5 Proposed Medallion settings
 
-A proposed `medallion` section was prepared:
+The following Medallion section is now part of the implemented configuration model (the active production YAML also includes warmup, evidence-policy, freshness, relay-retention, and native-surface settings):
 
 ```yaml
 medallion:
@@ -354,14 +354,14 @@ medallion:
     multi_leg_strategies_enabled: false
 ```
 
-This proposal is documentation/configuration design, not yet a wired runtime integration.
+This is the operational configuration shape, not permission to enable every subsystem. Warmup, Quack transports, and relay retention are opt-in and remain disabled in the production YAML until their explicit policies and operational acceptance are complete. The live-execution prohibition remains enforced in the typed settings model.
 
 
 ## 9. Dashboard scope
 
-The current Dash dashboard is a read-only NIFTY paper-trading operations console.
+The current Dash dashboard is read-only. The legacy operations console remains available, and the MD-03 context view now displays receipt-confirmed published-context identity, six family build IDs, market/knowledge cutoffs, receipt time and explicit decision eligibility FALSE. Per-family freshness, evidence-evaluation results and strategy/policy impact remain open under roadmap item 15.
 
-It displays:
+The legacy operations surface displays:
 
 - Execution mode.
 - Live trading blocked.
@@ -395,7 +395,7 @@ It has no fields for P0-P5 governance results.
 
 ## 10. Dashboard integration proposal
 
-To surface the recent governance work, add a read-only `native_governance` section to the dashboard.
+The following was the earlier dashboard proposal. The receipt-confirmed context visibility is now implemented; the remaining dashboard scope is defined by roadmap item 15.
 
 Proposed cards:
 
@@ -480,15 +480,11 @@ http://127.0.0.1:8050
 
 ## 14. Decision record
 
-The platform coding scope is complete across P0-P5.
+The P0-P5 governance-envelope coding scope described above is not equivalent to application broker integration or platform acceptance.
 
-The Medallion architecture is the foundation.
+The Medallion architecture is the durable analytical and evidence foundation. The current paper-loop consumer uses receipt-confirmed published Medallion context in context-only mode, with no legacy analytical fallback. MD-03 remains incomplete pending sustained runtime acceptance, evidence calibration, dashboard policy-impact visibility and strategy/policy eligibility acceptance.
 
-The recent P0-P5 work is the governance layer built on top of it.
-
-The legacy paper loop remains the currently running application path.
-
-The dashboard currently shows only legacy paper-loop operational data, not the recent P0-P5 governance results.
+The dashboard now includes read-only receipt-confirmed context visibility; it does not grant eligibility or execution authority.
 
 The recommended next architecture step is:
 

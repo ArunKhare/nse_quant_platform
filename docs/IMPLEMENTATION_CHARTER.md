@@ -3,7 +3,7 @@
 **Status:** Authoritative implementation contract  
 **Version:** 1.3.0  
 **Created:** 2026-11-22  
-**Last updated:** 2026-12-02  
+**Last updated:** 2026-12-03  
 **Owner:** Platform owner  
 
 This charter is the single source of truth for implementation decisions. It prevents architectural, regime, data, execution, and UI drift.

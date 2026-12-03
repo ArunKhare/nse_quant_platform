@@ -86,6 +86,17 @@ instrument list. The production configuration remains disabled until policy
 definitions and thresholds are explicitly approved. The runtime does not
 invent HAR-RV or MTF policy thresholds.
 
+Configuration file resolution is deterministic:
+- An explicit runner `--config` path takes precedence.
+- Otherwise, `NSE_QUANT_SETTINGS` selects the YAML file when set in the process environment.
+- Otherwise, `config/settings.yaml` is used.
+- Process environment variables and `.env` values override YAML values; process
+  environment values take precedence over `.env`.
+
+The production YAML keeps warmup disabled with an empty policy registry. Do not
+enable it through an environment override until the versioned policy definitions
+and thresholds have been explicitly reviewed and approved.
+
 ## Safety
 
 Warmup state is an analytics-initialization signal only. It does not publish

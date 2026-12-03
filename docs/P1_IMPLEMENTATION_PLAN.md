@@ -1,8 +1,9 @@
 # P1 Architecture Implementation Plan
 
 **Status:** In progress  
-**Branch:** `feat/md02-native-surface-integration`  
-**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0, approved P1 priority matrix, and migration contracts  
+**Last reconciled:** 2026-12-03  
+**Branch baseline:** `feat/md3-decision-context-cutover`  
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, approved P1 priority matrix, and migration contracts  
 **Prerequisite:** OP-01–03 and QK-01–03 code-level P0 implementation QA confirmed by user on 2026-11-29. P0 operational acceptance and data migration remain separate gates.
 
 ## 1. Target architecture
@@ -86,7 +87,7 @@ implemented in `analytics_warmup_store.py`.
   the existing warmup policy and can persist the immutable checkpoint through
   the existing Medallion audit/CAS store. The HAR-RV forecast remains
   diagnostic-only and never grants gate or decision eligibility.
-- **Multi-timeframe adapter implemented; QA pending:**
+- **Multi-timeframe adapter implemented; focused QA user-confirmed passed 2026-12-03:**
   `medallion_multi_timeframe_warmup.py` evaluates only explicitly requested
   `1m`, `15m` and `60m` scopes using the existing NSE-session-anchored
   resampler and exact as-of Silver revisions. It checks source-minute quality,
