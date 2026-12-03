@@ -2485,7 +2485,11 @@ def build_research_preflight_report(
             "assessment": "not_assessed" if cost_schedule_path is not None else "not_supplied",
             "effective_dated_schedule_verified": False,
             "instrument_applicability_verified": False,
-            "reason": "BACKTEST_ARTIFACT_AUDIT_NOT_VERIFIED" if cost_schedule_path is not None else "COST_SCHEDULE_NOT_SUPPLIED",
+            "reason": (
+                "BACKTEST_ARTIFACT_AUDIT_NOT_VERIFIED"
+                if cost_schedule_path is not None
+                else "COST_SCHEDULE_NOT_SUPPLIED"
+            ),
             "actual_net_pnl_available": False,
         }
     gate_audit = _research_gate_audit(
