@@ -22,11 +22,31 @@ from nse_quant.research.oos_outcome_cohorts import (
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trades", required=True, type=Path, help="Outcome-label CSV exported from export_backtest_outcome_labels.py")
+    parser.add_argument(
+        "--trades",
+        required=True,
+        type=Path,
+        help="Outcome-label CSV exported from export_backtest_outcome_labels.py",
+    )
     parser.add_argument("--fills", required=True, type=Path, help="Leg/order-level entry and exit observations CSV")
-    parser.add_argument("--rates", required=True, type=Path, help="Effective-dated, source-attributed charge schedule CSV")
-    parser.add_argument("--sessions", required=True, type=Path, help="Governed NSE session calendar CSV with a session column")
-    parser.add_argument("--lineage", required=True, type=Path, help="JSON with strategy_version_id, experiment_family_id, experiment_version_id and backtest_run_id")
+    parser.add_argument(
+        "--rates",
+        required=True,
+        type=Path,
+        help="Effective-dated, source-attributed charge schedule CSV",
+    )
+    parser.add_argument(
+        "--sessions",
+        required=True,
+        type=Path,
+        help="Governed NSE session calendar CSV with a session column",
+    )
+    parser.add_argument(
+        "--lineage",
+        required=True,
+        type=Path,
+        help="JSON with strategy_version_id, experiment_family_id, experiment_version_id and backtest_run_id",
+    )
     parser.add_argument("--output", required=True, type=Path, help="OOS cohort CSV")
     parser.add_argument("--manifest", required=True, type=Path, help="Cohort manifest JSON")
     parser.add_argument("--train-sessions", type=int, default=360)
@@ -123,7 +143,10 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         raise CohortInputError("nse_calendar_does_not_overlap_backtest_date_range")
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
     lineage_fields = LINEAGE_COLUMNS
-    if not isinstance(lineage, dict) or any(not isinstance(lineage.get(key), str) or not lineage[key].strip() for key in lineage_fields):
+    if not isinstance(lineage, dict) or any(
+        not isinstance(lineage.get(key), str) or not lineage[key].strip()
+        for key in lineage_fields
+    ):
         raise CohortInputError("lineage_manifest_missing_required_identity")
     for row in trades:
         if row.get("backtest_run_id", "").strip() != lineage["backtest_run_id"]:
@@ -235,7 +258,10 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                 "GST",
                 "EXIT_SLIPPAGE",
             ],
-            "order_model": "synthetic one order per leg per phase; brokerage is modeled per leg/order and is not a broker execution record",
+            "order_model": (
+                "synthetic one order per leg per phase; brokerage is modeled per leg/order "
+                "and is not a broker execution record"
+            ),
             "entry_slippage": "already reflected in the backtest entry prices; not charged again",
             "exit_slippage": "estimated from the effective-dated schedule against exit marks, not executed fills",
             "actual_net_pnl_available": False,
