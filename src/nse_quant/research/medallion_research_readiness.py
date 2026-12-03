@@ -480,29 +480,6 @@ def _option_chain_coverage(
             "sessions": [],
         }
 
-    quote_count = conn.execute(
-        """
-        SELECT count(*)
-        FROM silver.native_option_quotes
-        WHERE underlying=? AND snapshot_ts>=? AND snapshot_ts<?
-          AND recorded_at<=? AND publication_asserted=FALSE
-          AND decision_eligibility_asserted=FALSE
-        """,
-        [underlying, start_at, end_at, as_of.astimezone(UTC)],
-    ).fetchone()
-    total_quotes = int(quote_count[0]) if quote_count else 0
-    if total_quotes > MAX_OPTION_CHAIN_QUOTES:
-        return {
-            "source_available": True,
-            "schema_compatible": True,
-            "snapshot_query_bounded": True,
-            "quote_query_bounded": False,
-            "all_observed_snapshots_replay_verified": False,
-            "capture_completeness_asserted": False,
-            "reason": "OPTION_CHAIN_QUOTE_QUERY_BOUND_EXCEEDED",
-            "sessions": [],
-        }
-
     expected_days = {session.session_date for session in sessions}
     by_day: dict[date, dict[str, Any]] = {
         day: {"snapshot_count": 0, "quote_count": 0, "verified_snapshot_count": 0,
@@ -533,6 +510,7 @@ def _option_chain_coverage(
             "reason": "OPTION_CHAIN_QUOTE_QUERY_BOUND_EXCEEDED",
             "sessions": [],
         }
+    total_quotes = len(quote_rows)
     quotes_by_event: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
     for quote in quote_rows:
         quotes_by_event[str(quote[0])].append(quote)
