@@ -196,6 +196,31 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
         assert report["execution_authorized"] is False
 
         conn.execute(
+            "UPDATE medallion_audit.jobs SET config_hash=? WHERE job_id='spot-gold-job'",
+            ["0" * 64],
+        )
+        audit_failed_report = _report(conn)
+        assert (
+            audit_failed_report["historical_spot_features_coverage"][
+                "all_observed_builds_replay_verified"
+            ] is False
+        )
+        assert (
+            audit_failed_report["historical_multi_timeframe_coverage"][
+                "all_observed_builds_replay_verified"
+            ] is True
+        )
+        assert (
+            audit_failed_report["historical_har_rv_coverage"][
+                "all_observed_builds_replay_verified"
+            ] is True
+        )
+
+        conn.execute(
+            "UPDATE medallion_audit.jobs SET config_hash=? WHERE job_id='spot-gold-job'",
+            ["d" * 64],
+        )
+        conn.execute(
             "UPDATE medallion_audit.job_events SET state='FAILED' "
             "WHERE job_id='normalize-1' AND event_index=3"
         )
