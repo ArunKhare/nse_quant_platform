@@ -582,7 +582,6 @@ def _option_chain_coverage(
               "failed_snapshot_count": 0, "capture_session_ids": set(), "reasons": []}
         for day in expected_days
     }
-    by_session: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
     quote_rows = conn.execute(
         """
         SELECT capture_event_id, source_observation_id, revision_id, job_id
@@ -750,7 +749,7 @@ def _option_chain_coverage(
             report["failed_snapshot_count"] += 1
             report["reasons"].append(str(exc)[:160])
 
-    for day, report in by_day.items():
+    for _day, report in by_day.items():
         report["capture_session_ids"] = sorted(report["capture_session_ids"])
         report["reasons"] = sorted(set(report["reasons"]))
         report["all_observed_snapshots_verified"] = (
