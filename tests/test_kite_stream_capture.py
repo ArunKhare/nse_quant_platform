@@ -24,3 +24,30 @@ def test_snapshot_batch_timestamp_advances_between_capture_cycles() -> None:
     _stamp_snapshot_batch(snapshots, second_capture)
 
     assert [snapshot.ts for snapshot in snapshots] == [second_capture, second_capture]
+
+
+def test_capture_only_never_opens_operational_store(monkeypatch) -> None:
+    from nse_quant.market_data import kite_stream
+
+    def fail_if_opened(**kwargs):
+        raise AssertionError("capture-only must not open market_data.duckdb")
+
+    monkeypatch.setattr(kite_stream, "open_market_data_store", fail_if_opened)
+
+    assert kite_stream._open_operational_store(capture_only=True) is None
+
+
+def test_legacy_operational_store_remains_explicit_opt_in(monkeypatch) -> None:
+    from nse_quant.market_data import kite_stream
+
+    expected = object()
+    calls = []
+
+    def open_store(*, require_existing):
+        calls.append(require_existing)
+        return expected
+
+    monkeypatch.setattr(kite_stream, "open_market_data_store", open_store)
+
+    assert kite_stream._open_operational_store(capture_only=False) is expected
+    assert calls == [True]
