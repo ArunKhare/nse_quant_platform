@@ -7,11 +7,12 @@ import pytest
 from nse_quant.market_data.decision_event_transport import (
     DecisionEventPublisher,
     DecisionEventServer,
+    MarketEventEnvelope,
 )
 
 
 def test_authenticated_tcp_publisher_delivers_ordered_events() -> None:
-    received = []
+    received: list[MarketEventEnvelope] = []
     token = "A" * 43
     server = DecisionEventServer(
         host="127.0.0.1", port=0, token=token, on_event=received.append,
