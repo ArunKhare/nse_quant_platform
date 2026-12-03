@@ -53,6 +53,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--manifest", required=True, type=Path, help="Cohort manifest JSON")
     parser.add_argument("--train-sessions", type=int, default=360)
     parser.add_argument("--test-sessions", type=int, default=63)
+    parser.add_argument("--minimum-snapshots-per-session", type=int, default=100)
     return parser
 
 
@@ -144,7 +145,11 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     sessions = [session for session in session_calendar if backtest_start <= session <= backtest_end]
     if not sessions:
         raise CohortInputError("nse_calendar_does_not_overlap_backtest_date_range")
-    session_snapshot_counts = validate_backtest_session_coverage(decisions, sessions)
+    session_snapshot_counts = validate_backtest_session_coverage(
+        decisions,
+        sessions,
+        minimum_snapshots_per_session=args.minimum_snapshots_per_session,
+    )
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
     lineage_fields = LINEAGE_COLUMNS
     if not isinstance(lineage, dict) or any(
@@ -249,7 +254,8 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
             "decisions_csv": {"path": str(args.decisions), "sha256": _sha(args.decisions), "rows": len(decisions)},
             "backtest_session_coverage": {
                 "observed_session_count": len(session_snapshot_counts),
-                "minimum_snapshots_per_session": min(session_snapshot_counts.values()),
+                "required_snapshots_per_session": args.minimum_snapshots_per_session,
+                "minimum_observed_snapshots_per_session": min(session_snapshot_counts.values()),
                 "maximum_snapshots_per_session": max(session_snapshot_counts.values()),
                 "snapshot_counts": session_snapshot_counts,
             },
