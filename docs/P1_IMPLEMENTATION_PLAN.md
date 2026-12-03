@@ -1517,6 +1517,8 @@ exchange transaction charges, stamp duty, SEBI fees, GST and exit slippage.
 Supported bases are `TURNOVER_PERCENT`, `TURNOVER_PERCENT_CAPPED`, `TURNOVER_BPS`,
 `TURNOVER_PER_CRORE`, `FLAT_PER_ORDER` and `TAXABLE_BASE_PERCENT`.
 Capped percentage rows require an explicit positive `cap_amount`.
+Each source publication timestamp must be no later than the fill timestamp,
+preventing retrospective rate publication from leaking into historical costs.
 STT and stamp duty require side-specific rows, including an explicit zero
 where a charge is not applicable. A zero rate is accepted only when explicitly
 supplied with source provenance. Missing or overlapping applicable rates
