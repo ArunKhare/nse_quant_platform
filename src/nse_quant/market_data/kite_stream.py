@@ -59,7 +59,6 @@ from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, 
 from ..ops.paper_loop_lock import OperationalProcessLock
 from ..ops.redis_heartbeat import RedisProcessHeartbeatWorker
 from ..persistence.store_factory import open_market_data_store
-from ..persistence.store_paths import market_data_store_path
 
 
 class _CaptureIntakeSubmitter(Protocol):
