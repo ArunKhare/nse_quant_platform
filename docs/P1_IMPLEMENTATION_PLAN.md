@@ -265,6 +265,14 @@ Focused acceptance:
 uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_runtime_settings.py -q
 plus Ruff, mypy and full repository gates.
 
+**Read/replay isolation correction:** `verify_bundle_evidence` now validates the
+already-initialized registry schema through catalog reads and performs only
+SELECT/metadata reads. It no longer calls the registry initializer from
+context verification, so reading or replaying a bundle cannot create schemas
+or tables. A read-only DuckDB regression test verifies both successful
+verification against an initialized store and fail-closed behavior when the
+registry schema is absent. Target-Windows QA for this correction is pending.
+
 ### 3.7 MD-03 — receipt-confirmed dashboard freshness and evidence provenance
 
 The read-only Dash decision-context panel renders the freshness assessment and
