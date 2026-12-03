@@ -1777,7 +1777,8 @@ roles, decision eligibility, paper execution or live execution authority.
 
 ### 3.13 MD-03 — exact-replay native option-chain research coverage
 
-Extended the existing read-only research preflight with
+Extended the existing read-only research preflight to
+`medallion-research-preflight@2` with
 `historical_option_chain_coverage`. This is source-specific coverage reporting,
 not a new registry, capture scheduler, readiness enum or publication path.
 
