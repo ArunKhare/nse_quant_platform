@@ -2358,13 +2358,14 @@ def build_research_preflight_report(
         "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED",
         "OOS_FEASIBILITY_NOT_ASSESSED",
         "TRANSACTION_COST_MODEL_NOT_ASSESSED",
-        "DECISION_FILE_EVIDENCE_NOT_VERIFIED",
         "GOLD_BUILD_COUNTS_ARE_OBSERVATIONS_NOT_HISTORICAL_COMPLETENESS_PROOF",
     ]
     if decision_store_audit.get("assessment") != "verified":
         reasons.append("DECISIONS_STORE_RECEIPT_OR_SCHEMA_AUDIT_NOT_VERIFIED")
     if backtest_artifact_audit.get("assessment") != "verified":
         reasons.append("BACKTEST_RUN_ARTIFACT_AUDIT_NOT_VERIFIED")
+    if gate_audit["decision_file_evidence"].get("assessment") != "verified":
+        reasons.append("DECISION_FILE_EVIDENCE_NOT_VERIFIED")
     if not profile_report.get("profile_found"):
         reasons.append("CONFIGURED_STRATEGY_PROFILE_NOT_FOUND_OR_INVALID")
     elif not profile_report.get("enabled"):
