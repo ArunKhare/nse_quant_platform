@@ -1506,7 +1506,12 @@ before replay; the engine carries them, the run ID and the exact configured
 backtest date range into each trade row and outcome-label export. The lineage
 JSON is a verification manifest, not a post-hoc mechanism for assigning
 missing identities. The supplied NSE calendar is clipped to that exact run
-date range before fold construction. The single-run `scripts/run_backtest.py`
+date range before fold construction. The OOS exporter also consumes the exact
+BacktestEngine `decisions.csv` and requires at least one observed decision
+snapshot on every governed session in the clipped run range. Missing or
+out-of-calendar decision sessions fail closed; they cannot silently count
+toward the 360/63 fold geometry. Per-session snapshot counts and the decisions
+CSV hash are recorded in the cohort manifest. The single-run `scripts/run_backtest.py`
 CLI exposes `--strategy-version-id`, `--experiment-family-id` and
 `--experiment-version-id`; the OOS exporter intentionally rejects runs that
 were not launched with all three immutable identifiers.
@@ -1547,9 +1552,10 @@ and duplicate partial-fill rows fail closed. The output always sets
 `actual_net_pnl_available=false`, `decision_eligibility_asserted=false`
 and `execution_authorized=false`.
 
-The exporter requires five input files:
+The exporter requires six input files:
 - completed outcome-label CSV produced by `scripts/export_backtest_outcome_labels.py`;
 - per-leg fill observations CSV produced by `BacktestEngine.save()` as `trade_leg_fills.csv`;
+- `decisions.csv` produced by `BacktestEngine.save()`, used to verify that every governed NSE session in the backtest range has actual observations;
 - effective-dated charge schedule CSV with the fields implemented in
   `oos_outcome_cohorts.py`;
 - governed NSE sessions CSV with a `session` ISO-date column; and
@@ -1559,7 +1565,7 @@ The exporter requires five input files:
   backtest run; missing IDs cannot be filled in after the replay.
 
 Example:
-`uv run python scripts/export_backtest_oos_cohort.py --trades <outcome_labels.csv> --fills <trade_leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
+`uv run python scripts/export_backtest_oos_cohort.py --trades <outcome_labels.csv> --fills <trade_leg_fills.csv> --decisions <decisions.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
 
 The uploaded market-data sample archive contains capture/Medallion evidence,
 not a prebuilt backtest outcome export or leg-fill file. It therefore does not
