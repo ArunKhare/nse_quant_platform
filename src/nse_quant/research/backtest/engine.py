@@ -236,6 +236,7 @@ class BacktestEngine:
                     "proposal_id": trade.proposal_id,
                     "opened_at": trade.opened_at.astimezone(IST),
                     "closed_at": trade.closed_at.astimezone(IST) if trade.closed_at else None,
+                    "last_marked_at": trade.last_marked_at.astimezone(IST) if trade.last_marked_at else None,
                     "entry_credit": trade.entry_credit,
                     "exit_debit": trade.exit_debit,
                     "realized_pnl": trade.realized_pnl,
