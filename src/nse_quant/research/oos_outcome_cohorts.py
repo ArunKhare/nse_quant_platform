@@ -25,6 +25,7 @@ LINEAGE_COLUMNS = (
 FILL_COLUMNS = (
     "proposal_id",
     "leg_id",
+    "instrument_id",
     "fill_phase",
     "fill_at",
     "exchange",
@@ -253,7 +254,8 @@ def _rate_for(
         if row["order_side"] not in ("ANY", "*", fill["order_side"]):
             continue
         start = date.fromisoformat(row["effective_from"])
-        end = date.fromisoformat(row["effective_to"]) if row["effective_to"].strip() else date.max
+        effective_to = row.get("effective_to", "").strip()
+        end = date.fromisoformat(effective_to) if effective_to else date.max
         if start <= fill_date <= end:
             matches.append(row)
     if len(matches) != 1:
@@ -286,7 +288,9 @@ def calculate_modeled_trade_costs(
             raise CohortInputError(f"fill_kind_mismatch_row_{row_number}")
         if row["order_side"] not in ("BUY", "SELL"):
             raise CohortInputError(f"order_side_invalid_row_{row_number}")
-        _finite_positive(row["quantity"], "fill_quantity")
+        quantity = _finite_positive(row["quantity"], "fill_quantity")
+        if not quantity.is_integer():
+            raise CohortInputError(f"fill_quantity_must_be_integer_row_{row_number}")
         _finite_positive(row["price"], "fill_price")
         if not row["order_id"].strip():
             raise CohortInputError(f"order_id_missing_row_{row_number}")
@@ -325,6 +329,7 @@ def calculate_modeled_trade_costs(
         }
     )
     by_leg_phase: set[tuple[str, str, str]] = set()
+    leg_observations: dict[tuple[str, str], dict[str, dict[str, Any]]] = defaultdict(dict)
     for fill in fills:
         trade_id = fill["proposal_id"]
         phase = fill["fill_phase"]
@@ -333,11 +338,19 @@ def calculate_modeled_trade_costs(
         if leg_phase in by_leg_phase:
             raise CohortInputError("duplicate_leg_phase_fill_requires_partial_fill_reconciliation")
         by_leg_phase.add(leg_phase)
+        stamp = _aware(fill["fill_at"], "fill_at")
+        leg_observations[(trade_id, leg_id)][phase] = {
+            "stamp": stamp,
+            "side": fill["order_side"],
+            "instrument_id": fill["instrument_id"],
+            "exchange": fill["exchange"],
+            "segment": fill["segment"],
+            "instrument_type": fill["instrument_type"],
+        }
         order_key = (trade_id, phase, fill["order_id"])
         if order_key in seen_orders:
             raise CohortInputError("duplicate_order_id_fill_requires_partial_fill_reconciliation")
         seen_orders.add(order_key)
-        stamp = _aware(fill["fill_at"], "fill_at")
         fill_date = stamp.astimezone(IST).date()
         turnover = _finite_positive(fill["quantity"], "fill_quantity") * _finite_positive(
             fill["price"], "fill_price"
@@ -363,7 +376,7 @@ def calculate_modeled_trade_costs(
             elif basis == "TURNOVER_BPS":
                 amount = turnover * rate / 10_000
             elif basis == "TAXABLE_BASE_PERCENT":
-                bases = [item for item in rate_row["taxable_base_codes"].split("|") if item]
+                bases = [item for item in rate_row.get("taxable_base_codes", "").split("|") if item]
                 if not bases:
                     raise CohortInputError("taxable_base_codes_missing")
                 absent = [item for item in bases if item not in calculated]
@@ -381,6 +394,19 @@ def calculate_modeled_trade_costs(
             record["sources"].add(
                 (rate_row["source_name"], rate_row["source_url"], rate_row["source_published_at"])
             )
+
+    for (trade_id, leg_id), phases in leg_observations.items():
+        if set(phases) != {"ENTRY", "EXIT"}:
+            raise CohortInputError(f"entry_exit_leg_coverage_mismatch_for_{trade_id}")
+        entry = phases["ENTRY"]
+        exit_fill = phases["EXIT"]
+        if exit_fill["stamp"] <= entry["stamp"]:
+            raise CohortInputError(f"exit_fill_not_after_entry_for_{trade_id}")
+        if exit_fill["side"] == entry["side"]:
+            raise CohortInputError(f"entry_exit_order_side_not_opposite_for_{trade_id}")
+        for key in ("instrument_id", "exchange", "segment", "instrument_type"):
+            if exit_fill[key] != entry[key]:
+                raise CohortInputError(f"entry_exit_instrument_identity_mismatch_for_{trade_id}")
 
     results: dict[str, dict[str, Any]] = {}
     for trade_id, record in by_trade.items():
