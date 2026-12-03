@@ -237,6 +237,49 @@ a read-only final preflight confirms no active writer/reader dependency. The
 operator-reported empty state for `market_data.duckdb` is not sufficient:
 current code can recreate the file and write to it.
 
+### 4.0.3 Operator-confirmed local file absence — 2026-12-04
+
+The operator now clarifies that `operational/market_data.duckdb` has not been
+created in the local working environment; this is stronger than the earlier
+report that the database existed but contained no rows. This is an
+operator-reported local filesystem fact, not an independent inspection by
+this documentation update.
+
+Treat this source as `NO_SOURCE_FILE` for the local migration inventory:
+- Do not open, initialize, create, copy, backfill or emit a zero-row migration
+  batch for this absent file.
+- The preflight must resolve the configured path and check filesystem
+  existence before attempting any DuckDB connection. Distinguish
+  `NO_SOURCE_FILE` from an existing database with no governed rows
+  (`NO_SOURCE_ROWS`).
+- Do not infer that other source families are absent. The option-stream
+  Bronze/Silver/Gold stores, native IV30 sidecars, durable capture journals,
+  immutable market-state artifacts, legacy RV recordings, decisions and
+  paper-order stores each require their own exact-path inventory.
+
+This absence does **not** remove the active code dependency. At the current
+branch head, `kite_stream.py` still resolves the operational path for its
+process lock and unconditionally calls `open_market_data_store()`. The store
+factory delegates to `DuckDBStore`, whose writable constructor creates the
+parent directory and opens/initializes the database. Therefore a subsequent
+`kite_stream` startup can create the file and begin writing legacy spot,
+option-stream and feature state. The same runner also reads those tables to
+build market-state history and JSON/Parquet/Quack publications.
+
+The supported non-replay `run_paper_loop.py` path does not open this store;
+its remaining market-data database use is isolated replay from an explicit,
+operator-supplied source copy. This does not neutralize the `kite_stream`
+writer.
+
+**Implementation consequence:** the next code tranche is to remove
+`kite_stream`'s operational market-data database dependency only after every
+required provider observation and captured-RV observation is confirmed on the
+durable intake/Medallion path, and after remaining market-state publication
+consumers are inventoried. Do not simply delete the store open or its writes:
+that would also remove the current legacy market-state publication inputs.
+No writer cutover, path redirection, source deletion or execution-authority
+change is authorized by this inventory update.
+
 ### 4.1 Preserve as source observations
 
 | Source | Treatment | Required provenance |
