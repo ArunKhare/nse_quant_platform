@@ -15,7 +15,9 @@ The active processing scope is an operational projection derived from
   decision-eligible record.
 - Its exact normalization job and sealed-session ingestion parent both have
   successful terminal audit states.
-- Its symbol/token pair is unambiguous within the admitted session.
+- Its symbol/token pair is unambiguous within the admitted session and agrees
+  with the latest known mapping for that symbol and token. Token remaps require
+  explicit identity review; they are not silently accepted.
 
 The owner-maintained projection is
 `medallion_audit.instrument_processing_registry`. It records first-seen and
@@ -96,8 +98,8 @@ stale or incomplete source evidence remains fail-closed.
 1. Only exact admitted latest-session Silver candle pairs enter the registry.
 2. Historical-only stale pairs are deactivated; failed/incomplete audit jobs
    are excluded.
-3. Duplicate symbol or token identity blocks reconciliation and deactivates
-   the prior active scope rather than selecting an arbitrary row.
+3. Duplicate or remapped symbol/token identity blocks reconciliation and
+   deactivates the prior active scope rather than selecting an arbitrary row.
 4. Registry state survives owner restart and is reconciled at startup.
 5. Warmup policies apply to every active processing pair, subject to bounded
    scheduling and cadence.
