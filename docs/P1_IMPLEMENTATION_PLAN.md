@@ -1501,6 +1501,12 @@ attributed to exactly one test fold. Trades outside complete test windows and
 trades whose exit is not observed by the end of their entry fold are excluded
 from OOS attribution. Strategy-version, experiment-family, experiment-version
 and backtest-run lineage must be present and consistent within the run.
+The three strategy/experiment identifiers are pinned in `BacktestConfig`
+before replay; the engine carries them, the run ID and the exact configured
+backtest date range into each trade row and outcome-label export. The lineage
+JSON is a verification manifest, not a post-hoc mechanism for assigning
+missing identities. The supplied NSE calendar is clipped to that exact run
+date range before fold construction.
 
 The modeled cost engine consumes leg/order-level fill observations and a
 separate effective-dated charge schedule. The schedule must provide explicit
@@ -1542,7 +1548,8 @@ The exporter requires five input files:
 - governed NSE sessions CSV with a `session` ISO-date column; and
 - lineage JSON containing exact `strategy_version_id`,
   `experiment_family_id`, `experiment_version_id` and `backtest_run_id`.
-  The run ID is cross-checked against the backtest output.
+  All four values are cross-checked against the identities captured by the
+  backtest run; missing IDs cannot be filled in after the replay.
 
 Example:
 `uv run python scripts/export_backtest_oos_cohort.py --trades <outcome_labels.csv> --fills <trade_leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
