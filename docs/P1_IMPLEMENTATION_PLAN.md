@@ -267,21 +267,21 @@ plus Ruff, mypy and full repository gates.
 
 ### 3.7 MD-03 — receipt-confirmed dashboard freshness and evidence provenance
 
-The read-only Dash decision-context panel now renders the freshness assessment
-and evidence-registry references already embedded in the exact receipt-confirmed
+The read-only Dash decision-context panel renders the freshness assessment and
+evidence-registry references already embedded in the exact receipt-confirmed
 context payload. For each of the six context families it displays the immutable
 Gold build ID, freshness status and reason, measured market/knowledge age,
-publication lag, configured limits where present, assigned policy role and immutable evaluation
-ID. It also displays the freshness policy identity/mode and evidence policy
-snapshot identity.
+publication lag, configured limits where present, assigned policy role and
+immutable evaluation ID. It also displays the freshness policy identity/mode
+and evidence policy snapshot identity.
 
 This is a presentation-only change. The dashboard reads the paper-loop
 receipt-confirmed relay payload and does not open DuckDB, independently assess
-freshness, recalculate evidence, apply policy roles, or infer strategy impact.
-The registry's role field remains provenance/classification metadata; it does
-not execute hard gates, scores, vetoes or risk sizing. Missing optional
-freshness/evidence metadata is shown as `NOT PINNED`, not inferred. The
-decision-eligibility assertion remains FALSE.
+freshness or recalculate evidence. The registry role field remains
+provenance/classification metadata; it does not itself execute hard gates,
+scores, vetoes or risk sizing. Missing optional freshness/evidence metadata is
+shown as `NOT PINNED`, not inferred. The decision-eligibility assertion
+remains FALSE.
 
 Focused acceptance:
 `uv run pytest tests/ui/test_dashboard_regime_vocabulary.py -q`
@@ -309,8 +309,44 @@ and decision eligibility remains FALSE.
 Focused acceptance:
 `uv run pytest tests/ui/test_dashboard_regime_vocabulary.py -q`
 plus Ruff, mypy for the changed module, full repository pytest and
-`git diff --check`. Target-Windows QA is pending for this additional
-published-result presentation tranche.
+`git diff --check`. Target-Windows focused tests, Ruff, mypy, full `pytest -q` and
+`git diff --check` were user-confirmed passed on 2026-12-03.
+
+### 3.9 MD-03 — immutable strategy evidence-policy impact assessment
+
+The Medallion context publisher now derives a deterministic policy-impact
+assessment from the exact six published Gold member payloads and the
+content-addressed strategy configuration already pinned by the evidence
+policy. The assessment is embedded in the immutable decision-context evidence
+document and is recomputed/verified on context read and exact replay. It is
+versioned and content-addressed; it adds no mutable store, database reader or
+decision-loop work to the hot path.
+
+Only existing source-contract and strategy-configuration semantics are applied:
+- VRP hard-gate impact uses the existing published Gold `gate.available` and
+  `gate.passed` values. Its configured minimum must exactly match the
+  strategy-version-pinned `vrp_gate.minimum_vrp`; missing or mismatched
+  configuration fails closed.
+- Institutional-regime hard-gate impact requires a complete, canonical,
+  non-provisional result with explicit `research_only=false` and
+  `eligibility_approved=true` flags, then checks the exact strategy-version-
+  pinned canonical allowed/blocked regime lists. The current classifier
+  publishes observation-mode/provisional output without explicit decision-use
+  approval, so it remains unresolved and is assessed as blocking new entries.
+- Observation roles have no decision effect. Confirmation criteria and any
+  unsupported active role semantics remain unresolved and fail closed; no
+  numeric score, inferred threshold, veto rule or sizing rule is invented.
+
+The assessment reports per-family status/effect/reason, blocking and unresolved
+families, and a summary. A non-blocking assessment is not trade eligibility:
+`decision_eligibility_asserted=false` and `execution_authorized=false` are
+hard invariants. The paper loop does not consume this assessment as execution
+authority. The dashboard renders the exact pinned assessment read-only.
+
+Focused acceptance:
+`uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/data_platform/test_medallion_decision_context.py tests/ui/test_dashboard_regime_vocabulary.py -q`
+plus Ruff, mypy, full repository pytest and `git diff --check`. Target-Windows
+QA is pending for this tranche.
 
 ## 4. Sequential implementation order
 
