@@ -571,6 +571,7 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
     submit = Mock()
     monkeypatch.setattr(broker, "submit", submit)
     settings = get_settings()
+    settings.safety.trading_enabled = False
     loop = DecisionLoop(
         store=None,
         provider=None,
