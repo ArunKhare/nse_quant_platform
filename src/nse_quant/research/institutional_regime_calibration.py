@@ -545,6 +545,7 @@ def render_calibration_report_markdown(report: dict[str, Any]) -> str:
                 f"- Threshold stability: `{fold['threshold_stability']}`",
                 f"- Out-of-sample state distributions: `{fold['out_of_sample_state_distributions']}`",
                 f"- HAR-RV: `{fold['har_rv']}`",
+                f"- NIFTY forward returns (outcome labels): `{fold['nifty_forward_returns']}`",
                 "",
             ]
         )
