@@ -54,9 +54,16 @@ def _load_rows(path: Path) -> list[CalibrationObservation]:
                     if raw_value is None:
                         raise ValueError(f"missing_value:{key}")
                     values[key] = float(raw_value)
+                nifty_close_raw = row.get("nifty_close")
+                nifty_close = (
+                    float(nifty_close_raw)
+                    if nifty_close_raw not in (None, "")
+                    else None
+                )
                 rows.append(CalibrationObservation(
                     session=date.fromisoformat(session_text),
                     **values,
+                    nifty_close=nifty_close,
                 ))
             except (TypeError, ValueError, KeyError) as exc:
                 raise ValueError(f"invalid_calibration_csv_row:{line_number}") from exc
