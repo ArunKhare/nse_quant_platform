@@ -469,7 +469,6 @@ def audit_backtest_cost_schedule(
             reader = csv.DictReader(handle)
             required = {
                 "proposal_id", "opened_at", "closed_at", "last_marked_at",
-                "exit_mark_current",
             }
             missing = sorted(required - set(reader.fieldnames or ()))
             if missing:
@@ -505,25 +504,29 @@ def audit_backtest_cost_schedule(
             trade_id = trade["proposal_id"].strip()
             trade_fills = fills_by_trade.get(trade_id, [])
             reason: str | None = None
-            if trade.get("exit_mark_current", "").strip().lower() != "true":
+            opened = _aware(trade.get("opened_at"), "opened_at")
+            closed = _aware(trade.get("closed_at"), "closed_at")
+            marked = _aware(trade.get("last_marked_at"), "last_marked_at")
+            mark_current = (
+                trade.get("exit_mark_current", "").strip().lower() == "true"
+                if "exit_mark_current" in trade
+                else marked == closed
+            )
+            if not mark_current:
                 reason = "trade_exit_mark_not_current"
+            elif marked != closed:
+                reason = "trade_exit_mark_timestamp_not_equal_close"
             else:
-                opened = _aware(trade.get("opened_at"), "opened_at")
-                closed = _aware(trade.get("closed_at"), "closed_at")
-                marked = _aware(trade.get("last_marked_at"), "last_marked_at")
-                if marked != closed:
-                    reason = "trade_exit_mark_timestamp_not_equal_close"
-                else:
-                    entry_times = {
-                        _aware(row.get("fill_at"), "entry_fill_at")
-                        for row in trade_fills if row.get("fill_phase") == "ENTRY"
-                    }
-                    exit_times = {
-                        _aware(row.get("fill_at"), "exit_fill_at")
-                        for row in trade_fills if row.get("fill_phase") == "EXIT"
-                    }
-                    if entry_times != {opened} or exit_times != {closed}:
-                        reason = "leg_fill_timestamps_do_not_match_trade_lifecycle"
+                entry_times = {
+                    _aware(row.get("fill_at"), "entry_fill_at")
+                    for row in trade_fills if row.get("fill_phase") == "ENTRY"
+                }
+                exit_times = {
+                    _aware(row.get("fill_at"), "exit_fill_at")
+                    for row in trade_fills if row.get("fill_phase") == "EXIT"
+                }
+                if entry_times != {opened} or exit_times != {closed}:
+                    reason = "leg_fill_timestamps_do_not_match_trade_lifecycle"
             if reason is None:
                 try:
                     result = calculate_modeled_trade_costs(trade_fills, rates)
