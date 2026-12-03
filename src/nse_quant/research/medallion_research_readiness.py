@@ -1866,6 +1866,7 @@ def _historical_feature_gold_coverage(
                 or not isinstance(build_as_of, datetime)
                 or build_as_of.tzinfo is None or build_as_of.utcoffset() is None
                 or build_as_of.astimezone(UTC) > cutoff
+                or market.astimezone(UTC) > build_as_of.astimezone(UTC)
                 or not isinstance(evaluated, datetime)
                 or evaluated.tzinfo is None or evaluated.utcoffset() is None
                 or evaluated.astimezone(UTC) < build_as_of.astimezone(UTC)
