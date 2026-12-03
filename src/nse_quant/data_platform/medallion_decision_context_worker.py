@@ -85,7 +85,6 @@ class MedallionDecisionContextRelayWorker:
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
-            self._thread = None
 
     @property
     def is_alive(self) -> bool:
