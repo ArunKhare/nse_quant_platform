@@ -2030,7 +2030,7 @@ def _historical_feature_gold_coverage(
         item["reasons"] = sorted(set(item["reasons"]))
     all_verified = observed > 0 and failed == 0 and verified == observed
     reason = None if all_verified else (
-        f"NO_{family.upper()}_GOLD_BUILDS" if observed == 0
+        f"NO_{family.upper()}_GOLD_BUILDS" if candidate_count == 0
         else f"ONE_OR_MORE_{family.upper()}_GOLD_BUILDS_FAILED_EXACT_REPLAY"
     )
     return {
