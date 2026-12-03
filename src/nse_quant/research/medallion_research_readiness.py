@@ -1081,7 +1081,11 @@ def _native_iv30_coverage(
             if surface_as_of.tzinfo is None or surface_as_of.utcoffset() is None:
                 raise ValueError("NATIVE_IV30_SURFACE_AS_OF_NOT_AWARE")
             surface_day = surface_as_of.astimezone(IST).date()
-            if row_underlying != underlying or surface_day not in session_days or surface_as_of.astimezone(UTC) > cutoff:
+            if (
+                row_underlying != underlying
+                or surface_day not in session_days
+                or surface_as_of.astimezone(UTC) > cutoff
+            ):
                 continue
             if (
                 not isinstance(scope, str)
