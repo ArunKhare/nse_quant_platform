@@ -198,14 +198,10 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
             "WHERE command_name='medallion.normalize_native_option_chain@2'"
         ).fetchone() == (1,)
 
-    # A fresh owner process replays the committed session and must not duplicate
-    # the immutable Silver source observations.
+    # A fresh owner process recognizes the durable Silver session receipt and
+    # skips the already-normalized session without emitting a new ingest outcome.
     replay = _consumer(tmp_path, journal_root).run_once()
-    replayed = next(item for item in replay if item["status"] == "SILVER_REPLAYED")
-    assert replayed["native_option_chain_silver"]["status"] == "NORMALIZED"
-    assert replayed["native_option_chain_silver"]["inserted_observations"] == 0
-    assert replayed["native_option_chain_silver"]["exact_retries"] == 2
-    assert replayed["native_option_chain_silver"]["exact_snapshot_retries"] == 1
+    assert replay == []
     with duckdb.connect(str(db_path), read_only=True) as conn:
         assert conn.execute("SELECT count(*) FROM silver.native_option_quotes").fetchone() == (2,)
         assert conn.execute("SELECT count(*) FROM silver.native_option_chain_snapshots").fetchone() == (1,)
