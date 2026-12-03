@@ -208,14 +208,6 @@ def build_oos_cohort(
     assigned_ids = [row["proposal_id"] for row in assignments]
     if len(assigned_ids) != len(set(assigned_ids)):
         raise CohortInputError("trade_assigned_to_multiple_oos_folds")
-    test_session_dates = {
-        date.fromisoformat(session)
-        for fold in folds
-        for session in (
-            fold["test_start"],
-            fold["test_end"],
-        )
-    }
     first_test_start = date.fromisoformat(folds[0]["test_start"])
     last_test_end = date.fromisoformat(folds[-1]["test_end"])
     test_candidates = [row for row, session in parsed if first_test_start <= session <= last_test_end]
