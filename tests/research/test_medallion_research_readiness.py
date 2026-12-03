@@ -54,7 +54,7 @@ def _connection(*, omit_last_candle: bool = False, second_token: bool = False) -
             decision_eligibility_asserted BOOLEAN
         )
     """)
-    conn.execute("CREATE TABLE medallion_audit.jobs (job_id VARCHAR,command_name VARCHAR,parent_job_id VARCHAR)")
+    conn.execute("CREATE TABLE medallion_audit.jobs (job_id VARCHAR,command_name VARCHAR,parent_job_id VARCHAR,config_hash VARCHAR)")
     conn.execute("CREATE TABLE medallion_audit.job_events (job_id VARCHAR,event_index INTEGER,state VARCHAR)")
     conn.executemany(
         "INSERT INTO medallion_audit.jobs VALUES (?,?,?)",
@@ -353,9 +353,7 @@ def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
         medallion_har_rv_gold, "initialize_har_rv_gold",
         reject_schema_initialization,
     )
-    calendar = NSETradingCalendar()
-    try:
-        spot = medallion_spot_features_gold.publish_spot_features_gold(
+    # These rows predate the exact source-payload/lineage contract. Keep this test\n    # focused on read-only schema behavior by presenting an empty Silver source.\n    conn.execute("DELETE FROM silver.market_candles_1m")\n    calendar = NSETradingCalendar()\n    try:\n        spot = medallion_spot_features_gold.publish_spot_features_gold(
             conn, symbol="NIFTY", instrument_token=256265, as_of=AS_OF,
             evaluated_at=AS_OF, calendar=calendar, actor_id="test",
             code_revision="test", _persist=False,
