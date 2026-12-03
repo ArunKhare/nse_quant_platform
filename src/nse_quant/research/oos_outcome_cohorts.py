@@ -295,10 +295,12 @@ def calculate_modeled_trade_costs(
             raise CohortInputError(f"rate_columns_missing_row_{row_number}:{','.join(missing)}")
         try:
             rate = float(row["rate"])
-            date.fromisoformat(row["effective_from"])
-            effective_to = row.get("effective_to", "").strip()
-            if effective_to:
-                date.fromisoformat(effective_to)
+            effective_from = date.fromisoformat(row["effective_from"])
+            effective_to_value = row.get("effective_to", "").strip()
+            effective_to = date.fromisoformat(effective_to_value) if effective_to_value else date.max
+            if effective_to < effective_from:
+                raise CohortInputError(f"rate_effective_window_invalid_row_{row_number}")
+            _aware(row["source_published_at"], "rate_source_published_at")
         except ValueError as exc:
             raise CohortInputError(f"rate_row_invalid_{row_number}") from exc
         if not math.isfinite(rate) or rate < 0:
@@ -308,6 +310,7 @@ def calculate_modeled_trade_costs(
             "FLAT_PER_ORDER",
             "TAXABLE_BASE_PERCENT",
             "TURNOVER_BPS",
+            "TURNOVER_PER_CRORE",
         ):
             raise CohortInputError(f"rate_basis_invalid_row_{row_number}")
 
@@ -369,6 +372,8 @@ def calculate_modeled_trade_costs(
                 amount = rate
             elif basis == "TURNOVER_BPS":
                 amount = turnover * rate / 10_000
+            elif basis == "TURNOVER_PER_CRORE":
+                amount = turnover * rate / 10_000_000
             elif basis == "TAXABLE_BASE_PERCENT":
                 bases = [item for item in rate_row.get("taxable_base_codes", "").split("|") if item]
                 if not bases:
