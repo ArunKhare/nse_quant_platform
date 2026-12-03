@@ -113,6 +113,37 @@ def test_registry_deactivates_pairs_absent_from_latest_completed_session(monkeyp
         conn.close()
 
 
-def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Covered through the dedicated registry selector contract in the module.
-    assert callable(registry.select_due_active_instruments)
+def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
+    conn = _store()
+    registry.initialize_instrument_processing_registry(conn)
+    now = datetime(2026, 12, 3, 8, 2, tzinfo=UTC)
+    registry_rows = [("NIFTY", 256265), ("BANKNIFTY", 260105), ("TCS", 11536)]
+    for symbol, token in registry_rows:
+        conn.execute(
+            "INSERT INTO medallion_audit.instrument_processing_registry VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [
+                symbol, token, "kite_rest_historical", "historical_import",
+                datetime(2026, 12, 2).date(), now - timedelta(days=1),
+                now - timedelta(days=1), True, now - timedelta(days=1), now - timedelta(days=1),
+            ],
+        )
+    conn.execute(
+        """CREATE TABLE medallion_audit.spot_features_gold_schedule (
+            symbol VARCHAR,instrument_token BIGINT,last_attempt_at TIMESTAMPTZ
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.spot_features_gold_schedule VALUES (?,?,?)",
+        ["NIFTY", 256265, now - timedelta(seconds=30)],
+    )
+    try:
+        due = registry.select_due_active_instruments(
+            conn,
+            schedule="spot_features",
+            as_of=now,
+            interval_seconds=60,
+            limit=1,
+        )
+        assert [(item.symbol, item.instrument_token) for item in due] == [("BANKNIFTY", 260105)]
+    finally:
+        conn.close()
