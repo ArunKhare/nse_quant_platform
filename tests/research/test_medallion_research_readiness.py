@@ -21,6 +21,7 @@ from nse_quant.data_platform import (
 from nse_quant.research.institutional_regime_v5 import DailyValue, PriceDiagnostics
 from nse_quant.research.medallion_research_readiness import (
     _institutional_regime_source_replay,
+    _research_gate_audit,
     build_research_preflight_report,
 )
 
@@ -824,3 +825,43 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
     assert result["india_vix_history_session_count"] == 121
     assert result["daily_bar_session_count"] == 268
     assert verified_vix == [file_sha]
+
+
+def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> None:
+    audit = _research_gate_audit(
+        strategy_profile={
+            "profile_found": True,
+            "enabled": True,
+            "underlying_applicable": True,
+            "immutable_strategy_approval_verified": False,
+        },
+        experiment_definition={
+            "immutable_definition_verified": False,
+            "reason": "EXISTING_REGISTRY_IS_COMPLETED_RUN_INDEX_ONLY",
+        },
+        candle_coverage={
+            "sessions": [
+                {"session": "2026-12-01", "complete": True},
+                {"session": "2026-12-02", "complete": False},
+                {"session": "2026-12-03", "complete": True},
+            ]
+        },
+    )
+
+    assert audit["strategy_governance"]["immutable_approval_verified"] is False
+    assert audit["experiment_governance"]["immutable_definition_verified"] is False
+    assert audit["oos_feasibility"]["assessment"] == "not_assessed"
+    assert audit["oos_feasibility"]["complete_canonical_sessions_observed"] == 2
+    assert audit["oos_feasibility"]["complete_session_segments"] == [
+        {"first_session": "2026-12-01", "last_session": "2026-12-01", "session_count": 1},
+        {"first_session": "2026-12-03", "last_session": "2026-12-03", "session_count": 1},
+    ]
+    assert audit["oos_feasibility"]["minimum_history_or_sample_threshold_inferred"] is False
+    assert audit["transaction_cost_model"]["assessment"] == "not_assessed"
+    assert audit["transaction_cost_model"]["missing_costs_defaulted_to_zero"] is False
+    assert audit["decision_file_evidence"]["assessment"] == "not_assessed"
+    assert audit["decision_file_evidence"]["decision_store_inspected"] is False
+    assert audit["research_execution_permitted"] is False
+    assert audit["backtest_execution_attempted"] is False
+    assert audit["decision_eligibility_asserted"] is False
+    assert audit["execution_authorized"] is False
