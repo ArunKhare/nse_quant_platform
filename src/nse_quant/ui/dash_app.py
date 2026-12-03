@@ -961,10 +961,17 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
         policy_snapshot = evidence.get("policy_snapshot") or {}
         evaluations = evidence.get("evaluations") or {}
         rows: list[list[str]] = []
+        result_rows: list[list[str]] = []
         for family in families:
             member = members.get(family) or {}
             assessment = freshness_families.get(family) or {}
             evaluation = evaluations.get(family) or {}
+            result_rows.extend(
+                [
+                    [family.replace("_", " ").title(), name, value]
+                    for name, value in _gold_result_rows(family, member.get("payload"))
+                ]
+            )
             rows.append(
                 [
                     family.replace("_", " ").title(),
@@ -1026,6 +1033,11 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
                             "Evaluation ID",
                         ],
                         rows,
+                    ),
+                    html.H4("Published Gold results · read-only"),
+                    data_table(
+                        ["Evidence family", "Published output", "Value"],
+                        result_rows,
                     ),
                     html.P(
                         "Registry roles are provenance/classification metadata only; "
