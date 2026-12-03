@@ -155,3 +155,16 @@ def test_production_opt_ins_remain_disabled_until_acceptance(monkeypatch: pytest
     assert settings.medallion.decision_context_relay_retention.enabled is False
     assert settings.medallion.warmup.enabled is False
     assert settings.medallion.warmup.policies == []
+
+
+
+def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("runtime:\n  stale_seconds: 42\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("RUNTIME__STALE_SECONDS=84\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RUNTIME__STALE_SECONDS", raising=False)
+
+    settings = load_settings(configured)
+
+    assert settings.runtime.stale_seconds == 84
