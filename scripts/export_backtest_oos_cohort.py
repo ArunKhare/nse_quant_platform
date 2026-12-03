@@ -1,4 +1,5 @@
 """Export leakage-safe walk-forward OOS backtest cohorts with governed modeled costs."""
+
 from __future__ import annotations
 
 import argparse
@@ -10,10 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.research.oos_outcome_cohorts import (
-    CohortInputError,
     FILL_COLUMNS,
     LINEAGE_COLUMNS,
     RATE_COLUMNS,
+    CohortInputError,
     attach_modeled_costs,
     build_oos_cohort,
     calculate_modeled_trade_costs,
@@ -158,8 +159,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
     lineage_fields = LINEAGE_COLUMNS
     if not isinstance(lineage, dict) or any(
-        not isinstance(lineage.get(key), str) or not lineage[key].strip()
-        for key in lineage_fields
+        not isinstance(lineage.get(key), str) or not lineage[key].strip() for key in lineage_fields
     ):
         raise CohortInputError("lineage_manifest_missing_required_identity")
     for row in trades:

@@ -1,4 +1,5 @@
 """Read-only Medallion research preflight; never authorizes research or execution."""
+
 from __future__ import annotations
 
 import hashlib
@@ -35,10 +36,13 @@ def _sha(raw: bytes) -> str:
 
 
 def _table_exists(conn: Any, schema: str, table: str) -> bool:
-    return conn.execute(
-        "SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=? LIMIT 1",
-        [schema, table],
-    ).fetchone() is not None
+    return (
+        conn.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=? LIMIT 1",
+            [schema, table],
+        ).fetchone()
+        is not None
+    )
 
 
 def _columns(conn: Any, schema: str, table: str) -> set[str]:
@@ -51,9 +55,7 @@ def _columns(conn: Any, schema: str, table: str) -> set[str]:
     }
 
 
-def _gold_observations(
-    conn: Any, *, underlying: str, start_date: date, end_date: date
-) -> dict[str, dict[str, Any]]:
+def _gold_observations(conn: Any, *, underlying: str, start_date: date, end_date: date) -> dict[str, dict[str, Any]]:
     start_at = datetime.combine(start_date, time.min, tzinfo=IST).astimezone(UTC)
     end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC)
     result: dict[str, dict[str, Any]] = {}
@@ -154,9 +156,18 @@ def _candle_coverage(
             "sessions": [],
         }
     required = {
-        "source_observation_id", "revision_id", "job_id", "symbol", "instrument_token",
-        "source", "origin_kind", "interval", "candle_ts", "recorded_at",
-        "publication_asserted", "decision_eligibility_asserted",
+        "source_observation_id",
+        "revision_id",
+        "job_id",
+        "symbol",
+        "instrument_token",
+        "source",
+        "origin_kind",
+        "interval",
+        "candle_ts",
+        "recorded_at",
+        "publication_asserted",
+        "decision_eligibility_asserted",
     }
     if not required.issubset(_columns(conn, schema, table)):
         return {
@@ -186,38 +197,48 @@ def _candle_coverage(
     if instrument_token is None:
         if len(tokens) > 1:
             return {
-                "source_table_present": True, "schema_compatible": True,
-                "candidate_row_count": candidate_count, "instrument_tokens": tokens,
+                "source_table_present": True,
+                "schema_compatible": True,
+                "candidate_row_count": candidate_count,
+                "instrument_tokens": tokens,
                 "complete_for_requested_window": False,
-                "reason": "INSTRUMENT_TOKEN_AMBIGUOUS_SUPPLY_EXPLICIT_TOKEN", "sessions": [],
+                "reason": "INSTRUMENT_TOKEN_AMBIGUOUS_SUPPLY_EXPLICIT_TOKEN",
+                "sessions": [],
             }
         if not tokens:
             return {
-                "source_table_present": True, "schema_compatible": True,
-                "candidate_row_count": 0, "instrument_tokens": [],
+                "source_table_present": True,
+                "schema_compatible": True,
+                "candidate_row_count": 0,
+                "instrument_tokens": [],
                 "complete_for_requested_window": False,
-                "reason": "NO_SOURCE_OBSERVATIONS_IN_REQUESTED_WINDOW", "sessions": [],
+                "reason": "NO_SOURCE_OBSERVATIONS_IN_REQUESTED_WINDOW",
+                "sessions": [],
             }
         instrument_token = tokens[0]
     elif instrument_token <= 0:
         raise ValueError("instrument_token_must_be_positive")
     elif instrument_token not in tokens:
         return {
-            "source_table_present": True, "schema_compatible": True,
-            "candidate_row_count": candidate_count, "instrument_token": instrument_token,
-            "instrument_tokens": tokens, "complete_for_requested_window": False,
-            "reason": "EXPLICIT_INSTRUMENT_TOKEN_HAS_NO_SOURCE_OBSERVATIONS", "sessions": [],
+            "source_table_present": True,
+            "schema_compatible": True,
+            "candidate_row_count": candidate_count,
+            "instrument_token": instrument_token,
+            "instrument_tokens": tokens,
+            "complete_for_requested_window": False,
+            "reason": "EXPLICIT_INSTRUMENT_TOKEN_HAS_NO_SOURCE_OBSERVATIONS",
+            "sessions": [],
         }
 
-    if not (
-        _table_exists(conn, "medallion_audit", "jobs")
-        and _table_exists(conn, "medallion_audit", "job_events")
-    ):
+    if not (_table_exists(conn, "medallion_audit", "jobs") and _table_exists(conn, "medallion_audit", "job_events")):
         return {
-            "source_table_present": True, "schema_compatible": True,
-            "candidate_row_count": candidate_count, "instrument_token": instrument_token,
+            "source_table_present": True,
+            "schema_compatible": True,
+            "candidate_row_count": candidate_count,
+            "instrument_token": instrument_token,
             "complete_for_requested_window": False,
-            "reason": "MEDALLION_AUDIT_LINEAGE_TABLES_NOT_PRESENT", "sessions": [],
+            "reason": "MEDALLION_AUDIT_LINEAGE_TABLES_NOT_PRESENT",
+            "sessions": [],
         }
 
     rows = conn.execute(
@@ -254,16 +275,25 @@ def _candle_coverage(
         LIMIT ?
         """,
         [
-            INGEST_COMMAND, NORMALIZE_COMMAND, underlying, instrument_token,
-            first_open, last_close, as_of.astimezone(UTC), MAX_CANDLE_ROWS + 1,
+            INGEST_COMMAND,
+            NORMALIZE_COMMAND,
+            underlying,
+            instrument_token,
+            first_open,
+            last_close,
+            as_of.astimezone(UTC),
+            MAX_CANDLE_ROWS + 1,
         ],
     ).fetchall()
     if len(rows) > MAX_CANDLE_ROWS:
         return {
-            "source_table_present": True, "schema_compatible": True,
-            "candidate_row_count": candidate_count, "instrument_token": instrument_token,
+            "source_table_present": True,
+            "schema_compatible": True,
+            "candidate_row_count": candidate_count,
+            "instrument_token": instrument_token,
             "complete_for_requested_window": False,
-            "reason": "CANDLE_COVERAGE_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+            "reason": "CANDLE_COVERAGE_QUERY_ROW_BOUND_EXCEEDED",
+            "sessions": [],
         }
 
     expected: dict[date, set[datetime]] = {}
@@ -272,9 +302,7 @@ def _candle_coverage(
         seconds = (closed - opened).total_seconds()
         if seconds <= 0 or seconds % 60:
             raise ValueError("GOVERNED_NSE_SESSION_GRID_INVALID")
-        expected[session.session_date] = {
-            opened + timedelta(minutes=index) for index in range(int(seconds // 60))
-        }
+        expected[session.session_date] = {opened + timedelta(minutes=index) for index in range(int(seconds // 60))}
 
     actual: dict[date, list[datetime]] = defaultdict(list)
     out_of_session = 0
@@ -298,17 +326,19 @@ def _candle_coverage(
         duplicates = sum(count - 1 for count in counts.values() if count > 1)
         complete = not missing and duplicates == 0
         complete_count += int(complete)
-        session_reports.append({
-            "session": day.isoformat(),
-            "expected_candles": len(expected_stamps),
-            "observed_unique_candles": len(unique),
-            "missing_candles": len(missing),
-            "duplicate_timestamps": duplicates,
-            "first_observed": min(unique).isoformat() if unique else None,
-            "last_observed": max(unique).isoformat() if unique else None,
-            "missing_timestamp_samples": [stamp.isoformat() for stamp in missing[:5]],
-            "complete": complete,
-        })
+        session_reports.append(
+            {
+                "session": day.isoformat(),
+                "expected_candles": len(expected_stamps),
+                "observed_unique_candles": len(unique),
+                "missing_candles": len(missing),
+                "duplicate_timestamps": duplicates,
+                "first_observed": min(unique).isoformat() if unique else None,
+                "last_observed": max(unique).isoformat() if unique else None,
+                "missing_timestamp_samples": [stamp.isoformat() for stamp in missing[:5]],
+                "complete": complete,
+            }
+        )
 
     complete_window = complete_count == len(sessions) and out_of_session == 0
     reasons: list[str] = []
@@ -357,7 +387,12 @@ def build_research_preflight_report(
     """Inspect source/configuration state with SELECT-only queries."""
     if not isinstance(strategy_id, str) or not strategy_id or strategy_id != strategy_id.strip():
         raise ValueError("strategy_id_required")
-    if not isinstance(underlying, str) or not underlying or underlying != underlying.strip() or underlying != underlying.upper():
+    if (
+        not isinstance(underlying, str)
+        or not underlying
+        or underlying != underlying.strip()
+        or underlying != underlying.upper()
+    ):
         raise ValueError("underlying_must_be_canonical_uppercase_symbol")
     if end_date < start_date:
         raise ValueError("end_date_must_not_precede_start_date")
@@ -390,7 +425,8 @@ def build_research_preflight_report(
             "defaulted_fields": sorted(set(all_fields) - set(declared)),
             "required_timeframes": (
                 document.get("timing_filter", {}).get("required_timeframes", [])
-                if isinstance(document.get("timing_filter"), dict) else []
+                if isinstance(document.get("timing_filter"), dict)
+                else []
             ),
             "immutable_strategy_approval_verified": False,
             "approval_reason": "CONFIGURED_PROFILE_IDENTITY_IS_NOT_A_STRATEGY_APPROVAL_RECORD",
@@ -405,8 +441,11 @@ def build_research_preflight_report(
         }
 
     candles = _candle_coverage(
-        conn, underlying=underlying, instrument_token=instrument_token,
-        sessions=sessions, as_of=cutoff,
+        conn,
+        underlying=underlying,
+        instrument_token=instrument_token,
+        sessions=sessions,
+        as_of=cutoff,
     )
     reasons = [
         "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED",
@@ -426,15 +465,20 @@ def build_research_preflight_report(
         "report_version": REPORT_VERSION,
         "generated_at": cutoff.astimezone(UTC).isoformat(),
         "scope": {
-            "strategy_id": strategy_id, "underlying": underlying,
+            "strategy_id": strategy_id,
+            "underlying": underlying,
             "instrument_token_requested": instrument_token,
-            "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
             "calendar": "configured NSE regular sessions; special sessions excluded",
             "session_count": len(sessions),
         },
         "historical_canonical_1m_coverage": candles,
         "gold_family_build_observations": _gold_observations(
-            conn, underlying=underlying, start_date=start_date, end_date=end_date,
+            conn,
+            underlying=underlying,
+            start_date=start_date,
+            end_date=end_date,
         ),
         "latest_point_in_time_gold_coverage": _latest_gold_coverage(conn, underlying),
         "strategy_profile": profile_report,

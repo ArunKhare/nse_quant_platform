@@ -5,6 +5,7 @@ Rates are supplied as effective-dated, source-attributed input rows; no statutor
 embedded in code. Exit slippage is explicitly modelled from the supplied schedule because
 the current backtest exit observations are marks, not broker fills.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -127,10 +128,7 @@ def validate_backtest_session_coverage(
         if counts[session] < minimum_snapshots_per_session
     ]
     if below_minimum:
-        raise CohortInputError(
-            "backtest_session_coverage_below_minimum:"
-            + ",".join(below_minimum)
-        )
+        raise CohortInputError("backtest_session_coverage_below_minimum:" + ",".join(below_minimum))
     return {session.isoformat(): counts[session] for session in session_calendar}
 
 
@@ -196,17 +194,20 @@ def build_oos_cohort(
     while test_start_index + test_sessions <= len(sessions):
         train = sessions[:test_start_index]
         test = sessions[test_start_index : test_start_index + test_sessions]
-        fold_id = "oos-" + _digest(
-            {
-                "train_start": train[0].isoformat(),
-                "train_end": train[-1].isoformat(),
-                "test_start": test[0].isoformat(),
-                "test_end": test[-1].isoformat(),
-                "minimum_train_sessions": minimum_train_sessions,
-                "test_sessions": test_sessions,
-                "step_sessions": step_sessions,
-            }
-        )[:16]
+        fold_id = (
+            "oos-"
+            + _digest(
+                {
+                    "train_start": train[0].isoformat(),
+                    "train_end": train[-1].isoformat(),
+                    "test_start": test[0].isoformat(),
+                    "test_end": test[-1].isoformat(),
+                    "minimum_train_sessions": minimum_train_sessions,
+                    "test_sessions": test_sessions,
+                    "step_sessions": step_sessions,
+                }
+            )[:16]
+        )
         train_end = train[-1]
         train_trade_count = sum(
             1
@@ -238,9 +239,7 @@ def build_oos_cohort(
         folds.append(fold)
         test_set = set(test)
         next_test_start = (
-            sessions[test_start_index + test_sessions]
-            if test_start_index + test_sessions < len(sessions)
-            else None
+            sessions[test_start_index + test_sessions] if test_start_index + test_sessions < len(sessions) else None
         )
         for row, session in parsed:
             if session in test_set:
@@ -288,9 +287,7 @@ def build_oos_cohort(
         and _aware(row["closed_at"], "closed_at").astimezone(timezone).date() > first_train_end
     )
     trailing_trade_count = sum(1 for _, session in parsed if session > last_test_end)
-    assigned_test_ids = assigned_set.intersection(
-        candidate["proposal_id"] for candidate in test_candidates
-    )
+    assigned_test_ids = assigned_set.intersection(candidate["proposal_id"] for candidate in test_candidates)
     censored_test_trade_count = len(test_candidates) - len(assigned_test_ids)
     summary = {
         "method": "EXPANDING_WINDOW_CHRONOLOGICAL_WALK_FORWARD",
@@ -447,9 +444,7 @@ def calculate_modeled_trade_costs(
         if order_key in seen_orders:
             raise CohortInputError("duplicate_order_id_fill_requires_partial_fill_reconciliation")
         seen_orders.add(order_key)
-        turnover = _finite_positive(fill["quantity"], "fill_quantity") * _finite_positive(
-            fill["price"], "fill_price"
-        )
+        turnover = _finite_positive(fill["quantity"], "fill_quantity") * _finite_positive(fill["price"], "fill_price")
         record = by_trade[trade_id]
         record["fill_count"] += 1
         calculated: dict[str, float] = {}
@@ -491,11 +486,9 @@ def calculate_modeled_trade_costs(
             record["charge_totals"][code] += amount
             record["total_cost"] += amount
             record["schedule_versions"].add(rate_row["schedule_version"])
-            record["sources"].add(
-                (rate_row["source_name"], rate_row["source_url"], rate_row["source_published_at"])
-            )
+            record["sources"].add((rate_row["source_name"], rate_row["source_url"], rate_row["source_published_at"]))
 
-    for (trade_id, leg_id), phases in leg_observations.items():
+    for (trade_id, _leg_id), phases in leg_observations.items():
         if set(phases) != {"ENTRY", "EXIT"}:
             raise CohortInputError(f"entry_exit_leg_coverage_mismatch_for_{trade_id}")
         entry = phases["ENTRY"]

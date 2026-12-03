@@ -1,4 +1,5 @@
 """Tests for the read-only Medallion research preflight."""
+
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
@@ -53,8 +54,12 @@ def _connection(*, omit_last_candle: bool = False, second_token: bool = False) -
     conn.executemany(
         "INSERT INTO medallion_audit.job_events VALUES (?,?,?)",
         [
-            ("ingest-1", 1, "PLANNED"), ("ingest-1", 2, "RUNNING"), ("ingest-1", 3, "SUCCEEDED"),
-            ("normalize-1", 1, "PLANNED"), ("normalize-1", 2, "RUNNING"), ("normalize-1", 3, "SUCCEEDED"),
+            ("ingest-1", 1, "PLANNED"),
+            ("ingest-1", 2, "RUNNING"),
+            ("ingest-1", 3, "SUCCEEDED"),
+            ("normalize-1", 1, "PLANNED"),
+            ("normalize-1", 2, "RUNNING"),
+            ("normalize-1", 3, "SUCCEEDED"),
         ],
     )
     sessions = NSETradingCalendar().sessions_between(START, END)
@@ -65,27 +70,46 @@ def _connection(*, omit_last_candle: bool = False, second_token: bool = False) -
         for session in sessions:
             stamp, closed = session.opens_at.astimezone(UTC), session.closes_at.astimezone(UTC)
             while stamp < closed:
-                if omit_last_candle and token == 256265 and session.session_date == END and stamp == closed - timedelta(minutes=1):
+                if (
+                    omit_last_candle
+                    and token == 256265
+                    and session.session_date == END
+                    and stamp == closed - timedelta(minutes=1)
+                ):
                     stamp += timedelta(minutes=1)
                     continue
                 index += 1
-                rows.append((
-                    f"observation-{token}-{index}", f"{index:064x}", "normalize-1",
-                    "NIFTY", token, "kite_rest_historical", "historical_import",
-                    "1m", stamp, AS_OF, False, False,
-                ))
+                rows.append(
+                    (
+                        f"observation-{token}-{index}",
+                        f"{index:064x}",
+                        "normalize-1",
+                        "NIFTY",
+                        token,
+                        "kite_rest_historical",
+                        "historical_import",
+                        "1m",
+                        stamp,
+                        AS_OF,
+                        False,
+                        False,
+                    )
+                )
                 stamp += timedelta(minutes=1)
     conn.executemany("INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     return conn
 
 
-def _report(
-    conn: duckdb.DuckDBPyConnection, *, instrument_token: int | None = None
-) -> dict[str, Any]:
+def _report(conn: duckdb.DuckDBPyConnection, *, instrument_token: int | None = None) -> dict[str, Any]:
     return build_research_preflight_report(
-        conn, settings=_settings(), strategy_id="iron_condor_monitor",
-        underlying="NIFTY", start_date=START, end_date=END,
-        instrument_token=instrument_token, as_of=AS_OF,
+        conn,
+        settings=_settings(),
+        strategy_id="iron_condor_monitor",
+        underlying="NIFTY",
+        start_date=START,
+        end_date=END,
+        instrument_token=instrument_token,
+        as_of=AS_OF,
     )
 
 
@@ -146,7 +170,10 @@ def test_explicit_instrument_token_without_matching_source_rows_is_reported() ->
 def test_failed_normalization_lineage_is_not_counted_as_verified_history() -> None:
     conn = _connection()
     try:
-        conn.execute("UPDATE medallion_audit.job_events SET state='FAILED' WHERE job_id='normalize-1' AND event_index=3")
+        conn.execute(
+            "UPDATE medallion_audit.job_events \
+                     SET state='FAILED' WHERE job_id='normalize-1' AND event_index=3"
+        )
         coverage = _report(conn)["historical_canonical_1m_coverage"]
         assert coverage["verified_candle_count"] == 0
         assert "NO_SUCCESSFUL_AUDITED_NORMALIZATION_OBSERVATIONS" in coverage["reason"]
@@ -159,13 +186,22 @@ def test_invalid_scope_and_naive_as_of_are_rejected() -> None:
     try:
         with pytest.raises(ValueError, match="underlying_must_be_canonical"):
             build_research_preflight_report(
-                conn, settings=_settings(), strategy_id="iron_condor_monitor",
-                underlying="Nifty", start_date=START, end_date=END, as_of=AS_OF,
+                conn,
+                settings=_settings(),
+                strategy_id="iron_condor_monitor",
+                underlying="Nifty",
+                start_date=START,
+                end_date=END,
+                as_of=AS_OF,
             )
         with pytest.raises(ValueError, match="as_of_must_be_timezone_aware"):
             build_research_preflight_report(
-                conn, settings=_settings(), strategy_id="iron_condor_monitor",
-                underlying="NIFTY", start_date=START, end_date=END,
+                conn,
+                settings=_settings(),
+                strategy_id="iron_condor_monitor",
+                underlying="NIFTY",
+                start_date=START,
+                end_date=END,
                 as_of=datetime(2026, 12, 3),
             )
     finally:
