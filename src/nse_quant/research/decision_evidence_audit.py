@@ -100,6 +100,9 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or not isinstance(sequence, int) or sequence < 1
                     or not isinstance(digest, str) or _sha(canonical) != digest
                     or canonical != raw
+                    or not isinstance(decoded, dict)
+                    or decoded.get("symbol") != symbol
+                    or decoded.get("decision_eligibility_asserted") is not False
                     or received_at is None
                     or not isinstance(receiver, str) or not receiver
                     or eligible is not False
@@ -112,7 +115,7 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
             "invalid_receipt_count": len(invalid),
             "invalid_bundle_ids": invalid[:100],
             "decision_eligibility_asserted": False,
-            "assessment": "verified" if not invalid else "failed",
+            "assessment": "verified" if rows and not invalid else ("failed" if invalid else "empty"),
             "payload_hash_contract": "sha256(canonical_utf8_json_payload)",
             "receipt_contract": "event_id/bundle_id/symbol/publication_seq/receiver_id",
         }
