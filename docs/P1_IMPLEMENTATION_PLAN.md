@@ -2053,3 +2053,29 @@ git diff --check
 Target-Windows QA remains pending. The preflight remains diagnostic only:
 `research_execution_permitted`, `backtest_execution_attempted`,
 `decision_eligibility_asserted` and `execution_authorized` remain FALSE.
+
+
+### 3.19 Compatibility runner quarantine — 2026-12-04
+
+The two identified monolithic compatibility entry points,
+`src/nse_quant/core/loop.py` and `scripts/run_platform.py`, are now
+fail-closed quarantine stubs. They no longer open `DuckDBStore()`, create a
+legacy `DecisionLoop`, authenticate to Kite or start a combined dashboard
+thread. They direct operators to the supported split-process paper-loop and
+dashboard commands. A focused regression test asserts both entry points
+reject invocation and expose no `DuckDBStore` constructor.
+
+Run:
+
+```powershell
+uv run pytest tests/scripts/test_legacy_compatibility_entrypoints.py -q
+uv run ruff check src/nse_quant/core/loop.py scripts/run_platform.py tests/scripts/test_legacy_compatibility_entrypoints.py
+uv run mypy src/nse_quant/core/loop.py scripts/run_platform.py tests/scripts/test_legacy_compatibility_entrypoints.py
+uv run pytest -q
+git diff --check
+```
+
+This quarantines only these two compatibility entry points. It does not
+migrate or retire the `kite_stream` writer, other direct legacy-store
+consumers, replay readers, dashboards or reports. Global legacy-store
+retirement remains unauthorized pending the migration and operational gates.
