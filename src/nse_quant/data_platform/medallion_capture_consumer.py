@@ -59,6 +59,12 @@ from nse_quant.data_platform.medallion_har_rv_gold import (
     publish_har_rv_gold,
 )
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
+from nse_quant.data_platform.medallion_instrument_registry import (
+    latest_completed_regular_session_date,
+    read_active_instruments,
+    refresh_active_instrument_registry,
+    select_due_active_instruments,
+)
 from nse_quant.data_platform.medallion_market_candles import (
     initialize_market_candles_silver,
     normalize_historical_candle_session,
@@ -150,6 +156,7 @@ class MedallionCaptureConsumer:
         decision_context_freshness_settings: MedallionDecisionContextFreshnessSettings | None = None,
         decision_context_relay_retention_settings: MedallionDecisionContextRelayRetentionSettings | None = None,
         decision_context_evidence_policy: dict[str, object] | None = None,
+        decision_context_underlyings: tuple[str, ...] = (),
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -199,6 +206,12 @@ class MedallionCaptureConsumer:
         self.decision_context_freshness_settings = decision_context_freshness_settings
         self.decision_context_relay_retention_settings = decision_context_relay_retention_settings
         self.decision_context_evidence_policy = decision_context_evidence_policy
+        self.decision_context_underlyings = decision_context_underlyings
+        if len(self.decision_context_underlyings) != len(set(self.decision_context_underlyings)) or any(
+            not value or value != value.strip() or value != value.upper()
+            for value in self.decision_context_underlyings
+        ):
+            raise ValueError("DECISION_CONTEXT_UNDERLYING_SCOPE_INVALID")
         self._last_decision_context_relay_compaction_at: float | None = None
         if (
             decision_context_freshness_settings is not None
@@ -242,6 +255,8 @@ class MedallionCaptureConsumer:
         if self.manifest_root == self.medallion_db or self.medallion_db in self.manifest_root.parents:
             raise ValueError("Ingestion manifests must not overlap the Medallion database file")
         self._completed_session_ids: set[str] = set()
+        self._instrument_registry_initialized = False
+        self._instrument_registry_session_date: str | None = None
 
     @contextmanager
     def _owner_lock(self) -> Iterator[None]:
@@ -682,6 +697,25 @@ class MedallionCaptureConsumer:
             outcomes.append(outcome)
         return outcomes
 
+    def _refresh_instrument_processing_registry(
+        self, conn: duckdb.DuckDBPyConnection, *, now: datetime | None = None
+    ) -> dict[str, object]:
+        calendar = self.trading_calendar
+        if calendar is None:
+            return {
+                "family": "instrument_processing_registry",
+                "status": "BLOCKED",
+                "reason": "GOVERNED_CALENDAR_UNAVAILABLE",
+                "decision_eligibility_asserted": False,
+            }
+        result = refresh_active_instrument_registry(
+            conn, calendar=calendar, as_of=now or datetime.now(UTC)
+        )
+        session_date = result.get("session_date")
+        if isinstance(session_date, str):
+            self._instrument_registry_session_date = session_date
+        return {"family": "instrument_processing_registry", **result}
+
     def _run_warmup_cycle(self, conn: duckdb.DuckDBPyConnection) -> list[dict[str, object]]:
         """Run bounded, due instrument warmups inside the existing owner connection."""
         if self.warmup_settings is None:
@@ -696,24 +730,12 @@ class MedallionCaptureConsumer:
         now = datetime.now(UTC)
         interval_seconds = warmup.evaluation_interval_seconds  # noqa: B009
         max_instruments = warmup.max_instruments_per_cycle  # noqa: B009
-        configured = list(warmup.instruments)  # noqa: B009
-        scheduled = {
-            str(row[0]): row[1]
-            for row in conn.execute(
-                'SELECT instrument_symbol, last_evaluated_at FROM "analytics_warmup"."runtime_schedule"'
-            ).fetchall()
-        }
-        due = [
-            item
-            for item in configured
-            if scheduled.get(item.symbol) is None or (now - scheduled[item.symbol]).total_seconds() >= interval_seconds
-        ]
-        due.sort(
-            key=lambda item: (
-                scheduled.get(item.symbol) is not None,
-                scheduled.get(item.symbol) or datetime.min.replace(tzinfo=UTC),
-                item.symbol,
-            )
+        due = select_due_active_instruments(
+            conn,
+            schedule="warmup",
+            as_of=now,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
         )
 
         policy_settings = list(warmup.policies)  # noqa: B009
@@ -731,7 +753,7 @@ class MedallionCaptureConsumer:
             for item in policy_settings
         ]
         outcomes: list[dict[str, object]] = []
-        for instrument in due[:max_instruments]:
+        for instrument in due:
             instrument_outcome: dict[str, object] = {
                 "status": "WARMUP_EVALUATED",
                 "instrument": instrument.symbol,
@@ -1555,34 +1577,17 @@ class MedallionCaptureConsumer:
             raise ValueError("SPOT_FEATURE_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
         initialize_market_candles_silver(conn)
         initialize_spot_features_gold(conn)
-        instruments = conn.execute(
-            """
-            SELECT symbol, instrument_token
-            FROM "silver"."market_candles_1m"
-            WHERE "interval" = '1m'
-              AND source = 'kite_rest_historical'
-              AND origin_kind = 'historical_import'
-            GROUP BY symbol, instrument_token
-            ORDER BY symbol, instrument_token
-            """
-        ).fetchall()
-        scheduled = {
-            (str(row[0]), int(row[1])): row[2]
-            for row in conn.execute(
-                """
-                SELECT symbol, instrument_token, last_attempt_at
-                FROM medallion_audit.spot_features_gold_schedule
-                """
-            ).fetchall()
-        }
-        due = [
-            (str(symbol), int(token))
-            for symbol, token in instruments
-            if scheduled.get((str(symbol), int(token))) is None
-            or (captured_at - scheduled[(str(symbol), int(token))]).total_seconds() >= interval_seconds
-        ][:max_instruments]
+        due = select_due_active_instruments(
+            conn,
+            schedule="spot_features",
+            as_of=captured_at,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
+        )
         outcomes: list[dict[str, object]] = []
-        for symbol, token in due:
+        for instrument in due:
+            symbol = instrument.symbol
+            token = instrument.instrument_token
             try:
                 result = publish_spot_features_gold(
                     conn,
@@ -1662,23 +1667,14 @@ class MedallionCaptureConsumer:
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("MULTI_TIMEFRAME_GOLD_SCHEDULE_BOUNDS_INVALID")
         timeframe_key = ",".join(timeframes)
-        instruments = list(warmup.instruments)
-        scheduled = {
-            (str(row[0]), int(row[1]), str(row[2])): row[3]
-            for row in conn.execute(
-                """
-                SELECT symbol, instrument_token, timeframe_key, last_attempt_at
-                FROM medallion_audit.multi_timeframe_gold_schedule
-                """
-            ).fetchall()
-        }
-        due = [
-            item
-            for item in instruments
-            if scheduled.get((str(item.symbol), int(item.instrument_token), timeframe_key)) is None
-            or (captured_at - scheduled[(str(item.symbol), int(item.instrument_token), timeframe_key)]).total_seconds()
-            >= interval_seconds
-        ][:max_instruments]
+        due = select_due_active_instruments(
+            conn,
+            schedule="multi_timeframe",
+            as_of=captured_at,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
+            timeframe_key=timeframe_key,
+        )
         outcomes: list[dict[str, object]] = []
         for instrument in due:
             symbol = str(instrument.symbol)
@@ -1765,23 +1761,13 @@ class MedallionCaptureConsumer:
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("HAR_RV_GOLD_SCHEDULE_BOUNDS_INVALID")
         initialize_har_rv_gold(conn)
-        instruments = list(warmup.instruments)
-        scheduled = {
-            (str(row[0]), int(row[1])): row[2]
-            for row in conn.execute(
-                """
-                SELECT symbol, instrument_token, last_attempt_at
-                FROM medallion_audit.har_rv_gold_schedule
-                """
-            ).fetchall()
-        }
-        due = [
-            item
-            for item in instruments
-            if scheduled.get((str(item.symbol), int(item.instrument_token))) is None
-            or (captured_at - scheduled[(str(item.symbol), int(item.instrument_token))]).total_seconds()
-            >= interval_seconds
-        ][:max_instruments]
+        due = select_due_active_instruments(
+            conn,
+            schedule="har_rv",
+            as_of=captured_at,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
+        )
         outcomes: list[dict[str, object]] = []
         for instrument in due:
             symbol = str(instrument.symbol)
@@ -1853,7 +1839,10 @@ class MedallionCaptureConsumer:
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("VRP_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
+        instruments = {
+            item.symbol: item.instrument_token
+            for item in read_active_instruments(conn, symbols=self.native_surface_underlyings)
+        }
         candidates = [symbol for symbol in self.native_surface_underlyings if symbol in instruments][:max_underlyings]
         outcomes: list[dict[str, object]] = []
         for symbol in candidates:
@@ -2942,8 +2931,13 @@ class MedallionCaptureConsumer:
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
         if not warmup.enabled:
             return []
-        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
-        symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
+        instruments = {
+            item.symbol: item.instrument_token
+            for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
+        }
+        # Analytics warmup scope is wider than the six-family decision-context
+        # scope. Only enabled strategy underlyings may receive context bundles.
+        symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
         freshness_settings = self.decision_context_freshness_settings
         freshness_enabled = freshness_settings is not None and freshness_settings.enabled
@@ -3312,8 +3306,11 @@ class MedallionCaptureConsumer:
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
         if not warmup.enabled:
             return []
-        instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
-        symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
+        instruments = {
+            item.symbol: item.instrument_token
+            for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
+        }
+        symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
         success_states = {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}
         for symbol in symbols:
@@ -4399,6 +4396,8 @@ class MedallionCaptureConsumer:
             try:
                 manifests = ManifestStore(self.manifest_root)
                 outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                outcomes.append(self._refresh_instrument_processing_registry(conn))
+                self._instrument_registry_initialized = True
                 vix_outcome = self._run_india_vix_history_import_cycle(conn)
                 if vix_outcome is not None:
                     outcomes.append(vix_outcome)
@@ -4462,6 +4461,28 @@ class MedallionCaptureConsumer:
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                    latest_registry_session = (
+                        latest_completed_regular_session_date(
+                            self.trading_calendar, datetime.now(UTC)
+                        )
+                        if self.trading_calendar is not None
+                        else None
+                    )
+                    if (
+                        not self._instrument_registry_initialized
+                        or (
+                            latest_registry_session is not None
+                            and self._instrument_registry_session_date != latest_registry_session.isoformat()
+                        )
+                        or any(
+                            item.get("status") == "INGESTED"
+                            and isinstance(item.get("silver"), dict)
+                            and item["silver"].get("status") == "NORMALIZED"
+                            for item in outcomes
+                        )
+                    ):
+                        outcomes.append(self._refresh_instrument_processing_registry(conn))
+                        self._instrument_registry_initialized = True
                     vix_outcome = self._run_india_vix_history_import_cycle(conn)
                     if vix_outcome is not None and vix_outcome.get("status") != "EXACT_RETRY":
                         outcomes.append(vix_outcome)
@@ -4746,6 +4767,15 @@ def configured_consumer(
         for strategy_id in configured.safety.allowed_strategies
         if strategy_id in configured.strategies and configured.strategies[strategy_id].enabled
     ]
+    decision_context_underlyings = tuple(
+        sorted(
+            {
+                symbol
+                for strategy_id in active_strategy_ids
+                for symbol in configured.strategies[strategy_id].underlyings
+            }
+        )
+    )
     if settings.evidence_policy.enabled and len(active_strategy_ids) > 1:
         raise ValueError("Evidence policy snapshot requires one active strategy, matching paper-loop selection")
     evidence_policy = None
@@ -4770,6 +4800,7 @@ def configured_consumer(
         decision_context_freshness_settings=settings.decision_context_freshness,
         decision_context_relay_retention_settings=settings.decision_context_relay_retention,
         decision_context_evidence_policy=evidence_policy,
+        decision_context_underlyings=decision_context_underlyings,
         vrp_minimum_by_underlying=vrp_minimum_by_underlying,
         trading_calendar=trading_calendar,
         native_surface_underlyings=(

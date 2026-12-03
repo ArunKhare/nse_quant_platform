@@ -433,6 +433,7 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
         save_system_event=lambda **kwargs: events.append(kwargs),
     )
     loop.run_id = "test-run"
+    loop.context_only_mode = True
     monkeypatch.setattr(
         loop,
         "_monitor_open_positions",
@@ -455,3 +456,48 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
     assert result["legacy_analytics_read"] is False
     assert result["position_outcomes"] == [{"status": "open"}]
     assert events[0]["event_type"] == "decision_context_position_monitoring"
+
+
+def test_context_only_mode_blocks_legacy_fallback_when_open_position_gold_is_missing() -> None:
+    events: list[dict[str, Any]] = []
+    position = SimpleNamespace(strategy_position_id="position-1")
+    loop: Any = DecisionLoop.__new__(DecisionLoop)
+    loop.settings = SimpleNamespace(market_data=SimpleNamespace(default_symbol="NIFTY"))
+    loop.kill_switch = SimpleNamespace(is_active=lambda: False)
+    loop.positions = SimpleNamespace(get_open_strategy_positions=lambda: [position])
+    loop.decision_context_provider = lambda _symbol, _as_of: None
+    loop.context_only_mode = True
+    loop.decisions = SimpleNamespace(save_system_event=lambda **kwargs: events.append(kwargs))
+    loop.run_id = "test-run"
+
+    result = loop.run_once(as_of=datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC))
+
+    assert result["status"] == "decision_context_unavailable"
+    assert result["open_positions"] == 1
+    assert result["legacy_analytics_read"] is False
+    assert events[0]["event_type"] == "decision_context_position_monitoring_blocked"
+
+
+def test_context_only_mode_blocks_position_exit_when_gold_leg_quotes_are_missing() -> None:
+    events: list[dict[str, Any]] = []
+    position = SimpleNamespace(strategy_position_id="position-1")
+    loop: Any = DecisionLoop.__new__(DecisionLoop)
+    loop.settings = SimpleNamespace(market_data=SimpleNamespace(default_symbol="NIFTY"))
+    loop.kill_switch = SimpleNamespace(is_active=lambda: False)
+    loop.positions = SimpleNamespace(get_open_strategy_positions=lambda: [position])
+    loop.decision_context_provider = lambda _symbol, _as_of: {
+        "bundle_id": "a" * 64,
+        "payload_sha256": "b" * 64,
+        "publication_seq": 3,
+        "decision_eligibility_asserted": False,
+        "payload": _strategy_context_document(),
+    }
+    loop.context_only_mode = True
+    loop.decisions = SimpleNamespace(save_system_event=lambda **kwargs: events.append(kwargs))
+    loop.run_id = "test-run"
+
+    result = loop.run_once(as_of=datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC))
+
+    assert result["status"] == "gold_context_position_monitoring_unavailable"
+    assert result["legacy_analytics_read"] is False
+    assert events[0]["event_type"] == "decision_context_position_monitoring_blocked"

@@ -25,32 +25,26 @@ from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform import medallion_decision_context_relay
+from nse_quant.data_platform.medallion_decision_context_cache import (
+    MedallionDecisionContextCache,
+    warmup_decision_context,
+)
+from nse_quant.data_platform.medallion_decision_context_worker import (
+    MedallionDecisionContextRelayWorker,
+)
 from nse_quant.data_platform.native_surface_quack import (
     QuackNativeSurfaceIV30Provider,
     connect_native_surface_reader,
 )
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
-from nse_quant.market_data.decision_event_transport import DecisionEventServer
-from nse_quant.market_data.market_state_consumer import read_published_market_state_payload
-from nse_quant.market_data.market_state_history import MarketStateHistoryError
-from nse_quant.market_data.market_state_publication import MarketStateSnapshotError
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
-from nse_quant.market_data.published_snapshot_provider import (
-    PublishedMarketStateError,
-    PublishedMarketStateProvider,
-)
 from nse_quant.market_data.quack_snapshot_boundary import (
-    MarketStateSnapshotUnavailable,
     QuackSnapshotSession,
-    connect_reader,
 )
 from nse_quant.market_data.replay_provider import (
     ReplayExhaustedError,
     ReplayMarketDataProvider,
-)
-from nse_quant.market_data.snapshot_market_data_store import (
-    open_market_state_snapshot_store,
 )
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.notifier import Notifier, NullNotifier
@@ -210,6 +204,18 @@ def parse_args() -> argparse.Namespace:
         help="Allow strategy testing while NSE is closed",
     )
     parser.add_argument(
+        "--context-poll-seconds",
+        type=float,
+        default=1.0,
+        help="Maximum wait between durable relay polls in the live Medallion consumer",
+    )
+    parser.add_argument(
+        "--context-warmup-seconds",
+        type=float,
+        default=10.0,
+        help="Maximum bounded wait for a fresh receipt-confirmed Gold context at startup",
+    )
+    parser.add_argument(
         "--replay-file",
         default=None,
         help=("Run against a saved chain-snapshot replay JSON instead of live Kite data"),
@@ -269,7 +275,7 @@ def main() -> int:
     replay_mode = bool(args.replay_file)
     symbols: list[str] = args.symbol if args.symbol else [settings.market_data.default_symbol]
     if not replay_mode and len(symbols) != 1:
-        raise ValueError("published market-state paper loop accepts exactly one captured underlying")
+        raise ValueError("live Medallion context consumer accepts exactly one configured underlying")
     if args.warmup_from or args.warmup_to:
         raise ValueError(
             "historical warm-up belongs to the kite_stream capture owner; "
@@ -277,23 +283,24 @@ def main() -> int:
         )
     if args.allow_stale_features and not replay_mode:
         raise ValueError("--allow-stale-features is restricted to isolated replay mode")
+    if args.context_warmup_seconds < 0:
+        raise ValueError("--context-warmup-seconds must be non-negative")
+    if args.context_poll_seconds <= 0:
+        raise ValueError("--context-poll-seconds must be positive")
 
     heartbeat: RedisProcessHeartbeatWorker | None = None
-    decision_event_server: DecisionEventServer | None = None
-    quack_session: Any | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(paper_orders_store_path().with_suffix(".lock"))
     if process_lock is not None:
         process_lock.acquire()
 
     replay_directory: tempfile.TemporaryDirectory | None = None
-    active_snapshot_id: str | None = None
-    snapshot_payload: dict[str, Any] | None = None
-    published_provider: PublishedMarketStateProvider | None = None
     surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None
-    provider: ReplayMarketDataProvider | PublishedMarketStateProvider
+    provider: ReplayMarketDataProvider | None
     market_store: Any | None = None
     decisions_store: Any | None = None
     paper_orders_store: Any | None = None
+    decision_context_cache: MedallionDecisionContextCache | None = None
+    decision_context_relay_worker: MedallionDecisionContextRelayWorker | None = None
 
     try:
         if replay_mode:
@@ -358,39 +365,13 @@ def main() -> int:
             print("Native Black-76 IV30 provider:", native_iv30_provider_status)
             if settings.universe.underlying != settings.market_data.default_symbol:
                 raise ValueError("universe underlying and market-data capture symbol must match")
-            published_provider = PublishedMarketStateProvider(
-                required_expiries=settings.analytics.expiries_per_snapshot,
-            )
-            provider = published_provider
-            market_data_root = market_data_store_path().parent.parent
-            market_state_root = market_data_root / "market_state"
-            if settings.quack.enabled:
-                quack_session = connect_reader(
-                    f"quack:127.0.0.1:{settings.quack.port}",
-                    str(settings.quack.token),
-                )
-            snapshot_payload = read_published_market_state_payload(
-                market_state_root=market_state_root,
-                max_age_seconds=float(settings.runtime.stale_seconds),
-                quack_session=quack_session,
-                quack_max_age_seconds=(
-                    settings.quack.max_age_seconds if quack_session is not None else None
-                ),
-            )
-            market_store = open_market_state_snapshot_store(
-                market_state_root,
-                snapshot_payload,
-                max_age_seconds=float(settings.runtime.stale_seconds),
-                settings=settings,
-            )
-            published_provider.update(snapshot_payload)
-            active_snapshot_id = str(snapshot_payload["snapshot_id"])
-            spot_token = published_provider.resolve_spot_instrument_token(settings.market_data.default_symbol)
             if symbols[0] != settings.market_data.default_symbol:
-                raise ValueError("requested symbol does not match the configured market-state capture symbol")
-            print("Published market-state root:", market_state_root)
-            print("Published market-state snapshot:", active_snapshot_id)
-            print("Live spot token:", settings.market_data.default_symbol, spot_token)
+                raise ValueError("requested symbol does not match the configured Medallion underlying")
+            # Live analytics come only from receipt-confirmed published Medallion
+            # context. Do not open market-state snapshots or the transitional DB.
+            provider = None
+            spot_token = None
+            print("Analytical input: receipt-confirmed six-family Medallion Gold context")
 
         stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
         stale_feature_max_age_seconds = 7 * 24 * 60 * 60
@@ -415,39 +396,75 @@ def main() -> int:
             if replay_directory is not None
             else open_paper_orders_store()
         )
-        if market_store is None or decisions_store is None or paper_orders_store is None:
+        if (replay_mode and market_store is None) or decisions_store is None or paper_orders_store is None:
             raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
         lifecycle_errors = PositionRepository(paper_orders_store.conn).validate_lifecycle_consistency()
         if lifecycle_errors:
             raise RuntimeError("paper_orders_startup_reconciliation_failed: " + ";".join(lifecycle_errors))
+        if not replay_mode:
+            relay_root = settings.medallion.root_path / "decision_context_relay"
+            decision_context_cache = MedallionDecisionContextCache(
+                relay_root=relay_root,
+                max_age_seconds=float(settings.runtime.stale_seconds),
+                read_limit=1000,
+                max_entries=1000,
+            )
+            decision_context_relay_worker = MedallionDecisionContextRelayWorker(
+                decisions_db_path=Path(decisions_store.path),
+                relay_root=relay_root,
+                cache=decision_context_cache,
+                poll_seconds=float(args.context_poll_seconds),
+            )
+            decision_context_relay_worker.start()
+            warmup_started = time.perf_counter()
+            warm_context = warmup_decision_context(
+                cache=decision_context_cache,
+                symbol=settings.market_data.default_symbol,
+                timeout_seconds=float(args.context_warmup_seconds),
+            )
+            print(
+                "Medallion decision-context warmup:",
+                {
+                    "status": "READY" if warm_context is not None else "WAITING_FAIL_CLOSED",
+                    "elapsed_seconds": round(time.perf_counter() - warmup_started, 3),
+                    "cache": decision_context_cache.diagnostics(),
+                    "relay_worker": decision_context_relay_worker.diagnostics(),
+                    "decision_eligibility_granted": False,
+                },
+                flush=True,
+            )
         broker = PaperBroker()
         kill_switch = KillSwitch()
         notifier = Notifier() if settings.notifier.enabled else NullNotifier()
         run_id = uuid4().hex
         decision = DecisionRepository(decisions_store.conn)
 
-        print(
-            "provider:",
-            type(provider).__module__,
-            type(provider).__name__,
-            "has_resolver:",
-            hasattr(provider, "resolve_spot_instrument_token"),
-        )
+        if provider is None:
+            print("provider: receipt-confirmed Medallion decision context")
+        else:
+            print(
+                "provider:",
+                type(provider).__module__,
+                type(provider).__name__,
+                "has_resolver:",
+                hasattr(provider, "resolve_spot_instrument_token"),
+            )
 
         def resolve_spot_token(symbol: str) -> int:
             if symbol != settings.market_data.default_symbol or spot_token is None:
                 raise ValueError("spot instrument token is unavailable for the requested symbol")
             return int(spot_token)
 
-        chain_snapshot_provider = (
-            PersistedChainSnapshotProvider(
+        if replay_mode:
+            if market_store is None:
+                raise RuntimeError("replay_market_data_store_unavailable")
+            chain_snapshot_provider = PersistedChainSnapshotProvider(
                 store=market_store,
                 underlying=settings.universe.underlying,
                 required_expiries=settings.analytics.expiries_per_snapshot,
             )
-            if replay_mode
-            else provider
-        )
+        else:
+            chain_snapshot_provider = None
         loop = DecisionLoop(
             store=market_store,
             provider=provider,
@@ -461,17 +478,11 @@ def main() -> int:
             paper_orders_store=paper_orders_store,
             surface_iv30_provider=surface_iv30_provider,
             decision_context_provider=(
-                (
-                    lambda symbol, as_of: read_received_decision_context(
-                        relay_root=settings.medallion.root_path / "decision_context_relay",
-                        symbol=symbol,
-                        as_of=as_of,
-                        max_age_seconds=float(settings.runtime.stale_seconds),
-                    )
-                )
-                if not replay_mode
+                (lambda symbol, as_of: decision_context_cache.get(symbol, as_of))
+                if decision_context_cache is not None
                 else None
             ),
+            context_only_mode=not replay_mode,
         )
 
         primary_symbol = symbols[0]
@@ -506,10 +517,14 @@ def main() -> int:
             f"Run ID: {run_id}\n"
             f"Symbol: {primary_symbol}\n"
             f"Duration: {args.seconds}s\n"
-            f"Mode: {'isolated-replay' if replay_mode else 'published-market-state-paper'}",
+            f"Mode: {'isolated-replay' if replay_mode else 'medallion-context-paper'}",
         )
 
-        feature_snapshot = loop.feature_service.latest(primary_symbol)
+        feature_snapshot = (
+            loop.feature_service.latest(primary_symbol)
+            if replay_mode and loop.feature_service is not None
+            else None
+        )
 
         if feature_snapshot is not None:
             feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
@@ -527,9 +542,9 @@ def main() -> int:
         )
 
     except BaseException:
-        if quack_session is not None:
+        if decision_context_relay_worker is not None:
             try:
-                quack_session.close()
+                decision_context_relay_worker.stop()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
         if heartbeat is not None:
@@ -551,30 +566,15 @@ def main() -> int:
                 process_lock.release()
         raise
 
-    if market_store is None or decisions_store is None or paper_orders_store is None:
+    if (replay_mode and market_store is None) or decisions_store is None or paper_orders_store is None:
         raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
 
     loop_failed = False
     failure_error: BaseException | None = None
     stop_capture = threading.Event()
-    decision_event_wakeup = threading.Event()
-    last_event_evaluation = time.monotonic()
     capture_thread: threading.Thread | None = None
 
     try:
-        if not replay_mode and settings.decision_event_transport.enabled:
-            decision_event_server = DecisionEventServer(
-                host=settings.decision_event_transport.host,
-                port=settings.decision_event_transport.port,
-                token=str(settings.decision_event_transport.token),
-                on_event=lambda event: decision_event_wakeup.set(),
-                on_fault=lambda reason: decision_event_wakeup.set(),
-            )
-            decision_event_server.start()
-            print(
-                "Authenticated decision-event listener:",
-                f"{settings.decision_event_transport.host}:{decision_event_server.port}",
-            )
         if replay_mode:
             print("Replay mode uses isolated temporary market-data storage.")
 
@@ -588,6 +588,8 @@ def main() -> int:
 
                 capture_started = time.perf_counter()
                 try:
+                    if provider is None or market_store is None:
+                        raise RuntimeError("replay_chain_capture_dependencies_unavailable")
                     captured_expiries = capture_chain_snapshots(
                         provider=provider,
                         store=market_store,
@@ -615,13 +617,11 @@ def main() -> int:
             capture_thread.start()
         end_time = time.monotonic() + args.seconds
         result: dict[str, Any] = {}
-        last_decision_snapshot_id: str | None = None
+        last_decision_snapshot_id: str | None = "__UNSEEN__"
         candle_minute: datetime | None = None
         spot_price: float | None = None
 
         while time.monotonic() < end_time:
-            if decision_event_server is not None and decision_event_server.fault is not None:
-                raise RuntimeError("decision_event_transport_fault: " + decision_event_server.fault)
             if heartbeat is not None:
                 try:
                     heartbeat.publish("running")
@@ -635,22 +635,6 @@ def main() -> int:
                     except Exception:  # noqa: BLE001
                         traceback.print_exc()
                     heartbeat = None
-
-            if not replay_mode:
-                try:
-                    relay_outcomes = medallion_decision_context_relay.consume_pending(
-                        decisions_store.conn,
-                        relay_root=settings.medallion.root_path / "decision_context_relay",
-                    )
-                    for relay_outcome in relay_outcomes:
-                        if relay_outcome.get("status") == "RECEIVED":
-                            print("Decision-context relay:", relay_outcome)
-                except Exception as exc:  # noqa: BLE001
-                    print(
-                        "Decision-context relay deferred; no trading eligibility is granted:",
-                        type(exc).__name__,
-                        str(exc)[:240],
-                    )
 
             if kill_switch.is_active():
                 loop.handle_kill_switch()
@@ -681,77 +665,21 @@ def main() -> int:
                 )
 
             try:
+                snapshot_id: str | None = None
+                if not replay_mode and decision_context_cache is not None:
+                    current_context = decision_context_cache.get(primary_symbol, datetime.now(UTC))
+                    if current_context is not None:
+                        snapshot_id = str(current_context.get("bundle_id") or "")
+
+                context_key = snapshot_id if not replay_mode else None
+                if not replay_mode and context_key == last_decision_snapshot_id:
+                    time.sleep(args.context_poll_seconds)
+                    continue
+                with db_lock:
+                    result = loop.run_once()
                 if not replay_mode:
-                    snapshot_payload = read_published_market_state_payload(
-                        market_state_root=market_data_store_path().parent.parent / "market_state",
-                        max_age_seconds=float(settings.runtime.stale_seconds),
-                        quack_session=quack_session,
-                        quack_max_age_seconds=(
-                            settings.quack.max_age_seconds if quack_session is not None else None
-                        ),
-                    )
-                    snapshot_id = str(snapshot_payload["snapshot_id"])
-                    snapshot_updated = snapshot_id != active_snapshot_id
-                    if snapshot_updated:
-                        market_store.refresh_from_snapshot(
-                            snapshot_payload,
-                            max_age_seconds=float(settings.runtime.stale_seconds),
-                        )
-                        active_snapshot_id = snapshot_id
-                    if published_provider is None:
-                        raise PublishedMarketStateError("published_snapshot_provider_unavailable")
-                    published_provider.update(snapshot_payload)
-                    latest_feature = snapshot_payload.get("spot", {}).get("latest_feature")
-                    if isinstance(latest_feature, dict):
-                        feature_ts = latest_feature.get("ts")
-                        if isinstance(feature_ts, str):
-                            candle_minute = datetime.fromisoformat(feature_ts)
-                        spot_price_value = latest_feature.get("close")
-                        if isinstance(spot_price_value, (int, float)):
-                            spot_price = float(spot_price_value)
-
-                if decision_event_server is not None and (
-                    not decision_event_server.connected
-                    or decision_event_server.last_event is None
-                    or snapshot_id == last_decision_snapshot_id
-                ):
-                    result = {
-                        "status": "awaiting_decision_event_or_new_snapshot",
-                        "symbol": primary_symbol,
-                        "event_id": (
-                            decision_event_server.last_event.event_id
-                            if decision_event_server.last_event is not None
-                            else None
-                        ),
-                        "event_transport_connected": decision_event_server.connected,
-                    }
-                else:
-                    with db_lock:
-                        result = loop.run_once()
-                    if decision_event_server is not None:
-                        last_decision_snapshot_id = snapshot_id
+                    last_decision_snapshot_id = context_key
                 print(result)
-
-            except (
-                MarketStateSnapshotError,
-                MarketStateSnapshotUnavailable,
-                MarketStateHistoryError,
-                PublishedMarketStateError,
-            ) as exc:
-                result = {
-                    "status": "market_state_snapshot_unavailable",
-                    "symbol": primary_symbol,
-                    "reasons": [str(exc)],
-                    "checks": {"snapshot_validated": False},
-                    "evidence": {},
-                }
-                print(result)
-                notifier.send(f"NSE Quant: market-state snapshot unavailable: {exc}")
-                decision.save_system_event(
-                    run_id,
-                    event_type="market_state_snapshot_unavailable",
-                    payload={"error": str(exc), "error_type": type(exc).__name__},
-                )
 
             except ReplayExhaustedError:
                 print("Replay exhausted. Paper loop stopped.")
@@ -835,17 +763,11 @@ def main() -> int:
                 reasons = ", ".join(result.get("reasons", []))
                 notifier.send(f"NSE Quant: {result.get('status')} {reasons}".strip())
 
-            if decision_event_server is not None:
-                if decision_event_wakeup.is_set():
-                    remaining = 1.0 - (time.monotonic() - last_event_evaluation)
-                    if remaining > 0:
-                        time.sleep(remaining)
-                    decision_event_wakeup.clear()
-                    last_event_evaluation = time.monotonic()
-                else:
-                    decision_event_wakeup.wait(settings.runtime.loop_interval_seconds)
-            else:
-                time.sleep(settings.runtime.loop_interval_seconds)
+            time.sleep(
+                args.context_poll_seconds
+                if not replay_mode
+                else settings.runtime.loop_interval_seconds
+            )
 
     except KeyboardInterrupt:
         print("Paper loop interrupted.")
@@ -866,11 +788,9 @@ def main() -> int:
         )
 
     finally:
-        if decision_event_server is not None:
-            decision_event_server.close()
-        if quack_session is not None:
+        if decision_context_relay_worker is not None:
             try:
-                quack_session.close()
+                decision_context_relay_worker.stop()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
         if heartbeat is not None:
@@ -894,7 +814,8 @@ def main() -> int:
             )
         finally:
             try:
-                market_store.close()
+                if market_store is not None:
+                    market_store.close()
             finally:
                 try:
                     decisions_store.close()

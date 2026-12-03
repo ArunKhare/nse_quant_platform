@@ -16,7 +16,7 @@ runtime:
   loop_interval_seconds: 15
   market_closed_wait_seconds: 60
   enforce_market_hours: true
-  allow_out_of_hours_testing: false
+  allow_out_of_hours_testing: true
 
 storage:
   # Legacy monolithic compatibility path; not an operational-store target.
@@ -45,7 +45,7 @@ analytics:
 
 risk:
   event_policy:
-    enabled: false
+    enabled: true
     reduce_size_on_high_volatility: false
     max_size_reduction_pct: 50.0
     review_iv_crush_threshold: -0.02
@@ -80,7 +80,7 @@ notifier:
 market_data:
   india_vix:
     # Explicit read-only acquisition API; not yet launcher/publication wiring.
-    enabled: false
+    enabled: true
     quote_key: "NSE:INDIA VIX"
     tradingsymbol: "INDIA VIX"
     max_age_seconds: 300
@@ -104,18 +104,18 @@ market_data:
 
 research:
   event_risk:
-    enabled: false
+    enabled: true
     block_new_entries: false
     blackout_minutes_before: 30
     blackout_minutes_after: 30
     allowed_event_types: ["RBI_POLICY"]
     max_events: 10
   event_ingestion:
-    enabled: false
+    enabled: true
     allowed_sources: ["manual_review"]
     max_payload_bytes: 65536
   news_enrichment:
-    enabled: false
+    enabled: true
     allowed_symbols: ["NIFTY", "BANKNIFTY"]
     max_headline_length: 512
     min_relevance_confidence: 0.0
@@ -197,11 +197,11 @@ evidence:
       blackout_minutes_before: 30
       blackout_minutes_after: 30
     event_impact:
-      enabled: false
+      enabled: true
       blackout_minutes_before: 30
       blackout_minutes_after: 30
     event_reactions:
-      enabled: false
+      enabled: true
       observation_windows: [5, 15, 30, 60]
       max_reactions: 1000
     technical_indicator:
@@ -229,11 +229,11 @@ evidence:
       swing_lookback: 2
       opening_range_minutes: 15
     market_context:
-      enabled: false
+      enabled: true
       symbols: [NIFTY, BANKNIFTY]
       max_age_seconds: 86400
     execution_quality:
-      enabled: false
+      enabled: true
       max_quote_age_seconds: 300
     institutional_regime:
       enabled: true
@@ -257,7 +257,7 @@ llm_enrichment:
     allowed_symbols: []
 quack:
   # Disabled by default; enable only after platform-specific Quack acceptance.
-  enabled: false
+  enabled: true
   port: 8765
   memory_limit: 512MB
   threads: 2
@@ -266,7 +266,7 @@ quack:
 native_surface_quack:
   # Separate authenticated endpoint owned by the Medallion writer process.
   # Enable with NATIVE_SURFACE_QUACK__ENABLED=true and provide its token via .env.
-  enabled: false
+  enabled: true
   port: 8766
   memory_limit: 512MB
   threads: 2
@@ -375,7 +375,7 @@ medallion:
   decision_context_relay_retention:
     # Opt-in: enable only after validating archive location, backup and recovery.
     # Unacknowledged events and operational inbox/audit records are never deleted.
-    enabled: false
+    enabled: true
     hot_retention_days: 30
     max_events_per_cycle: 100
     interval_seconds: 3600
@@ -383,7 +383,7 @@ medallion:
   # Warmup is opt-in. Never infer the instrument universe from index_instrument_tokens.
   # Populate explicit symbol/token pairs and versioned policies before enabling.
   warmup:
-    enabled: false
+    enabled: true
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     instruments: []
