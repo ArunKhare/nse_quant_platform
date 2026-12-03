@@ -1566,7 +1566,7 @@ def _institutional_regime_coverage(
         }
         for item in sessions
     }
-    observed = verified = failed = out_of_scope = 0
+    observed = verified = failed = 0
     vix_cache: set[tuple[str, tuple[date, ...]]] = set()
     for build_id, market, build_as_of, knowledge, published, publication, eligible in rows:
         if not isinstance(market, datetime) or market.tzinfo is None:
@@ -1577,7 +1577,6 @@ def _institutional_regime_coverage(
         if report is None:
             observed += 1
             failed += 1
-            out_of_scope += 1
             continue
         observed += 1
         report["build_count"] += 1
@@ -1616,7 +1615,6 @@ def _institutional_regime_coverage(
         "source_available": True, "schema_compatible": True, "build_query_bounded": True,
         "candidate_build_count": count, "observed_build_count": observed,
         "verified_build_count": verified, "failed_build_count": failed,
-        "out_of_scope_build_count": out_of_scope,
         "all_observed_builds_replay_verified": all_verified,
         "source_completeness_asserted": False,
         "missing_build_sessions": [day.isoformat() for day, item in by_day.items() if not item["build_count"]],
@@ -1989,14 +1987,13 @@ def _historical_feature_gold_coverage(
                 or not isinstance(job_id, str) or not job_id
             ):
                 raise ValueError("FEATURE_GOLD_POINT_IN_TIME_OR_AUTHORITY_INVALID")
-            if family != "spot_features":
-                if (
-                    not isinstance(knowledge, datetime)
-                    or knowledge.tzinfo is None or knowledge.utcoffset() is None
-                    or knowledge.astimezone(UTC) > cutoff
-                    or knowledge.astimezone(UTC) > build_as_of.astimezone(UTC)
-                ):
-                    raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_INVALID")
+            if family != "spot_features" and (
+                not isinstance(knowledge, datetime)
+                or knowledge.tzinfo is None or knowledge.utcoffset() is None
+                or knowledge.astimezone(UTC) > cutoff
+                or knowledge.astimezone(UTC) > build_as_of.astimezone(UTC)
+            ):
+                raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_INVALID")
             stored = read_fn(conn, build_id=str(build_id))
             if (
                 stored.get("build_id") != build_id
