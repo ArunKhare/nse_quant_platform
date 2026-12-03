@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,7 +14,6 @@ import duckdb
 import pytest
 
 from nse_quant.analytics import constant_maturity_inputs as cm
-from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
@@ -863,7 +863,7 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
         coverage = _native_iv30_coverage(
             reader,
             underlying="NIFTY",
-            sessions=NSETradingCalendar().sessions_between(AS_OF.date(), AS_OF.date()),
+            sessions=[SimpleNamespace(session_date=AS_OF.date())],
             as_of=AS_OF + timedelta(seconds=10),
         )
     assert coverage["observed_surface_count"] == 1
