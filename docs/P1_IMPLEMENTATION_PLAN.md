@@ -1909,4 +1909,4 @@ For each observed build in the requested underlying, regular-session date window
 
 The existing family replay functions now skip schema initialization when invoked with `_persist=False`; this avoids DDL on the read-only research connection. The preflight is operator-invoked only and is not wired into the Medallion owner cycle, paper_loop, or live decision path, so this diagnostic work adds no synchronous computation or I/O to live capture, paper decisions, or live execution. It remains SELECT-only, creates no audit records, publishes no Gold, and leaves research/backtest/decision/execution authority flags FALSE.
 
-Focused source-absence/no-schema-mutation and positive multi-family audit/replay fixtures have been added. Target Windows QA for this extension is pending.
+Focused source-absence/no-schema-mutation, replay-without-schema-initialization, positive multi-family audit/replay, and fail-closed Gold/Silver lineage fixtures have been added. Target Windows QA for this extension is pending.
