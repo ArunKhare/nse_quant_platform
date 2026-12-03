@@ -10,6 +10,7 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import native_surface_recording, rbi_session_freeze_store
 from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND, NORMALIZE_COMMAND
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
 from nse_quant.data_platform.medallion_native_option_chain_silver import (
@@ -19,7 +20,6 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
     PREVIOUS_VERSION as NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records, replay_snapshot
-from nse_quant.data_platform import native_surface_recording, rbi_session_freeze_store
 
 REPORT_VERSION = "medallion-research-preflight@3"
 MAX_SESSION_COUNT = 1_000
@@ -914,6 +914,7 @@ def _native_iv30_coverage(
         ("bronze", "event_variants"),
         ("bronze", "ingest_batches"),
         ("bronze", "input_artifacts"),
+        ("medallion_audit", "capture_session_receipts"),
         ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
     }
@@ -928,6 +929,47 @@ def _native_iv30_coverage(
             "surface_completeness_asserted": False,
             "missing_tables": missing_tables,
             "reason": "NATIVE_IV30_SURFACE_OR_BRONZE_AUDIT_TABLES_UNAVAILABLE",
+            "sessions": [],
+        }
+
+    required_columns = {
+        ("bronze", "event_variants"): {
+            "capture_event_id", "envelope_hash", "source", "capture_session_id",
+            "source_record_id", "received_at", "recorded_at", "exchange_ts",
+            "payload", "payload_hash", "payload_format", "origin_kind",
+            "envelope_json", "first_batch_key", "first_job_id", "ingest_sequence",
+        },
+        ("bronze", "ingest_batches"): {
+            "batch_key", "batch_fingerprint", "input_file_hash", "input_events",
+            "inserted_variants", "exact_retries", "conflict_variants",
+            "last_sequence", "job_id", "committed_at",
+        },
+        ("bronze", "input_artifacts"): {"artifact_hash", "artifact_bytes", "first_job_id", "recorded_at"},
+        ("medallion_audit", "capture_session_receipts"): {
+            "capture_session_id", "ingestion_job_id", "manifest_sha256",
+            "segment_count", "record_count", "ingested_at",
+        },
+        ("medallion_audit", "jobs"): {
+            "job_id", "parent_job_id", "command_name", "actor_id", "scope_ref",
+            "code_revision", "config_hash", "created_at",
+        },
+        ("medallion_audit", "job_events"): {
+            "job_id", "event_index", "state", "recorded_at", "reason_code",
+        },
+    }
+    incompatible_tables = sorted(
+        f"{schema}.{table}"
+        for (schema, table), expected in required_columns.items()
+        if not expected <= _columns(conn, schema, table)
+    )
+    if incompatible_tables:
+        return {
+            "source_available": True,
+            "schema_compatible": False,
+            "incompatible_tables": incompatible_tables,
+            "all_observed_surfaces_replay_verified": False,
+            "surface_completeness_asserted": False,
+            "reason": "NATIVE_IV30_BRONZE_OR_AUDIT_SCHEMA_MISMATCH",
             "sessions": [],
         }
 
@@ -1021,7 +1063,12 @@ def _native_iv30_coverage(
                 raise ValueError("NATIVE_IV30_SURFACE_BODY_INVALID")
             raw = bytes(body_value)
             document = json.loads(raw)
-            evidence = document.get("bundle", {}).get("evidence", {})
+            bundle_document = document.get("bundle")
+            if not isinstance(bundle_document, dict):
+                raise ValueError("NATIVE_IV30_SURFACE_BUNDLE_INVALID")
+            evidence = bundle_document.get("evidence")
+            if not isinstance(evidence, dict):
+                raise ValueError("NATIVE_IV30_SURFACE_EVIDENCE_INVALID")
             premiums = evidence.get("premiums")
             policy = document.get("policy")
             if not isinstance(premiums, list) or not premiums or not isinstance(policy, dict):
@@ -1099,6 +1146,24 @@ def _native_iv30_coverage(
             for pin in snapshots:
                 if not isinstance(pin, dict):
                     raise ValueError("NATIVE_IV30_SNAPSHOT_PIN_INVALID")
+                event_source_rows = conn.execute(
+                    "SELECT source FROM bronze.event_variants WHERE capture_event_id=?",
+                    [pin["capture_event_id"]],
+                ).fetchall()
+                if len(event_source_rows) != 1:
+                    raise ValueError("NATIVE_IV30_BRONZE_EVENT_MISSING_OR_AMBIGUOUS")
+                if event_source_rows[0][0] == "native_option_chain_snapshot_artifact":
+                    if not _table_exists(conn, "medallion_audit", "native_iv30_bronze_migrations"):
+                        raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPTS_MISSING")
+                    migration_columns = _columns(conn, "medallion_audit", "native_iv30_bronze_migrations")
+                    if not {
+                        "source_database_sha256", "source_capture_event_id", "source_envelope_hash",
+                        "source_recording_fingerprint", "source_batch_key", "source_batch_fingerprint",
+                        "source_first_job_id", "source_recorded_at", "source_ingest_sequence",
+                        "source_batch_committed_at", "target_batch_key", "target_batch_fingerprint",
+                        "target_first_job_id", "migration_job_id", "status", "migrated_at",
+                    } <= migration_columns:
+                        raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPT_SCHEMA_MISMATCH")
                 fingerprint, payload = read_recording_owner(
                     conn,
                     source_label=str(pin["source_label"]),
@@ -1112,7 +1177,8 @@ def _native_iv30_coverage(
                     payload,
                     expected_snapshot_id=str(pin["snapshot_id"]),
                 )
-                snapshot_underlying = snapshot_document.get("snapshot", {}).get("underlying")
+                snapshot_value = snapshot_document.get("snapshot")
+                snapshot_underlying = snapshot_value.get("underlying") if isinstance(snapshot_value, dict) else None
                 if not isinstance(snapshot_underlying, str):
                     raise ValueError("NATIVE_IV30_BRONZE_SNAPSHOT_UNDERLYING_MISSING")
                 snapshot_underlyings.add(snapshot_underlying)
@@ -1125,8 +1191,11 @@ def _native_iv30_coverage(
                 observation_id=str(scope),
                 expected_sha256=str(digest),
             )
-            if replayed_result != document.get("bundle", {}).get("result"):
-                raise ValueError("NATIVE_IV30_SURFACE_RESULT_REPLAY_MISMATCH")
+            if (
+                replayed_result != bundle_document.get("result")
+                or replayed_result.get("decision_eligibility_asserted") is not False
+            ):
+                raise ValueError("NATIVE_IV30_SURFACE_RESULT_REPLAY_OR_AUTHORITY_MISMATCH")
 
             # A migration receipt is required only when the migrated-surface ledger
             # contains a row for this exact surface. Native owner-created surfaces
@@ -1176,11 +1245,16 @@ def _native_iv30_coverage(
                     failed_freezes += 1
                     report["failed_rbi_freeze_count"] += 1
                     raise ValueError("NATIVE_IV30_RBI_SESSION_FREEZE_SESSION_MISMATCH")
-                freeze = rbi_session_freeze_store.replay(
-                    conn,
-                    underlying=underlying,
-                    session_id=str(freeze_session),
-                )
+                try:
+                    freeze = rbi_session_freeze_store.replay(
+                        conn,
+                        underlying=underlying,
+                        session_id=str(freeze_session),
+                    )
+                except (ValueError, TypeError, KeyError) as exc:
+                    failed_freezes += 1
+                    report["failed_rbi_freeze_count"] += 1
+                    raise ValueError(f"NATIVE_IV30_RBI_SESSION_FREEZE_REPLAY_FAILED:{exc}") from exc
                 metadata = freeze["metadata"]
                 if (
                     freeze.get("decision_eligibility_asserted") is not False
@@ -1226,11 +1300,15 @@ def _native_iv30_coverage(
     sessions_without_surfaces = [
         day.isoformat() for day, report in by_day.items() if report["surface_count"] == 0
     ]
-    all_verified = observed > 0 and failed == 0 and verified == observed
+    all_verified = (
+        observed > 0 and failed == 0 and verified == observed and unrelated_or_malformed == 0
+    )
     all_freezes_verified = rbi_proxy_count > 0 and failed_freezes == 0 and verified_freezes == rbi_proxy_count
     reason = (
         None
         if all_verified
+        else "NATIVE_IV30_SURFACE_RECORDS_MALFORMED_OR_UNCLASSIFIED"
+        if unrelated_or_malformed and observed == 0
         else "NO_NATIVE_IV30_SURFACE_OBSERVATIONS"
         if observed == 0
         else "ONE_OR_MORE_NATIVE_IV30_SURFACES_FAILED_REPLAY_OR_PROVENANCE"
