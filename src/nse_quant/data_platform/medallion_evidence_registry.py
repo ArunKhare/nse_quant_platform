@@ -421,6 +421,20 @@ def persist_bundle_evidence(
     """Persist immutable policy/evaluation records and return context references."""
     snapshot = normalize_policy_snapshot(policy)
     initialize(conn)
+    strategy_config = policy.get("strategy_config")
+    if isinstance(strategy_config, dict):
+        strategy_artifact = normalize_strategy_version(
+            snapshot["strategy_id"], strategy_config
+        )
+        strategy_raw = _canonical(strategy_artifact)
+        strategy_sha = _sha(strategy_raw)
+        _persist_governance_record(
+            conn,
+            record_type="STRATEGY_VERSION",
+            artifact_id=strategy_artifact["strategy_version_id"],
+            artifact_sha256=strategy_sha,
+            payload=strategy_artifact,
+        )
     snapshot_raw = _canonical(snapshot)
     old_snapshot = conn.execute(
         'SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 '
