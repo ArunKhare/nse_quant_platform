@@ -1,6 +1,6 @@
 # Market-Data and Native Analytics Migration to Medallion
 
-**Status (2026-12-03):** Migration contract remains authoritative. Receipt-confirmed paper-loop context-only consumer cutover is implemented and local QA was user-confirmed passed; source migration, full operational acceptance, production cutover authorization, and legacy-store retirement remain separate open gates.  
+**Status (2026-12-04):** Migration contract remains authoritative. The supported non-replay paper-loop context-only cutover is implemented and its prior focused QA was user-confirmed passed. Additional final-acceptance regression tests and explicit execution-authority audit projection have now been added; target-Windows QA for these changes is pending. Source migration, full operational acceptance, production cutover authorization and legacy-store retirement remain separate open gates.  
 **Branch baseline:** `feat/md3-decision-context-cutover`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
 **Scope:** Retire the transitional `market_data.duckdb` path and consolidate live/historical market observations and analytical artifacts into the target Medallion store.
@@ -195,8 +195,9 @@ uses only complete, fresh Gold leg-quote coverage. Missing, stale or incomplete
 context records a monitoring-blocked event; it does not fall back to legacy
 snapshot-history analytics. The context audit persists the bundle ID,
 payload hash, publication sequence, Gold member build/payload pins, policy
-snapshot identity and evidence evaluation pins. The paper runner uses
-`PaperBroker`; this path does not authorize live execution.
+snapshot identity and evidence evaluation pins, with explicit
+`decision_eligibility_asserted=false` and `execution_authorized=false`. The
+paper runner uses `PaperBroker`; this path does not authorize live execution.
 
 Focused regression coverage has been added in
 `tests/strategy/test_decision_loop.py` for receipt-cache-to-consumer flow,
