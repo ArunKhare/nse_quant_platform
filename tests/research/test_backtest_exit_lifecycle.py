@@ -293,6 +293,10 @@ def test_target_profit_requires_positive_pnl():
     assert exit_reason.value == ExitReason.TARGET_PROFIT
     assert trade.realized_pnl > 0.0
     assert trade.realized_pnl == pytest.approx(20.0)
+    assert trade.exit_leg_marks == {
+        trade.legs[0].instrument.instrument_token: 30.0,
+        trade.legs[1].instrument.instrument_token: 20.0,
+    }
 
 
 def test_stop_loss_requires_negative_pnl():
@@ -344,4 +348,5 @@ def test_target_stop_wait_for_complete_fresh_option_mark():
     )
 
     assert trade.last_marked_at is None
+    assert trade.exit_leg_marks == {}
     assert exit_reason is None
