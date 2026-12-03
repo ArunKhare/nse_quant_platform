@@ -312,7 +312,6 @@ def build_oos_cohort(
     return assignments, summary
 
 
-
 def assess_oos_fold_feasibility(
     session_segments: list[list[date]],
     *,
@@ -326,6 +325,7 @@ def assess_oos_fold_feasibility(
     governed sessions. Segments are never joined across missing sessions.
     Fold sizes come only from the immutable experiment definition.
     """
+
     def positive_integer(value: object, field: str) -> int:
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise CohortInputError(f"{field}_must_be_positive_integer")
@@ -461,7 +461,10 @@ def audit_backtest_cost_schedule(
             missing = sorted(set(RATE_COLUMNS) - set(reader.fieldnames or ()))
             if missing:
                 raise CohortInputError(f"cost_schedule_columns_missing:{','.join(missing)}")
-            rates = list(reader)
+            rates = [
+                {str(key): str(value or "") for key, value in row.items() if key is not None}
+                for row in reader
+            ]
         with trades_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             required = {
@@ -471,13 +474,19 @@ def audit_backtest_cost_schedule(
             missing = sorted(required - set(reader.fieldnames or ()))
             if missing:
                 raise CohortInputError(f"backtest_trade_columns_missing:{','.join(missing)}")
-            trades = list(reader)
+            trades = [
+                {str(key): str(value or "") for key, value in row.items() if key is not None}
+                for row in reader
+            ]
         with fills_path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             missing = sorted(set(FILL_COLUMNS) - set(reader.fieldnames or ()))
             if missing:
                 raise CohortInputError(f"backtest_leg_fill_columns_missing:{','.join(missing)}")
-            fills = list(reader)
+            fills = [
+                {str(key): str(value or "") for key, value in row.items() if key is not None}
+                for row in reader
+            ]
 
         trade_ids = [row.get("proposal_id", "").strip() for row in trades]
         if not trade_ids or any(not item for item in trade_ids) or len(trade_ids) != len(set(trade_ids)):
