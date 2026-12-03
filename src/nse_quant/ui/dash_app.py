@@ -874,6 +874,7 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
                     family.replace("_", " ").title(),
                     str(member.get("build_id", "UNAVAILABLE")),
                     str(assessment.get("status", "NOT PINNED")),
+                    str(assessment.get("reason") or "—"),
                     _context_age(
                         assessment.get("market_age_seconds"),
                         assessment.get("max_market_age_seconds"),
@@ -921,6 +922,7 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
                             "Context family",
                             "Exact build ID",
                             "Freshness",
+                            "Freshness reason",
                             "Market age / limit",
                             "Knowledge age / limit",
                             "Publication lag / limit",
