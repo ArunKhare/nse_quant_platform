@@ -870,7 +870,10 @@ def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> 
     assert decision_files["decision_store_inspected"] is False
     assert decision_files["known_export_contract"]["filename"] == "decisions.csv"
     assert decision_files["known_export_contract"]["row_level_run_id_present"] is False
-    assert decision_files["known_export_contract"]["raw_proposal_and_gate_payload_preserved"] is False
+    assert (
+        decision_files["known_export_contract"]["raw_proposal_and_gate_payload_preserved"]
+        is False
+    )
     assert audit["research_execution_permitted"] is False
     assert audit["backtest_execution_attempted"] is False
     assert audit["decision_eligibility_asserted"] is False
