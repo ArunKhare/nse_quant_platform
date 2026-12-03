@@ -274,3 +274,49 @@ def test_decision_context_section_displays_published_gold_family_results() -> No
     assert "Option-chain quality" in rendered
     assert "VALID" in rendered
     assert "decision eligibility asserted: FALSE" in rendered
+
+
+
+def test_decision_context_section_displays_pinned_policy_impact_assessment() -> None:
+    from nse_quant.ui.dash_app import decision_context_section
+
+    context = {
+        "symbol": "NIFTY",
+        "publication_seq": 9,
+        "bundle_id": "bundle-policy-impact",
+        "payload": {
+            "members": {},
+            "evidence": {
+                "policy_impact": {
+                    "assessment_id": "impact-assessment-1",
+                    "summary": {
+                        "status": "BLOCKED",
+                        "would_block_new_entries": True,
+                    },
+                    "families": {
+                        "vrp": {
+                            "role": "hard_gate",
+                            "status": "PASSED",
+                            "effect": "WOULD_NOT_BLOCK_NEW_ENTRY",
+                            "reason": "PUBLISHED_VRP_GATE_PASSED",
+                        },
+                        "institutional_regime": {
+                            "role": "hard_gate",
+                            "status": "BLOCKED",
+                            "effect": "WOULD_BLOCK_NEW_ENTRY",
+                            "reason": "INSTITUTIONAL_REGIME_NOT_DECISION_MODE",
+                        },
+                    },
+                }
+            },
+            "decision_eligibility_asserted": False,
+        },
+    }
+
+    rendered = _component_text(decision_context_section([context]))
+
+    assert "Strategy policy impact" in rendered
+    assert "would_block_new_entries=True" in rendered
+    assert "PUBLISHED_VRP_GATE_PASSED" in rendered
+    assert "INSTITUTIONAL_REGIME_NOT_DECISION_MODE" in rendered
+    assert "decision eligibility asserted: FALSE" in rendered

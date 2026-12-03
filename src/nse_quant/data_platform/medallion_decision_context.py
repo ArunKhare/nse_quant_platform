@@ -1002,6 +1002,15 @@ def replay(
         if isinstance(evidence_document, dict)
         else None
     )
+    if isinstance(evidence_policy, dict) and isinstance(evidence_document, dict):
+        policy_impact = evidence_document.get("policy_impact")
+        if isinstance(policy_impact, dict):
+            strategy_config = policy_impact.get("strategy_config")
+            if isinstance(strategy_config, dict):
+                evidence_policy = {**evidence_policy, "strategy_config": strategy_config}
+        else:
+            # Exact replay of pre-impact bundles must preserve their original payload.
+            evidence_policy = {**evidence_policy, "policy_impact_enabled": False}
     result = publish(
         conn,
         symbol=str(stored["symbol"]),

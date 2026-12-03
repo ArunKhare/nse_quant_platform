@@ -130,3 +130,293 @@ def test_evaluation_reference_tampering_is_rejected() -> None:
             registry.verify_bundle_evidence(conn, evidence, symbol="NIFTY", members=members)
     finally:
         conn.close()
+
+
+
+def test_policy_impact_uses_exact_published_vrp_gate_and_pinned_strategy_threshold() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["vrp"] = "hard_gate"
+        policy["strategy_config"]["vrp_gate"] = {"minimum_vrp": 0.02}
+        members = _members()
+        members["vrp"]["payload"] = {
+            "gate": {
+                "available": True,
+                "passed": True,
+                "configured_minimum_vrp": 0.02,
+                "effective_minimum_vrp": 0.03,
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]
+        assert impact["families"]["vrp"]["status"] == "PASSED"
+        assert impact["families"]["vrp"]["effect"] == "WOULD_NOT_BLOCK_NEW_ENTRY"
+        assert impact["summary"]["would_block_new_entries"] is False
+        assert impact["decision_eligibility_asserted"] is False
+        assert impact["execution_authorized"] is False
+        registry.verify_bundle_evidence(conn, evidence, symbol="NIFTY", members=members)
+    finally:
+        conn.close()
+
+
+def test_policy_impact_fails_closed_on_vrp_threshold_mismatch() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["vrp"] = "hard_gate"
+        policy["strategy_config"]["vrp_gate"] = {"minimum_vrp": 0.01}
+        members = _members()
+        members["vrp"]["payload"] = {
+            "gate": {
+                "available": True,
+                "passed": True,
+                "configured_minimum_vrp": 0.02,
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]["families"]["vrp"]
+        assert impact["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["effect"] == "WOULD_BLOCK_NEW_ENTRY"
+        assert impact["reason"] == "VRP_POLICY_THRESHOLD_MISSING_OR_MISMATCHED"
+        assert evidence["policy_impact"]["summary"]["would_block_new_entries"] is True
+    finally:
+        conn.close()
+
+
+def test_policy_impact_blocks_research_mode_provisional_institutional_regime() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["institutional_regime"] = "hard_gate"
+        policy["strategy_config"]["regime_policy"] = {
+            "allowed_regimes": ["HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP"],
+            "blocked_regimes": [],
+        }
+        members = _members()
+        members["institutional_regime"]["payload"] = {
+            "result": {
+                "available": True,
+                "complete": True,
+                "mode": "observation",
+                "research_only": True,
+                "eligibility_approved": False,
+                "thresholds_provisional": True,
+                "regime_label": "HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP",
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]["families"]["institutional_regime"]
+        assert impact["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["effect"] == "WOULD_BLOCK_NEW_ENTRY"
+        assert impact["reason"] == "INSTITUTIONAL_REGIME_DECISION_USE_NOT_APPROVED"
+        assert evidence["policy_impact"]["summary"]["would_block_new_entries"] is True
+    finally:
+        conn.close()
+
+
+def test_policy_impact_tampering_is_rejected() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        members = _members()
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=_policy()
+        )
+        evidence["policy_impact"]["summary"]["would_block_new_entries"] = True
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="EVIDENCE_POLICY_IMPACT_REFERENCE_MISMATCH",
+        ):
+            registry.verify_bundle_evidence(conn, evidence, symbol="NIFTY", members=members)
+    finally:
+        conn.close()
+
+
+
+def test_unresolved_confirmation_role_fails_closed_until_criteria_are_pinned() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["spot_features"] = "confirmation"
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=_members(), policy=policy
+        )
+        impact = evidence["policy_impact"]["families"]["spot_features"]
+        assert impact["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["effect"] == "WOULD_BLOCK_NEW_ENTRY"
+        assert impact["reason"] == "CONFIRMATION_CRITERIA_NOT_APPROVED"
+        assert evidence["policy_impact"]["summary"]["would_block_new_entries"] is True
+    finally:
+        conn.close()
+
+
+
+def test_policy_impact_evaluates_current_iron_condor_role_map_conservatively() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"] = {
+            "spot_features": "confirmation",
+            "multi_timeframe": "confirmation",
+            "har_rv": "observation",
+            "vrp": "hard_gate",
+            "institutional_regime": "hard_gate",
+            "option_chain": "observation",
+        }
+        policy["strategy_config"].update(
+            {
+                "vrp_gate": {"minimum_vrp": 0.0},
+                "regime_policy": {
+                    "allowed_regimes": ["HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP"],
+                    "blocked_regimes": [],
+                },
+            }
+        )
+        members = _members()
+        members["vrp"]["payload"] = {
+            "gate": {
+                "available": True,
+                "passed": True,
+                "configured_minimum_vrp": 0.0,
+                "effective_minimum_vrp": 0.01,
+            }
+        }
+        members["institutional_regime"]["payload"] = {
+            "result": {
+                "available": True,
+                "complete": True,
+                "mode": "observation",
+                "thresholds_provisional": True,
+                "regime_label": "HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP",
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]
+        assert impact["families"]["vrp"]["status"] == "PASSED"
+        assert impact["families"]["institutional_regime"]["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["families"]["spot_features"]["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["families"]["multi_timeframe"]["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["families"]["har_rv"]["effect"] == "NO_DECISION_EFFECT"
+        assert impact["families"]["option_chain"]["effect"] == "NO_DECISION_EFFECT"
+        assert impact["summary"]["status"] == "BLOCKED"
+        assert impact["summary"]["would_block_new_entries"] is True
+        assert set(impact["summary"]["blocking_families"]) == {
+            "institutional_regime",
+            "multi_timeframe",
+            "spot_features",
+        }
+    finally:
+        conn.close()
+
+
+def test_policy_impact_accepts_only_canonical_allowed_approved_regime() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["institutional_regime"] = "hard_gate"
+        policy["strategy_config"]["regime_policy"] = {
+            "allowed_regimes": ["HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP"],
+            "blocked_regimes": [],
+        }
+        members = _members()
+        members["institutional_regime"]["payload"] = {
+            "result": {
+                "available": True,
+                "complete": True,
+                "research_only": False,
+                "eligibility_approved": True,
+                "thresholds_provisional": False,
+                "regime_label": "HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP",
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]["families"]["institutional_regime"]
+        assert impact["status"] == "PASSED"
+        assert impact["effect"] == "WOULD_NOT_BLOCK_NEW_ENTRY"
+        assert impact["reason"] == "INSTITUTIONAL_REGIME_ALLOWED_BY_STRATEGY"
+    finally:
+        conn.close()
+
+
+def test_policy_impact_blocks_failed_published_vrp_gate() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["vrp"] = "hard_gate"
+        policy["strategy_config"]["vrp_gate"] = {"minimum_vrp": 0.0}
+        members = _members()
+        members["vrp"]["payload"] = {
+            "gate": {
+                "available": True,
+                "passed": False,
+                "configured_minimum_vrp": 0.0,
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]["families"]["vrp"]
+        assert impact["status"] == "BLOCKED"
+        assert impact["effect"] == "WOULD_BLOCK_NEW_ENTRY"
+        assert impact["reason"] == "PUBLISHED_VRP_GATE_FAILED"
+    finally:
+        conn.close()
+
+
+
+def test_policy_impact_rejects_tampered_content_addressed_strategy_config() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        members = _members()
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=_policy()
+        )
+        evidence["policy_impact"]["strategy_config"]["enabled"] = False
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="EVIDENCE_POLICY_IMPACT_STRATEGY_CONFIG_MISMATCH",
+        ):
+            registry.verify_bundle_evidence(conn, evidence, symbol="NIFTY", members=members)
+    finally:
+        conn.close()
+
+
+
+def test_policy_impact_requires_explicit_regime_decision_use_approval() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        policy = _policy()
+        policy["family_roles"]["institutional_regime"] = "hard_gate"
+        policy["strategy_config"]["regime_policy"] = {
+            "allowed_regimes": ["HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP"],
+            "blocked_regimes": [],
+        }
+        members = _members()
+        members["institutional_regime"]["payload"] = {
+            "result": {
+                "available": True,
+                "complete": True,
+                "mode": "decision",
+                "thresholds_provisional": False,
+                "regime_label": "HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP",
+            }
+        }
+        evidence = registry.persist_bundle_evidence(
+            conn, symbol="NIFTY", members=members, policy=policy
+        )
+        impact = evidence["policy_impact"]["families"]["institutional_regime"]
+        assert impact["status"] == "UNRESOLVED_BLOCKED"
+        assert impact["effect"] == "WOULD_BLOCK_NEW_ENTRY"
+        assert impact["reason"] == "INSTITUTIONAL_REGIME_DECISION_USE_NOT_APPROVED"
+    finally:
+        conn.close()

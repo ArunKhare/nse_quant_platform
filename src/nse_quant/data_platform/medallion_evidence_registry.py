@@ -1,19 +1,24 @@
 """Immutable evidence-family registry, strategy policy snapshots and evaluations.
 
-This layer records what was evaluated and which versioned policy assigns its
-role. It does not execute gates, calculate scores, size positions or grant
-decision/execution eligibility.
+This layer records immutable evidence evaluations and computes a bounded
+policy-impact projection from approved, source-published hard-gate semantics.
+It does not calculate scores, size positions or grant decision/execution
+eligibility.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeGuard
+
+from nse_quant.core.regime_registry import is_canonical_regime_label
 
 REGISTRY_VERSION = "medallion-evidence-registry@1"
 POLICY_SNAPSHOT_VERSION = "medallion-evidence-policy-snapshot@1"
 EVALUATION_VERSION = "medallion-evidence-evaluation@1"
+POLICY_IMPACT_VERSION = "medallion-evidence-policy-impact@1"
 
 FAMILY_DEFINITIONS: dict[str, dict[str, str]] = {
     "spot_features": {"evidence_id": "nse.medallion.spot-features", "source": "gold.spot_feature_builds"},
@@ -172,6 +177,217 @@ def initialize(conn: Any) -> None:
         raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
 
 
+def _finite_number(value: object) -> TypeGuard[int | float]:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _impact_result(
+    *,
+    family: str,
+    role: str,
+    payload: dict[str, Any],
+    strategy_config: dict[str, Any] | None,
+) -> dict[str, str]:
+    """Apply only the currently charter-defined, source-published hard-gate semantics."""
+    result = {
+        "role": role,
+        "status": "NOT_EVALUATED",
+        "effect": "NO_DECISION_EFFECT",
+        "reason": "ROLE_SEMANTICS_NOT_APPROVED",
+    }
+    if role == "observation":
+        return {
+            **result,
+            "status": "OBSERVATION_ONLY",
+            "reason": "OBSERVATION_ROLE_HAS_NO_DECISION_EFFECT",
+        }
+    if role == "confirmation":
+        return {
+            **result,
+            "status": "UNRESOLVED_BLOCKED",
+            "effect": "WOULD_BLOCK_NEW_ENTRY",
+            "reason": "CONFIRMATION_CRITERIA_NOT_APPROVED",
+        }
+    if role != "hard_gate":
+        return {
+            **result,
+            "status": "UNRESOLVED_BLOCKED",
+            "effect": "WOULD_BLOCK_NEW_ENTRY",
+        }
+
+    result["effect"] = "WOULD_BLOCK_NEW_ENTRY"
+    result["status"] = "UNRESOLVED_BLOCKED"
+    if strategy_config is None:
+        result["reason"] = "STRATEGY_CONFIG_NOT_PINNED"
+        return result
+
+    if family == "vrp":
+        gate = payload.get("gate")
+        vrp_policy = strategy_config.get("vrp_gate")
+        configured_minimum = (
+            vrp_policy.get("minimum_vrp") if isinstance(vrp_policy, dict) else None
+        )
+        published_minimum = gate.get("configured_minimum_vrp") if isinstance(gate, dict) else None
+        if (
+            not isinstance(gate, dict)
+            or not isinstance(vrp_policy, dict)
+            or not _finite_number(configured_minimum)
+            or not _finite_number(published_minimum)
+            or float(configured_minimum) != float(published_minimum)
+        ):
+            result["reason"] = "VRP_POLICY_THRESHOLD_MISSING_OR_MISMATCHED"
+            return result
+        if gate.get("available") is not True or type(gate.get("passed")) is not bool:
+            result["reason"] = "VRP_PUBLISHED_GATE_UNAVAILABLE_OR_INVALID"
+            return result
+        if gate["passed"]:
+            return {
+                **result,
+                "status": "PASSED",
+                "effect": "WOULD_NOT_BLOCK_NEW_ENTRY",
+                "reason": "PUBLISHED_VRP_GATE_PASSED",
+            }
+        result["status"] = "BLOCKED"
+        result["reason"] = "PUBLISHED_VRP_GATE_FAILED"
+        return result
+
+    if family == "institutional_regime":
+        regime = payload.get("result")
+        regime_policy = strategy_config.get("regime_policy")
+        if not isinstance(regime, dict):
+            result["reason"] = "INSTITUTIONAL_REGIME_RESULT_MISSING"
+            return result
+        if (
+            regime.get("research_only") is not False
+            or regime.get("eligibility_approved") is not True
+        ):
+            result["reason"] = "INSTITUTIONAL_REGIME_DECISION_USE_NOT_APPROVED"
+            return result
+        if regime.get("thresholds_provisional") is not False:
+            result["reason"] = "INSTITUTIONAL_REGIME_THRESHOLDS_NOT_APPROVED"
+            return result
+        if regime.get("available") is not True or regime.get("complete") is not True:
+            result["reason"] = "INSTITUTIONAL_REGIME_INCOMPLETE"
+            return result
+        label = regime.get("regime_label")
+        if not isinstance(label, str) or not is_canonical_regime_label(label):
+            result["reason"] = "INSTITUTIONAL_REGIME_LABEL_NOT_CANONICAL"
+            return result
+        if not isinstance(regime_policy, dict):
+            result["reason"] = "STRATEGY_REGIME_POLICY_NOT_PINNED"
+            return result
+        allowed = regime_policy.get("allowed_regimes")
+        blocked = regime_policy.get("blocked_regimes", [])
+        if (
+            not isinstance(allowed, list)
+            or not allowed
+            or not isinstance(blocked, list)
+            or any(
+                not isinstance(item, str) or not is_canonical_regime_label(item)
+                for item in [*allowed, *blocked]
+            )
+            or bool(set(allowed) & set(blocked))
+        ):
+            result["reason"] = "STRATEGY_REGIME_ALLOWLIST_INVALID"
+            return result
+        if label in blocked or label not in allowed:
+            result["status"] = "BLOCKED"
+            result["reason"] = "INSTITUTIONAL_REGIME_NOT_ALLOWED_BY_STRATEGY"
+            return result
+        return {
+            **result,
+            "status": "PASSED",
+            "effect": "WOULD_NOT_BLOCK_NEW_ENTRY",
+            "reason": "INSTITUTIONAL_REGIME_ALLOWED_BY_STRATEGY",
+        }
+
+    result["reason"] = "HARD_GATE_FAMILY_SEMANTICS_NOT_IMPLEMENTED"
+    return result
+
+
+def evaluate_policy_impact(
+    snapshot: dict[str, Any],
+    *,
+    symbol: str,
+    members: dict[str, Any],
+    strategy_config: object,
+) -> dict[str, Any]:
+    """Build a deterministic, read-only assessment from exact pinned Gold payloads."""
+    config = strategy_config if isinstance(strategy_config, dict) else None
+    config_sha = snapshot["strategy_config_sha256"]
+    if config is not None and _sha(_canonical(config)) != config_sha:
+        raise EvidenceRegistryRejected("EVIDENCE_POLICY_IMPACT_STRATEGY_CONFIG_MISMATCH")
+
+    families: dict[str, Any] = {}
+    for family in sorted(FAMILY_DEFINITIONS):
+        member = members.get(family)
+        if not isinstance(member, dict) or not isinstance(member.get("payload"), dict):
+            raise EvidenceRegistryRejected("EVIDENCE_POLICY_IMPACT_MEMBER_INVALID")
+        impact = _impact_result(
+            family=family,
+            role=snapshot["family_roles"][family],
+            payload=member["payload"],
+            strategy_config=config,
+        )
+        families[family] = {
+            **impact,
+            "source_build_id": member.get("build_id"),
+            "source_payload_sha256": member.get("payload_sha256"),
+        }
+
+    blocking = sorted(
+        family for family, item in families.items()
+        if item["effect"] == "WOULD_BLOCK_NEW_ENTRY"
+    )
+    hard_gates = sorted(
+        family for family, item in families.items()
+        if item["role"] == "hard_gate"
+    )
+    passed = sorted(
+        family for family, item in families.items()
+        if item["status"] == "PASSED"
+    )
+    unresolved = sorted(
+        family for family, item in families.items()
+        if item["status"] in {"NOT_EVALUATED", "UNRESOLVED_BLOCKED"}
+    )
+    document = {
+        "version": POLICY_IMPACT_VERSION,
+        "policy_snapshot_id": snapshot["snapshot_id"],
+        "policy_snapshot_sha256": snapshot["policy_sha256"],
+        "strategy_id": snapshot["strategy_id"],
+        "strategy_version_id": snapshot["strategy_version_id"],
+        "strategy_config_sha256": config_sha,
+        "strategy_config": config,
+        "symbol": symbol,
+        "families": families,
+        "summary": {
+            "status": "BLOCKED" if blocking else (
+                "PARTIAL" if unresolved else (
+                    "NO_BLOCKING_HARD_GATE_REPORTED" if passed else "NO_HARD_GATE_EVALUATED"
+                )
+            ),
+            "would_block_new_entries": bool(blocking),
+            "blocking_families": blocking,
+            "hard_gate_families": hard_gates,
+            "passed_hard_gates": passed,
+            "unresolved_families": unresolved,
+        },
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }
+    digest = _sha(_canonical(document))
+    return {
+        **document,
+        "assessment_sha256": digest,
+        "assessment_id": _sha(_canonical([POLICY_IMPACT_VERSION, digest])),
+    }
+
+
 def persist_bundle_evidence(
     conn: Any,
     *,
@@ -274,7 +490,7 @@ def persist_bundle_evidence(
             "source_payload_sha256": payload_sha,
             "role": role,
         }
-    return {
+    result: dict[str, Any] = {
         "registry_version": REGISTRY_VERSION,
         "policy_snapshot_id": snapshot["snapshot_id"],
         "policy_snapshot_sha256": snapshot["policy_sha256"],
@@ -282,6 +498,14 @@ def persist_bundle_evidence(
         "evaluations": references,
         "decision_eligibility_asserted": False,
     }
+    if policy.get("policy_impact_enabled", True) is not False:
+        result["policy_impact"] = evaluate_policy_impact(
+            snapshot,
+            symbol=symbol,
+            members=members,
+            strategy_config=policy.get("strategy_config"),
+        )
+    return result
 
 
 def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members: dict[str, Any]) -> None:
@@ -359,3 +583,17 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
             or document.get("decision_eligibility_asserted") is not False
         ):
             raise EvidenceRegistryRejected("EVIDENCE_EVALUATION_REFERENCE_MISMATCH")
+
+    # Legacy contexts remain readable; newly published contexts pin this assessment.
+    policy_impact = evidence.get("policy_impact")
+    if policy_impact is not None:
+        if not isinstance(policy_impact, dict):
+            raise EvidenceRegistryRejected("EVIDENCE_POLICY_IMPACT_INVALID")
+        expected_impact = evaluate_policy_impact(
+            snapshot,
+            symbol=symbol,
+            members=members,
+            strategy_config=policy_impact.get("strategy_config"),
+        )
+        if _canonical(policy_impact) != _canonical(expected_impact):
+            raise EvidenceRegistryRejected("EVIDENCE_POLICY_IMPACT_REFERENCE_MISMATCH")

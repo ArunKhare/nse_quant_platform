@@ -980,8 +980,34 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
         evidence = payload.get("evidence") or {}
         policy_snapshot = evidence.get("policy_snapshot") or {}
         evaluations = evidence.get("evaluations") or {}
+        policy_impact = evidence.get("policy_impact") or {}
+        impact_families = policy_impact.get("families") or {}
+        impact_summary = policy_impact.get("summary") or {}
         rows: list[list[str]] = []
         result_rows: list[list[str]] = []
+        impact_rows: list[list[str]] = []
+        if isinstance(impact_families, dict):
+            impact_rows = [
+                [
+                    family.replace("_", " ").title(),
+                    str(item.get("role", "NOT PINNED")),
+                    str(item.get("status", "NOT PINNED")),
+                    str(item.get("effect", "NOT PINNED")),
+                    str(item.get("reason", "NOT PINNED")),
+                ]
+                for family, item in sorted(impact_families.items())
+                if isinstance(item, dict)
+            ]
+        if not impact_rows:
+            impact_rows = [
+                [
+                    "All families",
+                    "NOT PINNED",
+                    "NOT PINNED",
+                    "NOT PINNED",
+                    "No policy-impact assessment in this context",
+                ]
+            ]
         for family in families:
             member = members.get(family) or {}
             assessment = freshness_families.get(family) or {}
@@ -1027,6 +1053,11 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
             f"v{policy_snapshot.get('policy_version', '—')} · "
             f"snapshot={evidence.get('policy_snapshot_id', 'NOT PINNED')}"
         )
+        policy_impact_summary = (
+            f"Policy impact: {impact_summary.get('status', 'NOT PINNED')} · "
+            f"would_block_new_entries={impact_summary.get('would_block_new_entries', 'UNKNOWN')} · "
+            f"assessment={policy_impact.get('assessment_id', 'NOT PINNED')}"
+        )
         cards.append(
             html.Div(
                 [
@@ -1059,9 +1090,23 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
                         ["Evidence family", "Published output", "Value"],
                         result_rows,
                     ),
+                    html.H4("Strategy policy impact · immutable assessment"),
+                    html.P(policy_impact_summary),
+                    data_table(
+                        [
+                            "Evidence family",
+                            "Assigned role",
+                            "Assessment",
+                            "Policy effect",
+                            "Reason",
+                        ],
+                        impact_rows,
+                    ),
                     html.P(
                         "Registry roles are provenance/classification metadata only; "
-                        "they do not execute gates, scores, vetoes or risk sizing."
+                        "the separate impact assessment applies only charter-defined, "
+                        "source-published hard-gate semantics. Confirmation criteria and "
+                        "other unapproved role semantics remain unevaluated."
                     ),
                     html.P(
                         "Publication confirmed · decision eligibility asserted: FALSE"
