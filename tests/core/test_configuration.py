@@ -99,7 +99,10 @@ def test_digest_does_not_notify_when_disabled(monkeypatch, tmp_path):
     assert sent == []
 
 
-def test_nse_quant_settings_environment_selects_yaml_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_nse_quant_settings_environment_selects_yaml_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     configured = tmp_path / "deployment.yaml"
     configured.write_text("runtime:\n  stale_seconds: 42\n", encoding="utf-8")
     monkeypatch.setenv("NSE_QUANT_SETTINGS", str(configured))
@@ -135,7 +138,7 @@ def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_
 
 
 def test_production_opt_ins_remain_disabled_until_acceptance() -> None:
-    settings = load_settings()
+    settings = load_settings(Path("config/settings.yaml"))
 
     assert settings.runtime.allow_out_of_hours_testing is False
     assert settings.quack.enabled is False
