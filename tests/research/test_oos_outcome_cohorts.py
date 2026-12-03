@@ -165,3 +165,30 @@ def test_actual_net_pnl_is_never_claimed_from_exit_marks() -> None:
     assert result["actual_net_pnl"] is None
     assert result["actual_net_pnl_available"] is False
     assert result["decision_eligibility_asserted"] is False
+
+
+
+def test_unavailable_costs_preserve_outcome_and_leave_net_pnl_null() -> None:
+    row = {
+        "proposal_id": "trade-1",
+        "gross_realized_pnl": "",
+        "outcome_label": "UNRESOLVED",
+    }
+    unavailable = {
+        "cost_model_status": "UNAVAILABLE",
+        "cost_model_reason": "trade_exit_mark_not_current",
+        "modeled_cost_total": None,
+        "modeled_charge_totals": {},
+        "modeled_exit_slippage": None,
+        "fill_count": 1,
+        "actual_net_pnl_available": False,
+        "schedule_versions": [],
+        "rate_sources": [],
+    }
+
+    result = attach_modeled_costs([row], {"trade-1": unavailable})[0]
+
+    assert result["outcome_label"] == "UNRESOLVED"
+    assert result["modeled_cost_available"] is False
+    assert result["modeled_net_pnl"] is None
+    assert result["actual_net_pnl_available"] is False
