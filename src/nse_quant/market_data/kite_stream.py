@@ -548,7 +548,8 @@ def main() -> int:
             raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
         historical_provider: HistoricalCandleProvider = provider
 
-        store = open_market_data_store()
+        # The legacy market-data DB is transitional. Never recreate it implicitly.
+        store = open_market_data_store(require_existing=True)
     except BaseException:
         process_lock.release()
         raise
