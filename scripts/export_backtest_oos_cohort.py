@@ -99,6 +99,8 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
             "last_marked_at",
             "exit_mark_current",
             "gross_realized_pnl",
+            "backtest_start_date",
+            "backtest_end_date",
             *LINEAGE_COLUMNS,
         ),
     )
@@ -107,7 +109,18 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     session_rows = _read_csv(args.sessions, ("session",))
     if not session_rows:
         raise CohortInputError("session_calendar_empty")
-    sessions = [date.fromisoformat(row["session"]) for row in session_rows]
+    session_calendar = [date.fromisoformat(row["session"]) for row in session_rows]
+    start_dates = {date.fromisoformat(row["backtest_start_date"]) for row in trades}
+    end_dates = {date.fromisoformat(row["backtest_end_date"]) for row in trades}
+    if len(start_dates) != 1 or len(end_dates) != 1:
+        raise CohortInputError("backtest_date_range_mixed_within_run")
+    backtest_start = next(iter(start_dates))
+    backtest_end = next(iter(end_dates))
+    if backtest_end < backtest_start:
+        raise CohortInputError("backtest_date_range_invalid")
+    sessions = [session for session in session_calendar if backtest_start <= session <= backtest_end]
+    if not sessions:
+        raise CohortInputError("nse_calendar_does_not_overlap_backtest_date_range")
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
     lineage_fields = LINEAGE_COLUMNS
     if not isinstance(lineage, dict) or any(not isinstance(lineage.get(key), str) or not lineage[key].strip() for key in lineage_fields):
@@ -199,6 +212,10 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
             "step_sessions": args.test_sessions,
         },
         "cohort_summary": cohort_summary,
+        "backtest_date_range": {
+            "start_date": backtest_start.isoformat(),
+            "end_date": backtest_end.isoformat(),
+        },
         "inputs": {
             "trades_csv": {"path": str(args.trades), "sha256": _sha(args.trades), "rows": len(trades)},
             "leg_fills_csv": {"path": str(args.fills), "sha256": _sha(args.fills), "rows": len(fills)},
