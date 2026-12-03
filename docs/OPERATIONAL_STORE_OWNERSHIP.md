@@ -14,7 +14,7 @@
 > requirements; migration and operational acceptance remain separate gates.
 
 
-**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; Stage E production-entrypoint acceptance pending  
+**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; legacy `core.loop.py` / `run_platform.py` compatibility entry points quarantined 2026-12-04; Stage E operational acceptance pending  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
 **Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
@@ -430,3 +430,24 @@ Focused regression coverage is in
 `tests/scripts/test_regime_coverage_report.py`.
 
 **Status:** Implemented; local focused and full QA pending user execution.
+
+
+## 3.8 Legacy compatibility runner quarantine — 2026-12-04
+
+The legacy `src/nse_quant/core/loop.py` and `scripts/run_platform.py`
+entry points are now fail-closed quarantine stubs. They no longer import or
+construct the monolithic `DuckDBStore`, instantiate the legacy `DecisionLoop`,
+authenticate to Kite, start a dashboard thread or write operational state.
+Calling either entry point raises a clear error directing operators to the
+supported split-process commands:
+
+- Paper loop: `uv run python scripts/run_paper_loop.py`
+- Dashboard: `uv run python scripts/run_dashboard.py`
+
+Regression coverage is in
+`tests/scripts/test_legacy_compatibility_entrypoints.py`. This is an
+entry-point quarantine only. It does not prove that no other module, script,
+service, dashboard/report reader or capture process opens the legacy store.
+Do not retire `market_data.duckdb` or the monolithic store based on this
+change; continue the complete reader/writer inventory and migration,
+reconciliation, backup/restore and operational acceptance gates.
