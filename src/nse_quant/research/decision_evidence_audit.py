@@ -113,14 +113,14 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                 if (
                     not isinstance(bundle_id, str) or not bundle_id
                     or not isinstance(symbol, str) or not symbol
-                    or not isinstance(sequence, int) or sequence < 1
+                    or type(sequence) is not int or sequence < 1
                     or not isinstance(digest, str) or _sha(canonical) != digest
                     or canonical != raw
                     or not isinstance(decoded, dict)
                     or decoded.get("version") != "medallion-decision-context@1"
                     or decoded.get("symbol") != symbol
                     or decoded.get("decision_eligibility_asserted") is not False
-                    or not isinstance(decoded.get("instrument_token"), int)
+                    or type(decoded.get("instrument_token")) is not int
                     or decoded.get("instrument_token", 0) <= 0
                     or not all(
                         isinstance(decoded.get(key), str) and decoded[key]
@@ -144,7 +144,7 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or eligible is not False
                 ):
                     raise ValueError("receipt_contract_invalid")
-            except (TypeError, ValueError, UnicodeDecodeError):
+            except (TypeError, ValueError):
                 invalid.append(str(bundle_id))
         receipt_audit = {
             "verified_receipt_count": len(rows) - len(invalid),
@@ -282,7 +282,7 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
             ),
             "reason": None,
         }
-    except (OSError, ValueError, TypeError, json.JSONDecodeError, csv.Error) as exc:
+    except (OSError, ValueError, TypeError, csv.Error) as exc:
         return {
             "assessment": "failed",
             "artifacts_inspected": True,
