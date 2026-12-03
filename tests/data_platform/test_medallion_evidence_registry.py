@@ -477,3 +477,213 @@ def test_bundle_evidence_verification_fails_closed_without_schema_read_only(tmp_
     finally:
         reader.close()
 
+
+
+def test_strategy_version_and_research_approval_are_immutable_and_supersedable() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        artifact = registry.persist_strategy_version(
+            conn,
+            strategy_id="iron_condor_monitor",
+            strategy_config={"strategy_type": "iron_condor", "enabled": True},
+        )
+        pending = registry.verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=artifact["strategy_version_id"],
+        )
+        assert pending["verified"] is False
+        assert pending["reason"] == "RESEARCH_APPROVAL_NOT_RECORDED"
+
+        first_time = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+        approved = registry.record_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=artifact["strategy_version_id"],
+            decision="APPROVED",
+            approver="platform-owner",
+            rationale="Reviewed immutable strategy definition for research use.",
+            decided_at=first_time,
+        )
+        verified = registry.verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=artifact["strategy_version_id"],
+        )
+        assert verified["verified"] is True
+        assert verified["approval_id"] == approved["approval_id"]
+        assert verified["research_execution_permitted"] is False
+        assert verified["decision_eligibility_asserted"] is False
+        assert verified["execution_authorized"] is False
+
+        rejected = registry.record_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=artifact["strategy_version_id"],
+            decision="REJECTED",
+            approver="platform-owner",
+            rationale="Superseding review rejects this research definition.",
+            decided_at=datetime(2026, 12, 3, 11, 0, tzinfo=UTC),
+            supersedes_approval_id=approved["approval_id"],
+        )
+        latest = registry.verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=artifact["strategy_version_id"],
+        )
+        assert latest["verified"] is False
+        assert latest["decision"] == "REJECTED"
+        assert latest["approval_id"] == rejected["approval_id"]
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="RESEARCH_APPROVAL_SUPERSESSION_MISMATCH",
+        ):
+            registry.record_research_approval(
+                conn,
+                artifact_type="STRATEGY_VERSION",
+                artifact_id=artifact["strategy_version_id"],
+                decision="APPROVED",
+                approver="platform-owner",
+                rationale="Invalid stale supersession pointer.",
+                decided_at=datetime(2026, 12, 3, 12, 0, tzinfo=UTC),
+                supersedes_approval_id=approved["approval_id"],
+            )
+    finally:
+        conn.close()
+
+
+def test_experiment_definition_is_pinned_to_registered_strategy_version() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="RESEARCH_EXPERIMENT_STRATEGY_VERSION_NOT_REGISTERED",
+        ):
+            registry.persist_experiment_definition(
+                conn,
+                experiment_id="walk-forward-v1",
+                strategy_version_id="a" * 64,
+                definition={"folds": "chronological"},
+            )
+        strategy = registry.persist_strategy_version(
+            conn,
+            strategy_id="iron_condor_monitor",
+            strategy_config={"strategy_type": "iron_condor"},
+        )
+        experiment = registry.persist_experiment_definition(
+            conn,
+            experiment_id="walk-forward-v1",
+            strategy_version_id=strategy["strategy_version_id"],
+            definition={"folds": "chronological", "train_sessions": 360},
+        )
+        approval = registry.record_research_approval(
+            conn,
+            artifact_type="EXPERIMENT_DEFINITION",
+            artifact_id=experiment["experiment_version_id"],
+            decision="APPROVED",
+            approver="platform-owner",
+            rationale="Definition reviewed; research use only.",
+            decided_at=datetime(2026, 12, 3, 12, 0, tzinfo=UTC),
+        )
+        verified = registry.verify_research_approval(
+            conn,
+            artifact_type="EXPERIMENT_DEFINITION",
+            artifact_id=experiment["experiment_version_id"],
+        )
+        assert verified["verified"] is True
+        assert verified["approval_id"] == approval["approval_id"]
+        assert experiment["strategy_version_id"] == strategy["strategy_version_id"]
+        assert experiment["decision_eligibility_asserted"] is False
+        assert experiment["execution_authorized"] is False
+    finally:
+        conn.close()
+
+
+def test_research_approval_verification_is_read_only_and_fails_closed(tmp_path: Any) -> None:
+    database = tmp_path / "research-governance.duckdb"
+    writer = duckdb.connect(str(database))
+    artifact = registry.persist_strategy_version(
+        writer,
+        strategy_id="iron_condor_monitor",
+        strategy_config={"strategy_type": "iron_condor"},
+    )
+    registry.record_research_approval(
+        writer,
+        artifact_type="STRATEGY_VERSION",
+        artifact_id=artifact["strategy_version_id"],
+        decision="APPROVED",
+        approver="platform-owner",
+        rationale="Read-only verification fixture.",
+        decided_at=datetime(2026, 12, 3, 13, 0, tzinfo=UTC),
+    )
+    writer.close()
+
+    reader = duckdb.connect(str(database), read_only=True)
+    try:
+        before = reader.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        result = registry.verify_research_approval(
+            reader,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=artifact["strategy_version_id"],
+        )
+        after = reader.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        assert result["verified"] is True
+        assert before == after
+    finally:
+        reader.close()
+
+    empty = duckdb.connect(":memory:")
+    try:
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="RESEARCH_GOVERNANCE_SCHEMA_UNSUPPORTED",
+        ):
+            registry.verify_research_approval(
+                empty,
+                artifact_type="STRATEGY_VERSION",
+                artifact_id=artifact["strategy_version_id"],
+            )
+    finally:
+        empty.close()
+
+
+def test_research_approval_rejects_naive_clock_and_empty_rationale() -> None:
+    conn = duckdb.connect(":memory:")
+    try:
+        artifact = registry.persist_strategy_version(
+            conn,
+            strategy_id="iron_condor_monitor",
+            strategy_config={"strategy_type": "iron_condor"},
+        )
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="RESEARCH_APPROVAL_TIMESTAMP_MUST_BE_AWARE",
+        ):
+            registry.record_research_approval(
+                conn,
+                artifact_type="STRATEGY_VERSION",
+                artifact_id=artifact["strategy_version_id"],
+                decision="APPROVED",
+                approver="platform-owner",
+                rationale="Reviewed.",
+                decided_at=datetime(2026, 12, 3, 14, 0),
+            )
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="RESEARCH_APPROVAL_RATIONALE_REQUIRED",
+        ):
+            registry.record_research_approval(
+                conn,
+                artifact_type="STRATEGY_VERSION",
+                artifact_id=artifact["strategy_version_id"],
+                decision="APPROVED",
+                approver="platform-owner",
+                rationale=" ",
+                decided_at=datetime(2026, 12, 3, 14, 0, tzinfo=UTC),
+            )
+    finally:
+        conn.close()
