@@ -11,7 +11,10 @@ from typing import Any
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    medallion_har_rv_gold,
     medallion_india_vix_history,
+    medallion_multi_timeframe_gold,
+    medallion_spot_features_gold,
     medallion_regime_assembler,
     medallion_regime_gold,
     native_surface_recording,
@@ -1626,6 +1629,370 @@ def _institutional_regime_coverage(
             {"session": day.isoformat(), **item} for day, item in by_day.items()
         ],
     }
+
+
+
+
+MAX_HISTORICAL_FEATURE_GOLD_BUILDS = 5_000
+READ_ONLY_REPLAY_ACTOR = "medallion-research-preflight"
+READ_ONLY_REPLAY_REVISION = "read-only-exact-replay"
+
+
+def _verify_feature_gold_audit(
+    conn: Any, *, job_id: str, command: str, scope_ref: str,
+    manifest_sha256: str, published_at: datetime,
+) -> None:
+    """Verify the publication job and exact successful event sequence without writes."""
+    job_columns = {
+        "job_id", "command_name", "actor_id", "scope_ref", "code_revision",
+        "config_hash", "parent_job_id", "created_at",
+    }
+    event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
+    if (
+        not _table_exists(conn, "medallion_audit", "jobs")
+        or not _table_exists(conn, "medallion_audit", "job_events")
+        or not job_columns <= _columns(conn, "medallion_audit", "jobs")
+        or not event_columns <= _columns(conn, "medallion_audit", "job_events")
+    ):
+        raise ValueError("FEATURE_GOLD_AUDIT_SCHEMA_UNAVAILABLE")
+    jobs = conn.execute(
+        """
+        SELECT command_name,actor_id,scope_ref,code_revision,config_hash,parent_job_id,created_at
+        FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    events = conn.execute(
+        """
+        SELECT event_index,state,recorded_at,reason_code
+        FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    if len(jobs) != 1:
+        raise ValueError("FEATURE_GOLD_AUDIT_JOB_NOT_UNIQUE")
+    job = jobs[0]
+    if (
+        job[0] != command
+        or not isinstance(job[1], str) or not job[1]
+        or job[2] != scope_ref
+        or not isinstance(job[3], str) or not job[3]
+        or job[4] != manifest_sha256
+        or job[5] is not None
+        or [
+            (event[0], event[1], event[3]) for event in events
+        ] != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
+    ):
+        raise ValueError("FEATURE_GOLD_AUDIT_LINEAGE_MISMATCH")
+    clocks = [job[6], events[0][2], events[1][2], published_at, events[2][2]]
+    if any(
+        not isinstance(clock, datetime) or clock.tzinfo is None or clock.utcoffset() is None
+        for clock in clocks
+    ) or clocks != sorted(clocks):
+        raise ValueError("FEATURE_GOLD_AUDIT_CLOCK_INVALID")
+
+
+def _historical_feature_gold_coverage(
+    conn: Any, *, family: str, underlying: str, sessions: list[Any],
+    as_of: datetime, instrument_token: int | None, calendar: NSETradingCalendar,
+) -> dict[str, Any]:
+    """Replay observed spot, MTF or HAR-RV Gold builds against exact Silver inputs."""
+    specs: dict[str, dict[str, Any]] = {
+        "spot_features": {
+            "table": "spot_feature_builds",
+            "required": {
+                "build_id", "symbol", "instrument_token", "session_date", "market_as_of",
+                "as_of", "evaluated_at", "source_manifest_sha256", "source_pins",
+                "payload", "payload_sha256", "source_row_count", "daily_session_count",
+                "job_id", "published_at", "decision_eligibility_asserted",
+            },
+            "command": medallion_spot_features_gold.COMMAND,
+            "read": medallion_spot_features_gold.read_spot_features_gold,
+            "replay": medallion_spot_features_gold.replay_spot_features_gold,
+        },
+        "multi_timeframe": {
+            "table": "multi_timeframe_builds",
+            "required": {
+                "build_id", "symbol", "instrument_token", "timeframes", "market_as_of",
+                "as_of", "knowledge_cutoff", "evaluated_at", "source_manifest_sha256",
+                "source_pins", "payload", "payload_sha256", "source_row_count", "job_id",
+                "published_at", "decision_eligibility_asserted",
+            },
+            "command": medallion_multi_timeframe_gold.COMMAND,
+            "read": medallion_multi_timeframe_gold.read_multi_timeframe_gold,
+            "replay": medallion_multi_timeframe_gold.replay_multi_timeframe_gold,
+        },
+        "har_rv": {
+            "table": "har_rv_builds_v2",
+            "required": {
+                "build_id", "symbol", "instrument_token", "market_as_of", "as_of",
+                "knowledge_cutoff", "evaluated_at", "source_manifest_sha256",
+                "source_pins", "payload", "payload_sha256", "source_row_count",
+                "daily_observation_count", "complete_session_count", "job_id",
+                "published_at", "decision_eligibility_asserted",
+            },
+            "command": medallion_har_rv_gold.COMMAND,
+            "read": medallion_har_rv_gold.read_har_rv_gold,
+            "replay": medallion_har_rv_gold.replay_har_rv_gold,
+        },
+    }
+    if family not in specs:
+        raise ValueError("UNSUPPORTED_HISTORICAL_FEATURE_GOLD_FAMILY")
+    spec = specs[family]
+    table = str(spec["table"])
+    if not _table_exists(conn, "gold", table):
+        return {
+            "source_available": False, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_TABLE_NOT_PRESENT",
+            "missing_tables": [f"gold.{table}"], "sessions": [],
+        }
+    columns = _columns(conn, "gold", table)
+    if not set(spec["required"]) <= columns:
+        return {
+            "source_available": True, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_TABLE_SCHEMA_MISMATCH", "sessions": [],
+        }
+    if not (
+        _table_exists(conn, "medallion_audit", "jobs")
+        and _table_exists(conn, "medallion_audit", "job_events")
+    ):
+        return {
+            "source_available": True, "schema_compatible": True,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_AUDIT_TABLES_NOT_PRESENT", "sessions": [],
+        }
+
+    start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
+    end_at = datetime.combine(
+        sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST
+    ).astimezone(UTC)
+    cutoff = as_of.astimezone(UTC)
+    base_where = "symbol=? AND market_as_of>=? AND market_as_of<? AND published_at<=?"
+    base_params: list[object] = [underlying, start_at, end_at, cutoff]
+    token_rows = conn.execute(
+        f'SELECT DISTINCT instrument_token FROM "gold"."{table}" WHERE {base_where} '
+        "ORDER BY instrument_token",
+        base_params,
+    ).fetchall()
+    tokens = [int(row[0]) for row in token_rows]
+    if instrument_token is None and len(tokens) > 1:
+        return {
+            "source_available": True, "schema_compatible": True,
+            "instrument_tokens": tokens, "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "INSTRUMENT_TOKEN_AMBIGUOUS_SUPPLY_EXPLICIT_TOKEN", "sessions": [],
+        }
+    selected_token = instrument_token if instrument_token is not None else (
+        tokens[0] if tokens else None
+    )
+    if selected_token is not None:
+        base_where += " AND instrument_token=?"
+        base_params.append(selected_token)
+    count_row = conn.execute(
+        f'SELECT count(*) FROM "gold"."{table}" WHERE {base_where}', base_params
+    ).fetchone()
+    candidate_count = int(count_row[0]) if count_row else 0
+    if candidate_count > MAX_HISTORICAL_FEATURE_GOLD_BUILDS:
+        return {
+            "source_available": True, "schema_compatible": True,
+            "build_query_bounded": False, "candidate_build_count": candidate_count,
+            "max_build_count": MAX_HISTORICAL_FEATURE_GOLD_BUILDS,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_BUILD_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+        }
+    select_columns = [
+        "build_id", "market_as_of", "as_of", "evaluated_at",
+        "source_manifest_sha256", "job_id", "published_at",
+        "decision_eligibility_asserted",
+    ]
+    if family != "spot_features":
+        select_columns.insert(3, "knowledge_cutoff")
+    if family == "multi_timeframe":
+        select_columns.append("timeframes")
+    rows = conn.execute(
+        f'SELECT {",".join(select_columns)} FROM "gold"."{table}" '
+        f"WHERE {base_where} ORDER BY market_as_of,build_id LIMIT ?",
+        [*base_params, MAX_HISTORICAL_FEATURE_GOLD_BUILDS + 1],
+    ).fetchall()
+    if len(rows) > MAX_HISTORICAL_FEATURE_GOLD_BUILDS:
+        return {
+            "source_available": True, "schema_compatible": True,
+            "build_query_bounded": False, "candidate_build_count": candidate_count,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_BUILD_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+        }
+
+    by_day: dict[date, dict[str, Any]] = {
+        item.session_date: {
+            "build_count": 0, "verified_build_count": 0, "failed_build_count": 0,
+            "build_ids": [], "reasons": [],
+        }
+        for item in sessions
+    }
+    observed = verified = failed = 0
+    read_fn = spec["read"]
+    replay_fn = spec["replay"]
+    for row in rows:
+        if family == "spot_features":
+            build_id, market, build_as_of, evaluated = row[:4]
+            manifest, job_id, published, eligible = row[4:8]
+            knowledge = build_as_of
+            timeframe_key = None
+        else:
+            build_id, market, build_as_of, knowledge, evaluated = row[:5]
+            manifest, job_id, published, eligible = row[5:9]
+            timeframe_key = row[9] if family == "multi_timeframe" else None
+        if not isinstance(market, datetime) or market.tzinfo is None or market.utcoffset() is None:
+            failed += 1
+            continue
+        day = market.astimezone(IST).date()
+        report = by_day.get(day)
+        if report is None:
+            continue
+        observed += 1
+        report["build_count"] += 1
+        report["build_ids"].append(str(build_id))
+        try:
+            if (
+                eligible is not False
+                or not isinstance(build_as_of, datetime)
+                or build_as_of.tzinfo is None or build_as_of.utcoffset() is None
+                or build_as_of.astimezone(UTC) > cutoff
+                or not isinstance(evaluated, datetime)
+                or evaluated.tzinfo is None or evaluated.utcoffset() is None
+                or evaluated.astimezone(UTC) < build_as_of.astimezone(UTC)
+                or not isinstance(published, datetime)
+                or published.tzinfo is None or published.utcoffset() is None
+                or published.astimezone(UTC) > cutoff
+                or published.astimezone(UTC) < evaluated.astimezone(UTC)
+                or not isinstance(manifest, str) or len(manifest) != 64
+                or not isinstance(job_id, str) or not job_id
+            ):
+                raise ValueError("FEATURE_GOLD_POINT_IN_TIME_OR_AUTHORITY_INVALID")
+            if family != "spot_features":
+                if (
+                    not isinstance(knowledge, datetime)
+                    or knowledge.tzinfo is None or knowledge.utcoffset() is None
+                    or knowledge.astimezone(UTC) > cutoff
+                    or knowledge.astimezone(UTC) > build_as_of.astimezone(UTC)
+                ):
+                    raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_INVALID")
+            stored = read_fn(conn, build_id=str(build_id))
+            if (
+                stored.get("build_id") != build_id
+                or stored.get("job_id") != job_id
+                or stored.get("source_manifest_sha256") != manifest
+                or stored.get("decision_eligibility_asserted") is not False
+                or stored.get("market_as_of") != market
+                or stored.get("as_of") != build_as_of
+                or stored.get("evaluated_at") != evaluated
+            ):
+                raise ValueError("FEATURE_GOLD_IMMUTABLE_RECORD_MISMATCH")
+            if family != "spot_features" and stored.get("knowledge_cutoff") != knowledge:
+                raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_RECORD_MISMATCH")
+            if family == "multi_timeframe":
+                if not isinstance(timeframe_key, str) or not timeframe_key:
+                    raise ValueError("MULTI_TIMEFRAME_BUILD_SCOPE_INVALID")
+                scope_ref = (
+                    f"NSE:{underlying}:{timeframe_key}:"
+                    f"{market.astimezone(UTC).isoformat()}"
+                )
+            elif family == "spot_features":
+                scope_ref = f"NSE:{underlying}:{day.isoformat()}"
+            else:
+                scope_ref = f"NSE:{underlying}:{market.astimezone(UTC).isoformat()}"
+            _verify_feature_gold_audit(
+                conn, job_id=job_id, command=str(spec["command"]),
+                scope_ref=scope_ref, manifest_sha256=manifest, published_at=published,
+            )
+            replay = replay_fn(
+                conn, build_id=str(build_id), calendar=calendar,
+                actor_id=READ_ONLY_REPLAY_ACTOR, code_revision=READ_ONLY_REPLAY_REVISION,
+            )
+            if (
+                replay.get("status") != "REPLAYED"
+                or replay.get("build_id") != build_id
+                or replay.get("payload_sha256") != stored.get("payload_sha256")
+                or replay.get("source_manifest_sha256") != manifest
+                or replay.get("decision_eligibility_asserted") is not False
+            ):
+                raise ValueError("FEATURE_GOLD_EXACT_SOURCE_REPLAY_MISMATCH")
+            report["verified_build_count"] += 1
+            verified += 1
+        except Exception as exc:
+            failed += 1
+            report["failed_build_count"] += 1
+            report["reasons"].append(f"{type(exc).__name__}:{str(exc)[:180]}")
+    for item in by_day.values():
+        item["build_ids"] = sorted(item["build_ids"])
+        item["reasons"] = sorted(set(item["reasons"]))
+    all_verified = observed > 0 and failed == 0 and verified == observed
+    reason = None if all_verified else (
+        f"NO_{family.upper()}_GOLD_BUILDS" if observed == 0
+        else f"ONE_OR_MORE_{family.upper()}_GOLD_BUILDS_FAILED_EXACT_REPLAY"
+    )
+    return {
+        "source_available": True, "schema_compatible": True,
+        "build_query_bounded": True, "candidate_build_count": candidate_count,
+        "observed_build_count": observed, "verified_build_count": verified,
+        "failed_build_count": failed,
+        "all_observed_builds_replay_verified": all_verified,
+        "source_completeness_asserted": False,
+        "instrument_token": selected_token, "instrument_tokens": tokens,
+        "missing_build_sessions": [
+            day.isoformat() for day, item in by_day.items() if not item["build_count"]
+        ],
+        "missing_sessions_are_diagnostic_only": True,
+        "validation_scope": {
+            "immutable_gold_payload_and_manifest_verified": True,
+            "publication_audit_job_and_event_lineage_verified": True,
+            "exact_silver_source_payload_and_revision_replay": True,
+            "source_projection_and_session_grid_recomputed": True,
+            "family_calculation_recomputed": True,
+            "decision_eligibility_asserted": False,
+        },
+        "reason": reason,
+        "sessions": [
+            {"session": day.isoformat(), **item} for day, item in by_day.items()
+        ],
+    }
+
+
+def _historical_spot_features_coverage(
+    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
+    instrument_token: int | None, calendar: NSETradingCalendar,
+) -> dict[str, Any]:
+    return _historical_feature_gold_coverage(
+        conn, family="spot_features", underlying=underlying, sessions=sessions,
+        as_of=as_of, instrument_token=instrument_token, calendar=calendar,
+    )
+
+
+def _historical_multi_timeframe_coverage(
+    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
+    instrument_token: int | None, calendar: NSETradingCalendar,
+) -> dict[str, Any]:
+    return _historical_feature_gold_coverage(
+        conn, family="multi_timeframe", underlying=underlying, sessions=sessions,
+        as_of=as_of, instrument_token=instrument_token, calendar=calendar,
+    )
+
+
+def _historical_har_rv_coverage(
+    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
+    instrument_token: int | None, calendar: NSETradingCalendar,
+) -> dict[str, Any]:
+    return _historical_feature_gold_coverage(
+        conn, family="har_rv", underlying=underlying, sessions=sessions,
+        as_of=as_of, instrument_token=instrument_token, calendar=calendar,
+    )
 
 
 def build_research_preflight_report(
