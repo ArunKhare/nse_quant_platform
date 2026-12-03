@@ -256,7 +256,8 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         if not isinstance(expected["run_id"], str) or not expected["run_id"].strip():
             raise ValueError("run_id_missing")
         for key in ("strategy_version_id", "experiment_family_id", "experiment_version_id"):
-            if not isinstance(expected[key], str) or not expected[key].strip():
+            value = expected[key]
+            if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{key}_missing")
         if root.name != expected["run_id"]:
             raise ValueError("artifact_directory_name_does_not_match_run_id")
