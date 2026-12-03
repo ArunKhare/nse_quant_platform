@@ -30,7 +30,12 @@ def _parser() -> argparse.ArgumentParser:
         help="Outcome-label CSV exported from export_backtest_outcome_labels.py",
     )
     parser.add_argument("--fills", required=True, type=Path, help="Leg/order-level entry and exit observations CSV")
-    parser.add_argument("--decisions", required=True, type=Path, help="BacktestEngine decisions.csv; verifies actual session coverage")
+    parser.add_argument(
+        "--decisions",
+        required=True,
+        type=Path,
+        help="BacktestEngine decisions.csv; verifies actual session coverage",
+    )
     parser.add_argument(
         "--rates",
         required=True,
