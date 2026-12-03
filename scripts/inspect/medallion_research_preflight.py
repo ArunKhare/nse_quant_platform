@@ -36,6 +36,10 @@ def _parser() -> argparse.ArgumentParser:
             "strategy_version_id and definition"
         ),
     )
+    parser.add_argument(
+        "--cost-schedule-csv", type=Path,
+        help="Optional effective-dated, source-attributed rates for read-only audit against saved leg fills",
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -80,6 +84,7 @@ def main() -> int:
                 decision_conn=decisions_conn,
                 backtest_artifact_dir=args.backtest_artifact_dir,
                 experiment_artifact=experiment_artifact,
+                cost_schedule_path=args.cost_schedule_csv,
             )
     finally:
         if decisions_conn is not None:
