@@ -46,12 +46,7 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
     )
     pnl_value = getattr(trade, "realized_pnl", None)
     mark_time = getattr(trade, "last_marked_at", None)
-    mark_current = (
-        isinstance(mark_time, type(closed_at))
-        and mark_time is not None
-        and closed_at is not None
-        and mark_time == closed_at
-    )
+    mark_current = mark_time is not None and closed_at is not None and mark_time == closed_at
     pnl = (
         float(pnl_value)
         if mark_current
