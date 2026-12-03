@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -477,82 +478,115 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
     tmp_path,
     monkeypatch,
 ) -> None:
-    from nse_quant.data_platform import medallion_decision_context_relay
+    from nse_quant.data_platform import (
+        medallion_decision_context,
+        medallion_decision_context_relay,
+    )
     from nse_quant.data_platform.medallion_decision_context_cache import (
         MedallionDecisionContextCache,
     )
 
     now = datetime.now(UTC)
-    families = (
-        "spot_features",
-        "multi_timeframe",
-        "har_rv",
-        "vrp",
-        "institutional_regime",
-        "option_chain",
-    )
     members = {
         family: {
-            "build_id": f"{family}-build",
+            "build_id": (str(index + 1) * 64),
+            "market_as_of": now.isoformat(),
+            "knowledge_cutoff": now.isoformat(),
             "version": f"{family}-v1",
             "payload_sha256": (str(index + 1) * 64),
             "source_manifest_sha256": (str(index + 1) * 64),
             "job_id": f"{family}-job",
             "source_pins": [{"source_id": f"{family}-source"}],
         }
-        for index, family in enumerate(families)
+        for index, family in enumerate(medallion_decision_context.MEMBER_KEYS)
     }
     evaluations = {
         family: {
             "evaluation_id": f"{family}-evaluation",
             "evaluation_sha256": (str(index + 1) * 64),
-            "source_build_id": f"{family}-build",
-            "source_payload_sha256": (str(index + 1) * 64),
+            "source_build_id": members[family]["build_id"],
+            "source_payload_sha256": members[family]["payload_sha256"],
             "role": "observation",
         }
-        for index, family in enumerate(families)
+        for index, family in enumerate(medallion_decision_context.MEMBER_KEYS)
     }
-    record = {
-        "event_id": "e" * 64,
-        "bundle_id": "b" * 64,
+    payload = {
+        "version": medallion_decision_context.VERSION,
         "symbol": "NIFTY",
-        "publication_seq": 7,
-        "payload_sha256": "a" * 64,
-        "received_at": now.isoformat(),
+        "instrument": "NSE:NIFTY",
+        "instrument_token": 256265,
+        "market_as_of": now.isoformat(),
+        "knowledge_cutoff": now.isoformat(),
+        "feature_set_version": "decision-context-v1",
+        "member_manifest_sha256": "c" * 64,
+        "members": members,
+        "publication_asserted": True,
         "decision_eligibility_asserted": False,
-        "payload": {
-            "symbol": "NIFTY",
-            "market_as_of": now.isoformat(),
-            "knowledge_cutoff": now.isoformat(),
-            "publication_asserted": True,
-            "decision_eligibility_asserted": False,
-            "feature_set_version": "decision-context-v1",
-            "member_manifest_sha256": "c" * 64,
-            "members": members,
-            "evidence": {
-                "registry_version": "evidence-registry-v1",
-                "policy_snapshot_id": "policy-snapshot-1",
-                "policy_snapshot_sha256": "d" * 64,
-                "policy_snapshot": {
-                    "strategy_id": "iron_condor_monitor",
-                    "strategy_version_id": "strategy-version-1",
-                    "policy_id": "iron-condor-policy",
-                    "policy_version": "1.0.0",
-                },
-                "evaluations": evaluations,
+        "evidence": {
+            "registry_version": "evidence-registry-v1",
+            "policy_snapshot_id": "policy-snapshot-1",
+            "policy_snapshot_sha256": "d" * 64,
+            "policy_snapshot": {
+                "strategy_id": "iron_condor_monitor",
+                "strategy_version_id": "strategy-version-1",
+                "policy_id": "iron-condor-policy",
+                "policy_version": "1.0.0",
             },
+            "evaluations": evaluations,
         },
     }
+    payload_bytes = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+        ensure_ascii=False,
+    ).encode("utf-8")
+    payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+    bundle_id = "e" * 64
+    event = {
+        "event_id": bundle_id,
+        "bundle_id": bundle_id,
+        "symbol": "NIFTY",
+        "publication_seq": 7,
+        "payload_sha256": payload_sha256,
+        "created_at": now,
+    }
     monkeypatch.setattr(
-        medallion_decision_context_relay,
-        "read_received_contexts",
-        lambda *, relay_root, limit: [record],
+        medallion_decision_context,
+        "pending_outbox",
+        lambda _conn, limit=100: [event][:limit],
     )
+    monkeypatch.setattr(
+        medallion_decision_context,
+        "read",
+        lambda _conn, bundle_id: {
+            "bundle_id": bundle_id,
+            "payload": payload,
+            "payload_sha256": payload_sha256,
+        },
+    )
+
+    decisions_store = open_decisions_store(base_path=tmp_path / "decisions.duckdb")
+    paper_orders_store = open_paper_orders_store(base_path=tmp_path / "paper_orders.duckdb")
+    relay_root = tmp_path / "relay"
+    exported = medallion_decision_context_relay.publish_pending(
+        object(),
+        relay_root=relay_root,
+    )
+    assert exported[0]["status"] == "EXPORTED"
+    received = medallion_decision_context_relay.consume_pending(
+        decisions_store.conn,
+        relay_root=relay_root,
+    )
+    assert received[0]["receipt_status"] == "WRITTEN"
+
+    decision_time = datetime.now(UTC) + timedelta(seconds=1)
     cache = MedallionDecisionContextCache(
-        relay_root=tmp_path / "relay",
+        relay_root=relay_root,
         max_age_seconds=120,
     )
-    assert cache.refresh(as_of=now) == 1
+    assert cache.refresh(as_of=decision_time) == 1
 
     def legacy_reader_must_not_be_constructed(*_args, **_kwargs):
         pytest.fail("context-only paper consumer constructed a legacy feature reader")
@@ -565,8 +599,6 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
         legacy_reader_must_not_be_constructed,
     )
 
-    decisions_store = open_decisions_store(base_path=tmp_path / "decisions.duckdb")
-    paper_orders_store = open_paper_orders_store(base_path=tmp_path / "paper_orders.duckdb")
     broker = PaperBroker()
     submit = Mock()
     monkeypatch.setattr(broker, "submit", submit)
@@ -591,7 +623,7 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
         assert loop.availability_checker is None
         assert isinstance(loop.broker, PaperBroker)
         assert settings.safety.trading_enabled is False
-        result = loop.run_once(as_of=now)
+        result = loop.run_once(as_of=decision_time)
 
         assert result["status"] == "decision_context_not_eligible"
         assert result["legacy_analytics_read"] is False
@@ -608,22 +640,21 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
         ).fetchone()
         assert audit_row is not None
         audit = json.loads(audit_row[0])
-        assert audit["bundle_id"] == "b" * 64
-        assert audit["payload_sha256"] == "a" * 64
+        assert audit["bundle_id"] == bundle_id
+        assert audit["payload_sha256"] == payload_sha256
         assert audit["publication_seq"] == 7
         assert audit["decision_eligibility_asserted"] is False
         assert audit["execution_authorized"] is False
         assert audit["legacy_analytics_read"] is False
         assert audit["policy_snapshot_id"] == "policy-snapshot-1"
-        assert set(audit["member_pins"]) == set(families)
-        assert set(audit["evaluation_pins"]) == set(families)
+        assert set(audit["member_pins"]) == set(members)
+        assert set(audit["evaluation_pins"]) == set(members)
         assert audit["evaluation_pins"]["option_chain"]["evaluation_id"] == (
             "option_chain-evaluation"
         )
     finally:
         decisions_store.close()
         paper_orders_store.close()
-
 
 def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
     tmp_path,
