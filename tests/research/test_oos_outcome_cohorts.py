@@ -192,3 +192,22 @@ def test_unavailable_costs_preserve_outcome_and_leave_net_pnl_null() -> None:
     assert result["modeled_cost_available"] is False
     assert result["modeled_net_pnl"] is None
     assert result["actual_net_pnl_available"] is False
+
+
+
+def test_leg_costs_reject_entry_exit_instrument_mismatch() -> None:
+    entry = _fill("ENTRY")
+    exit_fill = _fill("EXIT")
+    exit_fill["instrument_id"] = "DIFFERENT_CONTRACT"
+
+    with pytest.raises(CohortInputError, match="entry_exit_instrument_identity_mismatch"):
+        calculate_modeled_trade_costs([entry, exit_fill], _rates())
+
+
+def test_leg_costs_reject_same_side_entry_and_exit() -> None:
+    entry = _fill("ENTRY")
+    exit_fill = _fill("EXIT")
+    exit_fill["order_side"] = "SELL"
+
+    with pytest.raises(CohortInputError, match="entry_exit_order_side_not_opposite"):
+        calculate_modeled_trade_costs([entry, exit_fill], _rates())
