@@ -67,6 +67,7 @@ from nse_quant.data_platform.medallion_instrument_registry import (
     latest_completed_regular_session_date,
     read_active_instruments,
     refresh_active_instrument_registry,
+    select_due_active_instruments,
 )
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
@@ -729,24 +730,12 @@ class MedallionCaptureConsumer:
         now = datetime.now(UTC)
         interval_seconds = warmup.evaluation_interval_seconds  # noqa: B009
         max_instruments = warmup.max_instruments_per_cycle  # noqa: B009
-        configured = read_active_instruments(conn)
-        scheduled = {
-            str(row[0]): row[1]
-            for row in conn.execute(
-                'SELECT instrument_symbol, last_evaluated_at FROM "analytics_warmup"."runtime_schedule"'
-            ).fetchall()
-        }
-        due = [
-            item
-            for item in configured
-            if scheduled.get(item.symbol) is None or (now - scheduled[item.symbol]).total_seconds() >= interval_seconds
-        ]
-        due.sort(
-            key=lambda item: (
-                scheduled.get(item.symbol) is not None,
-                scheduled.get(item.symbol) or datetime.min.replace(tzinfo=UTC),
-                item.symbol,
-            )
+        due = select_due_active_instruments(
+            conn,
+            schedule="warmup",
+            as_of=now,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
         )
 
         policy_settings = list(warmup.policies)  # noqa: B009
@@ -764,7 +753,7 @@ class MedallionCaptureConsumer:
             for item in policy_settings
         ]
         outcomes: list[dict[str, object]] = []
-        for instrument in due[:max_instruments]:
+        for instrument in due:
             instrument_outcome: dict[str, object] = {
                 "status": "WARMUP_EVALUATED",
                 "instrument": instrument.symbol,
@@ -1588,24 +1577,17 @@ class MedallionCaptureConsumer:
             raise ValueError("SPOT_FEATURE_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
         initialize_market_candles_silver(conn)
         initialize_spot_features_gold(conn)
-        instruments = [(item.symbol, item.instrument_token) for item in read_active_instruments(conn)]
-        scheduled = {
-            (str(row[0]), int(row[1])): row[2]
-            for row in conn.execute(
-                """
-                SELECT symbol, instrument_token, last_attempt_at
-                FROM medallion_audit.spot_features_gold_schedule
-                """
-            ).fetchall()
-        }
-        due = [
-            (str(symbol), int(token))
-            for symbol, token in instruments
-            if scheduled.get((str(symbol), int(token))) is None
-            or (captured_at - scheduled[(str(symbol), int(token))]).total_seconds() >= interval_seconds
-        ][:max_instruments]
+        due = select_due_active_instruments(
+            conn,
+            schedule="spot_features",
+            as_of=captured_at,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
+        )
         outcomes: list[dict[str, object]] = []
-        for symbol, token in due:
+        for instrument in due:
+            symbol = instrument.symbol
+            token = instrument.instrument_token
             try:
                 result = publish_spot_features_gold(
                     conn,
@@ -1685,23 +1667,14 @@ class MedallionCaptureConsumer:
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("MULTI_TIMEFRAME_GOLD_SCHEDULE_BOUNDS_INVALID")
         timeframe_key = ",".join(timeframes)
-        instruments = read_active_instruments(conn)
-        scheduled = {
-            (str(row[0]), int(row[1]), str(row[2])): row[3]
-            for row in conn.execute(
-                """
-                SELECT symbol, instrument_token, timeframe_key, last_attempt_at
-                FROM medallion_audit.multi_timeframe_gold_schedule
-                """
-            ).fetchall()
-        }
-        due = [
-            item
-            for item in instruments
-            if scheduled.get((str(item.symbol), int(item.instrument_token), timeframe_key)) is None
-            or (captured_at - scheduled[(str(item.symbol), int(item.instrument_token), timeframe_key)]).total_seconds()
-            >= interval_seconds
-        ][:max_instruments]
+        due = select_due_active_instruments(
+            conn,
+            schedule="multi_timeframe",
+            as_of=captured_at,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
+            timeframe_key=timeframe_key,
+        )
         outcomes: list[dict[str, object]] = []
         for instrument in due:
             symbol = str(instrument.symbol)
@@ -1788,23 +1761,13 @@ class MedallionCaptureConsumer:
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("HAR_RV_GOLD_SCHEDULE_BOUNDS_INVALID")
         initialize_har_rv_gold(conn)
-        instruments = read_active_instruments(conn)
-        scheduled = {
-            (str(row[0]), int(row[1])): row[2]
-            for row in conn.execute(
-                """
-                SELECT symbol, instrument_token, last_attempt_at
-                FROM medallion_audit.har_rv_gold_schedule
-                """
-            ).fetchall()
-        }
-        due = [
-            item
-            for item in instruments
-            if scheduled.get((str(item.symbol), int(item.instrument_token))) is None
-            or (captured_at - scheduled[(str(item.symbol), int(item.instrument_token))]).total_seconds()
-            >= interval_seconds
-        ][:max_instruments]
+        due = select_due_active_instruments(
+            conn,
+            schedule="har_rv",
+            as_of=captured_at,
+            interval_seconds=interval_seconds,
+            limit=max_instruments,
+        )
         outcomes: list[dict[str, object]] = []
         for instrument in due:
             symbol = str(instrument.symbol)

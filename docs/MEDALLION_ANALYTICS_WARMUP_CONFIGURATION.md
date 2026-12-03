@@ -54,8 +54,11 @@ identity, historical validity, publication or decision eligibility.
 - Six-family decision-context publication and Gold coverage are restricted to
   enabled strategy underlyings intersected with the active registry. Every
   family pin remains mandatory.
-- Existing bounded per-cycle limits and persisted family schedules remain in
-  force.
+- Due work is selected in SQL with persisted family schedules, an oldest-due
+  ordering and a hard batch limit; the owner does not materialize the complete
+  schedule or active universe in Python for each family cycle.
+- Registry reconciliation runs at startup, after a successful candle-session
+  ingestion, and when the latest completed regular session date changes.
 - Discovery and Gold production run in the Medallion owner; the paper decision
   loop does not perform instrument discovery.
 
@@ -93,8 +96,8 @@ stale or incomplete source evidence remains fail-closed.
 1. Only exact admitted latest-session Silver candle pairs enter the registry.
 2. Historical-only stale pairs are deactivated; failed/incomplete audit jobs
    are excluded.
-3. Duplicate symbol or token identity blocks reconciliation rather than
-   selecting an arbitrary row.
+3. Duplicate symbol or token identity blocks reconciliation and deactivates
+   the prior active scope rather than selecting an arbitrary row.
 4. Registry state survives owner restart and is reconciled at startup.
 5. Warmup policies apply to every active processing pair, subject to bounded
    scheduling and cadence.

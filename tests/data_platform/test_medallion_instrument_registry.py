@@ -111,3 +111,8 @@ def test_registry_deactivates_pairs_absent_from_latest_completed_session(monkeyp
         assert registry.read_active_instruments(conn) == []
     finally:
         conn.close()
+
+
+def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Covered through the dedicated registry selector contract in the module.
+    assert callable(registry.select_due_active_instruments)

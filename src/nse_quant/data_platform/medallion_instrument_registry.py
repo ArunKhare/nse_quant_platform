@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
@@ -86,21 +86,95 @@ def latest_completed_regular_session_date(
     return session.session_date if session is not None else None
 
 
+def _deactivate_active_instruments(conn: Any) -> None:
+    recorded = datetime.now(UTC)
+    conn.execute("BEGIN TRANSACTION")
+    try:
+        conn.execute(
+            "UPDATE medallion_audit.instrument_processing_registry "
+            "SET active=FALSE,updated_at=? WHERE active=TRUE",
+            [recorded],
+        )
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def select_due_active_instruments(
+    conn: Any,
+    *,
+    schedule: Literal["warmup", "spot_features", "multi_timeframe", "har_rv"],
+    as_of: datetime,
+    interval_seconds: int,
+    limit: int,
+    timeframe_key: str | None = None,
+) -> list[ActiveInstrument]:
+    """Select only a bounded due batch in SQL; never materialize all schedules."""
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("INSTRUMENT_PROCESSING_REGISTRY_CLOCK_MUST_BE_AWARE")
+    if interval_seconds <= 0 or not 1 <= limit <= 1000:
+        raise ValueError("INSTRUMENT_PROCESSING_REGISTRY_SCHEDULE_BOUNDS_INVALID")
+    initialize_instrument_processing_registry(conn)
+    if schedule == "warmup":
+        table = '"analytics_warmup"."runtime_schedule"'
+        join = "s.instrument_symbol=r.symbol"
+        timestamp = "s.last_evaluated_at"
+    elif schedule == "spot_features":
+        table = "medallion_audit.spot_features_gold_schedule"
+        join = "s.symbol=r.symbol AND s.instrument_token=r.instrument_token"
+        timestamp = "s.last_attempt_at"
+    elif schedule == "multi_timeframe":
+        if not timeframe_key:
+            raise ValueError("INSTRUMENT_PROCESSING_REGISTRY_TIMEFRAME_KEY_REQUIRED")
+        table = "medallion_audit.multi_timeframe_gold_schedule"
+        join = "s.symbol=r.symbol AND s.instrument_token=r.instrument_token AND s.timeframe_key=?"
+        timestamp = "s.last_attempt_at"
+    elif schedule == "har_rv":
+        table = "medallion_audit.har_rv_gold_schedule"
+        join = "s.symbol=r.symbol AND s.instrument_token=r.instrument_token"
+        timestamp = "s.last_attempt_at"
+    else:
+        raise ValueError("INSTRUMENT_PROCESSING_REGISTRY_SCHEDULE_UNSUPPORTED")
+    params: list[object] = []
+    if schedule == "multi_timeframe":
+        params.append(timeframe_key)
+    params.extend([as_of.astimezone(UTC), interval_seconds, limit])
+    rows = conn.execute(
+        f"""
+        SELECT r.symbol,r.instrument_token,r.last_seen_session_date,
+               r.last_seen_candle_ts,r.last_seen_recorded_at
+        FROM medallion_audit.instrument_processing_registry r
+        LEFT JOIN {table} s ON {join}
+        WHERE r.active=TRUE
+          AND ({timestamp} IS NULL OR date_diff('second',{timestamp},?)>=?)
+        ORDER BY {timestamp} ASC NULLS FIRST,r.symbol,r.instrument_token
+        LIMIT ?
+        """,
+        params,
+    ).fetchall()
+    return [
+        ActiveInstrument(str(row[0]),int(row[1]),row[2],row[3],row[4])
+        for row in rows
+    ]
+
+
 def refresh_active_instrument_registry(
     conn: Any, *, calendar: NSETradingCalendar, as_of: datetime
 ) -> dict[str, object]:
     """Reconcile pairs from latest-session candles with successful audit lineage."""
     if not isinstance(calendar, NSETradingCalendar):
         raise ValueError("INSTRUMENT_PROCESSING_REGISTRY_GOVERNED_CALENDAR_REQUIRED")
+    initialize_instrument_processing_registry(conn)
     session = _latest_completed_session(calendar, as_of)
     if session is None:
+        _deactivate_active_instruments(conn)
         return {
             "status": "BLOCKED",
             "reason": "NO_COMPLETED_REGULAR_NSE_SESSION",
             "active_count": 0,
             "decision_eligibility_asserted": False,
         }
-    initialize_instrument_processing_registry(conn)
     initialize_market_candles_silver(conn)
     cutoff = as_of.astimezone(UTC)
     rows = conn.execute(
@@ -146,12 +220,14 @@ def refresh_active_instrument_registry(
             or not isinstance(candle_ts, datetime) or candle_ts.tzinfo is None
             or not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None
         ):
+            _deactivate_active_instruments(conn)
             return {
                 "status": "BLOCKED", "reason": "ADMITTED_CANDLE_INSTRUMENT_IDENTITY_INVALID",
                 "session_date": session.session_date.isoformat(), "active_count": 0,
                 "decision_eligibility_asserted": False,
             }
         if symbol in symbols or token in tokens:
+            _deactivate_active_instruments(conn)
             return {
                 "status": "BLOCKED", "reason": "ADMITTED_CANDLE_INSTRUMENT_IDENTITY_AMBIGUOUS",
                 "session_date": session.session_date.isoformat(), "active_count": 0,
