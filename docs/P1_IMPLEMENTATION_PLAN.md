@@ -1873,3 +1873,21 @@ The latest branch head has no GitHub status checks or workflow runs. Target
 Windows focused tests, Ruff, mypy, full `pytest -q` and
 `git diff --check` have not yet been verified for this extension. This
 section records implementation scope, not QA acceptance.
+
+
+### 3.14 MD-03 — exact-replay institutional-regime historical coverage (preflight v4)
+
+The existing read-only preflight now reports `historical_institutional_regime_coverage`. It does not add a regime registry, rebuild/publish Gold, or infer a daily publication cadence.
+
+For each observed `gold.institutional_regime_builds` record in the requested underlying/session window and report knowledge cutoff, the preflight:
+
+- Uses the existing `medallion_regime_gold.read` boundary to verify immutable Gold payload bytes, source-manifest identity and successful publication audit lineage, then calls the existing exact classifier replay.
+- Reconstructs the four source pins from the existing regime assembler: `native_surface_recording`, `india_vix_history_file`, `daily_candle_manifest` and `rr25_history_manifest`.
+- Replays the current native S2 surface and the exact RR25 history through the existing native-surface Bronze/Silver owner boundary.
+- Recomputes the daily 1-minute candle manifest using the configured NSE calendar and the same 268-session assembler contract.
+- Verifies the India VIX source-file bytes against the pinned SHA-256 artifact, parses that exact file, checks each selected Silver row against its exact Bronze payload/event identity, and checks successful capture/normalization audit jobs and false decision-eligibility flags.
+- Reconstructs the persisted classifier inputs from those source histories and compares the canonical input document and all four source pins with the immutable Gold record.
+
+The query is bounded to 5,000 regime Gold builds. Missing build sessions are reported diagnostically; this extension does not assert a universal build cadence or historical completeness. A replay-verified build proves the integrity of that build's exact inputs and result, not adequate history, continuous source capture, sample sufficiency, regime quality, or research readiness. All research/backtest/decision/execution authority flags remain FALSE. The preflight remains SELECT-only and does not call schema initializers, publish Gold, or alter source data.
+
+Focused tests cover explicit source absence and no schema mutation. Target Windows QA for this extension remains pending; the previously completed native IV30 extension was user-confirmed QA/test green on 2026-12-03.
