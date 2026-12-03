@@ -235,6 +235,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                 "GST",
                 "EXIT_SLIPPAGE",
             ],
+            "order_model": "synthetic one order per leg per phase; brokerage is modeled per leg/order and is not a broker execution record",
             "entry_slippage": "already reflected in the backtest entry prices; not charged again",
             "exit_slippage": "estimated from the effective-dated schedule against exit marks, not executed fills",
             "actual_net_pnl_available": False,
