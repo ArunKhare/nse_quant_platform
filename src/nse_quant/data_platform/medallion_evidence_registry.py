@@ -907,9 +907,14 @@ def persist_experiment_definition(
         strategy_record is None
         or strategy_record[0] != "STRATEGY_VERSION"
         or strategy_record[1] != strategy_version_id
-        or strategy_record[3].get("strategy_version_id") != strategy_version_id
     ):
         raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_INVALID")
+    _validate_research_artifact(
+        strategy_record[0],
+        strategy_record[1],
+        strategy_record[2],
+        strategy_record[3],
+    )
     raw = _canonical(artifact)
     artifact_sha = _sha(raw)
     record_id = _persist_governance_record(
