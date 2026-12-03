@@ -445,7 +445,7 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
                 ],
             )
         readers[item["family"]] = lambda _conn, build_id, stored=item["stored"]: stored
-        replayers[item["family"]] = lambda _conn, build_id, **_kwargs, item=item: {
+        replayers[item["family"]] = lambda _conn, build_id, item=item, **_kwargs: {
             "status": "REPLAYED", "build_id": build_id,
             "payload_sha256": item["payload_sha"],
             "source_manifest_sha256": item["manifest"],
