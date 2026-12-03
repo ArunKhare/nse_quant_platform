@@ -1476,7 +1476,7 @@ authority is changed.
 
 ## MD-03 research validation tranche — governed calibration and strategy outcomes
 
-**Implementation status: code added; target-Windows QA and data-coverage acceptance pending.**
+**Implementation status: code committed; user-confirmed QA/test pass (2026-12-03); empirical data-coverage acceptance pending.**
 
 - Added `scripts/export_institutional_regime_calibration_medallion.py` as a separate governed exporter. It reads NIFTY 1-minute candle revisions from unified `medallion.duckdb`, reads option IV/delta observations from the configured reference Silver database, and reads India VIX only from the explicitly supplied, hashed NSE CSV.
 - The candle path uses the configured `NSETradingCalendar`, exact latest-as-of Silver revisions, a complete 375-minute regular-session grid, and per-session revision manifests. It requires 688 consecutive complete sessions to produce the 423-session minimum after price-feature initialization. It does not fall back to `spot_candles` or other legacy monolithic tables.
@@ -1487,7 +1487,7 @@ authority is changed.
 - The outcome exporter consumes the existing `BacktestEngine` `trades.csv` output (including the exit-mark timestamp) and writes an independently hashed label CSV/manifest. A target/stop label and gross P&L are emitted only when the final option mark is current at the recorded close; otherwise the label/P&L remains unresolved/unavailable. It does not generate trades or alter backtest execution.\n- The current backtest P&L is not a complete net-cost result: entry slippage is modeled, but fees/taxes and exit slippage are not. The outcome summary explicitly reports gross P&L and `net_pnl_available=false`; no net-P&L claim is made.
 - These artifacts are diagnostic only. They do not alter policy roles, thresholds, decision eligibility, paper execution, or live trading.
 
-**Remaining MD-03 research acceptance:** full local QA and target-Windows validation; real-data source coverage and calendar continuity; execution of the OOS/cost pipeline against actual completed backtests, the governed NSE calendar and source-backed effective-dated rate schedule; reconciliation of partial fills and any missing instrument applicability; evidence-family correlation and ablation from actual pinned decision-context member payloads; and review of the resulting OOS evidence. The code-level cohort and modeled-cost implementation is recorded in section 3.10. No threshold promotion or policy activation is included.
+**Remaining MD-03 research acceptance:** empirical real-data source coverage and calendar continuity; execution of the OOS/cost pipeline against actual completed backtests, the governed NSE calendar and source-backed effective-dated rate schedule; reconciliation of partial fills and any missing instrument applicability; evidence-family correlation and ablation from actual pinned decision-context member payloads; and review of the resulting OOS evidence. The user confirmed that QA and tests passed in the original Windows working tree on 2026-12-03; this confirmation is user-reported and was not independently reproduced in this session. No threshold promotion or policy activation is included.
 
 ### 3.10 MD-03 — chronological strategy outcome OOS cohorts and modeled transaction costs
 
@@ -1564,7 +1564,6 @@ Example:
 The uploaded market-data sample archive contains capture/Medallion evidence,
 not a prebuilt backtest outcome export or leg-fill file. It therefore does not
 by itself establish OOS trade results or permit a real-data cost calculation.
-The new exporter and tests are committed to PR #10, but target-Windows Ruff,
-mypy, focused tests, full `pytest -q` and `git diff --check` remain pending.
+The new exporter and tests are committed to PR #10. User confirmed that target-Windows QA and tests passed in the original working tree on 2026-12-03; the exact command output was not supplied and no independent CI result is asserted. Empirical OOS/cost execution against actual completed backtest outputs and source-attributed rate inputs remains pending.
 This is diagnostic research only; it does not promote evidence, change policy
 roles, decision eligibility, paper execution or live execution authority.
