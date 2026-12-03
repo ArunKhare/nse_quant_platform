@@ -14,9 +14,9 @@ from nse_quant.data_platform import (
     medallion_har_rv_gold,
     medallion_india_vix_history,
     medallion_multi_timeframe_gold,
-    medallion_spot_features_gold,
     medallion_regime_assembler,
     medallion_regime_gold,
+    medallion_spot_features_gold,
     native_surface_recording,
     rbi_session_freeze_store,
 )
@@ -1575,6 +1575,9 @@ def _institutional_regime_coverage(
         day = market.astimezone(IST).date()
         report = by_day.get(day)
         if report is None:
+            observed += 1
+            failed += 1
+            out_of_scope += 1
             continue
         observed += 1
         report["build_count"] += 1
@@ -1837,7 +1840,7 @@ def _historical_feature_gold_coverage(
         }
         for item in sessions
     }
-    observed = verified = failed = 0
+    observed = verified = failed = out_of_scope = 0
     read_fn = spec["read"]
     replay_fn = spec["replay"]
     for row in rows:
@@ -1945,6 +1948,7 @@ def _historical_feature_gold_coverage(
         "build_query_bounded": True, "candidate_build_count": candidate_count,
         "observed_build_count": observed, "verified_build_count": verified,
         "failed_build_count": failed,
+        "out_of_scope_build_count": out_of_scope,
         "all_observed_builds_replay_verified": all_verified,
         "source_completeness_asserted": False,
         "instrument_token": selected_token, "instrument_tokens": tokens,
