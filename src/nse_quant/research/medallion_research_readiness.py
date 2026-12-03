@@ -404,6 +404,7 @@ def _option_chain_coverage(
         ("bronze", "event_variants"),
         ("bronze", "ingest_batches"),
         ("bronze", "input_artifacts"),
+        ("medallion_audit", "capture_session_receipts"),
         ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
     }
