@@ -8,7 +8,6 @@ import pytest
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_instrument_registry as registry
 
-
 def _store() -> duckdb.DuckDBPyConnection:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA medallion_audit")
@@ -33,7 +32,6 @@ def _store() -> duckdb.DuckDBPyConnection:
     )
     return conn
 
-
 def _job(conn: duckdb.DuckDBPyConnection, job_id: str, parent_id: str | None, command: str, state: str) -> None:
     conn.execute(
         "INSERT INTO medallion_audit.jobs VALUES (?,?,?,?,?,?,?,?)",
@@ -44,7 +42,6 @@ def _job(conn: duckdb.DuckDBPyConnection, job_id: str, parent_id: str | None, co
             "INSERT INTO medallion_audit.job_events VALUES (?,?,?,?,?)",
             [job_id,index,value,datetime.now(UTC),None],
         )
-
 
 def _admit(
     conn: duckdb.DuckDBPyConnection,
@@ -64,7 +61,6 @@ def _admit(
         "INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?)",
         [symbol,token,"1m",source,"historical_import",candle_ts,datetime.now(UTC),child,False,False],
     )
-
 
 def test_registry_only_admits_successful_latest_session_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry,"initialize_market_candles_silver",lambda _conn: None)
@@ -90,7 +86,6 @@ def test_registry_only_admits_successful_latest_session_pairs(monkeypatch: pytes
     finally:
         conn.close()
 
-
 def test_registry_deactivates_pairs_absent_from_latest_completed_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry,"initialize_market_candles_silver",lambda _conn: None)
     conn = _store()
@@ -111,7 +106,6 @@ def test_registry_deactivates_pairs_absent_from_latest_completed_session(monkeyp
         assert registry.read_active_instruments(conn) == []
     finally:
         conn.close()
-
 
 def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
     conn = _store()
@@ -147,8 +141,6 @@ def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
         assert [(item.symbol, item.instrument_token) for item in due] == [("BANKNIFTY", 260105)]
     finally:
         conn.close()
-
-
 
 def test_registry_blocks_symbol_token_remap_until_identity_review(
     monkeypatch: pytest.MonkeyPatch,
