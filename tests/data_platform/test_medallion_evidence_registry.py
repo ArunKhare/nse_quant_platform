@@ -44,8 +44,16 @@ def test_policy_snapshot_and_evaluation_ids_are_deterministic_and_immutable() ->
         assert first == second
         assert first["decision_eligibility_asserted"] is False
         assert set(first["evaluations"]) == set(registry.FAMILY_DEFINITIONS)
-        assert conn.execute('SELECT count(*) FROM "gold"."evidence_policy_snapshots"').fetchone()[0] == 1
-        assert conn.execute('SELECT count(*) FROM "gold"."evidence_evaluations"').fetchone()[0] == 6
+        policy_snapshot_count = conn.execute(
+            'SELECT count(*) FROM "gold"."evidence_policy_snapshots"'
+        ).fetchone()
+        evaluation_count = conn.execute(
+            'SELECT count(*) FROM "gold"."evidence_evaluations"'
+        ).fetchone()
+        assert policy_snapshot_count is not None
+        assert evaluation_count is not None
+        assert policy_snapshot_count[0] == 1
+        assert evaluation_count[0] == 6
         registry.verify_bundle_evidence(conn, first, symbol="NIFTY", members=members)
     finally:
         conn.close()
