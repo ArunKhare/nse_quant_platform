@@ -10,7 +10,7 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform import native_surface_recording, rbi_session_freeze_store
+from nse_quant.data_platform import medallion_india_vix_history, medallion_regime_assembler, medallion_regime_gold, native_surface_recording, rbi_session_freeze_store
 from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND, NORMALIZE_COMMAND
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
 from nse_quant.data_platform.medallion_native_option_chain_silver import (
@@ -20,13 +20,15 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
     PREVIOUS_VERSION as NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records, replay_snapshot
+from nse_quant.research.institutional_regime_v5 import DailyValue
 
-REPORT_VERSION = "medallion-research-preflight@3"
+REPORT_VERSION = "medallion-research-preflight@4"
 MAX_SESSION_COUNT = 1_000
 MAX_CANDLE_ROWS = 2_000_000
 MAX_OPTION_CHAIN_SNAPSHOTS = 20_000
 MAX_OPTION_CHAIN_QUOTES = 2_000_000
 MAX_NATIVE_IV30_SURFACES = 20_000
+MAX_INSTITUTIONAL_REGIME_BUILDS = 5_000
 
 # Counts are diagnostic observations only. They are not proof of completeness.
 GOLD_FAMILY_TABLES: dict[str, tuple[str, str | None, str]] = {
@@ -1304,6 +1306,314 @@ def _native_iv30_coverage(
 
 
 
+
+def _verify_india_vix_file_source(
+    conn: Any, *, rows: list[dict[str, Any]], file_sha256: str
+) -> None:
+    """Verify the pinned VIX file bytes and each selected Bronze/Silver source row."""
+    required = {
+        ("silver", "india_vix_eod_history"), ("bronze", "event_variants"),
+        ("bronze", "input_artifacts"), ("medallion_audit", "jobs"),
+        ("medallion_audit", "job_events"),
+    }
+    missing = [f"{s}.{t}" for s, t in required if not _table_exists(conn, s, t)]
+    if missing:
+        raise ValueError("INDIA_VIX_SOURCE_TABLES_MISSING:" + ",".join(missing))
+    columns = _columns(conn, "silver", "india_vix_eod_history")
+    if not {
+        "trade_date", "source_file_sha256", "normalize_job_id",
+        "decision_eligibility_asserted",
+    } <= columns:
+        raise ValueError("INDIA_VIX_SILVER_SCHEMA_MISMATCH")
+    artifacts = conn.execute(
+        "SELECT artifact_bytes,first_job_id FROM bronze.input_artifacts WHERE artifact_hash=?",
+        [file_sha256],
+    ).fetchall()
+    if len(artifacts) != 1:
+        raise ValueError("INDIA_VIX_SOURCE_ARTIFACT_MISSING_OR_AMBIGUOUS")
+    raw = bytes(artifacts[0][0])
+    if _sha(raw) != file_sha256:
+        raise ValueError("INDIA_VIX_SOURCE_ARTIFACT_HASH_MISMATCH")
+    parsed = {
+        date.fromisoformat(str(row["trade_date"])): row
+        for row in medallion_india_vix_history.parse_csv(raw)
+    }
+
+    def job_ok(job_id: str, command: str) -> bool:
+        job = conn.execute(
+            "SELECT command_name FROM medallion_audit.jobs WHERE job_id=?", [job_id]
+        ).fetchall()
+        states = conn.execute(
+            "SELECT state FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index",
+            [job_id],
+        ).fetchall()
+        return len(job) == 1 and job[0][0] == command and bool(states) and states[-1][0] == "SUCCEEDED"
+
+    if not job_ok(str(artifacts[0][1]), medallion_india_vix_history.CAPTURE_COMMAND):
+        raise ValueError("INDIA_VIX_ARTIFACT_CAPTURE_AUDIT_INVALID")
+    for row in rows:
+        session = row["trade_date"]
+        source_row = parsed.get(session)
+        if (
+            source_row is None
+            or row["source_file_sha256"] != file_sha256
+            or row["close"] != float(source_row["close"])
+            or row["quality_state"] != source_row["quality_state"]
+        ):
+            raise ValueError("INDIA_VIX_SILVER_SOURCE_ROW_MISMATCH")
+        events = conn.execute(
+            """
+            SELECT source,capture_session_id,source_record_id,payload_format,
+                   origin_kind,first_job_id,envelope_hash,payload_hash,payload
+            FROM bronze.event_variants WHERE capture_event_id=?
+            """,
+            [row["capture_event_id"]],
+        ).fetchall()
+        if len(events) != 1:
+            raise ValueError("INDIA_VIX_BRONZE_EVENT_MISSING_OR_AMBIGUOUS")
+        source, capture_session, source_record, payload_format, origin, capture_job, envelope, payload_hash, raw_payload = events[0]
+        payload = bytes(raw_payload)
+        expected_payload = medallion_india_vix_history._json({
+            "version": medallion_india_vix_history.VERSION,
+            "source_file_sha256": file_sha256,
+            "row": source_row,
+        })
+        if (
+            source != medallion_india_vix_history.SOURCE
+            or capture_session != "india-vix-csv:" + file_sha256
+            or source_record != session.isoformat()
+            or payload_format != medallion_india_vix_history.FORMAT
+            or origin != "historical_import"
+            or envelope != row["envelope_hash"]
+            or payload_hash != row["payload_hash"]
+            or _sha(payload) != payload_hash
+            or payload != expected_payload
+            or not job_ok(str(capture_job), medallion_india_vix_history.CAPTURE_COMMAND)
+        ):
+            raise ValueError("INDIA_VIX_BRONZE_SOURCE_REPLAY_MISMATCH")
+        silver = conn.execute(
+            """
+            SELECT normalize_job_id,decision_eligibility_asserted
+            FROM silver.india_vix_eod_history
+            WHERE trade_date=? AND source_file_sha256=?
+            """,
+            [session, file_sha256],
+        ).fetchall()
+        if len(silver) != 1 or silver[0][1] is not False:
+            raise ValueError("INDIA_VIX_SILVER_ROW_AUTHORITY_OR_IDENTITY_INVALID")
+        if not job_ok(str(silver[0][0]), medallion_india_vix_history.NORMALIZE_COMMAND):
+            raise ValueError("INDIA_VIX_NORMALIZATION_AUDIT_INVALID")
+
+
+def _institutional_regime_source_replay(
+    conn: Any, *, underlying: str, build_id: str, calendar: NSETradingCalendar,
+    vix_verified_cache: set[tuple[str, tuple[date, ...]]],
+) -> dict[str, Any]:
+    """Replay one immutable regime Gold build and its four source-family pins."""
+    stored = medallion_regime_gold.read(conn, build_id=build_id)
+    if medallion_regime_gold.replay(conn, build_id=build_id).get("status") != "REPLAYED":
+        raise ValueError("INSTITUTIONAL_REGIME_GOLD_REPLAY_FAILED")
+    payload = stored["payload"]
+    pins, inputs = payload.get("source_pins"), payload.get("classifier_inputs")
+    if not isinstance(pins, dict) or not isinstance(inputs, dict) or set(pins) != medallion_regime_gold.PIN_KEYS:
+        raise ValueError("INSTITUTIONAL_REGIME_SOURCE_DOCUMENT_INVALID")
+    cutoff = datetime.fromisoformat(str(inputs["as_of"]))
+    if cutoff.tzinfo is None or cutoff.utcoffset() is None:
+        raise ValueError("INSTITUTIONAL_REGIME_AS_OF_NOT_AWARE")
+    cutoff = cutoff.astimezone(UTC)
+
+    surface, rr25_rows = medallion_regime_assembler._surface_records(
+        conn, underlying=underlying, as_of=cutoff
+    )
+    result = surface["result"]
+    bars, daily_manifest = medallion_regime_assembler._daily_bars(
+        conn, underlying=underlying, as_of=cutoff, calendar=calendar
+    )
+    previous_close, latest_close = medallion_regime_assembler._price_diagnostics(bars)
+    vix_rows = list(medallion_india_vix_history.read_eod_history(conn, as_of=cutoff))[-121:]
+    if len(vix_rows) != 121:
+        raise ValueError("INSUFFICIENT_INDIA_VIX_HISTORY_FOR_REGIME_BUILD")
+    file_hashes = {str(row["source_file_sha256"]) for row in vix_rows}
+    if len(file_hashes) != 1:
+        raise ValueError("INDIA_VIX_REGIME_HISTORY_SPANS_MULTIPLE_SOURCE_FILES")
+    vix_hash = next(iter(file_hashes))
+    cache_key = (vix_hash, tuple(row["trade_date"] for row in vix_rows))
+    if cache_key not in vix_verified_cache:
+        _verify_india_vix_file_source(conn, rows=vix_rows, file_sha256=vix_hash)
+        vix_verified_cache.add(cache_key)
+
+    rr25_history = tuple(
+        DailyValue(date.fromisoformat(str(row["session"])), float(row["rr25"]), "surface_rr25")
+        for row in rr25_rows
+    )
+    expected_inputs = medallion_regime_gold._plain({
+        "as_of": cutoff,
+        "surface_time": surface["surface_time"],
+        "iv30": float(result["iv30"]["iv"]),
+        "iv90": float(result["iv90"]["iv"]),
+        "iv30_source": "internal_cm",
+        "eod_iv_close": DailyValue(vix_rows[-1]["trade_date"], float(vix_rows[-1]["close"]), "india_vix_eod"),
+        "eod_iv_history": tuple(
+            DailyValue(row["trade_date"], float(row["close"]), "india_vix_eod")
+            for row in vix_rows[:-1]
+        ),
+        "rr25": float(result["rr25"]),
+        "rr25_source": "surface_rr25",
+        "rr25_history": rr25_history,
+        "previous_close": previous_close,
+        "latest_close": latest_close,
+    })
+    expected_pins = {
+        "native_surface_recording": surface["sha256"],
+        "india_vix_history_file": vix_hash,
+        "daily_candle_manifest": daily_manifest,
+        "rr25_history_manifest": _sha(rr25_rows),
+    }
+    if _canonical(expected_pins) != _canonical(pins):
+        raise ValueError("INSTITUTIONAL_REGIME_SOURCE_PIN_REPLAY_MISMATCH")
+    if _canonical(expected_inputs) != _canonical(inputs):
+        raise ValueError("INSTITUTIONAL_REGIME_CLASSIFIER_INPUT_SOURCE_REPLAY_MISMATCH")
+    return {
+        "gold_replay_verified": True,
+        "source_pins_verified": True,
+        "native_surface_recording_sha256": surface["sha256"],
+        "india_vix_history_file_sha256": vix_hash,
+        "daily_candle_manifest_sha256": daily_manifest,
+        "rr25_history_manifest_sha256": _sha(rr25_rows),
+        "rr25_history_session_count": len(rr25_rows),
+        "india_vix_history_session_count": len(vix_rows),
+        "daily_bar_session_count": len(bars),
+    }
+
+
+def _institutional_regime_coverage(
+    conn: Any, *, underlying: str, sessions: list[Any], as_of: datetime,
+    calendar: NSETradingCalendar,
+) -> dict[str, Any]:
+    """Verify observed regime Gold builds; absent build sessions are diagnostic only."""
+    required = {
+        ("gold", "institutional_regime_builds"), ("medallion_audit", "jobs"),
+        ("medallion_audit", "job_events"), ("silver", "market_candles_1m"),
+        ("silver", "india_vix_eod_history"), ("silver", "s2_surface_variants"),
+        ("bronze", "event_variants"), ("bronze", "input_artifacts"),
+    }
+    missing = sorted(f"{schema}.{table}" for schema, table in required if not _table_exists(conn, schema, table))
+    if missing:
+        return {
+            "source_available": False, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False, "source_completeness_asserted": False,
+            "missing_tables": missing, "reason": "INSTITUTIONAL_REGIME_GOLD_OR_SOURCE_TABLES_UNAVAILABLE",
+            "sessions": [],
+        }
+    columns = {
+        "build_id", "version", "classifier_version", "underlying", "market_as_of", "as_of",
+        "knowledge_cutoff", "evaluated_at", "source_manifest_sha256", "source_pins",
+        "classifier_inputs", "payload", "payload_sha256", "available", "regime_label",
+        "job_id", "published_at", "publication_asserted", "decision_eligibility_asserted",
+    }
+    if not columns <= _columns(conn, "gold", "institutional_regime_builds"):
+        return {
+            "source_available": True, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False, "source_completeness_asserted": False,
+            "reason": "INSTITUTIONAL_REGIME_GOLD_SCHEMA_MISMATCH", "sessions": [],
+        }
+    start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
+    end_at = datetime.combine(sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC)
+    cutoff = as_of.astimezone(UTC)
+    params = [underlying, start_at, end_at, cutoff]
+    candidate = conn.execute(
+        """
+        SELECT count(*) FROM gold.institutional_regime_builds
+        WHERE underlying=? AND market_as_of>=? AND market_as_of<? AND published_at<=?
+        """, params,
+    ).fetchone()
+    count = int(candidate[0]) if candidate else 0
+    if count > MAX_INSTITUTIONAL_REGIME_BUILDS:
+        return {
+            "source_available": True, "schema_compatible": True, "build_query_bounded": False,
+            "candidate_build_count": count, "max_build_count": MAX_INSTITUTIONAL_REGIME_BUILDS,
+            "all_observed_builds_replay_verified": False, "source_completeness_asserted": False,
+            "reason": "INSTITUTIONAL_REGIME_BUILD_QUERY_ROW_BOUND_EXCEEDED", "sessions": [],
+        }
+    rows = conn.execute(
+        """
+        SELECT build_id,market_as_of,as_of,knowledge_cutoff,published_at,
+               publication_asserted,decision_eligibility_asserted
+        FROM gold.institutional_regime_builds
+        WHERE underlying=? AND market_as_of>=? AND market_as_of<? AND published_at<=?
+        ORDER BY market_as_of,build_id
+        """, params,
+    ).fetchall()
+    by_day = {
+        item.session_date: {"build_count": 0, "verified_build_count": 0,
+                            "failed_build_count": 0, "build_ids": [], "reasons": []}
+        for item in sessions
+    }
+    observed = verified = failed = 0
+    vix_cache: set[tuple[str, tuple[date, ...]]] = set()
+    for build_id, market, build_as_of, knowledge, published, publication, eligible in rows:
+        if not isinstance(market, datetime) or market.tzinfo is None:
+            failed += 1
+            continue
+        day = market.astimezone(IST).date()
+        report = by_day.get(day)
+        if report is None:
+            continue
+        observed += 1
+        report["build_count"] += 1
+        report["build_ids"].append(str(build_id))
+        try:
+            if (
+                publication is not False or eligible is not False
+                or not isinstance(build_as_of, datetime) or build_as_of.tzinfo is None
+                or build_as_of.astimezone(UTC) > cutoff
+                or not isinstance(knowledge, datetime) or knowledge.tzinfo is None
+                or knowledge.astimezone(UTC) > cutoff
+                or not isinstance(published, datetime) or published.tzinfo is None
+                or published.astimezone(UTC) > cutoff
+            ):
+                raise ValueError("INSTITUTIONAL_REGIME_BUILD_POINT_IN_TIME_OR_AUTHORITY_INVALID")
+            _institutional_regime_source_replay(
+                conn, underlying=underlying, build_id=str(build_id),
+                calendar=calendar, vix_verified_cache=vix_cache,
+            )
+            report["verified_build_count"] += 1
+            verified += 1
+        except Exception as exc:
+            failed += 1
+            report["failed_build_count"] += 1
+            report["reasons"].append(f"{type(exc).__name__}:{str(exc)[:180]}")
+    for report in by_day.values():
+        report["build_ids"] = sorted(report["build_ids"])
+        report["reasons"] = sorted(set(report["reasons"]))
+    all_verified = observed > 0 and failed == 0 and verified == observed
+    reason = None if all_verified else (
+        "NO_INSTITUTIONAL_REGIME_GOLD_BUILDS" if observed == 0
+        else "ONE_OR_MORE_INSTITUTIONAL_REGIME_BUILDS_OR_SOURCE_PINS_FAILED_REPLAY"
+    )
+    return {
+        "source_available": True, "schema_compatible": True, "build_query_bounded": True,
+        "candidate_build_count": count, "observed_build_count": observed,
+        "verified_build_count": verified, "failed_build_count": failed,
+        "all_observed_builds_replay_verified": all_verified,
+        "source_completeness_asserted": False,
+        "missing_build_sessions": [day.isoformat() for day, item in by_day.items() if not item["build_count"]],
+        "missing_sessions_are_diagnostic_only": True,
+        "validation_scope": {
+            "immutable_gold_payload_and_audit_replayed": True,
+            "classifier_recomputed_from_persisted_inputs": True,
+            "native_surface_and_rr25_history_replayed": True,
+            "india_vix_source_file_and_bronze_rows_replayed": True,
+            "daily_candle_manifest_recomputed": True,
+            "decision_eligibility_asserted": False,
+        },
+        "reason": reason,
+        "sessions": [
+            {"session": day.isoformat(), **item} for day, item in by_day.items()
+        ],
+    }
+
+
 def build_research_preflight_report(
     conn: Any,
     *,
@@ -1390,6 +1700,9 @@ def build_research_preflight_report(
         sessions=sessions,
         as_of=cutoff,
     )
+    institutional_regime = _institutional_regime_coverage(
+        conn, underlying=underlying, sessions=sessions, as_of=cutoff, calendar=calendar
+    )
     reasons = [
         "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED",
         "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED",
@@ -1411,6 +1724,8 @@ def build_research_preflight_report(
         "all_observed_rbi_proxy_freezes_verified", False
     ):
         reasons.append("NATIVE_IV30_RBI_SESSION_FREEZE_PROVENANCE_NOT_VERIFIED")
+    if not institutional_regime.get("all_observed_builds_replay_verified", False):
+        reasons.append(str(institutional_regime.get("reason") or "INSTITUTIONAL_REGIME_HISTORY_NOT_VERIFIED"))
 
     return {
         "report_version": REPORT_VERSION,
@@ -1427,6 +1742,7 @@ def build_research_preflight_report(
         "historical_canonical_1m_coverage": candles,
         "historical_option_chain_coverage": option_chain,
         "historical_native_iv30_coverage": native_iv30,
+        "historical_institutional_regime_coverage": institutional_regime,
         "gold_family_build_observations": _gold_observations(
             conn,
             underlying=underlying,
