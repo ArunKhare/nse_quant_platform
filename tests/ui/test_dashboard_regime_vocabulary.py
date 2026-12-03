@@ -130,7 +130,7 @@ def test_decision_context_section_displays_freshness_and_registry_provenance() -
     assert "Freshness policy: freshness-policy v1" in rendered
     assert "all_fresh=False" in rendered
     assert "publication_allowed=True" in rendered
-    assert "HAR RV" in rendered
+    assert "Har Rv" in rendered
     assert "STALE" in rendered
     assert "12.5s / 30.0s" in rendered
     assert "Evidence policy: iron-condor v2" in rendered
