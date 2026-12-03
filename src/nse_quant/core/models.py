@@ -45,9 +45,9 @@ class Instrument(BaseModel):
     strike: float
     option_type: OptionType
     lot_size: int
-    exchange: str | None = None
-    segment: str | None = None
-    instrument_type: str | None = None
+    exchange: str | None = Field(default=None, exclude=True)
+    segment: str | None = Field(default=None, exclude=True)
+    instrument_type: str | None = Field(default=None, exclude=True)
 
     @field_validator("lot_size")
     @classmethod
