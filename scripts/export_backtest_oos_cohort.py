@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.research.oos_outcome_cohorts import (
+    FILL_COLUMNS,
+    LINEAGE_COLUMNS,
+    RATE_COLUMNS,
     CohortInputError,
     attach_modeled_costs,
     build_oos_cohort,
@@ -31,9 +34,13 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
+def _read_csv(path: Path, required_columns: tuple[str, ...] = ()) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        return list(csv.DictReader(handle))
+        reader = csv.DictReader(handle)
+        missing = sorted(set(required_columns) - set(reader.fieldnames or ()))
+        if missing:
+            raise CohortInputError(f"csv_columns_missing:{path.name}:{','.join(missing)}")
+        return list(reader)
 
 
 def _aware(value: str, field: str) -> datetime:
@@ -82,12 +89,15 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     if len(outputs) != 2 or outputs.intersection(path.resolve() for path in paths):
         raise CohortInputError("input_and_output_paths_must_be_distinct")
 
-    trades = _read_csv(args.trades)
-    fills = _read_csv(args.fills)
-    rates = _read_csv(args.rates)
-    session_rows = _read_csv(args.sessions)
-    if not session_rows or "session" not in session_rows[0]:
-        raise CohortInputError("session_calendar_requires_session_column")
+    trades = _read_csv(
+        args.trades,
+        ("proposal_id", "backtest_run_id", "opened_at", "closed_at", "last_marked_at", "exit_mark_current", "gross_realized_pnl"),
+    )
+    fills = _read_csv(args.fills, FILL_COLUMNS)
+    rates = _read_csv(args.rates, RATE_COLUMNS)
+    session_rows = _read_csv(args.sessions, ("session",))
+    if not session_rows:
+        raise CohortInputError("session_calendar_empty")
     sessions = [date.fromisoformat(row["session"]) for row in session_rows]
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
     lineage_fields = (
