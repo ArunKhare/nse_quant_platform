@@ -2134,14 +2134,30 @@ def _research_gate_audit(
     segments: list[dict[str, Any]] = []
     current: list[str] = []
     for row in session_rows:
-        if isinstance(row, dict) and row.get("complete") is True and isinstance(row.get("session"), str):
+        if (
+            isinstance(row, dict)
+            and row.get("complete") is True
+            and isinstance(row.get("session"), str)
+        ):
             current.append(row["session"])
         else:
             if current:
-                segments.append({"first_session": current[0], "last_session": current[-1], "session_count": len(current)})
+                segments.append(
+                    {
+                        "first_session": current[0],
+                        "last_session": current[-1],
+                        "session_count": len(current),
+                    }
+                )
                 current = []
     if current:
-        segments.append({"first_session": current[0], "last_session": current[-1], "session_count": len(current)})
+        segments.append(
+            {
+                "first_session": current[0],
+                "last_session": current[-1],
+                "session_count": len(current),
+            }
+        )
 
     strategy_approved = strategy_profile.get("immutable_strategy_approval_verified") is True
     experiment_approved = experiment_definition.get("immutable_definition_verified") is True
@@ -2152,12 +2168,16 @@ def _research_gate_audit(
             "underlying_applicable": strategy_profile.get("underlying_applicable") is True,
             "immutable_approval_verified": strategy_approved,
             "assessment": "verified" if strategy_approved else "not_verified",
-            "reason": strategy_profile.get("approval_reason", "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED"),
+            "reason": strategy_profile.get(
+                "approval_reason", "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED"
+            ),
         },
         "experiment_governance": {
             "immutable_definition_verified": experiment_approved,
             "assessment": "verified" if experiment_approved else "not_verified",
-            "reason": experiment_definition.get("reason", "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED"),
+            "reason": experiment_definition.get(
+                "reason", "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED"
+            ),
         },
         "oos_feasibility": {
             "assessment": "not_assessed",
@@ -2165,7 +2185,10 @@ def _research_gate_audit(
             "complete_session_segments": segments,
             "fold_geometry_assessed": False,
             "backtest_executed": False,
-            "reason": "IMMUTABLE_EXPERIMENT_DEFINITION_AND_FOLD_CONFIGURATION_NOT_VERIFIED; SESSION_SEGMENTS_ARE_DESCRIPTIVE_NOT_OOS_FEASIBILITY",
+            "reason": (
+                "IMMUTABLE_EXPERIMENT_DEFINITION_AND_FOLD_CONFIGURATION_NOT_VERIFIED; "
+                "SESSION_SEGMENTS_ARE_DESCRIPTIVE_NOT_OOS_FEASIBILITY"
+            ),
             "minimum_history_or_sample_threshold_inferred": False,
         },
         "transaction_cost_model": {
@@ -2173,13 +2196,18 @@ def _research_gate_audit(
             "effective_dated_schedule_verified": False,
             "instrument_applicability_verified": False,
             "missing_costs_defaulted_to_zero": False,
-            "reason": "GOVERNED_TRANSACTION_COST_ARTIFACT_IS_NOT_AN_INPUT_TO_THIS_MEDALLION_PREFLIGHT",
+            "reason": (
+                "GOVERNED_TRANSACTION_COST_ARTIFACT_IS_NOT_AN_INPUT_TO_THIS_MEDALLION_PREFLIGHT"
+            ),
         },
         "decision_file_evidence": {
             "assessment": "not_assessed",
             "decision_store_inspected": False,
             "decision_export_artifacts_inspected": False,
-            "reason": "PREFLIGHT_RECEIVES_ONLY_THE_MEDALLION_CONNECTION; DECISIONS_STORE_AND_EXPORTED_RUN_ARTIFACTS_ARE_OUT_OF_SCOPE",
+            "reason": (
+                "PREFLIGHT_RECEIVES_ONLY_THE_MEDALLION_CONNECTION; "
+                "DECISIONS_STORE_AND_EXPORTED_RUN_ARTIFACTS_ARE_OUT_OF_SCOPE"
+            ),
         },
         "research_execution_permitted": False,
         "backtest_execution_attempted": False,
