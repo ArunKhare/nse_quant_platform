@@ -275,7 +275,7 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
             },
             "lineage_consistent": True,
             "decision_rows_carry_run_lineage": False,
-            "run_lineage_bound_by_summary_manifest": True,
+            "run_lineage_bound_by_summary_metadata": True,
             "fill_semantics": fill_semantics,
             "artifact_manifest_sha256": _sha(
                 json.dumps(files, sort_keys=True, separators=(",", ":")).encode("utf-8")
