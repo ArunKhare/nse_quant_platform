@@ -99,6 +99,8 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     if not isinstance(lineage, dict) or any(not isinstance(lineage.get(key), str) or not lineage[key].strip() for key in lineage_fields):
         raise CohortInputError("lineage_manifest_missing_required_identity")
     for row in trades:
+        if row.get("backtest_run_id", "").strip() != lineage["backtest_run_id"]:
+            raise CohortInputError("backtest_run_id_does_not_match_lineage_manifest")
         for key in lineage_fields:
             existing = row.get(key, "").strip()
             if existing and existing != lineage[key]:
