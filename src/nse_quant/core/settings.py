@@ -1012,7 +1012,6 @@ class Settings(BaseSettings):
 
         return self
 
-
     @model_validator(mode="after")
     def validate_candle_intervals(self) -> Self:
         if not self.market_data.candle_intervals:
