@@ -54,7 +54,10 @@ def _connection(*, omit_last_candle: bool = False, second_token: bool = False) -
             decision_eligibility_asserted BOOLEAN
         )
     """)
-    conn.execute("CREATE TABLE medallion_audit.jobs (job_id VARCHAR,command_name VARCHAR,parent_job_id VARCHAR,config_hash VARCHAR)")
+    conn.execute(
+        "CREATE TABLE medallion_audit.jobs \
+                 (job_id VARCHAR,command_name VARCHAR,parent_job_id VARCHAR,config_hash VARCHAR)"
+    )
     conn.execute("CREATE TABLE medallion_audit.job_events (job_id VARCHAR,event_index INTEGER,state VARCHAR)")
     conn.executemany(
         "INSERT INTO medallion_audit.jobs (job_id,command_name,parent_job_id) VALUES (?,?,?)",
@@ -142,13 +145,9 @@ def test_option_chain_source_absence_is_reported_without_inventing_coverage() ->
 def test_native_iv30_source_absence_is_reported_without_claiming_coverage() -> None:
     conn = _connection()
     try:
-        before = conn.execute(
-            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
-        ).fetchall()
+        before = conn.execute("SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2").fetchall()
         coverage = _report(conn)["historical_native_iv30_coverage"]
-        after = conn.execute(
-            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
-        ).fetchall()
+        after = conn.execute("SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2").fetchall()
         assert before == after
         assert coverage["source_available"] is False
         assert coverage["all_observed_surfaces_replay_verified"] is False
@@ -200,26 +199,14 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
             ["0" * 64],
         )
         audit_failed_report = _report(conn)
+        assert audit_failed_report["historical_spot_features_coverage"]["all_observed_builds_replay_verified"] is False
         assert (
-            audit_failed_report["historical_spot_features_coverage"][
-                "all_observed_builds_replay_verified"
-            ] is False
+            audit_failed_report["historical_multi_timeframe_coverage"]["all_observed_builds_replay_verified"]
+            == report["historical_multi_timeframe_coverage"]["all_observed_builds_replay_verified"]
         )
         assert (
-            audit_failed_report["historical_multi_timeframe_coverage"][
-                "all_observed_builds_replay_verified"
-            ]
-            == report["historical_multi_timeframe_coverage"][
-                "all_observed_builds_replay_verified"
-            ]
-        )
-        assert (
-            audit_failed_report["historical_har_rv_coverage"][
-                "all_observed_builds_replay_verified"
-            ]
-            == report["historical_har_rv_coverage"][
-                "all_observed_builds_replay_verified"
-            ]
+            audit_failed_report["historical_har_rv_coverage"]["all_observed_builds_replay_verified"]
+            == report["historical_har_rv_coverage"]["all_observed_builds_replay_verified"]
         )
 
         conn.execute(
@@ -227,16 +214,12 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
             ["d" * 64],
         )
         conn.execute(
-            "UPDATE medallion_audit.job_events SET state='FAILED' "
-            "WHERE job_id='normalize-1' AND event_index=3"
+            "UPDATE medallion_audit.job_events SET state='FAILED' WHERE job_id='normalize-1' AND event_index=3"
         )
         failed_report = _report(conn)
         failed_candle_coverage = failed_report["historical_canonical_1m_coverage"]
         assert failed_candle_coverage["verified_candle_count"] == 0
-        assert (
-            "NO_SUCCESSFUL_AUDITED_NORMALIZATION_OBSERVATIONS"
-            in failed_candle_coverage["reason"]
-        )
+        assert "NO_SUCCESSFUL_AUDITED_NORMALIZATION_OBSERVATIONS" in failed_candle_coverage["reason"]
         for key in (
             "historical_spot_features_coverage",
             "historical_multi_timeframe_coverage",
@@ -323,8 +306,6 @@ def test_invalid_scope_and_naive_as_of_are_rejected() -> None:
         conn.close()
 
 
-
-
 def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -343,23 +324,24 @@ def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
         ("close", "DOUBLE"),
         ("volume", "BIGINT"),
     ):
-        conn.execute(
-            f"ALTER TABLE silver.market_candles_1m ADD COLUMN {column} {sql_type}"
-        )
+        conn.execute(f"ALTER TABLE silver.market_candles_1m ADD COLUMN {column} {sql_type}")
 
     def reject_schema_initialization(_conn: Any) -> None:
         pytest.fail("read-only replay must not initialize Gold schemas")
 
     monkeypatch.setattr(
-        medallion_spot_features_gold, "initialize_spot_features_gold",
+        medallion_spot_features_gold,
+        "initialize_spot_features_gold",
         reject_schema_initialization,
     )
     monkeypatch.setattr(
-        medallion_multi_timeframe_gold, "initialize_multi_timeframe_gold",
+        medallion_multi_timeframe_gold,
+        "initialize_multi_timeframe_gold",
         reject_schema_initialization,
     )
     monkeypatch.setattr(
-        medallion_har_rv_gold, "initialize_har_rv_gold",
+        medallion_har_rv_gold,
+        "initialize_har_rv_gold",
         reject_schema_initialization,
     )
     # These rows predate the exact source-payload/lineage contract. Keep this test
@@ -368,28 +350,44 @@ def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
     calendar = NSETradingCalendar()
     try:
         spot = medallion_spot_features_gold.publish_spot_features_gold(
-            conn, symbol="NIFTY", instrument_token=256265, as_of=AS_OF,
-            evaluated_at=AS_OF, calendar=calendar, actor_id="test",
-            code_revision="test", _persist=False,
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            as_of=AS_OF,
+            evaluated_at=AS_OF,
+            calendar=calendar,
+            actor_id="test",
+            code_revision="test",
+            _persist=False,
         )
         mtf = medallion_multi_timeframe_gold.publish_multi_timeframe_gold(
-            conn, symbol="NIFTY", instrument_token=256265, timeframes=("1m",),
-            as_of=AS_OF, evaluated_at=AS_OF, calendar=calendar, actor_id="test",
-            code_revision="test", _persist=False,
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            timeframes=("1m",),
+            as_of=AS_OF,
+            evaluated_at=AS_OF,
+            calendar=calendar,
+            actor_id="test",
+            code_revision="test",
+            _persist=False,
         )
         har = medallion_har_rv_gold.publish_har_rv_gold(
-            conn, symbol="NIFTY", instrument_token=256265, as_of=AS_OF,
-            evaluated_at=AS_OF, calendar=calendar, actor_id="test",
-            code_revision="test", _persist=False,
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            as_of=AS_OF,
+            evaluated_at=AS_OF,
+            calendar=calendar,
+            actor_id="test",
+            code_revision="test",
+            _persist=False,
         )
         assert spot["status"] == "INCOMPLETE_SOURCE_COVERAGE"
         assert mtf["status"] == "WARMING"
         assert str(har["status"]) in {"WARMING", "INCOMPLETE_SOURCE_COVERAGE"}
         schemas = {
-            str(row[0])
-            for row in conn.execute(
-                "SELECT schema_name FROM information_schema.schemata"
-            ).fetchall()
+            str(row[0]) for row in conn.execute("SELECT schema_name FROM information_schema.schemata").fetchall()
         }
         assert "gold" not in schemas
     finally:
@@ -399,13 +397,9 @@ def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
 def test_spot_mtf_har_source_absence_is_reported_without_schema_mutation() -> None:
     conn = _connection()
     try:
-        before = conn.execute(
-            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
-        ).fetchall()
+        before = conn.execute("SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2").fetchall()
         report = _report(conn)
-        after = conn.execute(
-            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
-        ).fetchall()
+        after = conn.execute("SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2").fetchall()
         assert before == after
         for key, table in (
             ("historical_spot_features_coverage", "gold.spot_feature_builds"),
@@ -451,9 +445,7 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
         ("close", "DOUBLE"),
         ("volume", "BIGINT"),
     ):
-        conn.execute(
-            f"ALTER TABLE silver.market_candles_1m ADD COLUMN {column} {sql_type}"
-        )
+        conn.execute(f"ALTER TABLE silver.market_candles_1m ADD COLUMN {column} {sql_type}")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN actor_id VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN scope_ref VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN code_revision VARCHAR")
@@ -494,21 +486,33 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
 
     specs: list[dict[str, Any]] = [
         {
-            "family": "spot_features", "table": "gold.spot_feature_builds",
-            "build_id": "a" * 64, "manifest": "d" * 64, "payload_sha": "e" * 64,
-            "job_id": "spot-gold-job", "command": medallion_spot_features_gold.COMMAND,
+            "family": "spot_features",
+            "table": "gold.spot_feature_builds",
+            "build_id": "a" * 64,
+            "manifest": "d" * 64,
+            "payload_sha": "e" * 64,
+            "job_id": "spot-gold-job",
+            "command": medallion_spot_features_gold.COMMAND,
             "scope": f"NSE:NIFTY:{session.session_date.isoformat()}",
         },
         {
-            "family": "multi_timeframe", "table": "gold.multi_timeframe_builds",
-            "build_id": "b" * 64, "manifest": "f" * 64, "payload_sha": "1" * 64,
-            "job_id": "mtf-gold-job", "command": medallion_multi_timeframe_gold.COMMAND,
+            "family": "multi_timeframe",
+            "table": "gold.multi_timeframe_builds",
+            "build_id": "b" * 64,
+            "manifest": "f" * 64,
+            "payload_sha": "1" * 64,
+            "job_id": "mtf-gold-job",
+            "command": medallion_multi_timeframe_gold.COMMAND,
             "scope": f"NSE:NIFTY:1m,15m,60m:{market.isoformat()}",
         },
         {
-            "family": "har_rv", "table": "gold.har_rv_builds_v2",
-            "build_id": "c" * 64, "manifest": "2" * 64, "payload_sha": "3" * 64,
-            "job_id": "har-gold-job", "command": medallion_har_rv_gold.COMMAND,
+            "family": "har_rv",
+            "table": "gold.har_rv_builds_v2",
+            "build_id": "c" * 64,
+            "manifest": "2" * 64,
+            "payload_sha": "3" * 64,
+            "job_id": "har-gold-job",
+            "command": medallion_har_rv_gold.COMMAND,
             "scope": f"NSE:NIFTY:{market.isoformat()}",
         },
     ]
@@ -516,17 +520,31 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
     replayers: dict[str, Any] = {}
     for item in specs:
         item["stored"] = {
-            "build_id": item["build_id"], "job_id": item["job_id"],
+            "build_id": item["build_id"],
+            "job_id": item["job_id"],
             "source_manifest_sha256": item["manifest"],
             "payload_sha256": item["payload_sha"],
             "decision_eligibility_asserted": False,
-            "market_as_of": market, "as_of": as_of, "evaluated_at": evaluated,
-            "knowledge_cutoff": knowledge, "source_row_count": 1,
-            "source_pins": [[
-                "1" * 64, "2" * 64, "3" * 64, "4" * 64, "5" * 64,
-                "capture-session", "source-record", market.isoformat(),
-                AS_OF.isoformat(), AS_OF.isoformat(), "normalize-1",
-            ]],
+            "market_as_of": market,
+            "as_of": as_of,
+            "evaluated_at": evaluated,
+            "knowledge_cutoff": knowledge,
+            "source_row_count": 1,
+            "source_pins": [
+                [
+                    "1" * 64,
+                    "2" * 64,
+                    "3" * 64,
+                    "4" * 64,
+                    "5" * 64,
+                    "capture-session",
+                    "source-record",
+                    market.isoformat(),
+                    AS_OF.isoformat(),
+                    AS_OF.isoformat(),
+                    "normalize-1",
+                ]
+            ],
         }
         conn.execute(
             """
@@ -535,8 +553,13 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
             VALUES (?,?,NULL,?,?,?,?,?)
             """,
             [
-                item["job_id"], item["command"], "test-actor", item["scope"],
-                "test-revision", item["manifest"], created,
+                item["job_id"],
+                item["command"],
+                "test-actor",
+                item["scope"],
+                "test-revision",
+                item["manifest"],
+                created,
             ],
         )
         conn.executemany(
@@ -557,10 +580,22 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)
                 """,
                 [
-                    item["build_id"], medallion_spot_features_gold.VERSION, "NIFTY",
-                    256265, session.session_date, market, as_of, evaluated,
-                    item["manifest"], b"[]", b"{}", item["payload_sha"], 1, 50,
-                    item["job_id"], published,
+                    item["build_id"],
+                    medallion_spot_features_gold.VERSION,
+                    "NIFTY",
+                    256265,
+                    session.session_date,
+                    market,
+                    as_of,
+                    evaluated,
+                    item["manifest"],
+                    b"[]",
+                    b"{}",
+                    item["payload_sha"],
+                    1,
+                    50,
+                    item["job_id"],
+                    published,
                 ],
             )
         elif item["family"] == "multi_timeframe":
@@ -570,10 +605,22 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)
                 """,
                 [
-                    item["build_id"], medallion_multi_timeframe_gold.VERSION, "NIFTY",
-                    256265, "1m,15m,60m", market, as_of, knowledge, evaluated,
-                    item["manifest"], b"[]", b"{}", item["payload_sha"], 1,
-                    item["job_id"], published,
+                    item["build_id"],
+                    medallion_multi_timeframe_gold.VERSION,
+                    "NIFTY",
+                    256265,
+                    "1m,15m,60m",
+                    market,
+                    as_of,
+                    knowledge,
+                    evaluated,
+                    item["manifest"],
+                    b"[]",
+                    b"{}",
+                    item["payload_sha"],
+                    1,
+                    item["job_id"],
+                    published,
                 ],
             )
         else:
@@ -583,37 +630,40 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)
                 """,
                 [
-                    item["build_id"], medallion_har_rv_gold.VERSION, "NIFTY", 256265,
-                    market, as_of, knowledge, evaluated, item["manifest"], b"[]",
-                    b"{}", item["payload_sha"], 1, 1, 2, item["job_id"], published,
+                    item["build_id"],
+                    medallion_har_rv_gold.VERSION,
+                    "NIFTY",
+                    256265,
+                    market,
+                    as_of,
+                    knowledge,
+                    evaluated,
+                    item["manifest"],
+                    b"[]",
+                    b"{}",
+                    item["payload_sha"],
+                    1,
+                    1,
+                    2,
+                    item["job_id"],
+                    published,
                 ],
             )
         readers[item["family"]] = lambda _conn, build_id, stored=item["stored"]: stored
         replayers[item["family"]] = lambda _conn, build_id, item=item, **_kwargs: {
-            "status": "REPLAYED", "build_id": build_id,
+            "status": "REPLAYED",
+            "build_id": build_id,
             "payload_sha256": item["payload_sha"],
             "source_manifest_sha256": item["manifest"],
             "decision_eligibility_asserted": False,
         }
 
-    monkeypatch.setattr(
-        medallion_spot_features_gold, "read_spot_features_gold", readers["spot_features"]
-    )
-    monkeypatch.setattr(
-        medallion_spot_features_gold, "replay_spot_features_gold", replayers["spot_features"]
-    )
-    monkeypatch.setattr(
-        medallion_multi_timeframe_gold, "read_multi_timeframe_gold", readers["multi_timeframe"]
-    )
-    monkeypatch.setattr(
-        medallion_multi_timeframe_gold, "replay_multi_timeframe_gold", replayers["multi_timeframe"]
-    )
-    monkeypatch.setattr(
-        medallion_har_rv_gold, "read_har_rv_gold", readers["har_rv"]
-    )
-    monkeypatch.setattr(
-        medallion_har_rv_gold, "replay_har_rv_gold", replayers["har_rv"]
-    )
+    monkeypatch.setattr(medallion_spot_features_gold, "read_spot_features_gold", readers["spot_features"])
+    monkeypatch.setattr(medallion_spot_features_gold, "replay_spot_features_gold", replayers["spot_features"])
+    monkeypatch.setattr(medallion_multi_timeframe_gold, "read_multi_timeframe_gold", readers["multi_timeframe"])
+    monkeypatch.setattr(medallion_multi_timeframe_gold, "replay_multi_timeframe_gold", replayers["multi_timeframe"])
+    monkeypatch.setattr(medallion_har_rv_gold, "read_har_rv_gold", readers["har_rv"])
+    monkeypatch.setattr(medallion_har_rv_gold, "replay_har_rv_gold", replayers["har_rv"])
 
     try:
         report = _report(conn)
@@ -640,13 +690,9 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
 def test_institutional_regime_source_absence_is_reported_without_schema_mutation() -> None:
     conn = _connection()
     try:
-        before = conn.execute(
-            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
-        ).fetchall()
+        before = conn.execute("SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2").fetchall()
         coverage = _report(conn)["historical_institutional_regime_coverage"]
-        after = conn.execute(
-            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
-        ).fetchall()
+        after = conn.execute("SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2").fetchall()
         assert before == after
         assert coverage["source_available"] is False
         assert coverage["all_observed_builds_replay_verified"] is False
@@ -735,27 +781,27 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
     monkeypatch.setattr(
         medallion_regime_gold,
         "read",
-        lambda _conn, **_kwargs: {
-            "payload": {"source_pins": expected_pins, "classifier_inputs": expected_inputs}
-        },
+        lambda _conn, **_kwargs: {"payload": {"source_pins": expected_pins, "classifier_inputs": expected_inputs}},
     )
+    monkeypatch.setattr(medallion_regime_gold, "replay", lambda _conn, **_kwargs: {"status": "REPLAYED"})
     monkeypatch.setattr(
-        medallion_regime_gold, "replay", lambda _conn, **_kwargs: {"status": "REPLAYED"}
-    )
-    monkeypatch.setattr(
-        medallion_regime_assembler, "_surface_records",
+        medallion_regime_assembler,
+        "_surface_records",
         lambda _conn, **_kwargs: (surface, rr25_rows),
     )
     monkeypatch.setattr(
-        medallion_regime_assembler, "_daily_bars",
+        medallion_regime_assembler,
+        "_daily_bars",
         lambda _conn, **_kwargs: ([object()] * 268, daily_sha),
     )
     monkeypatch.setattr(
-        medallion_regime_assembler, "_price_diagnostics",
+        medallion_regime_assembler,
+        "_price_diagnostics",
         lambda _bars: (previous, latest),
     )
     monkeypatch.setattr(
-        medallion_india_vix_history, "read_eod_history",
+        medallion_india_vix_history,
+        "read_eod_history",
         lambda _conn, **_kwargs: tuple(vix_rows),
     )
     verified_vix: list[str] = []
