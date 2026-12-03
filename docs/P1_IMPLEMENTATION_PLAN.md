@@ -1983,3 +1983,69 @@ Focused acceptance:
 `uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/research/test_medallion_research_readiness.py -q`
 plus Ruff, mypy for the changed research/data-platform modules, full repository
 `pytest -q` and `git diff --check`. Target-Windows QA is pending.
+### 3.18 MD-03 — OOS fold feasibility and effective-dated cost audit (preflight v9)
+
+The existing OOS cohort builder and cost calculator are now connected to the
+read-only research preflight. This closes the diagnostic gap without adding a
+second walk-forward engine, cost registry, database or research execution
+path.
+
+**OOS fold feasibility**
+
+- The preflight reads fold geometry only from the exact experiment definition
+  supplied through `--experiment-definition-json` and whose identity is
+  recomputed against the configured strategy version.
+- Supported definition fields are `folds: "expanding"` and either
+  `fold_configuration` or top-level `train_sessions` /
+  `minimum_train_sessions`, `test_sessions` and optional `step_sessions`.
+  Missing train/test geometry or an unsupported method remains
+  `not_assessed`; no defaults or minimum sample thresholds are inferred.
+- Session geometry is computed only from complete canonical 1-minute NSE
+  sessions already verified by the historical candle preflight. An
+  incomplete session splits the history into separate segments; segments
+  are never joined to manufacture a fold.
+- The fold-count calculation follows the existing
+  `backtest-oos-cohort@1` expanding-window, non-overlapping test-window
+  contract. It reports supportable fold geometry only; it does not assign
+  trades, select parameters, execute a backtest or claim OOS performance.
+- Geometry assessment is separate from immutable experiment approval. A
+  correctly identified but unapproved definition may be assessed
+  diagnostically; approval remains independently required and no research
+  execution is authorized.
+
+**Effective-dated cost schedule audit**
+
+- Optional `--cost-schedule-csv` supplies the effective-dated,
+  source-attributed rate schedule to inspect against the existing
+  `trade_leg_fills.csv` and `trades.csv` in `--backtest-artifact-dir`.
+- The audit reuses `oos_outcome_cohorts.calculate_modeled_trade_costs` and
+  requires the existing charge contract: brokerage, STT, exchange
+  transaction charges, stamp duty, SEBI, GST and exit slippage.
+- Each matched rate must cover the fill's effective date and exchange,
+  segment, instrument type and order side; source attribution and
+  publication time must be present and no later than the fill time.
+  Missing or ambiguous rates leave that trade's cost unavailable. They are
+  never treated as zero.
+- Entry slippage remains embedded in the saved simulated entry price and is
+  not charged twice. Exit slippage is an estimate applied to exit marks,
+  not an executed broker fill. The audit never reports actual net P&L.
+- The audit is read-only and writes no schedule, cost, OOS or evidence
+  records. A partial trade-cost audit does not count as schedule verification.
+
+**Acceptance**
+
+Focused tests cover fold counts across separated complete-session segments,
+missing fold parameters, source/effective-time/instrument matching, missing
+rate fail-closed behavior and the non-authority boundary. Run:
+
+```powershell
+uv run pytest tests/research/test_oos_outcome_cohorts.py tests/research/test_medallion_research_readiness.py -q
+uv run ruff check src/nse_quant/research/oos_outcome_cohorts.py src/nse_quant/research/medallion_research_readiness.py scripts/inspect/medallion_research_preflight.py tests/research/test_oos_outcome_cohorts.py tests/research/test_medallion_research_readiness.py
+uv run mypy src/nse_quant/research/oos_outcome_cohorts.py src/nse_quant/research/medallion_research_readiness.py scripts/inspect/medallion_research_preflight.py tests/research/test_oos_outcome_cohorts.py tests/research/test_medallion_research_readiness.py
+uv run pytest -q
+git diff --check
+```
+
+Target-Windows QA remains pending. The preflight remains diagnostic only:
+`research_execution_permitted`, `backtest_execution_attempted`,
+`decision_eligibility_asserted` and `execution_authorized` remain FALSE.
