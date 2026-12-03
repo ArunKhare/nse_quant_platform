@@ -59,7 +59,7 @@ def _admit(
     _job(conn,child,parent,"medallion.normalize_historical_candles_1m@1",child_state)
     conn.execute(
         "INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [symbol,token,"1m",source,"historical_import",candle_ts,datetime.now(UTC),child,False,False],
+        [symbol,token,"1m",source,"historical_import",candle_ts,candle_ts + timedelta(minutes=1),child,False,False],
     )
 
 def test_registry_only_admits_successful_latest_session_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
