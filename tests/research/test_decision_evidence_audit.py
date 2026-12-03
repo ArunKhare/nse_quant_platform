@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 
@@ -18,8 +19,6 @@ def test_decision_store_verifies_existing_role_schema_and_bundle_receipt() -> No
         initialize_role_schema(conn, StoreSchemaRole.DECISIONS)
         payload = {"bundle_id": "bundle-1", "symbol": "NIFTY", "decision_eligibility_asserted": False}
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
-        import hashlib
-
         conn.execute(
             """
             INSERT INTO decision_context_inbox
