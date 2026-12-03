@@ -66,6 +66,7 @@ class CalibrationObservation:
     change20: float
     sma20_slope: float
     realized_variance: float
+    nifty_close: float | None = None
 
 
 def _finite(value: float) -> bool:
@@ -154,6 +155,8 @@ def _validate_observations(rows: list[CalibrationObservation]) -> str | None:
         )
         if not all(_finite(value) for value in values):
             return "non_finite_calibration_input"
+        if row.nifty_close is not None and (not _finite(row.nifty_close) or row.nifty_close <= 0):
+            return "invalid_nifty_close"
         if not 0 <= row.ivp <= 100 or not 0 <= row.adx14 <= 100:
             return "invalid_ivp_or_adx_range"
         if not 0 <= row.plus_di14 <= 100 or not 0 <= row.minus_di14 <= 100:
@@ -172,6 +175,7 @@ def _fold_report(
     test: list[CalibrationObservation],
     *,
     fold_id: int,
+    all_observations: list[CalibrationObservation],
 ) -> dict[str, Any]:
     train_ivp = [row.ivp for row in train]
     train_term = [row.iv30_minus_iv90 for row in train]
@@ -293,6 +297,48 @@ def _fold_report(
             }
         )
 
+    session_index = {row.session: index for index, row in enumerate(all_observations)}
+    forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
+    forward_return_unavailable: dict[str, int] = {str(horizon): 0 for horizon in (1, 5, 10, 21)}
+    for observation in test:
+        start_index = session_index[observation.session]
+        start_close = observation.nifty_close
+        for horizon in (1, 5, 10, 21):
+            end_index = start_index + horizon
+            key = str(horizon)
+            if (
+                start_close is None
+                or end_index >= len(all_observations)
+                or any(item.nifty_close is None for item in all_observations[start_index : end_index + 1])
+            ):
+                forward_return_unavailable[key] += 1
+                continue
+            end_close = all_observations[end_index].nifty_close
+            assert end_close is not None
+            forward_return_rows[key].append(end_close / start_close - 1.0)
+
+    nifty_forward_returns: dict[str, Any] = {}
+    for horizon, values in forward_return_rows.items():
+        ordered = sorted(values)
+        count = len(ordered)
+        median = (
+            ordered[count // 2]
+            if count % 2
+            else (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0
+        ) if count else None
+        nifty_forward_returns[horizon] = {
+            "horizon_sessions": int(horizon),
+            "available": count > 0,
+            "observations": count,
+            "unavailable_observations": forward_return_unavailable[horizon],
+            "mean_return": sum(values) / count if count else None,
+            "median_return": median,
+            "positive_return_fraction": sum(value > 0 for value in values) / count if count else None,
+            "return_unit": "decimal_fraction",
+            "benchmark": "NIFTY",
+            "label_only": True,
+        }
+
     return {
         "fold_id": fold_id,
         "train": {
@@ -337,6 +383,7 @@ def _fold_report(
             "training_error_calibration": har_calibration,
             "out_of_sample_forecast": har_oos,
         },
+        "nifty_forward_returns": nifty_forward_returns,
     }
 
 
@@ -398,6 +445,7 @@ def build_institutional_regime_calibration_report(
                 observations[train_start:test_start],
                 observations[test_start:test_end],
                 fold_id=len(folds),
+                all_observations=observations,
             )
         )
         start += step_sessions
