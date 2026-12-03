@@ -17,16 +17,36 @@ def test_decision_store_verifies_existing_role_schema_and_bundle_receipt() -> No
     conn = duckdb.connect(":memory:")
     try:
         initialize_role_schema(conn, StoreSchemaRole.DECISIONS)
-        payload = {"bundle_id": "bundle-1", "symbol": "NIFTY", "decision_eligibility_asserted": False}
+        payload = {
+            "version": "medallion-decision-context@1",
+            "symbol": "NIFTY",
+            "instrument_token": 256265,
+            "market_as_of": "2026-12-03T04:30:00+00:00",
+            "knowledge_cutoff": "2026-12-03T04:31:00+00:00",
+            "feature_set_version": "feature-set-v1",
+            "member_manifest_sha256": "a" * 64,
+            "decision_eligibility_asserted": False,
+        }
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
+        payload_sha = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        bundle_id = hashlib.sha256(
+            json.dumps(
+                [
+                    payload["version"], payload["symbol"], payload["instrument_token"],
+                    payload["market_as_of"], payload["knowledge_cutoff"],
+                    payload["feature_set_version"], payload["member_manifest_sha256"], payload_sha,
+                ],
+                sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
         conn.execute(
             """
             INSERT INTO decision_context_inbox
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE)
             """,
             [
-                "event-1", "bundle-1", "NIFTY", 1,
-                hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+                "event-1", bundle_id, "NIFTY", 1,
+                payload_sha,
                 raw, "2026-12-03T10:00:00+05:30", "paper-loop-test",
             ],
         )
