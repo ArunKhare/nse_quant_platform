@@ -428,3 +428,49 @@ def test_policy_impact_requires_explicit_regime_decision_use_approval() -> None:
         assert impact["reason"] == "INSTITUTIONAL_REGIME_DECISION_USE_NOT_APPROVED"
     finally:
         conn.close()
+
+def test_bundle_evidence_verification_is_read_only(tmp_path) -> None:
+    database = tmp_path / "evidence.duckdb"
+    writer = duckdb.connect(str(database))
+    members = _members()
+    evidence = registry.persist_bundle_evidence(
+        writer, symbol="NIFTY", members=members, policy=_policy()
+    )
+    writer.close()
+
+    reader = duckdb.connect(str(database), read_only=True)
+    try:
+        registry.verify_bundle_evidence(
+            reader, evidence, symbol="NIFTY", members=members
+        )
+    finally:
+        reader.close()
+
+
+def test_bundle_evidence_verification_fails_closed_without_schema_read_only(tmp_path) -> None:
+    database = tmp_path / "empty.duckdb"
+    writer = duckdb.connect(str(database))
+    writer.close()
+
+    reader = duckdb.connect(str(database), read_only=True)
+    try:
+        with pytest.raises(
+            registry.EvidenceRegistryRejected,
+            match="EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED",
+        ):
+            registry.verify_bundle_evidence(
+                reader,
+                {
+                    "registry_version": registry.REGISTRY_VERSION,
+                    "decision_eligibility_asserted": False,
+                    "policy_snapshot": _policy(),
+                    "policy_snapshot_id": "0" * 64,
+                    "policy_snapshot_sha256": "0" * 64,
+                    "evaluations": {},
+                },
+                symbol="NIFTY",
+                members=_members(),
+            )
+    finally:
+        reader.close()
+
