@@ -17,6 +17,7 @@ from nse_quant.research.oos_outcome_cohorts import (
     attach_modeled_costs,
     build_oos_cohort,
     calculate_modeled_trade_costs,
+    validate_backtest_session_coverage,
 )
 
 
@@ -29,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
         help="Outcome-label CSV exported from export_backtest_outcome_labels.py",
     )
     parser.add_argument("--fills", required=True, type=Path, help="Leg/order-level entry and exit observations CSV")
+    parser.add_argument("--decisions", required=True, type=Path, help="BacktestEngine decisions.csv; verifies actual session coverage")
     parser.add_argument(
         "--rates",
         required=True,
@@ -101,7 +103,7 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def export(args: argparse.Namespace) -> dict[str, Any]:
-    paths = (args.trades, args.fills, args.rates, args.sessions, args.lineage)
+    paths = (args.trades, args.fills, args.rates, args.sessions, args.lineage, args.decisions)
     for path in paths:
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -127,6 +129,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     fills = _read_csv(args.fills, FILL_COLUMNS)
     rates = _read_csv(args.rates, RATE_COLUMNS)
     session_rows = _read_csv(args.sessions, ("session",))
+    decisions = _read_csv(args.decisions, ("ts",))
     if not session_rows:
         raise CohortInputError("session_calendar_empty")
     session_calendar = [date.fromisoformat(row["session"]) for row in session_rows]
@@ -141,6 +144,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     sessions = [session for session in session_calendar if backtest_start <= session <= backtest_end]
     if not sessions:
         raise CohortInputError("nse_calendar_does_not_overlap_backtest_date_range")
+    session_snapshot_counts = validate_backtest_session_coverage(decisions, sessions)
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
     lineage_fields = LINEAGE_COLUMNS
     if not isinstance(lineage, dict) or any(
@@ -242,6 +246,13 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         "inputs": {
             "trades_csv": {"path": str(args.trades), "sha256": _sha(args.trades), "rows": len(trades)},
             "leg_fills_csv": {"path": str(args.fills), "sha256": _sha(args.fills), "rows": len(fills)},
+            "decisions_csv": {"path": str(args.decisions), "sha256": _sha(args.decisions), "rows": len(decisions)},
+            "backtest_session_coverage": {
+                "observed_session_count": len(session_snapshot_counts),
+                "minimum_snapshots_per_session": min(session_snapshot_counts.values()),
+                "maximum_snapshots_per_session": max(session_snapshot_counts.values()),
+                "snapshot_counts": session_snapshot_counts,
+            },
             "effective_dated_rates_csv": {"path": str(args.rates), "sha256": _sha(args.rates), "rows": len(rates)},
             "nse_sessions_csv": {"path": str(args.sessions), "sha256": _sha(args.sessions), "rows": len(sessions)},
             "lineage_json": {"path": str(args.lineage), "sha256": _sha(args.lineage)},
