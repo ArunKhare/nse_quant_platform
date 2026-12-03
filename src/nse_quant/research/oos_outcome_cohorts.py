@@ -251,6 +251,8 @@ def _rate_for(
             continue
         if row["instrument_type"] not in ("*", fill["instrument_type"]):
             continue
+        if code in ("STT", "STAMP_DUTY") and row["order_side"] in ("ANY", "*"):
+            continue
         if row["order_side"] not in ("ANY", "*", fill["order_side"]):
             continue
         start = date.fromisoformat(row["effective_from"])
