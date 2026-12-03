@@ -270,8 +270,8 @@ plus Ruff, mypy and full repository gates.
 The read-only Dash decision-context panel now renders the freshness assessment
 and evidence-registry references already embedded in the exact receipt-confirmed
 context payload. For each of the six context families it displays the immutable
-Gold build ID, freshness status, measured market/knowledge age, publication lag,
-configured limits where present, assigned policy role and immutable evaluation
+Gold build ID, freshness status and reason, measured market/knowledge age,
+publication lag, configured limits where present, assigned policy role and immutable evaluation
 ID. It also displays the freshness policy identity/mode and evidence policy
 snapshot identity.
 
