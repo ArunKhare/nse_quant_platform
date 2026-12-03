@@ -306,15 +306,30 @@ Each capture opens, appends and closes it. The Silver/Gold worker reads at most
 and Gold. It never opens `market_data.duckdb`, authenticates to Kite, or writes
 to the operational plane. A transient Bronze file-lock collision is retried.
 
-The enriched option-stream Bronze payload is now assembled directly from the
+The enriched option-stream Bronze payload is assembled directly from the
 in-memory, timestamped snapshot batch through
 `build_live_option_stream_capture_rows`; its Bronze append no longer reads
-`option_stream` back from `market_data.duckdb`. The operational table write
-is intentionally still retained for transitional readers. This is only the
-first dependency-separation step: `kite_stream` still opens and writes
-`market_data.duckdb` for spot candles/features and legacy market-state
-publication. It is not yet a capture-only entry point, and the absent-database
-production-entrypoint test has not been established.
+`option_stream` back from `market_data.duckdb`.
+
+An opt-in `kite_stream --capture-only` mode now bypasses
+`open_market_data_store` entirely. It keeps the process lock under the
+configured Medallion data root, captures decoded WebSocket ticks and native
+option-chain snapshots to the durable intake journal, captures provider 1m
+candles through the historical-candle journal, and appends enriched/native
+option-chain observations through their existing Medallion Bronze owners.
+It does not write operational spot candles/features, enriched option rows,
+chain summaries or feature snapshots, and it does not publish the legacy
+market-state history/JSON/Quack path. The mode fails closed unless Medallion
+and Bronze are enabled. Its optional status artifact remains
+`data/market_data/latest_stream.json`; this is a JSON status file, not a
+DuckDB store.
+
+The existing store-backed mode remains available only as the default when
+`--capture-only` is omitted, for transitional compatibility while consumer
+acceptance is completed. The new capture-only mode has focused store-isolation
+unit coverage, but the real Kite production-entrypoint/no-database test and
+target-Windows QA are still pending. Do not treat this opt-in as approval to
+retire `market_data.duckdb`, remove legacy readers, or cut over consumers.
 
 The market-state JSON records the latest option-stream and native option-chain
 Bronze receipts/status as observational lineage. The enriched option-stream
@@ -461,3 +476,20 @@ service, dashboard/report reader or capture process opens the legacy store.
 Do not retire `market_data.duckdb` or the monolithic store based on this
 change; continue the complete reader/writer inventory and migration,
 reconciliation, backup/restore and operational acceptance gates.
+
+
+## 3.9 Opt-in capture-only Kite path
+
+The `--capture-only` option is an intermediate dependency-separation seam,
+not yet the default production mode. It intentionally leaves the transitional
+store-backed path available for rollback while the capture journal, Bronze
+receipts, provider candle coverage and all downstream consumers are validated.
+The focused regression proves that the capture-only store factory helper
+returns without opening the operational database; it does not substitute for
+a spawned production-entrypoint test that runs the actual Kite stream against
+an absent `market_data.duckdb`.
+
+Capture-only warm-up currently journals provider 1m candles only. Daily candle
+acquisition remains on the governed provider ingestion path and is not
+silently written to the legacy store by this mode. The capture-only path does
+not synthesize daily candles or claim spot-feature/market-state publication.
