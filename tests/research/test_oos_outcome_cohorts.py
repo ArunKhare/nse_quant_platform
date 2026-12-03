@@ -101,7 +101,7 @@ def test_cost_schedule_audit_verifies_effective_rates_against_saved_leg_fills(tm
     with trades_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
             handle,
-            fieldnames=["proposal_id", "opened_at", "closed_at", "last_marked_at", "exit_mark_current"],
+            fieldnames=["proposal_id", "opened_at", "closed_at", "last_marked_at"],
         )
         writer.writeheader()
         writer.writerow(
@@ -110,7 +110,6 @@ def test_cost_schedule_audit_verifies_effective_rates_against_saved_leg_fills(tm
                 "opened_at": "2026-01-05T10:00:00+05:30",
                 "closed_at": "2026-01-05T14:00:00+05:30",
                 "last_marked_at": "2026-01-05T14:00:00+05:30",
-                "exit_mark_current": "true",
             }
         )
     with fills_path.open("w", encoding="utf-8", newline="") as handle:
