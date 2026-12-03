@@ -29,6 +29,10 @@ def _parser() -> argparse.ArgumentParser:
         "--backtest-artifact-dir", type=Path,
         help="Existing BacktestEngine.save run directory",
     )
+    parser.add_argument(
+        "--experiment-definition-json", type=Path,
+        help="Optional immutable experiment artifact input (JSON object with experiment_id, strategy_version_id and definition)",
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
@@ -40,6 +44,16 @@ def main() -> int:
         raise FileNotFoundError("Medallion database must be an existing non-symlink file")
     if args.output is not None and args.output.resolve() == database.resolve():
         raise ValueError("Preflight report output must not overwrite the Medallion database")
+
+    experiment_artifact = None
+    if args.experiment_definition_json is not None:
+        experiment_path = args.experiment_definition_json.expanduser()
+        if experiment_path.is_symlink() or not experiment_path.is_file():
+            raise FileNotFoundError("Experiment definition must be an existing non-symlink file")
+        loaded_experiment = json.loads(experiment_path.read_text(encoding="utf-8"))
+        if not isinstance(loaded_experiment, dict):
+            raise ValueError("Experiment definition JSON must contain an object")
+        experiment_artifact = loaded_experiment
 
     decisions_conn = None
     if args.decisions_db is not None:
@@ -62,6 +76,7 @@ def main() -> int:
                 as_of=datetime.now(UTC),
                 decision_conn=decisions_conn,
                 backtest_artifact_dir=args.backtest_artifact_dir,
+                experiment_artifact=experiment_artifact,
             )
     finally:
         if decisions_conn is not None:
