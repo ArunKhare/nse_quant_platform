@@ -97,6 +97,12 @@ from nse_quant.strategy.canonical_risk_context import (
 )
 from nse_quant.strategy.exit_engine import ExitEngine
 from nse_quant.strategy.iron_condor import IronCondorMonitor
+from nse_quant.strategy.medallion_context_adapter import (
+    MedallionStrategyContextRejected,
+    adapt_medallion_decision_context,
+    build_chain_snapshot_from_medallion_context,
+    build_market_features_from_medallion_context,
+)
 from nse_quant.strategy.timing_filters import MultiTimeframeTimingFilter
 
 logger = logging.getLogger(__name__)
@@ -105,6 +111,87 @@ logger = logging.getLogger(__name__)
 def _isoformat_utc(value: datetime) -> str:
     """Serialize aware timestamps consistently across live and snapshot stores."""
     return value.astimezone(UTC).isoformat()
+
+
+def _build_decision_context_audit(
+    record: object,
+    *,
+    status: str,
+    reason: str,
+    legacy_analytics_read: bool,
+) -> dict[str, Any]:
+    """Project immutable Gold/evidence pins into the durable decisions audit."""
+    context = record if isinstance(record, dict) else {}
+    payload = context.get("payload")
+    document = payload if isinstance(payload, dict) else {}
+    members = document.get("members")
+    member_pins: dict[str, Any] = {}
+    if isinstance(members, dict):
+        for family, member in members.items():
+            if not isinstance(member, dict):
+                continue
+            member_pins[str(family)] = {
+                key: member.get(key)
+                for key in (
+                    "build_id",
+                    "version",
+                    "payload_sha256",
+                    "source_manifest_sha256",
+                    "job_id",
+                    "source_pins",
+                )
+            }
+    evidence = document.get("evidence")
+    evidence_doc = evidence if isinstance(evidence, dict) else {}
+    evaluations = evidence_doc.get("evaluations")
+    evaluation_pins: dict[str, Any] = {}
+    if isinstance(evaluations, dict):
+        for family, reference in evaluations.items():
+            if not isinstance(reference, dict):
+                continue
+            evaluation_pins[str(family)] = {
+                key: reference.get(key)
+                for key in (
+                    "evaluation_id",
+                    "evaluation_sha256",
+                    "source_build_id",
+                    "source_payload_sha256",
+                    "role",
+                )
+            }
+    policy = evidence_doc.get("policy_snapshot")
+    policy_doc = policy if isinstance(policy, dict) else {}
+    try:
+        strategy_projection = adapt_medallion_decision_context(document)
+        strategy_projection_status = "PROJECTED_OBSERVATION_ONLY"
+    except MedallionStrategyContextRejected as exc:
+        strategy_projection = None
+        strategy_projection_status = str(exc)
+    return {
+        "status": status,
+        "reason": reason,
+        "bundle_id": context.get("bundle_id"),
+        "payload_sha256": context.get("payload_sha256"),
+        "symbol": document.get("symbol") or context.get("symbol"),
+        "market_as_of": document.get("market_as_of"),
+        "knowledge_cutoff": document.get("knowledge_cutoff"),
+        "publication_seq": context.get("publication_seq"),
+        "feature_set_version": document.get("feature_set_version"),
+        "member_manifest_sha256": document.get("member_manifest_sha256"),
+        "member_pins": member_pins,
+        "evidence_registry_version": evidence_doc.get("registry_version"),
+        "policy_snapshot_id": evidence_doc.get("policy_snapshot_id"),
+        "policy_snapshot_sha256": evidence_doc.get("policy_snapshot_sha256"),
+        "strategy_id": policy_doc.get("strategy_id"),
+        "strategy_version_id": policy_doc.get("strategy_version_id"),
+        "policy_id": policy_doc.get("policy_id"),
+        "policy_version": policy_doc.get("policy_version"),
+        "evaluation_pins": evaluation_pins,
+        "strategy_projection_status": strategy_projection_status,
+        "strategy_context_projection": strategy_projection,
+        "decision_eligibility_asserted": False,
+        "legacy_analytics_read": legacy_analytics_read,
+    }
 
 
 class DecisionLoop:
@@ -123,19 +210,32 @@ class DecisionLoop:
         decisions_store: Any | None = None,
         paper_orders_store: Any | None = None,
         surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None,
+        decision_context_provider: Callable[[str, datetime], dict[str, Any] | None] | None = None,
+        context_only_mode: bool = False,
     ) -> None:
         self.settings = settings if settings is not None else get_settings()
-        # Backward-compatible single-store mode remains for legacy runners.
-        # Operational mode must consume a separately captured chain snapshot;
-        # it must never write market observations through the paper-loop process.
+        # Context-only live mode has no market-data database dependency. It
+        # consumes immutable published Gold context and the two owned
+        # operational stores; replay/legacy runners retain split-store validation.
         split_store_mode = decisions_store is not None or paper_orders_store is not None
         if split_store_mode and (decisions_store is None or paper_orders_store is None):
             raise ValueError("split-store DecisionLoop requires both decisions_store and paper_orders_store")
-        if split_store_mode and chain_snapshot_provider is None:
-            raise ValueError("split-store DecisionLoop requires an explicit chain_snapshot_provider")
-        if split_store_mode:
-            stores = (store, decisions_store, paper_orders_store)
-            connections = tuple(getattr(item, "conn", None) for item in stores)
+        if context_only_mode and decision_context_provider is None:
+            raise ValueError("context_only_DecisionLoop_requires_decision_context_provider")
+        if context_only_mode:
+            if store is not None:
+                raise ValueError("context_only_DecisionLoop_must_not_receive_market_data_store")
+            context_stores = (decisions_store, paper_orders_store)
+            connections = tuple(getattr(item, "conn", None) for item in context_stores)
+            if any(connection is None for connection in connections):
+                raise ValueError("context_only_DecisionLoop_requires_owned_operational_stores")
+            if len({id(connection) for connection in connections}) != 2:
+                raise ValueError("context_only_DecisionLoop_requires_independent_operational_stores")
+        elif split_store_mode:
+            if chain_snapshot_provider is None:
+                raise ValueError("split-store DecisionLoop requires an explicit chain_snapshot_provider")
+            split_stores = (store, decisions_store, paper_orders_store)
+            connections = tuple(getattr(item, "conn", None) for item in split_stores)
             if any(connection is None for connection in connections):
                 raise ValueError("split-store DecisionLoop requires three connection-owning store adapters")
             if len({id(connection) for connection in connections}) != 3:
@@ -143,6 +243,7 @@ class DecisionLoop:
             market_role = getattr(getattr(store, "schema_role", None), "value", None)
             if market_role != "market_data" and getattr(store, "read_only", False) is not True:
                 raise ValueError("split-store DecisionLoop requires a market-data store or read-only market snapshot")
+        if split_store_mode:
             decision_role = getattr(getattr(decisions_store, "schema_role", None), "value", None)
             paper_role = getattr(getattr(paper_orders_store, "schema_role", None), "value", None)
             if decision_role != "decisions" or paper_role != "paper_orders":
@@ -153,106 +254,113 @@ class DecisionLoop:
                 Path(decision_path).resolve() == Path(paper_path).resolve()
             ):
                 raise ValueError("split-store DecisionLoop requires distinct decisions and paper-orders databases")
+        self.context_only_mode = context_only_mode
         self.store = store
         self.decisions_store = decisions_store if decisions_store is not None else store
         self.paper_orders_store = paper_orders_store if paper_orders_store is not None else store
         # Optional provider must replay one exact native surface recording against
         # its retained Bronze/Silver evidence. Absence is deliberately fail-closed.
         self.surface_iv30_provider = surface_iv30_provider
+        # Live paper-loop entry evaluation is gated by a receipt-confirmed,
+        # point-in-time Medallion context. The relay currently asserts that
+        # contexts are not decision-eligible, so receipt alone cannot enable entries.
+        self.decision_context_provider = decision_context_provider
         self._persist_feature_snapshots = not split_store_mode
 
         plugins: list[EvidencePlugin] = []
+        if not context_only_mode:
+            if self.settings.evidence.enabled:
+                mtf = self.settings.evidence.plugins.multi_timeframe
 
-        if self.settings.evidence.enabled:
-            mtf = self.settings.evidence.plugins.multi_timeframe
-
-            if mtf.enabled:
+                if mtf.enabled:
+                    plugins.append(
+                        MultiTimeframeTrendPlugin(
+                            store=store,
+                            timeframes=mtf.timeframes,
+                            history_limit=mtf.history_limit,
+                        )
+                    )
+            if self.settings.evidence.plugins.event_risk.enabled:
                 plugins.append(
-                    MultiTimeframeTrendPlugin(
+                    EventRiskPlugin(
                         store=store,
-                        timeframes=mtf.timeframes,
-                        history_limit=mtf.history_limit,
+                        settings=self.settings.evidence.plugins.event_risk,
                     )
                 )
-        if self.settings.evidence.plugins.event_risk.enabled:
-            plugins.append(
-                EventRiskPlugin(
-                    store=store,
-                    settings=self.settings.evidence.plugins.event_risk,
-                )
-            )
 
-        if self.settings.evidence.plugins.technical_indicators.enabled:
-            plugins.append(
-                TechnicalIndicatorsPlugin(
-                    store=store,
-                    settings=self.settings.evidence.plugins.technical_indicators,
+            if self.settings.evidence.plugins.technical_indicators.enabled:
+                plugins.append(
+                    TechnicalIndicatorsPlugin(
+                        store=store,
+                        settings=self.settings.evidence.plugins.technical_indicators,
+                    )
                 )
-            )
 
-        if self.settings.evidence.plugins.volume_flow.enabled:
-            plugins.append(
-                VolumeFlowPlugin(
-                    store=store,
-                    settings=self.settings.evidence.plugins.volume_flow,
+            if self.settings.evidence.plugins.volume_flow.enabled:
+                plugins.append(
+                    VolumeFlowPlugin(
+                        store=store,
+                        settings=self.settings.evidence.plugins.volume_flow,
+                    )
                 )
-            )
 
-        if self.settings.evidence.plugins.option_positioning.enabled:
-            plugins.append(
-                OptionPositioningPlugin(
-                    store=store,
-                    settings=self.settings.evidence.plugins.option_positioning,
+            if self.settings.evidence.plugins.option_positioning.enabled:
+                plugins.append(
+                    OptionPositioningPlugin(
+                        store=store,
+                        settings=self.settings.evidence.plugins.option_positioning,
+                    )
                 )
-            )
 
-        if self.settings.evidence.plugins.market_structure.enabled:
-            plugins.append(
-                MarketStructurePlugin(
-                    store=store,
-                    settings=self.settings.evidence.plugins.market_structure,
+            if self.settings.evidence.plugins.market_structure.enabled:
+                plugins.append(
+                    MarketStructurePlugin(
+                        store=store,
+                        settings=self.settings.evidence.plugins.market_structure,
+                    )
                 )
-            )
 
-        if self.settings.evidence.enabled and self.settings.evidence.plugins.market_context.enabled:
-            plugins.append(
-                MarketContextPlugin(
-                    store=store,
-                    settings=self.settings.evidence.plugins.market_context,
+            if self.settings.evidence.enabled and self.settings.evidence.plugins.market_context.enabled:
+                plugins.append(
+                    MarketContextPlugin(
+                        store=store,
+                        settings=self.settings.evidence.plugins.market_context,
+                    )
                 )
-            )
 
-        execution_quality = self.settings.evidence.plugins.execution_quality
-        if self.settings.evidence.enabled and execution_quality.enabled:
-            plugins.append(
-                ExecutionQualityPlugin(
-                    settings=execution_quality,
+            execution_quality = self.settings.evidence.plugins.execution_quality
+            if self.settings.evidence.enabled and execution_quality.enabled:
+                plugins.append(
+                    ExecutionQualityPlugin(
+                        settings=execution_quality,
+                    )
                 )
-            )
 
-        institutional_regime = self.settings.evidence.plugins.institutional_regime
-        if self.settings.evidence.enabled and institutional_regime.enabled:
-            plugins.append(
-                InstitutionalRegimePlugin(
-                    store=store,
-                    settings=institutional_regime,
+            institutional_regime = self.settings.evidence.plugins.institutional_regime
+            if self.settings.evidence.enabled and institutional_regime.enabled:
+                plugins.append(
+                    InstitutionalRegimePlugin(
+                        store=store,
+                        settings=institutional_regime,
+                    )
                 )
-            )
 
-        if self.settings.evidence.enabled and self.settings.evidence.plugins.event_impact.enabled:
-            plugins.append(
-                EventImpactMapper(
-                    store=store,
-                    settings=self.settings.evidence.plugins.event_impact,
+            if self.settings.evidence.enabled and self.settings.evidence.plugins.event_impact.enabled:
+                plugins.append(
+                    EventImpactMapper(
+                        store=store,
+                        settings=self.settings.evidence.plugins.event_impact,
+                    )
                 )
-            )
 
         self.evidence_runner = EvidencePluginRunner(plugins)
         self.provider = provider
         self.broker = broker
         self.run_id = run_id
         self._current_strategy_eligibility: dict[str, Any] | None = None
-        self.feature_store = FeatureStore(store.conn)
+        # Cast the intentionally absent legacy services to their legacy types;
+        # context-only run_once returns before any of these can be accessed.
+        self.feature_store = cast(FeatureStore, None) if context_only_mode else FeatureStore(store.conn)
         self.decisions = DecisionRepository(self.decisions_store.conn)
         self.positions = PositionRepository(self.paper_orders_store.conn)
         self.risk = RiskEngine(
@@ -266,15 +374,23 @@ class DecisionLoop:
         self.quality_checker = DataQualityChecker(
             stale_seconds=self.settings.runtime.stale_seconds,
         )
-        self.feature_service = SpotFeatureService(
-            store=store,
-            max_age_seconds=int(self.settings.runtime.stale_seconds),
+        self.feature_service = (
+            cast(SpotFeatureService, None)
+            if context_only_mode
+            else SpotFeatureService(
+                store=store,
+                max_age_seconds=int(self.settings.runtime.stale_seconds),
+            )
         )
         self.feature_gate = feature_gate or SpotFeatureGate(
             max_age_seconds=int(self.settings.runtime.stale_seconds),
         )
         self._spot_instrument_token_resolver = spot_instrument_token_resolver or self._default_spot_token_resolver
-        self.availability_checker = FeatureAvailabilityChecker(store)
+        self.availability_checker = (
+            cast(FeatureAvailabilityChecker, None)
+            if context_only_mode
+            else FeatureAvailabilityChecker(store)
+        )
         self._live_snapshot_path = live_snapshot_path
         self.eligibility_alerts = EligibilityAlertManager(self.decisions)
         self.kill_switch = kill_switch or KillSwitch()
@@ -303,6 +419,168 @@ class DecisionLoop:
         if self.kill_switch.is_active():
             return self.handle_kill_switch()
         symbol = self.settings.market_data.default_symbol
+
+        # The live context-only consumer must establish the published context
+        # before any legacy feature/evidence read. Open positions are monitored
+        # only from complete, fresh Gold leg quotes; there is no legacy fallback.
+        if self.decision_context_provider is not None and not self.positions.get_open_strategy_positions():
+            try:
+                decision_context = self.decision_context_provider(symbol, decision_ts)
+            except Exception as exc:  # noqa: BLE001
+                decision_context = None
+                context_status = "decision_context_unavailable"
+                context_reason = f"decision_context_read_failed:{type(exc).__name__}"
+            else:
+                context_payload = decision_context.get("payload") if isinstance(decision_context, dict) else None
+                if not isinstance(context_payload, dict):
+                    context_status = "decision_context_unavailable"
+                    context_reason = "receipt_confirmed_context_missing"
+                elif (
+                    not isinstance(decision_context, dict)
+                    or context_payload.get("publication_asserted") is not True
+                    or context_payload.get("decision_eligibility_asserted") is not True
+                    or not isinstance(decision_context, dict)
+                    or decision_context.get("decision_eligibility_asserted") is not True
+                ):
+                    context_status = "decision_context_not_eligible"
+                    context_reason = "published_context_does_not_assert_decision_eligibility"
+                else:
+                    context_status = "decision_context_contract_unapproved"
+                    context_reason = "eligible_context_requires_approved_strategy_adapter"
+
+            context_audit = _build_decision_context_audit(
+                decision_context,
+                status=context_status,
+                reason=context_reason,
+                legacy_analytics_read=False,
+            )
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_context_entry_gate",
+                payload=context_audit,
+            )
+            return {
+                "status": context_status,
+                "symbol": symbol,
+                "decision_context": context_audit,
+                "legacy_analytics_read": False,
+            }
+
+        monitoring_context: dict[str, Any] | None = None
+        if self.decision_context_provider is not None:
+            try:
+                monitoring_context = self.decision_context_provider(symbol, decision_ts)
+            except Exception:  # noqa: BLE001
+                monitoring_context = None
+            monitoring_payload = (
+                monitoring_context.get("payload")
+                if isinstance(monitoring_context, dict)
+                else None
+            )
+            if (
+                isinstance(monitoring_context, dict)
+                and isinstance(monitoring_payload, dict)
+                and monitoring_payload.get("publication_asserted") is True
+                and monitoring_payload.get("decision_eligibility_asserted") is False
+                and monitoring_context.get("decision_eligibility_asserted") is False
+            ):
+                try:
+                    gold_snapshot = build_chain_snapshot_from_medallion_context(monitoring_payload)
+                    gold_features = build_market_features_from_medallion_context(monitoring_payload)
+                except MedallionStrategyContextRejected:
+                    gold_snapshot = None
+                    gold_features = None
+                if gold_snapshot is not None and gold_features is not None:
+                    open_positions = self.positions.get_open_strategy_positions()
+                    quote_keys = {
+                        (
+                            quote.instrument.option_type.value,
+                            quote.instrument.strike,
+                        )
+                        for quote in gold_snapshot.quotes
+                    }
+                    coverage_complete = bool(open_positions)
+                    for position in open_positions:
+                        leg_positions = self.positions.get_leg_positions(
+                            position.strategy_position_id
+                        )
+                        if (
+                            position.underlying != symbol
+                            or position.expiry != gold_snapshot.expiry
+                            or not leg_positions
+                            or any(
+                                (
+                                    leg.instrument.option_type.value,
+                                    leg.instrument.strike,
+                                ) not in quote_keys
+                                for leg in leg_positions
+                            )
+                        ):
+                            coverage_complete = False
+                            break
+                    gold_quality = (
+                        self.quality_checker.assess(gold_snapshot, now=decision_ts)
+                        if coverage_complete
+                        else None
+                    )
+                    if coverage_complete and gold_quality is not None and gold_quality.is_usable:
+                        outcomes, stale_marks = self._monitor_open_positions(
+                            snapshot=gold_snapshot,
+                            features=gold_features,
+                            quality=gold_quality,
+                        )
+                        context_audit = _build_decision_context_audit(
+                            monitoring_context,
+                            status="gold_context_position_monitoring",
+                            reason="complete_fresh_leg_quote_coverage",
+                            legacy_analytics_read=False,
+                        )
+                        self.decisions.save_system_event(
+                            run_id=self.run_id,
+                            event_type="decision_context_position_monitoring",
+                            payload=context_audit,
+                        )
+                        return {
+                            "status": "monitoring_open_positions_gold_context",
+                            "symbol": symbol,
+                            "position_outcomes": outcomes,
+                            "stale_marks": stale_marks,
+                            "legacy_analytics_read": False,
+                            "decision_context": context_audit,
+                        }
+
+        if getattr(self, "context_only_mode", False):
+            open_positions = self.positions.get_open_strategy_positions()
+            context_status = (
+                "decision_context_unavailable"
+                if monitoring_context is None
+                else "gold_context_position_monitoring_unavailable"
+            )
+            context_reason = (
+                "receipt_confirmed_fresh_context_unavailable"
+                if monitoring_context is None
+                else "gold_leg_quote_coverage_or_quality_incomplete"
+            )
+            context_audit = _build_decision_context_audit(
+                monitoring_context,
+                status=context_status,
+                reason=context_reason,
+                legacy_analytics_read=False,
+            )
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_context_position_monitoring_blocked",
+                payload=context_audit,
+            )
+            return {
+                "status": context_status,
+                "symbol": symbol,
+                "open_positions": len(open_positions),
+                "reason": context_reason,
+                "legacy_analytics_read": False,
+                "decision_context": context_audit,
+            }
+
         spot_feature_snapshot = self.feature_service.latest(symbol)
         provider_token = self._resolve_spot_instrument_token(symbol)
         availability = self.availability_checker.evaluate(
@@ -517,6 +795,54 @@ class DecisionLoop:
                     "open_positions": len(open_positions),
                     "position_outcomes": position_outcomes,
                     "persisted_option_rows": persisted_rows,
+                },
+            )
+
+        if self.decision_context_provider is not None:
+            try:
+                decision_context = self.decision_context_provider(symbol, decision_ts)
+            except Exception as exc:  # noqa: BLE001
+                decision_context = None
+                context_status = "decision_context_unavailable"
+                context_reason = f"decision_context_read_failed:{type(exc).__name__}"
+            else:
+                context_payload = decision_context.get("payload") if isinstance(decision_context, dict) else None
+                if not isinstance(context_payload, dict):
+                    context_status = "decision_context_unavailable"
+                    context_reason = "receipt_confirmed_context_missing"
+                elif (
+                    not isinstance(decision_context, dict)
+                    or context_payload.get("publication_asserted") is not True
+                    or context_payload.get("decision_eligibility_asserted") is not True
+                    or decision_context.get("decision_eligibility_asserted") is not True
+                ):
+                    context_status = "decision_context_not_eligible"
+                    context_reason = "published_context_does_not_assert_decision_eligibility"
+                else:
+                    context_status = "decision_context_contract_unapproved"
+                    context_reason = "eligible_context_requires_approved_strategy_adapter"
+
+            context_audit = _build_decision_context_audit(
+                decision_context,
+                status=context_status,
+                reason=context_reason,
+                legacy_analytics_read=True,
+            )
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_context_entry_gate",
+                payload=context_audit,
+            )
+            return self._finish_cycle(
+                status=context_status,
+                features=features,
+                data_quality=data_quality,
+                iv_history=iv_history,
+                extra={
+                    "decision_context": context_audit,
+                    "position_outcomes": position_outcomes,
+                    "persisted_option_rows": persisted_rows,
+                    "evidence": evidence,
                 },
             )
 

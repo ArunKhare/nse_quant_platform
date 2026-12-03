@@ -41,6 +41,7 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
             ],
         ),
         trading_calendar=cast(Any, object()),
+        decision_context_underlyings=("NIFTY",),
         native_surface_underlyings=("NIFTY",),
         kite_forward_provider=cast(Any, object()),
     )
@@ -102,6 +103,35 @@ def _schedule_store() -> duckdb.DuckDBPyConnection:
         """
     )
     conn.execute(
+        """
+        CREATE TABLE medallion_audit.instrument_processing_registry_schema_versions (
+            version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.instrument_processing_registry_schema_versions VALUES (1,?)",
+        ["medallion-instrument-processing-registry@1"],
+    )
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.instrument_processing_registry (
+            symbol VARCHAR, instrument_token BIGINT, source VARCHAR, origin_kind VARCHAR,
+            last_seen_session_date DATE, last_seen_candle_ts TIMESTAMPTZ,
+            last_seen_recorded_at TIMESTAMPTZ, active BOOLEAN,
+            first_seen_at TIMESTAMPTZ, updated_at TIMESTAMPTZ,
+            PRIMARY KEY(symbol,instrument_token)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.instrument_processing_registry VALUES (?,?,?,?,?,?,?,?,?,?)",
+        ["NIFTY",256265,"kite_rest_historical","historical_import",
+         datetime(2026,12,2).date(),datetime(2026,12,2,4,15,tzinfo=UTC),
+         datetime(2026,12,2,10,0,tzinfo=UTC),True,
+         datetime(2026,12,2,10,0,tzinfo=UTC),datetime(2026,12,2,10,0,tzinfo=UTC)],
+    )
+    conn.execute(
         "INSERT INTO medallion_audit.spot_features_gold_schedule VALUES (?,?,?,?)",
         ["NIFTY", 256265, "1" * 64, "PUBLISHED"],
     )
@@ -128,8 +158,11 @@ def _schedule_store() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_context_owner_publishes_exact_six_pins_once_and_skips_unchanged(tmp_path: Path, monkeypatch: Any) -> None:
+def test_context_owner_publishes_exact_six_pins_without_native_surface_once_and_skips_unchanged(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
     owner = _owner(tmp_path)
+    owner.native_surface_underlyings = ()
     conn = _schedule_store()
     calls: list[dict[str, Any]] = []
 

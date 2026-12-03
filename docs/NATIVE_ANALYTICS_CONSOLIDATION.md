@@ -1,7 +1,7 @@
 # Native Analytics Storage Reconciliation
 
-**Status (2026-12-02):** MD-02 implementation and local Windows QA are user-confirmed complete. The MD2-03..MD2-06 acceptance runner is implemented; operator execution against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold (QA passed), native multi-timeframe Gold (QA passed), and calibrated HAR-RV Gold v2 plus exact-pinned native VRP Gold (implementation committed; QA pending). The broader MD-03 contract remains open for native regimes and atomic common point-in-time publication. No sidecar retirement or writer cutover is authorized.  
-**Branch:** `feat/md02-native-surface-integration`  
+**Status (2026-12-03):** MD-02 implementation and focused local Windows QA are user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold and native multi-timeframe Gold (QA passed), plus calibrated HAR-RV Gold v2 and exact-pinned native VRP Gold (implementation committed; QA status remains separately tracked below). The receipt-confirmed paper-loop context-only consumer, option-chain Gold v2 quote marks and conditional Gold-backed position monitoring have focused Windows QA user-confirmed passed on 2026-12-03. The broader MD-03/Item 11 acceptance remains open, new-entry eligibility remains false, and no sidecar retirement or writer cutover is authorized.  
+**Branch:** `feat/md3-decision-context-cutover`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
 ## 1. Decision
@@ -483,3 +483,100 @@ No parallel implementation. Complete and validate each stage before advancing:
 Live and historical enriched option-stream source events now have bounded owner-managed import paths into unified `medallion.duckdb` Bronze. Exact event/envelope/payload identity, source batch/audit lineage and source clocks are preserved in durable migration receipts. Silver and Gold are built on the same owner connection. The read-only Bronze inventory reconciliation utility verifies source/target event identity, payloads, batch lineage and migration receipts. User-confirmed focused QA passed for live import, historical import and reconciliation on 2026-12-01. The source sidecars remain read-only for rollback; the standalone option-stream worker must not run concurrently with the unified owner.
 
 The live native option-chain journal integration and the owner-managed native IV30 sidecar migration/replay path are implemented. The inventory and combined reconciliation utilities are also implemented, including option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity and native IV30 Bronze/Silver replay parity. Actual source-file migration and complete inventory/reconciliation reports remain operator-run acceptance gates; backup/restore and rollback acceptance remain open. No source deletion, sidecar retirement, writer cutover or decision-eligibility change is authorized.
+
+## Live paper-loop decision-context cutover guard (2026-12-02)
+
+The live `run_paper_loop.py` now reads only receipt-confirmed immutable
+contexts through the existing `medallion_decision_context_relay.read_received_contexts`
+interface. The reader selects a context for the configured symbol only when
+its `market_as_of` and `knowledge_cutoff` are no later than the decision clock
+and its market age is within the configured runtime freshness limit. It does
+not open `medallion.duckdb` and does not read Bronze or Silver.
+
+The existing relay contract explicitly requires
+`decision_eligibility_asserted=false`. Accordingly, `DecisionLoop` audits the
+received bundle identity and fails closed for new entries when context is
+missing, stale, or not decision-eligible. With no open positions, this gate now
+runs before `SpotFeatureService`, feature availability, legacy feature stores,
+or evidence plugins are read; the audit records
+`legacy_analytics_read=false`. When positions are already open, the loop first
+tries the exact Gold context path described below. If complete, fresh quote
+marks cover every open leg at the position expiry, it monitors and evaluates
+exits from that immutable context and records `legacy_analytics_read=false`.
+If the context is missing, incomplete, stale, or does not cover every leg, the
+existing legacy monitoring path remains a compatibility fallback; the later
+entry gate still blocks new proposals and records `legacy_analytics_read=true`.
+Isolated replay and legacy compatibility runners without the live context
+provider retain their existing behavior.
+
+The decisions audit now projects exact immutable context pins without copying
+the full Gold payload: bundle ID/hash and publication sequence, market and
+knowledge clocks, feature-set version, each member build/version/payload hash,
+source-manifest hash, job ID and source pins, plus evidence registry version,
+policy snapshot ID/hash, strategy version ID, policy identity and per-family
+evaluation IDs/hashes/source pins/roles. This provides an inspectable record of
+the context considered by the live consumer even while it remains ineligible.
+
+A read-only `medallion-strategy-context-adapter@1` now validates and projects
+the six Gold families into one strategy-facing observation document:
+- option-chain aggregate spot/expiry/ATM-IV/PCR/OI/expected-move fields become
+  the option-market feature projection;
+- spot Gold daily close/realized-volatility and multi-timeframe Gold interval
+  features remain separate contextual inputs;
+- HAR-RV retains its diagnostic-only and non-gate-eligible semantics;
+- VRP retains its native gate result as evidence, not as independent trading
+  authority;
+- institutional regime retains availability/label/reason as classified context.
+
+The adapter checks exact family scope, member-level false eligibility,
+source build/evaluation/policy pin coherence, symbol coherence, and
+point-in-time clock awareness/order. It maps Gold metrics into the canonical
+`MarketFeatures` model without treating HAR-RV's diagnostic forecast as a
+gate input. Its output always sets
+`decision_eligibility_asserted=false` and `execution_ready=false`.
+
+To support safe existing-position valuation, option-chain Gold is now versioned
+as `option_chain_features@2`. Its feature context carries a complete-or-explicitly
+incomplete quote-mark projection with instrument token, trading symbol,
+expiry, strike, option type, lot size, LTP, bid/ask, volume, OI, IV/Greeks,
+source timestamp and quality status. These are projected from the exact
+normalized Silver revision; Bronze/Silver remain the source-of-truth layers.
+The adapter constructs a typed `ChainSnapshot` only when every quote mark is
+present, valid, unique and belongs to the same symbol/expiry/time cohort. The
+live loop uses that snapshot for existing-position monitoring only when every
+open leg is covered and the full quote cohort passes freshness checks. It does
+not fabricate missing marks or grant entry/exit authority; normal exit policy
+still decides whether a covered position should close.
+
+This is a staged consumer migration, **not completion of Item 11/12**. Gold
+monitoring is conditional and the legacy monitoring fallback remains active
+for uncovered or unavailable cohorts. New-entry strategy evaluation is still
+blocked by the false eligibility contract. The remaining cutover must remove
+that fallback only after all-position coverage, point-in-time replay, mark
+parity, freshness, restart, rollback and all-consumer acceptance gates pass.
+No legacy database or sidecar is deleted by this step.
+
+
+## Multi-expiry option-chain cohort contract (2026-12-02)
+
+A first, additive cohort contract is now implemented in
+`medallion_option_chain_cohort.py`. It assembles a deterministic envelope
+from exact, already-published `option_chain_features@2` revisions. It does
+not mutate those revisions or promote their observations to a new source of
+truth. Each expiry retains its Gold build ID, payload hash, source-manifest
+hash, job ID, Silver revision/context hash and Bronze recording pins.
+
+The assembler enforces a shared underlying and point-in-time cutoff, unique
+expiry revisions, valid Silver audit status, complete quote-mark projections,
+expiry/timestamp coherence, valid contract identity and globally unique
+instrument tokens across the cohort. Expiries are canonically ordered and the
+cohort ID/payload hash are deterministic. The output remains explicitly
+`decision_eligibility_asserted=false`.
+
+This is the cohort data contract and deterministic assembler only. The live
+decision-context publisher still selects one option-chain feature revision,
+and `ChainSnapshot`/position monitoring still operate on one expiry at a
+time. The cohort is not yet wired into the published context or paper-loop
+monitoring. Do not remove the snapshot-history fallback or claim multi-expiry
+monitoring coverage until owner persistence/publication, per-expiry monitoring
+integration, mark parity, freshness, restart and replay tests are complete.

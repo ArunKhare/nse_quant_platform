@@ -1,8 +1,9 @@
 """Deterministic option-chain Gold features derived only from Silver observations.
 
-Feature set v1 computes only directly available chain-level aggregates. Missing
-inputs remain NULL. No gap filling, decision eligibility, publication, or live
-trading authority is asserted.
+Feature set v2 publishes chain-level aggregates and an exact, source-linked
+quote-mark projection for paper-position valuation. Missing inputs remain NULL.
+No gap filling, decision eligibility, publication, or live trading authority is
+asserted.
 """
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ import duckdb
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
-VERSION = "option_chain_features@1"
-COMMAND = "build.option_chain_features@1"
+VERSION = "option_chain_features@2"
+COMMAND = "build.option_chain_features@2"
 FEATURE_SETS = "option_chain_feature_sets"
 FEATURE_OBSERVATIONS = "option_chain_feature_observations"
 FEATURE_ATTEMPTS = "option_chain_feature_attempts"
@@ -31,6 +32,14 @@ REQUIRED_OBSERVATION_COLUMNS = {
     "expiry",
     "strike",
     "option_type",
+    "tradingsymbol",
+    "instrument_token",
+    "lot_size",
+    "delta",
+    "gamma",
+    "vega",
+    "theta",
+    "quote_status",
     "spot",
     "ltp",
     "bid",
@@ -61,7 +70,7 @@ REQUIRED_REVISION_COLUMNS = {
 
 GOLD_CONTRACT = DatasetContract(
     "gold.option_chain_features",
-    "1",
+    "2",
     Layer.GOLD,
     WritePolicy.VERSIONED_BUILDS,
     ("build_id",),
@@ -264,6 +273,55 @@ def _feature_record(row: dict[str, Any]) -> dict[str, Any]:
         straddle = atm_call["ltp"] + atm_put["ltp"]
         if spot:
             expected_move = straddle / spot
+
+    # This is a versioned Gold serving projection of exact normalized Silver
+    # marks, not a replacement for Bronze/Silver source observations.
+    quote_marks: list[dict[str, Any]] = []
+    for observation in row["observations"]:
+        token = observation.get("instrument_token")
+        lot_size = observation.get("lot_size")
+        tradingsymbol = observation.get("tradingsymbol")
+        strike = observation.get("strike")
+        expiry = observation.get("expiry")
+        option_type = observation.get("option_type")
+        if (
+            type(token) is not int
+            or token <= 0
+            or type(lot_size) is not int
+            or lot_size <= 0
+            or not isinstance(tradingsymbol, str)
+            or not tradingsymbol
+            or not isinstance(expiry, dt.date)
+            or not isinstance(strike, (int, float))
+            or isinstance(strike, bool)
+            or option_type not in {"CE", "PE"}
+        ):
+            continue
+        quote_marks.append(
+            {
+                "ts": observation["ts"],
+                "underlying": observation["underlying"],
+                "expiry": expiry,
+                "strike": float(strike),
+                "option_type": option_type,
+                "tradingsymbol": tradingsymbol,
+                "instrument_token": token,
+                "lot_size": lot_size,
+                "spot": observation["spot"],
+                "ltp": observation["ltp"],
+                "bid": observation["bid"],
+                "ask": observation["ask"],
+                "volume": observation["volume"],
+                "oi": observation["oi"],
+                "iv": observation["iv"],
+                "delta": observation["delta"],
+                "gamma": observation["gamma"],
+                "vega": observation["vega"],
+                "theta": observation["theta"],
+                "quote_status": observation["quote_status"],
+                "quality_status": observation["quality_status"],
+            }
+        )
     return {
         "version": VERSION,
         "ts": row["ts"],
@@ -279,6 +337,8 @@ def _feature_record(row: dict[str, Any]) -> dict[str, Any]:
         "straddle": straddle,
         "expected_move": expected_move,
         "observation_count": len(row["observations"]),
+        "quote_marks": quote_marks,
+        "quote_marks_complete": len(quote_marks) == len(row["observations"]) and bool(quote_marks),
         "quality_status": row["quality_status"],
         "decision_eligibility_asserted": False,
     }
@@ -390,7 +450,8 @@ def build_option_chain_features(
         observations = silver.execute(
             f"""
             SELECT source_ordinal, ts, underlying, expiry, strike, option_type,
-                   spot, ltp, bid, ask, volume, oi, iv, quality_status
+                   tradingsymbol, instrument_token, lot_size, spot, ltp, bid, ask,
+                   volume, oi, iv, delta, gamma, vega, theta, quote_status, quality_status
             FROM {obs_table}
             WHERE revision_id=?
             ORDER BY source_ordinal
@@ -406,6 +467,9 @@ def build_option_chain_features(
             "expiry",
             "strike",
             "option_type",
+            "tradingsymbol",
+            "instrument_token",
+            "lot_size",
             "spot",
             "ltp",
             "bid",
@@ -413,6 +477,11 @@ def build_option_chain_features(
             "volume",
             "oi",
             "iv",
+            "delta",
+            "gamma",
+            "vega",
+            "theta",
+            "quote_status",
             "quality_status",
         ]
         rows = [dict(zip(names, row, strict=True)) for row in observations]

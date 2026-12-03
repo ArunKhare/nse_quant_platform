@@ -1,8 +1,9 @@
 # P1 Architecture Implementation Plan
 
 **Status:** In progress  
-**Branch:** `feat/md02-native-surface-integration`  
-**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0, approved P1 priority matrix, and migration contracts  
+**Last reconciled:** 2026-12-03  
+**Branch baseline:** `feat/md3-decision-context-cutover`  
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, approved P1 priority matrix, and migration contracts  
 **Prerequisite:** OP-01–03 and QK-01–03 code-level P0 implementation QA confirmed by user on 2026-11-29. P0 operational acceptance and data migration remain separate gates.
 
 ## 1. Target architecture
@@ -86,7 +87,7 @@ implemented in `analytics_warmup_store.py`.
   the existing warmup policy and can persist the immutable checkpoint through
   the existing Medallion audit/CAS store. The HAR-RV forecast remains
   diagnostic-only and never grants gate or decision eligibility.
-- **Multi-timeframe adapter implemented; QA pending:**
+- **Multi-timeframe adapter implemented; focused QA user-confirmed passed 2026-12-03:**
   `medallion_multi_timeframe_warmup.py` evaluates only explicitly requested
   `1m`, `15m` and `60m` scopes using the existing NSE-session-anchored
   resampler and exact as-of Silver revisions. It checks source-minute quality,
@@ -849,7 +850,7 @@ P0 operational migration/acceptance remains distinct from P1 code work:
 - Migrate approved source observations and captured RV evidence.
 - Consolidate existing standalone Bronze/Silver/Gold and native-IV30 stores.
 - Rebuild current Silver/Gold artifacts from eligible source observations.
-- Move paper-loop consumers to published Gold context.
+- Run operational acceptance for the paper-loop published Gold consumer cutover (bounded warmup, receipt delivery, freshness, new-bundle cadence, and fail-closed behavior).
 - Move dashboard consumers to the same context.
 - Verify restart/recovery, multi-process operation, freshness, replay,
   rollback and failure behavior.
@@ -1278,3 +1279,86 @@ Focused coverage QA (PowerShell):
     uv run pytest tests/data_platform/test_medallion_gold_coverage.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context_relay.py -q
     uv run ruff check src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py tests/data_platform/test_medallion_gold_coverage.py
     uv run mypy src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py
+
+### MD-03 — live paper-loop published-context consumer cutover
+
+The live scripts/run_paper_loop.py path now uses the receipt-confirmed
+published Medallion context as its only analytical input. It does not open
+market_data.duckdb, published market-state snapshots, or the legacy Quack
+market-state reader. Isolated replay remains on its separate copied
+market-data database.
+
+At startup, paper_loop performs a bounded decision-context warmup (default
+10 seconds, configurable with --context-warmup-seconds). Warmup consumes
+pending relay events into the decisions.duckdb inbox and waits for a fresh
+context with its durable receipt. A timeout or relay fault does not hold
+startup indefinitely; the consumer starts fail-closed and retries through
+its normal relay cycle.
+
+medallion_decision_context_cache.py maintains a process-local cache of the
+latest receipt-confirmed context per symbol. Cache refresh occurs only after
+a new durable receipt is written. The live runner polls the relay at the
+configurable --context-poll-seconds cadence (default 1 second), and the
+decision loop evaluates only when a new context bundle arrives. Decision-time
+reads are in-memory and freshness/point-in-time checked; no synchronous Gold
+build, Bronze/Silver read, or Medallion DuckDB access occurs in paper_loop.
+
+Decision-context publication and six-family Gold coverage use the active instrument processing registry intersected with enabled strategy underlyings. The wider analytics warmup scope uses all admitted active pairs. This decision-context scope remains independent of `native_surface.underlyings` and remains available when the owner is started with `--disable-native-surface`; native-surface capture and VRP retain their separately governed native-surface scope. Missing family pins still block atomic context publication.
+
+DecisionLoop(context_only_mode=True) does not construct legacy feature
+services, feature availability readers, or store-backed evidence plugins.
+It cannot fall through to legacy analytics. The current context contract
+continues to assert decision_eligibility_asserted=false, so new entries
+remain blocked. Existing positions are monitored and exited only when the
+published option-chain Gold family provides fresh, complete leg-level quote
+marks. If the marks are missing or incomplete, the loop records
+decision_context_position_monitoring_blocked; it does not fabricate marks
+or fall back to the transitional market-data store.
+
+Focused validation:
+
+```powershell
+uv run pytest tests/data_platform/test_medallion_decision_context_cache.py tests/strategy/test_paper_loop_decision_context.py -q
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context_cache.py src/nse_quant/strategy/decision_loop.py scripts/run_paper_loop.py tests/data_platform/test_medallion_decision_context_cache.py tests/strategy/test_paper_loop_decision_context.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context_cache.py src/nse_quant/strategy/decision_loop.py scripts/run_paper_loop.py
+```
+
+This cutover does not retire transitional market-data files or redirect any
+capture writer. Remaining item-11 acceptance includes sustained six-family
+coverage, Gold leg-level quote coverage for position monitoring, calibrated
+evidence/policy impact, and an explicitly approved strategy adapter before
+any future decision-eligibility change.
+
+## MD-03 active instrument scope and decision-path isolation
+
+Warmup instrument scope is derived from the owner-maintained
+`medallion_audit.instrument_processing_registry`, not a manually curated
+YAML symbol/token list. The registry is reconciled from successful
+`kite_rest_historical` / `historical_import` Silver 1m candle inputs in the
+latest completed regular NSE session. Both the candle-normalization audit job
+and its sealed-session ingestion parent must have successful terminal states.
+Older-only history, failed sessions and unresolved live tick-only tokens are
+excluded. The Kite native-reference pipeline is not treated as a canonical
+underlying resolver.
+
+Analytics warmup consumes the wider active processing scope. Six-family
+decision-context publication and Gold coverage use only the intersection with
+enabled strategy underlyings. Native-surface and VRP scope remains separately
+governed. Existing explicit, versioned warmup policies remain mandatory.
+
+The paper-loop relay consumer runs in a dedicated background worker with its
+own connection to the paper-loop-owned decisions store. It performs relay
+file reads, inbox receipt writes and cache refreshes away from the decision
+thread. Decision cycles perform only bounded in-memory context lookup and
+freshness validation. The cache has a bounded entry capacity and evicts the
+least-recently-used receipt context. Receipt confirmation continues not to
+assert decision or execution eligibility.
+
+
+The active registry scheduler now selects due work directly in DuckDB with
+oldest-due ordering and a hard per-cycle limit for warmup, Spot Features, MTF
+and HAR-RV. It does not load the full active universe and every persisted
+schedule row into Python dictionaries on each owner cycle. The decision-context
+cache is bounded to 1,000 records, evicts expired records and uses LRU
+replacement; relay polling, receipt writes and cache refresh remain in the
+background worker.

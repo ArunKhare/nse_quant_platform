@@ -1,6 +1,6 @@
 # Roadmap
 
-## Current architecture programme — status and sequence (2026-12-01)
+## Current architecture programme — status and sequence (2026-12-02)
 
 ### Target persistence topology
 
@@ -10,7 +10,7 @@ The target has three primary DuckDB databases:
 |---|---|---|
 | `medallion.duckdb` | Single Medallion store owner | Bronze, Silver, Gold, evidence evaluations and published decision-context bundles |
 | `decisions.duckdb` | `paper_loop` | Decisions, consumed evidence, policy snapshots and decision audit |
-| `paper_orders.duckdb` | `paper_loop` | Paper orders and lifecycle |
+| `paper_orders.duckdb` | execution runtime | Paper and live order intents, broker acknowledgements, fills, positions, exits and order lifecycle |
 
 `market_data.duckdb` is transitional and is not part of the target. Existing
 standalone Bronze/Silver/Gold and native-IV30 files must be consolidated
@@ -167,7 +167,7 @@ predictive value must be evaluated before observational items are promoted to
 active decision roles.
 
 
-### Roadmap items 9–17 — implementation reconciliation (2026-12-02)
+### Roadmap items 9–17 — implementation reconciliation (2026-12-03)
 
 The numbers and names below retain the existing roadmap labels. Status is
 based on the current branch implementation, not on whether an earlier plan
@@ -177,11 +177,11 @@ called the item planned or open.
 |---:|---|---|---|
 | 9 | Evidence Registry and Policy Framework | Partial — immutable registry and policy-bound evaluation foundation implemented | Six stable family identities, content-addressed strategy/policy snapshots and immutable source-build evaluations are persisted and verified by context read/replay. Role classifications are recorded only; calibration, correlation/double-counting and actual policy-impact evaluation remain open. |
 | 10 | Decision Evidence Bundle | Partial — policy/evaluation references bound into the immutable six-family context | Context now pins the policy snapshot and six exact evidence evaluation IDs alongside Gold member pins and freshness. It remains decision-ineligible; dashboard rendering and policy impact visibility remain open. |
-| 11 | Decision-loop migration to published Gold | Partial — consumer migration not yet cut over | Paper loop still uses legacy FeatureStore/feature-building paths. Next tranche must introduce a receipt-confirmed published-context provider and migrate analytics consumption without direct Bronze/Silver reads or synchronous builds. |
+| 11 | Decision-loop migration to published Gold | Partial — context-only consumer cutover implemented; local QA passed; sustained runtime acceptance and strategy eligibility remain open | The live runner uses a bounded in-memory cache populated by a dedicated background relay worker; relay file reads, inbox/receipt writes and cache refresh are removed from the decision-critical thread. The decision cycle performs in-memory lookup and freshness validation only. The Medallion owner discovers active analytics instruments from successfully audited latest-session Silver 1m candle pairs, applies bounded SQL due-work scheduling, and does not use a manually maintained warmup symbol/token list. Six-family contexts remain restricted to enabled strategy underlyings intersected with that active scope. The live runner no longer opens or refreshes `market_data.duckdb`, published market-state snapshots, or the legacy Quack market-state reader. `DecisionLoop` context-only mode does not instantiate legacy feature/evidence readers and does not fall back to legacy analytics. Open positions are monitored only when Gold provides fresh complete leg-quote coverage; otherwise the loop records an explicit monitoring-blocked event and takes no unsafe mark/exit action. New entries remain blocked because the current published contract asserts `decision_eligibility_asserted=false`. Production warmup remains disabled until explicit versioned policies are approved. Remaining work: sustained latency/memory/recovery tests, strategy adapter/policy approval, evidence calibration and safe position-monitoring parity. |
 
 | 12 | Legacy `market_data.duckdb` retirement | Not authorized; blocked by item 11 and migration acceptance | Keep the compatibility store and its references until every reader/writer is inventoried, consumers are cut over, exact replay/parity and recovery/rollback are accepted. No deletion or writer redirection is authorized. |
 | 13 | Data-root and candle policy | Partial | `TRADING_DATA_ROOT` rebases Parquet and Medallion roots; provider 1m intake and session-aware completed-bar resampling exist. Full path/subprocess audit, durable restart cursor, common live/offline resampling and governed official-calendar update process remain. |
-| 14 | Remaining MD-01–03, PT-01/TF-01 and EV-01 | Reconcile by existing labels; not a new workstream | MD-01 implementation and local QA are user-confirmed; operational recovery/multi-day acceptance remains. MD-02 implementation and local QA are user-confirmed; MD2-03..MD2-06 source/replay/lineage/recovery acceptance remains operator-run. MD-03 now has atomic six-family context publication, durable relay/inbox, read-only dashboard receipt visibility, continuous coverage verification and configurable family freshness assessment; freshness implementation and full local QA were user-confirmed 2026-12-02. MD-03 remains incomplete until sustained complete Gold coverage, evidence calibration/correlation analysis, dashboard policy-impact visibility and decision-loop consumer migration are accepted. PT-01 and TF-01 remain partial; EV-01 remains open for full writer/destination audit and collision protection. |
+| 14 | Remaining MD-01–03, PT-01/TF-01 and EV-01 | Reconcile by existing labels; not a new workstream | MD-01 implementation and local QA are user-confirmed; operational recovery/multi-day acceptance remains. MD-02 implementation and local QA are user-confirmed; MD2-03..MD2-06 source/replay/lineage/recovery acceptance remains operator-run. MD-03 has atomic six-family context publication, durable relay/inbox, read-only dashboard receipt visibility, continuous coverage verification and configurable family freshness assessment. The context-only consumer, active instrument processing registry, bounded SQL scheduling and background relay/cache worker are implemented on the MD-03 branch; local tests and QA were user-confirmed passed on 2026-12-03. Sustained runtime acceptance remains operator-run. MD-03 remains incomplete until sustained complete Gold coverage, evidence calibration/correlation analysis, dashboard policy-impact visibility and strategy/policy decision eligibility are accepted. PT-01 and TF-01 remain partial; EV-01 remains open for full writer/destination audit and collision protection. |
 | 15 | Decision Intelligence Dashboard | Partial — shared published-context visibility implemented | The Dash console reads receipt-confirmed immutable context from the same relay event delivered to `paper_loop`, without opening either DuckDB or deriving decisions. It displays the six exact family build IDs, bundle identity, market/knowledge cutoffs and receipt time, and explicitly shows decision eligibility as FALSE. It does not yet display the per-family freshness assessment, evidence evaluation results or strategy/policy impact; those remain required for the full decision-intelligence view. |
 | 16 | Documentation and governance | Ongoing | Charter, migration contracts, implementation plans and roadmap exist. Their status statements and acceptance distinctions are being reconciled; keep the requirement crosswalk and source-of-truth hierarchy current. |
 | 17 | Evidence calibration and research | Partial | Evidence plugins, experiments, walk-forward validation, robustness and regime-review foundations exist. Formal evidence-family calibration, correlation/double-counting analysis and incremental predictive-value acceptance remain. |
@@ -211,6 +211,64 @@ hot copies. Unacknowledged events, malformed/conflicting files, paper-loop
 inbox rows, Medallion outbox audit rows and immutable context bundles are
 never compacted. Archive retention is indefinite. The policy defaults
 disabled pending operator review of archive storage and recovery.
+
+## Low-latency decision and dual-mode execution — first event-transport tranche implemented; hot path incomplete
+
+The execution target supports both paper trading and live Kite broker execution
+through one shared event-driven decision and pre-trade risk path. Paper remains
+the default mode. Live mode remains disabled until the actual broker adapter,
+risk/authorization controls, reconciliation, recovery and operational
+acceptance are complete and separately authorized.
+
+The target design is documented in
+`docs/LOW_LATENCY_DECISION_AND_DUAL_EXECUTION_ARCHITECTURE.md` and charter
+1.3.0. Its core requirements are:
+
+- Event-driven market-event evaluation; the 15-second decision cadence is
+  supervisory/slow-cycle only, not the hot path.
+- A single Kite feed owner fans normalized, sequenced events to a bounded
+  low-latency decision transport and the durable Medallion capture handoff.
+- The decision runtime updates hot in-memory market state incrementally and
+  consumes the latest atomically published, immutable Gold context. It never
+  waits for Bronze/Silver/Gold work or performs historical scans/analytics
+  rebuilds during decision evaluation.
+- Mandatory warmup is scoped by instrument, analytics family and timeframe.
+  Restart reconstructs from durable Bronze/Silver; READY does not grant
+  strategy eligibility or execution authorization.
+- Paper and live modes share strategy evaluation, risk checks, immutable
+  order intents, position semantics and audit identity. Exactly one execution
+  adapter is selected per process/session.
+- Live execution requires actual authenticated Kite API integration,
+  idempotent order submission, partial-fill and cancellation lifecycle,
+  funds/margin controls, broker order/trade/position reconciliation, kill
+  switch, restart recovery and explicit session authorization.
+- Feed gaps, stale data/context/risk state, warmup failures, broker ambiguity
+  or reconciliation mismatches fail closed for new risk-increasing orders.
+- Tick-to-decision and tick-to-broker-ack latency are separately instrumented;
+  numeric P50/P95/P99 SLOs are set only after representative target-environment
+  measurements.
+
+Current implementation gap: the paper runner remains paper-only; KiteBroker
+is a non-executing placeholder; and the native controlled-execution gateway
+returns a placeholder order identity rather than placing an order. A first
+transport tranche now provides bounded normalized event ingress, an
+authenticated IPv4-loopback TCP publisher/receiver, session sequence checks,
+fault latching and paper-loop wake-ups from KiteTicker events. The paper loop
+still evaluates only against a newly published market-state snapshot; direct
+incremental tick-state evaluation, hot-state recovery/resynchronization,
+warmup-gated strategy runtime and latency measurements remain incomplete.
+Transport is disabled by default and requires the same configured token in
+both processes. Durable capture remains independent and continues if the
+decision transport degrades. Existing P4 governance/completion envelopes do
+not prove working broker integration or production acceptance.
+
+Delivery order is sequential: complete streaming ingress and recovery
+(including operator resynchronization acceptance); hot-state and immutable
+context serving; warmup-gated incremental decision runtime; shared order-intent
+and paper lifecycle; actual Kite live adapter and broker event
+lifecycle; risk/authorization/reconciliation/recovery acceptance; shadow and
+paper soak; then separately authorized limited live pilot. No live enablement
+is implied by documentation, code completion, or unit tests alone.
 
 ## Milestone 1 — Paper decision loop
 
@@ -435,13 +493,34 @@ complete NSE trading days and retain auditable evidence for every stage.
 - Independent governance/namespace authority and real lifecycle evidence.
 - Complete required native strategy/analytics inputs and operational acceptance.
 
-## Milestone 3 — Controlled execution
+## Milestone 3 — Controlled execution (paper and live)
 
-- Kite order placement behind an explicit, separately enabled configuration.
-- Order reconciliation.
-- Margin checks.
-- Partial-fill handling.
-- Rule-based exits and post-trade thesis monitoring.
+**Target:** one shared decision/risk/order-intent path with separately selected
+paper and live broker adapters. Paper remains default; live remains disabled
+until all operational gates and explicit session authorization pass.
+
+- Event-driven, low-latency market-event decision runtime and measured
+  tick-to-decision/tick-to-broker-ack latency.
+- Shared immutable order-intent contract and execution-mode router.
+- Paper lifecycle parity: idempotency, acknowledgements, partial fills,
+  cancellations, fees/slippage, positions, exits and reconciliation.
+- Actual authenticated Kite order placement, modification and cancellation;
+  broker order/trade/position/funds/margin updates and recovery.
+- Stable client idempotency identity and safe handling of ambiguous submit
+  outcomes; no blind resubmission.
+- Pre-trade risk, margin, exposure, liquidity, price collars and session-level
+  authorization; persistent kill switch and emergency risk-reduction policy.
+- Startup/reconnect/continuous broker reconciliation; mismatch blocks new
+  risk-increasing orders.
+- Shadow evaluation and representative paper soak before a separately
+  authorized, tightly limited live pilot.
+
+**Current status:** authenticated TCP event transport and snapshot-gated
+paper-loop wake-up are implemented in code; direct incremental event-driven
+evaluation and measured latency remain incomplete. Actual live Kite order API
+integration is not implemented. The current KiteBroker and controlled-execution
+gateway are not production broker integration. Governance P4 envelopes are
+not operational proof.
 
 ## Milestone 4 — Expansion
 

@@ -221,11 +221,12 @@ class MarketDataProviderRegistry:
 
 
 def kite_market_data_capabilities(intervals: tuple[str, ...] = ()) -> tuple[ProviderCapability, ...]:
-    """Capabilities currently implemented by Kite; no historical options backfill."""
+    """Kite snapshot, WebSocket quote-stream and candle capabilities; no historical options backfill."""
     return (
-        ProviderCapability(("index", "equity"), ("spot_quote",), ("snapshot",)),
+        ProviderCapability(("index", "equity"), ("spot_quote",), ("snapshot", "streaming")),
         ProviderCapability(("index", "equity"), ("historical_ohlcv",), ("historical",), intervals),
         ProviderCapability(("index_options", "equity_options"), ("option_chain_snapshot",), ("snapshot",)),
+        ProviderCapability(("index_options", "equity_options"), ("option_quote",), ("streaming",)),
     )
 
 

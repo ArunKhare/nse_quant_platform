@@ -1,6 +1,8 @@
-"""Tests for option-chain Gold feature set v1."""
+"""Tests for option-chain Gold feature set v2."""
 
 from __future__ import annotations
+
+import json
 
 import duckdb
 import pytest
@@ -54,10 +56,14 @@ def _insert_revision(silver, revision_id):
              underlying,expiry,strike,option_type,tradingsymbol,instrument_token,lot_size,
              spot,ltp,bid,ask,volume,oi,iv,delta,gamma,vega,theta,quote_status,payload_json,
              quality_status,quality_reason,recorded_at)
-            VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,NULL,NULL,NULL,100.0,1.0,1.0,1.0,0,?,?,NULL, \
-            NULL,NULL,NULL,'missing','{}','VALID',NULL,now())
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,100.0,1.0,1.0,1.0,0,?,?,NULL, \
+            NULL,NULL,NULL,'VALID','{}','VALID',NULL,now())
             """,
-            [revision_id, ordinal, "s", "c", "e", "f", "l", "2026-01-01", "NIFTY", strike, kind, oi, iv],
+            [
+                revision_id, ordinal, "s", "c", "e", "f", "l", "2026-01-01",
+                "NIFTY", "2026-01-29", strike, kind, f"NIFTY26JAN{int(strike)}{kind}",
+                1000 + ordinal, 25, oi, iv,
+            ],
         )
 
 
@@ -71,6 +77,8 @@ def test_builds_deterministic_features(tmp_path):
     row = target.execute("SELECT feature_context FROM gold.gold.option_chain_feature_sets").fetchone()
     assert row is not None
     assert b'"atm_iv"' in row[0]
+    assert b'"quote_marks_complete":true' in row[0]
+    assert b'"instrument_token":1000' in row[0]
 
 
 def test_rejects_count_mismatch(tmp_path):
@@ -82,3 +90,28 @@ def test_rejects_count_mismatch(tmp_path):
     )
     with pytest.raises(ValueError, match="SILVER_OBSERVATION_COUNT_MISMATCH"):
         build_option_chain_features(silver, target, actor_id="tester", code_revision="test")
+
+
+
+def test_quote_mark_projection_is_incomplete_when_contract_identity_is_missing(tmp_path):
+    silver, target = _setup(tmp_path)
+    _insert_revision(silver, "c" * 64)
+    silver.execute(
+        """
+        UPDATE silver.silver.option_stream_observations
+        SET instrument_token=NULL
+        WHERE revision_id=? AND source_ordinal=1
+        """,
+        ["c" * 64],
+    )
+
+    build_option_chain_features(silver, target, actor_id="tester", code_revision="test")
+    row = target.execute(
+        "SELECT feature_context FROM gold.gold.option_chain_feature_sets"
+    ).fetchone()
+    assert row is not None
+    document = json.loads(bytes(row[0]))
+    feature = document["feature"]
+    assert feature["observation_count"] == 2
+    assert len(feature["quote_marks"]) == 1
+    assert feature["quote_marks_complete"] is False

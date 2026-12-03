@@ -37,6 +37,7 @@ from nse_quant.integrations.kite_auth import get_authenticated_kite
 
 from ..core.settings import get_settings
 from ..features.feature_store import FeatureStore
+from ..market_data.decision_event_transport import DecisionEventPublisher
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
 from ..market_data.market_state_history import publish_market_state_history
@@ -555,6 +556,7 @@ def main() -> int:
     aggregator = SpotMinuteBarAggregator()
     completed_spot_candles: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
+    decision_event_publisher: DecisionEventPublisher | None = None
     heartbeat: RedisProcessHeartbeatWorker | None = None
     stream_final_status = "failed"
     data_root = store.path.parent.parent
@@ -705,6 +707,15 @@ def main() -> int:
             )
             print("Authorized Quack market-state service enabled:", quack_uri)
 
+        if settings.decision_event_transport.enabled:
+            decision_event_publisher = DecisionEventPublisher(
+                host=settings.decision_event_transport.host,
+                port=settings.decision_event_transport.port,
+                token=str(settings.decision_event_transport.token),
+                session_id=run_id,
+                maxsize=settings.decision_event_transport.max_queue_size,
+            )
+
         snapshots = provider.get_chain_snapshots()
         if not snapshots:
             raise RuntimeError("Kite provider returned no option-chain snapshots")
@@ -779,6 +790,7 @@ def main() -> int:
 
         def on_ticks(client, ticks):
             received_at = datetime.now(UTC)
+            decision_events: list[tuple[int, dict[str, Any]]] = []
             _submit_capture_intake_ticks(
                 capture_intake_worker,
                 ticks,
@@ -788,7 +800,10 @@ def main() -> int:
                 for raw_tick in ticks:
                     token = int(raw_tick["instrument_token"])
                     quote = normalize_tick(raw_tick, received_at)
-                    state[token] = quote.model_dump(mode="json")
+                    normalized_quote = quote.model_dump(mode="json")
+                    state[token] = normalized_quote
+                    if decision_event_publisher is not None:
+                        decision_events.append((token, normalized_quote))
                     if token == spot_token:
                         completed_spot_candles.extend(
                             aggregator.update(
@@ -797,16 +812,32 @@ def main() -> int:
                             )
                         )
 
+            if decision_event_publisher is not None:
+                for instrument_token, normalized_quote in decision_events:
+                    decision_event_publisher.publish(
+                        instrument_token,
+                        normalized_quote,
+                        received_at=received_at,
+                    )
+
         ws.on_connect = on_connect
         ws.on_ticks = on_ticks
-        ws.on_error = lambda *args: connected.clear()
-        ws.on_close = lambda *args: connected.clear()
+
+        def on_stream_fault(*args: Any) -> None:
+            connected.clear()
+            if decision_event_publisher is not None:
+                decision_event_publisher.latch_fault("KITE_STREAM_DISCONNECTED")
+
+        ws.on_error = on_stream_fault
+        ws.on_close = on_stream_fault
         ws.connect(threaded=True)
 
         end = time.monotonic() + args.seconds
         next_publication = 0.0
         next_historical_candle_poll = 0.0
         while time.monotonic() < end:
+            if decision_event_publisher is not None and decision_event_publisher.fault is not None:
+                print("Decision event channel degraded; durable capture continues:", decision_event_publisher.fault)
             time.sleep(1)
             heartbeat = _publish_optional_redis_heartbeat(heartbeat, "running")
             with lock:
@@ -1176,6 +1207,8 @@ def main() -> int:
         stream_final_status = "stopped"
     finally:
         try:
+            if decision_event_publisher is not None:
+                decision_event_publisher.close()
             if ws is not None:
                 ws.close()
         finally:
