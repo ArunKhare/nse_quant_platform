@@ -194,6 +194,23 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
         assert report["backtest_execution_attempted"] is False
         assert report["decision_eligibility_asserted"] is False
         assert report["execution_authorized"] is False
+
+        conn.execute(
+            "UPDATE medallion_audit.job_events SET state='FAILED' "
+            "WHERE job_id='normalize-1' AND event_index=3"
+        )
+        failed_report = _report(conn)
+        for key in (
+            "historical_spot_features_coverage",
+            "historical_multi_timeframe_coverage",
+            "historical_har_rv_coverage",
+        ):
+            coverage = failed_report[key]
+            assert coverage["all_observed_builds_replay_verified"] is False
+            assert coverage["failed_build_count"] == 1
+            assert "SOURCE_INGEST_NORMALIZATION_LINEAGE_INVALID" in str(
+                coverage["sessions"]
+            )
     finally:
         conn.close()
 
