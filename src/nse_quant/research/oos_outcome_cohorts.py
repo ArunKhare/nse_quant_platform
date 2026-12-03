@@ -107,11 +107,12 @@ def validate_backtest_session_coverage(
     if not session_calendar or session_calendar != sorted(set(session_calendar)):
         raise CohortInputError("governed_session_calendar_not_unique_and_chronological")
 
+    expected_sessions = set(session_calendar)
     counts: dict[date, int] = defaultdict(int)
     for row_number, row in enumerate(decisions, start=2):
         stamp = _aware(row.get("ts"), "decision_ts")
         session = stamp.astimezone(timezone).date()
-        if session not in session_calendar:
+        if session not in expected_sessions:
             raise CohortInputError(f"backtest_decision_session_not_in_governed_calendar_row_{row_number}")
         counts[session] += 1
 
