@@ -437,16 +437,31 @@ def attach_modeled_costs(
     assignments: list[dict[str, Any]],
     costs: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Attach modeled costs; never relabel gross P&L as actual net P&L."""
+    """Attach modeled costs without dropping unresolved outcomes or inventing net P&L."""
     output: list[dict[str, Any]] = []
     for row in assignments:
         trade_id = str(row["proposal_id"])
         if trade_id not in costs:
-            raise CohortInputError(f"modeled_costs_missing_for_{trade_id}")
+            raise CohortInputError(f"modeled_cost_assessment_missing_for_{trade_id}")
         cost = costs[trade_id]
+        if cost.get("cost_model_status") != "COMPLETE_ESTIMATED_EXIT_MARK_NOT_EXECUTED_FILL":
+            output.append(
+                {
+                    **row,
+                    **cost,
+                    "modeled_cost_available": False,
+                    "modeled_net_pnl": None,
+                    "modeled_net_pnl_is_estimate": False,
+                    "actual_net_pnl": None,
+                    "actual_net_pnl_available": False,
+                    "decision_eligibility_asserted": False,
+                    "execution_authorized": False,
+                }
+            )
+            continue
         try:
             gross = float(row["gross_realized_pnl"])
-        except (TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError) as exc:
             raise CohortInputError(f"gross_realized_pnl_missing_for_{trade_id}") from exc
         if not math.isfinite(gross):
             raise CohortInputError(f"gross_realized_pnl_invalid_for_{trade_id}")
@@ -454,6 +469,7 @@ def attach_modeled_costs(
             {
                 **row,
                 **cost,
+                "modeled_cost_available": True,
                 "modeled_net_pnl": round(gross - float(cost["modeled_cost_total"]), 8),
                 "modeled_net_pnl_is_estimate": True,
                 "actual_net_pnl": None,
