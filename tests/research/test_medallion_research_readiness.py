@@ -9,8 +9,12 @@ import duckdb
 import pytest
 
 from nse_quant.core.settings import Settings
-from nse_quant.data_platform import medallion_india_vix_history, medallion_regime_assembler, medallion_regime_gold
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import (
+    medallion_india_vix_history,
+    medallion_regime_assembler,
+    medallion_regime_gold,
+)
 from nse_quant.research.institutional_regime_v5 import DailyValue, PriceDiagnostics
 from nse_quant.research.medallion_research_readiness import (
     _institutional_regime_source_replay,
