@@ -1302,7 +1302,7 @@ decision loop evaluates only when a new context bundle arrives. Decision-time
 reads are in-memory and freshness/point-in-time checked; no synchronous Gold
 build, Bronze/Silver read, or Medallion DuckDB access occurs in paper_loop.
 
-Decision-context publication and six-family Gold coverage iterate the explicit `medallion.warmup.instruments` registry. This scope is independent of `native_surface.underlyings` and remains active when the owner is started with `--disable-native-surface`; native-surface capture, VRP and regime producers retain their own native-surface scope. Missing family pins still block atomic context publication.
+Decision-context publication and six-family Gold coverage use the active instrument processing registry intersected with enabled strategy underlyings. The wider analytics warmup scope uses all admitted active pairs. This decision-context scope remains independent of `native_surface.underlyings` and remains available when the owner is started with `--disable-native-surface`; native-surface capture and VRP retain their separately governed native-surface scope. Missing family pins still block atomic context publication.
 
 DecisionLoop(context_only_mode=True) does not construct legacy feature
 services, feature availability readers, or store-backed evidence plugins.
