@@ -466,19 +466,32 @@ def _market_state_payload(
     }
 
 
+def _open_operational_store(*, capture_only: bool) -> Any | None:
+    """Keep the transitional store opt-in; capture-only must never create/open it."""
+    if capture_only:
+        return None
+    return open_market_data_store(require_existing=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
     parser.add_argument("--warmup-from", default=None)
     parser.add_argument("--warmup-to", default=None)
     parser.add_argument("--candle-poll-seconds", type=int, default=60)
+    parser.add_argument(
+        "--capture-only",
+        action="store_true",
+        help="Capture provider observations to durable journals/Medallion without the transitional operational DB",
+    )
     args = parser.parse_args()
     if args.candle_poll_seconds < 30:
         raise ValueError("--candle-poll-seconds must be at least 30")
     settings = get_settings()
+    data_root = Path(settings.medallion.root_path).expanduser().parent
 
     process_lock = OperationalProcessLock(
-        market_data_store_path().with_suffix(".lock"),
+        data_root / "kite_stream.lock",
         role="kite_stream",
     )
     process_lock.acquire()
@@ -520,8 +533,7 @@ def main() -> int:
             raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
         historical_provider: HistoricalCandleProvider = provider
 
-        # The legacy market-data DB is transitional. Never recreate it implicitly.
-        store = open_market_data_store(require_existing=True)
+        store = _open_operational_store(capture_only=args.capture_only)
     except BaseException:
         process_lock.release()
         raise
@@ -532,7 +544,6 @@ def main() -> int:
     decision_event_publisher: DecisionEventPublisher | None = None
     heartbeat: RedisProcessHeartbeatWorker | None = None
     stream_final_status = "failed"
-    data_root = store.path.parent.parent
     status_path = data_root / "market_data" / "latest_stream.json"
     market_state_root = data_root / "market_state"
     medallion_capture_enabled = settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
@@ -667,7 +678,7 @@ def main() -> int:
             ttl_seconds=90,
         )
         quack_publisher: MarketStateSnapshotPublisher | None = None
-        if settings.quack.enabled:
+        if store is not None and settings.quack.enabled:
             quack_publisher = MarketStateSnapshotPublisher(store.conn)
             quack_publisher.initialize()
             quack_uri, _ = serve(
@@ -700,6 +711,8 @@ def main() -> int:
 
         if historical_provider is not None and warmup_from is not None and warmup_to is not None:
             for interval in settings.market_data.candle_intervals:
+                if args.capture_only and interval != "1m":
+                    continue
                 candles = historical_provider.get_historical_candles(
                     symbol=provider.underlying,
                     interval=interval,
@@ -738,18 +751,22 @@ def main() -> int:
                                 historical_candle_capture.submitted_count
                             )
                             print(f"Journaled completed provider 1m candles: {submitted}")
-                    persisted = store.write_spot_candles(
-                        candles=candles,
-                        symbol=provider.underlying,
-                        instrument_token=spot_token,
-                        interval=interval,
-                    )
-                    print(f"Warm-up {provider.underlying} {interval}: fetched={len(candles)} persisted={persisted}")
-            store.refresh_latest_spot_feature(
-                symbol=provider.underlying,
-                instrument_token=spot_token,
-                as_of=datetime.now(UTC),
-            )
+                    if store is not None:
+                        persisted = store.write_spot_candles(
+                            candles=candles,
+                            symbol=provider.underlying,
+                            instrument_token=spot_token,
+                            interval=interval,
+                        )
+                        print(f"Warm-up {provider.underlying} {interval}: fetched={len(candles)} persisted={persisted}")
+                    else:
+                        print(f"Capture-only warm-up {provider.underlying} {interval}: provider_journaled={len(completed_candles)}")
+            if store is not None:
+                store.refresh_latest_spot_feature(
+                    symbol=provider.underlying,
+                    instrument_token=spot_token,
+                    as_of=datetime.now(UTC),
+                )
 
         ws = KiteTicker(
             settings.secrets.kite_api_key,
@@ -818,7 +835,7 @@ def main() -> int:
                 completed = list(completed_spot_candles)
                 completed_spot_candles.clear()
 
-            if completed:
+            if completed and store is not None:
                 rows_written = store.write_spot_candles(
                     candles=completed,
                     symbol=provider.underlying,
@@ -842,15 +859,17 @@ def main() -> int:
                     now=capture_ts,
                     rate=settings.analytics.risk_free_rate,
                 )
-                store.write_option_stream(run_id, snapshot, current)
+                if store is not None:
+                    store.write_option_stream(run_id, snapshot, current)
 
-            store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
-            _persist_option_feature_snapshot(
-                store=store,
-                run_id=run_id,
-                snapshots=snapshots,
-                spot_token=spot_token,
-            )
+            if store is not None:
+                store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
+                _persist_option_feature_snapshot(
+                    store=store,
+                    run_id=run_id,
+                    snapshots=snapshots,
+                    spot_token=spot_token,
+                )
 
             monotonic_now = time.monotonic()
             if (
@@ -1113,7 +1132,7 @@ def main() -> int:
                 },
             )
 
-            if time.monotonic() >= next_publication:
+            if store is not None and time.monotonic() >= next_publication:
                 try:
                     history_manifest = publish_market_state_history(
                         store,
@@ -1236,7 +1255,7 @@ def main() -> int:
                             capture_audit_conn.close()
                     finally:
                         try:
-                            if quack_uri is not None:
+                            if store is not None and quack_uri is not None:
                                 try:
                                     store.conn.execute("CALL quack_stop(?)", [quack_uri])
                                 except Exception as exc:  # noqa: BLE001
@@ -1246,7 +1265,8 @@ def main() -> int:
                                     )
                         finally:
                             try:
-                                store.close()
+                                if store is not None:
+                                    store.close()
                             finally:
                                 try:
                                     process_lock.release()
