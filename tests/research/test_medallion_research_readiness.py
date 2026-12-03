@@ -127,6 +127,44 @@ def test_option_chain_source_absence_is_reported_without_inventing_coverage() ->
         conn.close()
 
 
+def test_native_iv30_source_absence_is_reported_without_claiming_coverage() -> None:
+    conn = _connection()
+    try:
+        before = conn.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        coverage = _report(conn)["historical_native_iv30_coverage"]
+        after = conn.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        assert before == after
+        assert coverage["source_available"] is False
+        assert coverage["all_observed_surfaces_replay_verified"] is False
+        assert coverage["surface_completeness_asserted"] is False
+        assert "silver.s2_surface_variants" in coverage["missing_tables"]
+        assert "NO_NATIVE_IV30_SURFACE_OBSERVATIONS" not in coverage["reason"]
+    finally:
+        conn.close()
+
+
+def test_native_iv30_surface_schema_mismatch_fails_closed() -> None:
+    conn = _connection()
+    try:
+        conn.execute("CREATE SCHEMA bronze")
+        conn.execute("CREATE TABLE bronze.event_variants (placeholder INTEGER)")
+        conn.execute("CREATE TABLE bronze.ingest_batches (placeholder INTEGER)")
+        conn.execute("CREATE TABLE bronze.input_artifacts (placeholder INTEGER)")
+        conn.execute("CREATE TABLE silver.s2_surface_variants (scope VARCHAR)")
+        conn.execute("CREATE TABLE medallion_audit.capture_session_receipts (placeholder INTEGER)")
+        coverage = _report(conn)["historical_native_iv30_coverage"]
+        assert coverage["source_available"] is True
+        assert coverage["schema_compatible"] is False
+        assert coverage["all_observed_surfaces_replay_verified"] is False
+        assert coverage["reason"] == "NATIVE_IV30_SURFACE_SCHEMA_MISMATCH"
+    finally:
+        conn.close()
+
+
 def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
     conn = _connection()
     try:
