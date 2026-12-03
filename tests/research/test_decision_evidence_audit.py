@@ -76,7 +76,7 @@ def test_decision_store_fails_closed_for_receipt_hash_mismatch() -> None:
         conn.execute(
             """
             INSERT INTO decision_context_inbox
-            VALUES ('bundle-1','bundle-1','NIFTY',1,?, ?, CURRENT_TIMESTAMP,'paper-loop',FALSE)
+            VALUES ('bundle-1','bundle-1','NIFTY',1,?, ?, CURRENT_TIMESTAMP,'paper_loop',FALSE)
             """,
             ["0" * 64, '{"bundle_id":"bundle-1","symbol":"NIFTY"}'],
         )
