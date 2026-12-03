@@ -173,16 +173,56 @@ collapsed into one retirement target.
 | `operational/market_data.duckdb` | `src/nse_quant/market_data/kite_stream.py` opens `open_market_data_store()` and persists option-chain snapshots, spot candles/features and related capture state while also submitting durable journal observations | Move every required provider observation to the durable journal/Medallion intake path; verify exact source clocks, quote/chain completeness and capture durability without the DuckDB writer |
 | Published market-state snapshot facade | Non-replay `scripts/run_paper_loop.py` reads the published JSON/Quack state and opens an in-memory, read-only `SnapshotMarketDataStore` over immutable Parquet history; `PersistedChainSnapshotProvider` is used only for isolated replay | Replace legacy snapshot-history feature/analytics reads with exact Gold context and published Medallion history; preserve replay isolation |
 | `operational/market_data.duckdb` | `kite_stream` is the sole writer and uses it for spot candles/features, option-stream rows, chain summaries and feature snapshots; it also reads these tables to build the immutable market-state Parquet/JSON/Quack publication | Move all required live observations and historical candle capture to the durable Medallion intake, rebuild state/history from Medallion, and remove the writer only after capture parity and downstream reader cutover |
-| Published snapshot fallback in `DecisionLoop` | `DecisionLoop` still constructs `FeatureStore`, `SpotFeatureService`, and `FeatureAvailabilityChecker`; it can monitor open positions from fresh complete Gold v2 quote marks, but retains the immutable legacy snapshot-history analytics fallback for uncovered cohorts and uses the false-eligibility gate to block new entries | Complete all-position expiry/quote coverage and mark parity, remove the snapshot-history fallback, and remove direct legacy feature/availability/analytics reads only after replay/freshness/rollback acceptance |
+| Legacy-compatible `DecisionLoop` mode | The non-replay `scripts/run_paper_loop.py` path uses `context_only_mode=True`, passes no market-data store, and supplies the receipt-confirmed context cache. In that mode the loop does not instantiate `FeatureStore`, `SpotFeatureService`, `FeatureAvailabilityChecker` or legacy evidence plugins. Replay/compatibility entry points still retain the legacy services. | Keep the supported non-replay runner on the context-only contract; validate receipt, exact pins, freshness, position-mark coverage and fail-closed behavior. Quarantine or replace compatibility runners before global legacy retirement |
 | Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` still instantiate the legacy default store and construct the legacy `DecisionLoop` without split-store ownership or a Medallion context provider | Retire or explicitly quarantine these compatibility entry points after a supported runner replaces them; verify dashboard and operational scripts no longer depend on the default monolith |
 
-The current live paper-loop guard is a staged safety boundary: with no
-open positions it blocks before legacy feature reads; with existing positions
-it uses Gold v2 quote marks only when every open leg is covered by one fresh
-point-in-time cohort, otherwise it retains the immutable snapshot-history
-monitoring fallback. The non-replay paper loop does not open
-`operational/market_data.duckdb` directly; the active `kite_stream` writer and
-its market-state history/Quack publication remain the retirement blockers.
+### 4.0.2 Context-only paper consumer boundary — 2026-12-04
+
+The supported non-replay `scripts/run_paper_loop.py` path now constructs
+`DecisionLoop` with `store=None`, independent `decisions.duckdb` and
+`paper_orders.duckdb` stores, a receipt-confirmed
+`MedallionDecisionContextCache` provider and `context_only_mode=True`.
+The constructor rejects a market-data store, a missing context provider,
+missing operational stores or aliased operational connections in this mode.
+
+In context-only mode, `DecisionLoop` does not construct the legacy
+`FeatureStore`, `SpotFeatureService`, `FeatureAvailabilityChecker` or
+store-backed evidence plugins. With no open positions it requires a fresh
+receipt-confirmed context before proceeding; the current context contract
+asserts `decision_eligibility_asserted=false`, so the loop records
+`decision_context_not_eligible` and submits no order. With open positions it
+uses only complete, fresh Gold leg-quote coverage. Missing, stale or incomplete
+context records a monitoring-blocked event; it does not fall back to legacy
+snapshot-history analytics. The context audit persists the bundle ID,
+payload hash, publication sequence, Gold member build/payload pins, policy
+snapshot identity and evidence evaluation pins. The paper runner uses
+`PaperBroker`; this path does not authorize live execution.
+
+Focused regression coverage has been added in
+`tests/strategy/test_decision_loop.py` for receipt-cache-to-consumer flow,
+all six family/evaluation pin projections, no legacy feature-reader
+construction, ineligible-context entry blocking, no order submission and
+open-position fail-closed behavior when Gold context is unavailable. This is
+code-level consumer-boundary evidence, not a substitute for target-Windows QA
+or operational acceptance with the real Medallion owner, relay, runner and
+dashboard.
+
+This boundary does **not** establish global retirement readiness:
+`kite_stream` still opens `operational/market_data.duckdb`, writes legacy
+spot/option/feature state and builds the market-state history/Quack publication.
+The older `core.loop.py` / `run_platform.py` compatibility paths also retain
+the default `DuckDBStore()` and legacy `DecisionLoop` construction. These
+writers/readers and their data contracts must be migrated, stopped or
+explicitly quarantined under the existing migration gates.
+
+**Retirement remains unauthorized.** Do not unlink, truncate, rename, redirect,
+or stop initializing either store until every reader/writer is inventoried,
+source-family reconciliation is clean, capture parity is accepted, the
+supported consumer and dashboard pass exact replay/freshness/position-mark
+acceptance, a verified backup/restore and rollback rehearsal is accepted, and
+a read-only final preflight confirms no active writer/reader dependency. The
+operator-reported empty state for `market_data.duckdb` is not sufficient:
+current code can recreate the file and write to it.
 
 **Retirement remains unauthorized.** Do not unlink, truncate, rename, redirect,
 or stop initializing either store as part of this tranche until each consumer
