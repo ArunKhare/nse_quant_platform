@@ -28,7 +28,7 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records, replay_snapshot
 from nse_quant.research.institutional_regime_v5 import DailyValue
 
-REPORT_VERSION = "medallion-research-preflight@4"
+REPORT_VERSION = "medallion-research-preflight@5"
 MAX_SESSION_COUNT = 1_000
 MAX_CANDLE_ROWS = 2_000_000
 MAX_OPTION_CHAIN_SNAPSHOTS = 20_000
