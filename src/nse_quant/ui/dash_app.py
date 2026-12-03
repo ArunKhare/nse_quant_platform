@@ -879,7 +879,7 @@ def _gold_result_rows(family: str, payload: Any) -> list[list[str]]:
                 rows.append(
                     [
                         f"{timeframe} trend / change",
-                        f"{features.get('trend', '—')} / {format_number(features.get('change'), 4)}",
+                        f"{features.get('trend', '—')} / {format_number(features.get('relative_change'), 4)}",
                     ]
                 )
                 rows.append(
