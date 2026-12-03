@@ -48,8 +48,8 @@ def main() -> int:
             raise FileNotFoundError("Decisions database must be an existing non-symlink file")
         decisions_conn = duckdb.connect(str(decisions_path), read_only=True)
 
-    settings = get_settings(args.settings)
     try:
+        settings = get_settings(args.settings)
         with duckdb.connect(str(database), read_only=True) as conn:
             report = build_research_preflight_report(
                 conn,
