@@ -161,22 +161,33 @@ def test_nifty_forward_returns_use_full_session_calendar_when_feature_rows_are_m
     ]
     # A feature outage must not collapse two real NSE sessions into one
     # forward-return step.
-    feature_rows = [row for index, row in enumerate(full_rows) if index != 400]
+    feature_rows = [row for index, row in enumerate(full_rows) if index != 350]
     report = build_institutional_regime_calibration_report(
         feature_rows,
+        training_sessions=324,
+        test_sessions=21,
+        step_sessions=21,
         benchmark_closes=benchmark,
     )
     first_fold = report["folds"][0]
-    test_sessions = {row.session for row in feature_rows[360:423]}
-    expected = [
+    test_sessions = {row.session for row in feature_rows[324:345]}
+    expected_one = [
         (benchmark[index + 1][1] / benchmark[index][1]) - 1.0
         for index, (session, _close) in enumerate(benchmark[:-1])
         if session in test_sessions
     ]
+    expected_21 = [
+        (benchmark[index + 21][1] / benchmark[index][1]) - 1.0
+        for index, (session, _close) in enumerate(benchmark[:-21])
+        if session in test_sessions
+    ]
 
-    assert first_fold["nifty_forward_returns"]["1"]["observations"] == len(expected)
+    assert first_fold["nifty_forward_returns"]["1"]["observations"] == len(expected_one)
     assert first_fold["nifty_forward_returns"]["1"]["mean_return"] == pytest.approx(
-        sum(expected) / len(expected)
+        sum(expected_one) / len(expected_one)
+    )
+    assert first_fold["nifty_forward_returns"]["21"]["mean_return"] == pytest.approx(
+        sum(expected_21) / len(expected_21)
     )
 
 
