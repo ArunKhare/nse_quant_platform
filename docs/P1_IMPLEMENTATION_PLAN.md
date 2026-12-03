@@ -1488,3 +1488,56 @@ authority is changed.
 - These artifacts are diagnostic only. They do not alter policy roles, thresholds, decision eligibility, paper execution, or live trading.
 
 **Remaining MD-03 research acceptance:** full local QA; real-data source coverage and calendar continuity; target/stop outcome integration with a reproducible chronological walk-forward cohort; complete fee/tax/exit-slippage model; evidence-family correlation and ablation from actual pinned decision-context member payloads; and review of the resulting OOS evidence. No threshold promotion or policy activation is included.
+
+### 3.10 MD-03 — chronological strategy outcome OOS cohorts and modeled transaction costs
+
+The research-only exporter `scripts/export_backtest_oos_cohort.py` builds
+expanding-window chronological OOS cohorts from completed backtest outcome
+rows. It requires a caller-supplied governed NSE session calendar; it does not
+compress missing sessions by counting only dates on which trades happened.
+The default fold geometry is 360 prior sessions followed by 63 test sessions,
+then a further non-overlapping 63-session test window. Every exported row is
+attributed to exactly one test fold. Trades outside complete test windows and
+trades whose exit is not observed by the end of their entry fold are excluded
+from OOS attribution. Strategy-version, experiment-family, experiment-version
+and backtest-run lineage must be present and consistent within the run.
+
+The modeled cost engine consumes leg/order-level fill observations and a
+separate effective-dated charge schedule. The schedule must provide explicit
+source name, URL, publication timestamp, schedule version, applicability
+(exchange, segment, instrument type and side), effective dates, calculation
+basis and rate for each required charge code: brokerage, STT, exchange
+transaction charges, stamp duty, SEBI fees, GST and exit slippage. A zero rate
+is accepted only when explicitly supplied with source provenance. Missing or
+overlapping applicable rates fail the export; no rate is assumed to be zero.
+GST taxable-base codes are explicit schedule inputs. Entry slippage is already
+embedded in the existing backtest entry prices and is not double-counted.
+
+The current backtest does not persist broker-executed exit fills. Accordingly,
+the required EXIT observations are explicitly marked `EXIT_MARK_ESTIMATE`;
+the schedule-derived exit slippage and resulting `modeled_net_pnl` are
+estimates, not actual realized net P&L. The output always sets
+`actual_net_pnl_available=false`, `decision_eligibility_asserted=false`
+and `execution_authorized=false`. Partial fills are not yet reconciled by
+this input contract: one row per leg/order/phase is required and duplicate
+partial-fill rows fail closed.
+
+The exporter requires four input files:
+- completed outcome `trades.csv`, including the four immutable lineage fields;
+- leg/order-level fills CSV with proposal/leg identity, phase, timestamp,
+  exchange, segment, instrument type, side, quantity, price, order ID and
+  explicit fill kind;
+- effective-dated charge schedule CSV with the fields implemented in
+  `oos_outcome_cohorts.py`;
+- governed NSE sessions CSV with a `session` ISO-date column.
+
+Example:
+`uv run python scripts/export_backtest_oos_cohort.py --trades <trades.csv> --fills <leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
+
+The uploaded market-data sample archive contains capture/Medallion evidence,
+not a prebuilt backtest outcome export or leg-fill file. It therefore does not
+by itself establish OOS trade results or permit a real-data cost calculation.
+The new exporter and tests are committed to PR #10, but target-Windows Ruff,
+mypy, focused tests, full `pytest -q` and `git diff --check` remain pending.
+This is diagnostic research only; it does not promote evidence, change policy
+roles, decision eligibility, paper execution or live execution authority.
