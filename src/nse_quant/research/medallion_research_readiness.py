@@ -2192,21 +2192,45 @@ def _research_gate_audit(
             "minimum_history_or_sample_threshold_inferred": False,
         },
         "transaction_cost_model": {
-            "assessment": "not_assessed",
+            "assessment": "source_contract_audit_only",
             "effective_dated_schedule_verified": False,
             "instrument_applicability_verified": False,
+            "modern_backtest_engine": {
+                "slippage_pct_default": 0.0005,
+                "slippage_applied_to": "entry_leg_prices_only",
+                "exit_price_basis": "quote_mid_or_ltp_without_explicit_exit_slippage",
+                "brokerage_or_exchange_fees_in_pnl": False,
+            },
+            "legacy_iron_condor_backtester": {
+                "slippage_per_leg_default": 0.50,
+                "brokerage_per_lot_default": 20.0,
+                "brokerage_formula": "brokerage_per_lot * lot_size * contracts",
+                "schedule_is_effective_dated": False,
+            },
             "missing_costs_defaulted_to_zero": False,
             "reason": (
-                "GOVERNED_TRANSACTION_COST_ARTIFACT_IS_NOT_AN_INPUT_TO_THIS_MEDALLION_PREFLIGHT"
+                "EXISTING_BACKTESTERS_USE_STATIC_OR_RUN_LEVEL_ASSUMPTIONS; "
+                "NO_EFFECTIVE_DATED_GOVERNED_COST_SCHEDULE_IS_VERIFIED"
             ),
         },
         "decision_file_evidence": {
-            "assessment": "not_assessed",
+            "assessment": "export_contract_audit_only",
             "decision_store_inspected": False,
             "decision_export_artifacts_inspected": False,
+            "known_export_contract": {
+                "writer": "BacktestEngine.save",
+                "filename": "decisions.csv",
+                "columns": [
+                    "ts", "spot", "quote_count", "has_proposal", "proposal_id",
+                    "gate_count", "all_gates_passed", "failed_gates", "failed_gate_count",
+                ],
+                "row_level_run_id_present": False,
+                "row_level_strategy_or_experiment_version_present": False,
+                "raw_proposal_and_gate_payload_preserved": False,
+            },
             "reason": (
-                "PREFLIGHT_RECEIVES_ONLY_THE_MEDALLION_CONNECTION; "
-                "DECISIONS_STORE_AND_EXPORTED_RUN_ARTIFACTS_ARE_OUT_OF_SCOPE"
+                "DECISIONS_CSV_IS_A_SUMMARY_PROJECTION; "
+                "SEPARATE_DECISIONS_STORE_AND_EXPORTED_RUN_ARTIFACTS_REMAIN_UNINSPECTED"
             ),
         },
         "research_execution_permitted": False,
