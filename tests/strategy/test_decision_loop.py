@@ -632,9 +632,9 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
 
         audit_row = decisions_store.conn.execute(
             """
-            SELECT payload_json
+            SELECT payload
             FROM decisions
-            WHERE run_id = ? AND event_type = 'decision_context_entry_gate'
+            WHERE run_id = ? AND decision_type = 'decision_context_entry_gate'
             """,
             ["context-only-acceptance"],
         ).fetchone()
@@ -692,9 +692,9 @@ def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
         submit.assert_not_called()
         event = decisions_store.conn.execute(
             """
-            SELECT payload_json
+            SELECT payload
             FROM decisions
-            WHERE run_id = ? AND event_type = 'decision_context_position_monitoring_blocked'
+            WHERE run_id = ? AND decision_type = 'decision_context_position_monitoring_blocked'
             """,
             ["context-only-position-block"],
         ).fetchone()
