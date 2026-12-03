@@ -355,7 +355,9 @@ def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
     )
     # These rows predate the exact source-payload/lineage contract. Keep this test
     # focused on read-only schema behavior by presenting an empty Silver source.
-    conn.execute("DELETE FROM silver.market_candles_1m")\n    calendar = NSETradingCalendar()\n    try:\n        spot = medallion_spot_features_gold.publish_spot_features_gold(
+    conn.execute("DELETE FROM silver.market_candles_1m")
+    calendar = NSETradingCalendar()
+    try:\n        spot = medallion_spot_features_gold.publish_spot_features_gold(
             conn, symbol="NIFTY", instrument_token=256265, as_of=AS_OF,
             evaluated_at=AS_OF, calendar=calendar, actor_id="test",
             code_revision="test", _persist=False,
