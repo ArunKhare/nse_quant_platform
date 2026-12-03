@@ -269,7 +269,7 @@ def _rate_for(
     *,
     code: str,
     fill: dict[str, str],
-    fill_date: date,
+    fill_at: datetime,
 ) -> dict[str, str]:
     matches = []
     for row in rates:
@@ -285,6 +285,7 @@ def _rate_for(
             continue
         if row["order_side"] not in ("ANY", "*", fill["order_side"]):
             continue
+        fill_date = fill_at.astimezone(IST).date()
         start = date.fromisoformat(row["effective_from"])
         effective_to = row.get("effective_to", "").strip()
         end = date.fromisoformat(effective_to) if effective_to else date.max
@@ -296,6 +297,8 @@ def _rate_for(
     for key in ("schedule_version", "source_name", "source_url", "source_published_at"):
         if not row[key].strip():
             raise CohortInputError(f"{code.lower()}_rate_{key}_missing")
+    if _aware(row["source_published_at"], "rate_source_published_at") > fill_at:
+        raise CohortInputError(f"{code.lower()}_rate_not_published_at_trade_time")
     return row
 
 
@@ -405,7 +408,7 @@ def calculate_modeled_trade_costs(
         for code in FEE_ORDER:
             if code == "EXIT_SLIPPAGE" and phase != "EXIT":
                 continue
-            rate_row = _rate_for(rates, code=code, fill=fill, fill_date=fill_date)
+            rate_row = _rate_for(rates, code=code, fill=fill, fill_at=stamp)
             rate = float(rate_row["rate"])
             basis = rate_row["calculation_basis"]
             if code == "EXIT_SLIPPAGE":
