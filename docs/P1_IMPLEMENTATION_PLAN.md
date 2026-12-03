@@ -1895,7 +1895,7 @@ Focused tests cover explicit source absence/no schema mutation and a positive so
 
 ### 3.15 MD-03 — exact-replay spot, multi-timeframe and HAR-RV historical coverage (preflight v5)
 
-The existing read-only preflight now reports \`historical_spot_features_coverage\`, \`historical_multi_timeframe_coverage\` and \`historical_har_rv_coverage\`. This extends the existing family builders and does not add a source registry, Gold writer, schedule, freshness threshold or historical completeness rule.
+The existing read-only preflight now reports `historical_spot_features_coverage`, `historical_multi_timeframe_coverage` and `historical_har_rv_coverage`. This extends the existing family builders and does not add a source registry, Gold writer, schedule, freshness threshold or historical completeness rule.
 
 For each observed build in the requested underlying, regular-session date window and report knowledge cutoff, the preflight:
 
@@ -1907,6 +1907,6 @@ For each observed build in the requested underlying, regular-session date window
 - Resolves instrument-token ambiguity explicitly. Each family query is bounded to 5,000 builds and 2,000,000 aggregate pinned source rows.
 - Reports missing build sessions diagnostically. A verified build establishes the integrity of that build's exact source and result; it does not prove continuous capture, a universal build cadence, sufficient history, freshness for a live decision, or research readiness.
 
-The existing family replay functions now skip schema initialization when invoked with \`_persist=False\`; this avoids DDL on the read-only research connection. The preflight remains SELECT-only, creates no audit records, publishes no Gold, and leaves research/backtest/decision/execution authority flags FALSE.
+The existing family replay functions now skip schema initialization when invoked with `_persist=False`; this avoids DDL on the read-only research connection. The preflight is operator-invoked only and is not wired into the Medallion owner cycle, paper_loop, or live decision path, so this diagnostic work adds no synchronous computation or I/O to live capture, paper decisions, or live execution. It remains SELECT-only, creates no audit records, publishes no Gold, and leaves research/backtest/decision/execution authority flags FALSE.
 
 Focused source-absence/no-schema-mutation and positive multi-family audit/replay fixtures have been added. Target Windows QA for this extension is pending.
