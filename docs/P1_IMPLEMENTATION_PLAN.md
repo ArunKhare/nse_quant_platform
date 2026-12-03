@@ -265,6 +265,29 @@ Focused acceptance:
 uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_runtime_settings.py -q
 plus Ruff, mypy and full repository gates.
 
+### 3.7 MD-03 — receipt-confirmed dashboard freshness and evidence provenance
+
+The read-only Dash decision-context panel now renders the freshness assessment
+and evidence-registry references already embedded in the exact receipt-confirmed
+context payload. For each of the six context families it displays the immutable
+Gold build ID, freshness status and reason, measured market/knowledge age,
+publication lag, configured limits where present, assigned policy role and immutable evaluation
+ID. It also displays the freshness policy identity/mode and evidence policy
+snapshot identity.
+
+This is a presentation-only change. The dashboard reads the paper-loop
+receipt-confirmed relay payload and does not open DuckDB, independently assess
+freshness, recalculate evidence, apply policy roles, or infer strategy impact.
+The registry's role field remains provenance/classification metadata; it does
+not execute hard gates, scores, vetoes or risk sizing. Missing optional
+freshness/evidence metadata is shown as `NOT PINNED`, not inferred. The
+decision-eligibility assertion remains FALSE.
+
+Focused acceptance:
+`uv run pytest tests/ui/test_dashboard_regime_vocabulary.py -q`
+plus Ruff, mypy for the changed module, full repository pytest and
+`git diff --check`. This code has not yet received target-Windows QA.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
