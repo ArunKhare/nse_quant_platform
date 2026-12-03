@@ -125,6 +125,7 @@ def test_explicit_settings_path_takes_precedence_over_environment_path(
     settings = load_settings(explicit_path)
 
     assert settings.runtime.stale_seconds == 84
+    assert isinstance(settings.runtime.stale_seconds, float)
 
 
 def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
