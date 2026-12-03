@@ -1955,7 +1955,9 @@ The extension keeps three artifacts distinct:
   It cannot be persisted unless that strategy version is already registered.
 - An approval is an explicit append-only research-governance event against the
   exact artifact ID and hash. It records the decision, approver, rationale,
-  timezone-aware decision time and the prior approval it supersedes.
+  timezone-aware decision time and the prior approval it supersedes. The
+approver value is explicit caller-supplied attribution; this implementation
+does not claim to authenticate that identity or provide an IAM/signature layer.
 
 A later approval must explicitly supersede the current latest approval and
 must have a strictly later decision timestamp. The read-only verifier checks
