@@ -605,7 +605,15 @@ def _option_chain_coverage(
             ).fetchall()
             if len(receipt) != 1:
                 raise ValueError("OPTION_CHAIN_SESSION_RECEIPT_MISSING_OR_AMBIGUOUS")
-            parent_job_id, receipt_job_id, lineage_sha, source_snapshots, source_observations, receipt_publication, receipt_eligibility = receipt[0]
+            (
+                parent_job_id,
+                receipt_job_id,
+                lineage_sha,
+                source_snapshots,
+                source_observations,
+                receipt_publication,
+                receipt_eligibility,
+            ) = receipt[0]
             if (
                 receipt_job_id != job_id
                 or receipt_publication is not False
