@@ -1506,7 +1506,10 @@ before replay; the engine carries them, the run ID and the exact configured
 backtest date range into each trade row and outcome-label export. The lineage
 JSON is a verification manifest, not a post-hoc mechanism for assigning
 missing identities. The supplied NSE calendar is clipped to that exact run
-date range before fold construction.
+date range before fold construction. The single-run `scripts/run_backtest.py`
+CLI exposes `--strategy-version-id`, `--experiment-family-id` and
+`--experiment-version-id`; the OOS exporter intentionally rejects runs that
+were not launched with all three immutable identifiers.
 
 The modeled cost engine consumes leg/order-level fill observations and a
 separate effective-dated charge schedule. The schedule must provide explicit
