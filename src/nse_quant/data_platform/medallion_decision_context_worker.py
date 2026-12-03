@@ -27,8 +27,12 @@ class MedallionDecisionContextRelayWorker:
     ) -> None:
         if poll_seconds <= 0 or not 1 <= batch_limit <= 1000:
             raise ValueError("DECISION_CONTEXT_RELAY_WORKER_BOUNDS_INVALID")
-        self.decisions_db_path = decisions_db_path.expanduser().resolve()
-        self.relay_root = relay_root.expanduser().resolve()
+        database_path = decisions_db_path.expanduser()
+        relay_path = relay_root.expanduser()
+        if database_path.is_symlink() or relay_path.is_symlink():
+            raise ValueError("DECISION_CONTEXT_RELAY_WORKER_PATH_MUST_NOT_BE_SYMLINK")
+        self.decisions_db_path = database_path
+        self.relay_root = relay_path
         self.cache = cache
         self.poll_seconds = poll_seconds
         self.batch_limit = batch_limit
@@ -62,7 +66,10 @@ class MedallionDecisionContextRelayWorker:
                         limit=self.batch_limit,
                     )
                     self._last_outcome_count = len(outcomes)
-                    if any(item.get("receipt_status") == "WRITTEN" for item in outcomes):
+                    if (
+                        any(item.get("receipt_status") == "WRITTEN" for item in outcomes)
+                        or self.cache.has_refresh_error
+                    ):
                         self.cache.refresh(as_of=datetime.now(UTC))
                 except Exception as exc:  # noqa: BLE001
                     self.cache.note_refresh_error(exc)

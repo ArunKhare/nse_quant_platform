@@ -179,6 +179,11 @@ class MedallionDecisionContextCache:
                 self._records.move_to_end(symbol)
         return record
 
+    @property
+    def has_refresh_error(self) -> bool:
+        with self._lock:
+            return self._last_refresh_error is not None
+
     def note_refresh_error(self, exc: Exception) -> None:
         """Expose the last relay/cache refresh failure without failing startup."""
         with self._lock:
