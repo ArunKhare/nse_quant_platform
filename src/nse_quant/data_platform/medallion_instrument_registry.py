@@ -209,6 +209,40 @@ def refresh_active_instrument_registry(
             NORMALIZE_COMMAND, INGEST_COMMAND,
         ],
     ).fetchall()
+    known_symbols = {
+        str(row[0]): int(row[1])
+        for row in conn.execute(
+            """
+            SELECT symbol,instrument_token
+            FROM (
+                SELECT symbol,instrument_token,
+                       row_number() OVER (
+                           PARTITION BY symbol
+                           ORDER BY last_seen_session_date DESC,updated_at DESC
+                       ) AS position
+                FROM medallion_audit.instrument_processing_registry
+            )
+            WHERE position=1
+            """
+        ).fetchall()
+    }
+    known_tokens = {
+        int(row[0]): str(row[1])
+        for row in conn.execute(
+            """
+            SELECT instrument_token,symbol
+            FROM (
+                SELECT instrument_token,symbol,
+                       row_number() OVER (
+                           PARTITION BY instrument_token
+                           ORDER BY last_seen_session_date DESC,updated_at DESC
+                       ) AS position
+                FROM medallion_audit.instrument_processing_registry
+            )
+            WHERE position=1
+            """
+        ).fetchall()
+    }
     instruments: list[ActiveInstrument] = []
     symbols: set[str] = set()
     tokens: set[int] = set()
@@ -223,6 +257,16 @@ def refresh_active_instrument_registry(
             _deactivate_active_instruments(conn)
             return {
                 "status": "BLOCKED", "reason": "ADMITTED_CANDLE_INSTRUMENT_IDENTITY_INVALID",
+                "session_date": session.session_date.isoformat(), "active_count": 0,
+                "decision_eligibility_asserted": False,
+            }
+        if (
+            (symbol in known_symbols and known_symbols[symbol] != token)
+            or (token in known_tokens and known_tokens[token] != symbol)
+        ):
+            _deactivate_active_instruments(conn)
+            return {
+                "status": "BLOCKED", "reason": "INSTRUMENT_TOKEN_REMAP_REQUIRES_REVIEW",
                 "session_date": session.session_date.isoformat(), "active_count": 0,
                 "decision_eligibility_asserted": False,
             }
