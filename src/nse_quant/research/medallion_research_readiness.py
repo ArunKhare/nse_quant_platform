@@ -2184,7 +2184,6 @@ def _research_gate_audit(
         session_date_segments.append(current_dates)
 
     strategy_approved = strategy_profile.get("immutable_strategy_approval_verified") is True
-    experiment_approved = experiment_definition.get("immutable_definition_verified") is True
     definition_identity_verified = experiment_definition.get("definition_identity_verified") is True
     definition = experiment_definition.get("definition")
     fold_config: dict[str, Any] | None = None
@@ -2266,6 +2265,8 @@ def _research_gate_audit(
             "assessment": (
                 "run_schedule_verified"
                 if cost_audit.get("assessment") == "verified"
+                else "run_schedule_partial"
+                if cost_audit.get("assessment") == "partial"
                 else "source_contract_audit_only"
             ),
             "effective_dated_schedule_verified": cost_audit.get("effective_dated_schedule_verified") is True,
@@ -2287,7 +2288,9 @@ def _research_gate_audit(
             },
             "missing_costs_defaulted_to_zero": False,
             "reason": (
-                "EXISTING_BACKTESTERS_USE_STATIC_OR_RUN_LEVEL_ASSUMPTIONS; "
+                None if cost_audit.get("assessment") == "verified"
+                else cost_audit.get("reason")
+                or "EXISTING_BACKTESTERS_USE_STATIC_OR_RUN_LEVEL_ASSUMPTIONS; "
                 "NO_EFFECTIVE_DATED_GOVERNED_COST_SCHEDULE_IS_VERIFIED"
             ),
         },
