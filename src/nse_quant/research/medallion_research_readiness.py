@@ -36,8 +36,12 @@ from nse_quant.research.decision_evidence_audit import (
     audit_decision_store,
 )
 from nse_quant.research.institutional_regime_v5 import DailyValue
+from nse_quant.research.oos_outcome_cohorts import (
+    assess_oos_fold_feasibility,
+    audit_backtest_cost_schedule,
+)
 
-REPORT_VERSION = "medallion-research-preflight@8"
+REPORT_VERSION = "medallion-research-preflight@9"
 MAX_SESSION_COUNT = 1_000
 MAX_CANDLE_ROWS = 2_000_000
 MAX_OPTION_CHAIN_SNAPSHOTS = 20_000
@@ -2127,6 +2131,7 @@ def _research_gate_audit(
     candle_coverage: dict[str, Any],
     decision_store: dict[str, Any],
     backtest_artifacts: dict[str, Any],
+    cost_schedule_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Describe research gates not established by historical source replay.
 
@@ -2140,24 +2145,34 @@ def _research_gate_audit(
         and isinstance(row.get("session"), str)
     ]
     segments: list[dict[str, Any]] = []
+    session_date_segments: list[list[date]] = []
     current: list[str] = []
+    current_dates: list[date] = []
     for row in session_rows:
         if (
             isinstance(row, dict)
             and row.get("complete") is True
             and isinstance(row.get("session"), str)
         ):
-            current.append(row["session"])
-        else:
-            if current:
-                segments.append(
-                    {
-                        "first_session": current[0],
-                        "last_session": current[-1],
-                        "session_count": len(current),
-                    }
-                )
-                current = []
+            try:
+                session_date = date.fromisoformat(row["session"])
+            except ValueError:
+                session_date = None
+            if session_date is not None:
+                current.append(row["session"])
+                current_dates.append(session_date)
+                continue
+        if current:
+            segments.append(
+                {
+                    "first_session": current[0],
+                    "last_session": current[-1],
+                    "session_count": len(current),
+                }
+            )
+            session_date_segments.append(current_dates)
+            current = []
+            current_dates = []
     if current:
         segments.append(
             {
@@ -2166,8 +2181,58 @@ def _research_gate_audit(
                 "session_count": len(current),
             }
         )
+        session_date_segments.append(current_dates)
 
     strategy_approved = strategy_profile.get("immutable_strategy_approval_verified") is True
+    experiment_approved = experiment_definition.get("immutable_definition_verified") is True
+    definition_identity_verified = experiment_definition.get("definition_identity_verified") is True
+    definition = experiment_definition.get("definition")
+    fold_config: dict[str, Any] | None = None
+    fold_method = None
+    if definition_identity_verified and isinstance(definition, dict):
+        fold_method = definition.get("folds")
+        nested_config = definition.get("fold_configuration")
+        fold_config = nested_config if isinstance(nested_config, dict) else definition
+    if not definition_identity_verified:
+        oos_feasibility = {
+            "assessment": "not_assessed",
+            "fold_geometry_assessed": False,
+            "reason": "EXACT_EXPERIMENT_DEFINITION_IDENTITY_NOT_VERIFIED",
+            "minimum_history_or_sample_threshold_inferred": False,
+            "backtest_executed": False,
+        }
+    elif fold_method not in {"expanding", "EXPANDING_WINDOW_CHRONOLOGICAL_WALK_FORWARD"}:
+        oos_feasibility = {
+            "assessment": "not_assessed",
+            "fold_geometry_assessed": False,
+            "reason": "EXPERIMENT_FOLD_METHOD_MISSING_OR_UNSUPPORTED",
+            "minimum_history_or_sample_threshold_inferred": False,
+            "backtest_executed": False,
+        }
+    else:
+        train_sessions = fold_config.get(
+            "minimum_train_sessions", fold_config.get("train_sessions")
+        ) if fold_config is not None else None
+        oos_feasibility = assess_oos_fold_feasibility(
+            session_date_segments,
+            minimum_train_sessions=train_sessions,
+            test_sessions=fold_config.get("test_sessions") if fold_config is not None else None,
+            step_sessions=fold_config.get("step_sessions") if fold_config is not None else None,
+        )
+    oos_feasibility.update(
+        {
+            "experiment_definition_identity_verified": definition_identity_verified,
+            "experiment_definition_approved": experiment_approved,
+            "fold_method": fold_method,
+        }
+    )
+    cost_audit = cost_schedule_audit or {
+        "assessment": "not_supplied",
+        "effective_dated_schedule_verified": False,
+        "instrument_applicability_verified": False,
+        "reason": "COST_SCHEDULE_NOT_SUPPLIED",
+        "actual_net_pnl_available": False,
+    }
     experiment_approved = experiment_definition.get("immutable_definition_verified") is True
     return {
         "strategy_governance": {
@@ -2193,23 +2258,23 @@ def _research_gate_audit(
             ),
         },
         "oos_feasibility": {
-            "assessment": "not_assessed",
+            **oos_feasibility,
             "complete_canonical_sessions_observed": len(complete_sessions),
             "complete_session_segments": segments,
-            "fold_geometry_assessed": False,
-            "backtest_executed": False,
-            "reason": (
-                "IMMUTABLE_EXPERIMENT_DEFINITION_AND_FOLD_CONFIGURATION_NOT_VERIFIED; "
-                "SESSION_SEGMENTS_ARE_DESCRIPTIVE_NOT_OOS_FEASIBILITY"
-            ),
-            "minimum_history_or_sample_threshold_inferred": False,
         },
         "transaction_cost_model": {
-            "assessment": "source_contract_audit_only",
-            "effective_dated_schedule_verified": False,
-            "instrument_applicability_verified": False,
+            "assessment": (
+                "run_schedule_verified"
+                if cost_audit.get("assessment") == "verified"
+                else "source_contract_audit_only"
+            ),
+            "effective_dated_schedule_verified": cost_audit.get("effective_dated_schedule_verified") is True,
+            "instrument_applicability_verified": cost_audit.get("instrument_applicability_verified") is True,
+            "run_schedule_audit": cost_audit,
             "modern_backtest_engine": {
                 "slippage_pct_default": 0.0005,
+                "run_slippage_value_pinned": False,
+                "slippage_default_is_not_a_run_specific_assertion": True,
                 "slippage_applied_to": "entry_leg_prices_only",
                 "exit_price_basis": "quote_mid_or_ltp_without_explicit_exit_slippage",
                 "brokerage_or_exchange_fees_in_pnl": False,
@@ -2256,6 +2321,7 @@ def build_research_preflight_report(
     decision_conn: Any | None = None,
     backtest_artifact_dir: Path | None = None,
     experiment_artifact: dict[str, Any] | None = None,
+    cost_schedule_path: Path | None = None,
 ) -> dict[str, Any]:
     """Inspect source/configuration state with SELECT-only queries."""
     if not isinstance(strategy_id, str) or not strategy_id or strategy_id != strategy_id.strip():
@@ -2386,6 +2452,10 @@ def build_research_preflight_report(
             if normalized_experiment["strategy_version_id"] != profile_report.get("strategy_version_id"):
                 experiment_definition["reason"] = "EXPERIMENT_STRATEGY_VERSION_MISMATCH"
             else:
+                experiment_definition.update(
+                    definition_identity_verified=True,
+                    definition=normalized_experiment["definition"],
+                )
                 experiment_approval = medallion_evidence_registry.verify_research_approval(
                     conn,
                     artifact_type="EXPERIMENT_DEFINITION",
@@ -2403,18 +2473,26 @@ def build_research_preflight_report(
             experiment_definition["reason"] = str(exc)[:240]
     decision_store_audit = audit_decision_store(decision_conn)
     backtest_artifact_audit = audit_backtest_artifacts(backtest_artifact_dir)
+    cost_schedule_audit = audit_backtest_cost_schedule(backtest_artifact_dir, cost_schedule_path)
     gate_audit = _research_gate_audit(
         strategy_profile=profile_report,
         experiment_definition=experiment_definition,
         candle_coverage=candles,
         decision_store=decision_store_audit,
         backtest_artifacts=backtest_artifact_audit,
+        cost_schedule_audit=cost_schedule_audit,
     )
+    oos_audit = gate_audit["oos_feasibility"]
+    cost_audit = gate_audit["transaction_cost_model"]
     reasons = [
-        "OOS_FEASIBILITY_NOT_ASSESSED",
-        "TRANSACTION_COST_MODEL_NOT_ASSESSED",
         "GOLD_BUILD_COUNTS_ARE_OBSERVATIONS_NOT_HISTORICAL_COMPLETENESS_PROOF",
     ]
+    if oos_audit.get("assessment") != "assessed":
+        reasons.append("OOS_FEASIBILITY_NOT_ASSESSED")
+    elif oos_audit.get("fold_geometry_supported") is not True:
+        reasons.append("OOS_FOLD_GEOMETRY_UNSUPPORTED_BY_COMPLETE_CANONICAL_SESSIONS")
+    if cost_audit.get("effective_dated_schedule_verified") is not True:
+        reasons.append("TRANSACTION_COST_SCHEDULE_NOT_VERIFIED_FOR_ALL_TRADES")
     if not profile_report.get("immutable_strategy_approval_verified", False):
         reasons.append("IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED")
     if not experiment_definition.get("immutable_definition_verified", False):
@@ -2481,6 +2559,7 @@ def build_research_preflight_report(
         "research_gate_audit": gate_audit,
         "decision_store_audit": decision_store_audit,
         "backtest_artifact_audit": backtest_artifact_audit,
+        "cost_schedule_audit": cost_schedule_audit,
 
         "research_execution_permitted": False,
         "backtest_execution_attempted": False,
