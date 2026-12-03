@@ -34,6 +34,14 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _pin(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
 def _canonical(value: object) -> bytes:
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"),
@@ -111,7 +119,8 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     allow_nan=False, ensure_ascii=False,
                 ).encode("utf-8")
                 if (
-                    not isinstance(bundle_id, str) or not bundle_id
+                    not _pin(event_id) or event_id != bundle_id
+                    or not _pin(bundle_id)
                     or not isinstance(symbol, str) or not symbol
                     or type(sequence) is not int or sequence < 1
                     or not isinstance(digest, str) or _sha(canonical) != digest
@@ -130,8 +139,7 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                             "market_as_of", "knowledge_cutoff", "feature_set_version",
                         )
                     )
-                    or not isinstance(decoded.get("member_manifest_sha256"), str)
-                    or len(decoded["member_manifest_sha256"]) != 64
+                    or not _pin(decoded.get("member_manifest_sha256"))
                     or not isinstance(decoded.get("members"), dict)
                     or set(decoded["members"]) != {
                         "spot_features", "multi_timeframe", "har_rv", "vrp",
@@ -139,8 +147,7 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     }
                     or any(
                         not isinstance(member, dict)
-                        or not isinstance(member.get("build_id"), str)
-                        or len(member["build_id"]) != 64
+                        or not _pin(member.get("build_id"))
                         for member in decoded["members"].values()
                     )
                     or _sha(_canonical([
