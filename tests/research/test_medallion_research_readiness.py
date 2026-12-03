@@ -372,7 +372,7 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
         },
     )
     monkeypatch.setattr(
-        medallion_regime_gold, "replay", lambda _conn, build_id: {"status": "REPLAYED"}
+        medallion_regime_gold, "replay", lambda _conn, **_kwargs: {"status": "REPLAYED"}
     )
     monkeypatch.setattr(
         medallion_regime_assembler, "_surface_records",
