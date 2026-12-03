@@ -92,6 +92,7 @@ def validate_backtest_session_coverage(
     decisions: list[dict[str, str]],
     session_calendar: list[date],
     *,
+    minimum_snapshots_per_session: int = 1,
     timezone: ZoneInfo = IST,
 ) -> dict[str, int]:
     """Require at least one actual backtest decision snapshot in every governed session.
@@ -101,6 +102,8 @@ def validate_backtest_session_coverage(
     """
     if not decisions:
         raise CohortInputError("backtest_decisions_empty")
+    if minimum_snapshots_per_session < 1:
+        raise CohortInputError("minimum_snapshots_per_session_must_be_positive")
     if not session_calendar or session_calendar != sorted(set(session_calendar)):
         raise CohortInputError("governed_session_calendar_not_unique_and_chronological")
 
@@ -115,6 +118,16 @@ def validate_backtest_session_coverage(
     missing = [session.isoformat() for session in session_calendar if counts[session] == 0]
     if missing:
         raise CohortInputError("backtest_session_coverage_missing:" + ",".join(missing))
+    below_minimum = [
+        f"{session.isoformat()}={counts[session]}"
+        for session in session_calendar
+        if counts[session] < minimum_snapshots_per_session
+    ]
+    if below_minimum:
+        raise CohortInputError(
+            "backtest_session_coverage_below_minimum:"
+            + ",".join(below_minimum)
+        )
     return {session.isoformat(): counts[session] for session in session_calendar}
 
 
