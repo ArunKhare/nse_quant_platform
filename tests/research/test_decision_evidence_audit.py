@@ -130,7 +130,7 @@ def test_backtest_artifact_audit_verifies_lineage_and_marks_exit_estimates(tmp_p
     assert result["lineage_consistent"] is True
     assert result["summary"]["run_id"] == "run-1"
     assert result["decision_rows_carry_run_lineage"] is False
-    assert result["run_lineage_bound_by_summary_manifest"] is True
+    assert result["run_lineage_bound_by_summary_metadata"] is True
     assert result["fill_semantics"] == "simulated_entries_and_exit_mark_estimates_not_broker_fills"
     assert len(result["artifact_manifest_sha256"]) == 64
 
