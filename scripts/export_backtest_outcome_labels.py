@@ -119,7 +119,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         "output_csv": {"path": str(args.output), "sha256": _sha(args.output), "rows": len(output_rows)},
         "summary": summary,
         "mode": "diagnostic_only",
-        "walk_forward_split_performed": False,
+        "walk_forward_split_performed": False,\n        "label_resolution": "first qualifying exit condition at the BacktestEngine snapshot evaluation cadence; no intrabar path reconstruction",
         "decision_eligibility_asserted": False,
         "paper_trading_approval_asserted": False,
         "live_execution_authorized": False,
