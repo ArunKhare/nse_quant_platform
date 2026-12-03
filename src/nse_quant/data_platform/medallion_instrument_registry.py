@@ -12,6 +12,7 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform.medallion_market_candles import initialize_market_candles_silver
 
 VERSION = "medallion-instrument-processing-registry@1"
 SOURCE = "kite_rest_historical"
@@ -92,6 +93,7 @@ def refresh_active_instrument_registry(
             "decision_eligibility_asserted": False,
         }
     initialize_instrument_processing_registry(conn)
+    initialize_market_candles_silver(conn)
     cutoff = as_of.astimezone(UTC)
     rows = conn.execute(
         """

@@ -1783,7 +1783,7 @@ class MedallionCaptureConsumer:
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("HAR_RV_GOLD_SCHEDULE_BOUNDS_INVALID")
         initialize_har_rv_gold(conn)
-        instruments = list(warmup.instruments)
+        instruments = read_active_instruments(conn)
         scheduled = {
             (str(row[0]), int(row[1])): row[2]
             for row in conn.execute(

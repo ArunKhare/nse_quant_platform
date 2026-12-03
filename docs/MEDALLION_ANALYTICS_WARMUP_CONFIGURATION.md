@@ -1,50 +1,70 @@
-# Medallion Analytics Warmup Configuration
+# Medallion Analytics Warmup and Active Instrument Scope
 
 ## Purpose
 
-This configuration governs which NSE instruments and analytics-family/timeframe
-scopes may be evaluated by the Medallion warmup runtime. It is separate from
-strategy universes, research evidence plugin settings, and
-`market_data.index_instrument_tokens`.
+Warmup policies are applied to instruments discovered from active Medallion
+processing inputs. The runtime does not require a manually maintained
+symbol/token list in `config/settings.yaml`.
 
-The instrument scope is an explicit list of canonical NSE symbols and Kite
-instrument tokens. No index list, strategy underlying list, or discovered
-market-data symbol is implicitly promoted into this scope.
+The active processing scope is an operational projection derived from
+`silver.market_candles_1m`. A pair is admitted only when:
 
-## Runtime implementation status
+- It has a 1m candle in the latest completed regular NSE session.
+- The source is `kite_rest_historical` with origin `historical_import`.
+- The Silver row remains a source observation, not a published or
+  decision-eligible record.
+- Its exact normalization job and sealed-session ingestion parent both have
+  successful terminal audit states.
+- Its symbol/token pair is unambiguous within the admitted session.
 
-The typed settings model, validation, and owner integration are implemented.
-The existing `MedallionCaptureConsumer` invokes warmup after each capture
-ingestion pass, using the same open `medallion.duckdb` connection and the
-existing exclusive owner lock. No second writer, scheduler process, or
-database is introduced.
+The owner-maintained projection is
+`medallion_audit.instrument_processing_registry`. It records first-seen and
+last-seen session metadata and deactivates pairs absent from the latest
+completed regular session. It does not rewrite source observations.
 
-Execution remains disabled by default. Enabling requires both a non-empty
-explicit instrument list and a non-empty versioned policy registry. The
-production YAML intentionally leaves both lists empty and `enabled: false`.
+## Identity and admission boundaries
 
-When enabled:
+The native Kite instrument-reference pipeline is not treated as a canonical
+instrument identity service. Its current consumer provides pinned provider-token
+row references, not globally stable contract identity or an underlying mapping.
+No underlying is inferred from provider names, expiry, symbols or token
+heuristics.
 
-- Only explicitly configured instruments and family/timeframe policies run.
-- At most `max_instruments_per_cycle` instruments are evaluated per owner
-  cycle; due instruments are ordered by oldest evaluation time so a larger
-  universe is serviced fairly.
-- Per-instrument cadence is persisted in
-  `analytics_warmup.runtime_schedule`, surviving owner restarts.
-- The current checkpoint head is hash-, scope-, and audit-verified before it
-  is used as the expected CAS predecessor.
-- New source-backed checkpoints use the existing immutable audited checkpoint
-  store. Empty-source results are reported but are not persisted as checkpoints,
-  because the store requires exact non-empty source lineage.
-- The adapters currently recompute their bounded history windows on each due
-  evaluation. The checkpoint is used for lineage and CAS continuity; it is
-  not yet an incremental calculation cache.
-- A warmup exception is isolated to that instrument for the cycle and recorded
-  as a failed schedule attempt; the owner continues with other due instruments.
+Live `silver.market_observations` rows contain instrument tokens but do not
+provide a verified symbol/token binding in the current Medallion contract.
+Tick-only tokens therefore remain outside this analytics registry until a
+separately governed identity binding exists.
 
-## Configuration shape
+Historical candle rows are eligible because their normalizer verifies the
+symbol/token pair against the exact source payload and the owner admits only
+sealed, audited capture sessions. Older-only historical imports do not keep an
+instrument active: the pair must have a candle in the latest completed regular
+NSE session.
 
-The default configuration is deliberately inert:
+This is a current processing-scope rule, not a claim of timeless instrument
+identity, historical validity, publication or decision eligibility.
+
+## Runtime behavior
+
+- Registry reconciliation occurs at owner startup and after successful
+  historical candle-session ingestion, not on each captured tick or decision.
+- Spot Features, MTF, HAR-RV and analytics warmup consume the active registry.
+- VRP remains restricted to configured native-surface underlyings and exact
+  IV30/HAR-RV pins.
+- Six-family decision-context publication and Gold coverage are restricted to
+  enabled strategy underlyings intersected with the active registry. Every
+  family pin remains mandatory.
+- Existing bounded per-cycle limits and persisted family schedules remain in
+  force.
+- Discovery and Gold production run in the Medallion owner; the paper decision
+  loop does not perform instrument discovery.
+
+The legacy `medallion.warmup.instruments` setting remains parseable for
+configuration compatibility but is ignored by runtime discovery. Policies
+remain explicit, versioned and reviewed; no thresholds or timeframes are
+inferred from the instrument universe.
+
+## Configuration
 
 ```yaml
 medallion:
@@ -52,89 +72,38 @@ medallion:
     enabled: false
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
-    instruments: []
+    instruments: []  # legacy compatibility only; ignored
     policies: []
 ```
 
-An explicitly configured scope has this shape (illustrative identity only;
-policy thresholds must be reviewed and approved before use):
+Enabling warmup requires a non-empty versioned policy registry, not an
+instrument list. The production configuration remains disabled until policy
+definitions and thresholds are explicitly approved. The runtime does not
+invent HAR-RV or MTF policy thresholds.
 
-```yaml
-medallion:
-  warmup:
-    enabled: false
-    evaluation_interval_seconds: 60
-    max_instruments_per_cycle: 5
-    instruments:
-      - symbol: NIFTY
-        instrument_token: 256265
-    policies:
-      - policy_id: reviewed-har-rv-nifty
-        policy_version: "1.0.0"
-        analytics_family: realized_volatility
-        timeframe: 1d
-        minimum_observations: 274
-        minimum_window_seconds: 20000000
-        maximum_age_seconds: 86400
-        maximum_gap_seconds: 172800
-      - policy_id: reviewed-mtf-60m-nifty
-        policy_version: "1.0.0"
-        analytics_family: multi_timeframe_trend
-        timeframe: 60m
-        minimum_observations: 61
-        minimum_window_seconds: 3600
-        maximum_age_seconds: 7200
-        maximum_gap_seconds: 0
-```
-
-The sample values are schema illustrations, not approved production policies.
-The setting remains `enabled: false`.
-
-## Validation contract
-
-- Instrument symbols must be canonical uppercase strings without whitespace.
-- Instrument tokens must be positive integers.
-- Symbols and tokens must each be unique within the configured scope.
-- Every policy must have a non-empty policy ID and version.
-- A family/timeframe pair may have only one active policy entry in this registry.
-- Policy IDs must be unique.
-- `realized_volatility` supports only `1d` and requires at least 274
-  observations, matching the HAR-RV adapter's minimum daily RV sample.
-- `multi_timeframe_trend` supports only `1m`, `15m`, and `60m`, with
-  minimum observations of 60, 16, and 61 respectively, matching the adapter.
-- Freshness, gap, history-window, and dependency requirements are explicit
-  policy fields; the settings layer does not silently choose thresholds.
-- Enabling without both explicit instruments and policies is rejected.
-
-## Runtime ownership and safety
-
-Runtime execution runs inside the existing `MedallionCaptureConsumer`
-owner process, using its already-open `medallion.duckdb` connection while the
-existing exclusive owner lock is held. It introduces no second writer,
-scheduler process, database, or cross-store side effect.
-
-The runtime evaluates only configured instruments and policy scopes, persists
-source-backed checkpoints through the existing audited compare-and-swap store,
-and applies bounded work per owner cycle. It does not run once per captured tick.
+## Safety
 
 Warmup state is an analytics-initialization signal only. It does not publish
 Gold, create a point-in-time decision context, or grant decision eligibility.
-All warmup results retain `decision_eligible=false`.
+All warmup results retain `decision_eligible=false`. Missing, ambiguous,
+stale or incomplete source evidence remains fail-closed.
 
-## Remaining acceptance gates and operational validation
+## Acceptance gates
 
-1. Disabled configuration performs no warmup evaluation or checkpoint writes.
-2. Enabled configuration evaluates only explicitly listed symbol/token pairs.
-3. Only configured family/timeframe policies are evaluated; no timeframe is
-   inferred or added.
-4. A policy change changes its canonical policy hash; checkpoint restore rejects
-   a prior checkpoint under a different policy hash.
-5. Evaluation remains bounded by configured instrument limits and cadence,
-   including fair service across restarts.
-6. Checkpoint heads, hashes, scope identity, and successful audit lineage are
-   verified before advancing the CAS head.
-7. Exact source pins, CAS conflict handling, idempotent retry, and fail-closed
-   behavior remain intact.
-8. Warmup never asserts publication or decision eligibility.
-9. Operational acceptance covers sustained multi-instrument runtime, restart,
-   disk-full, process termination, and Medallion database restoration.
+1. Only exact admitted latest-session Silver candle pairs enter the registry.
+2. Historical-only stale pairs are deactivated; failed/incomplete audit jobs
+   are excluded.
+3. Duplicate symbol or token identity blocks reconciliation rather than
+   selecting an arbitrary row.
+4. Registry state survives owner restart and is reconciled at startup.
+5. Warmup policies apply to every active processing pair, subject to bounded
+   scheduling and cadence.
+6. Decision-context scope is distinct from the wider analytics warmup scope
+   and requires all six exact family pins for enabled strategy underlyings.
+7. Tick-only tokens and native reference rows are not promoted without a
+   governed symbol/token identity binding.
+8. No discovery, relay I/O or Gold computation is introduced into the
+   decision-critical thread.
+9. Warmup never asserts publication or decision eligibility.
+10. Sustained multi-instrument runtime, restart, disk-full, process termination,
+    memory and latency tests remain required before production acceptance.

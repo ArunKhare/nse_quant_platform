@@ -38,6 +38,17 @@ def _connection() -> duckdb.DuckDBPyConnection:
     conn.execute("CREATE SCHEMA medallion_audit")
     conn.execute(
         """
+        CREATE TABLE medallion_audit.instrument_processing_registry_schema_versions (
+            version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.instrument_processing_registry_schema_versions VALUES (1,?)",
+        ["medallion-instrument-processing-registry@1"],
+    )
+    conn.execute(
+        """
         CREATE TABLE medallion_audit.instrument_processing_registry (
             symbol VARCHAR, instrument_token BIGINT, source VARCHAR, origin_kind VARCHAR,
             last_seen_session_date DATE, last_seen_candle_ts TIMESTAMPTZ,
