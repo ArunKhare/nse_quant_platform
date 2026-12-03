@@ -315,6 +315,75 @@ def test_invalid_scope_and_naive_as_of_are_rejected() -> None:
 
 
 
+
+def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = _connection()
+    for column, sql_type in (
+        ("payload_hash", "VARCHAR"),
+        ("capture_event_id", "VARCHAR"),
+        ("envelope_hash", "VARCHAR"),
+        ("capture_session_id", "VARCHAR"),
+        ("source_record_id", "VARCHAR"),
+        ("received_at", "TIMESTAMPTZ"),
+        ("source_payload", "BLOB"),
+        ("open", "DOUBLE"),
+        ("high", "DOUBLE"),
+        ("low", "DOUBLE"),
+        ("close", "DOUBLE"),
+        ("volume", "BIGINT"),
+    ):
+        conn.execute(
+            f"ALTER TABLE silver.market_candles_1m ADD COLUMN {column} {sql_type}"
+        )
+
+    def reject_schema_initialization(_conn: Any) -> None:
+        pytest.fail("read-only replay must not initialize Gold schemas")
+
+    monkeypatch.setattr(
+        medallion_spot_features_gold, "initialize_spot_features_gold",
+        reject_schema_initialization,
+    )
+    monkeypatch.setattr(
+        medallion_multi_timeframe_gold, "initialize_multi_timeframe_gold",
+        reject_schema_initialization,
+    )
+    monkeypatch.setattr(
+        medallion_har_rv_gold, "initialize_har_rv_gold",
+        reject_schema_initialization,
+    )
+    calendar = NSETradingCalendar()
+    try:
+        spot = medallion_spot_features_gold.publish_spot_features_gold(
+            conn, symbol="NIFTY", instrument_token=256265, as_of=AS_OF,
+            evaluated_at=AS_OF, calendar=calendar, actor_id="test",
+            code_revision="test", _persist=False,
+        )
+        mtf = medallion_multi_timeframe_gold.publish_multi_timeframe_gold(
+            conn, symbol="NIFTY", instrument_token=256265, timeframes=("1m",),
+            as_of=AS_OF, evaluated_at=AS_OF, calendar=calendar, actor_id="test",
+            code_revision="test", _persist=False,
+        )
+        har = medallion_har_rv_gold.publish_har_rv_gold(
+            conn, symbol="NIFTY", instrument_token=256265, as_of=AS_OF,
+            evaluated_at=AS_OF, calendar=calendar, actor_id="test",
+            code_revision="test", _persist=False,
+        )
+        assert spot["status"] == "INCOMPLETE_SOURCE_COVERAGE"
+        assert mtf["status"] == "WARMING"
+        assert har["status"] in {"WARMING", "INCOMPLETE_SOURCE_COVERAGE"}
+        schemas = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT schema_name FROM information_schema.schemata"
+            ).fetchall()
+        }
+        assert "gold" not in schemas
+    finally:
+        conn.close()
+
+
 def test_spot_mtf_har_source_absence_is_reported_without_schema_mutation() -> None:
     conn = _connection()
     try:
