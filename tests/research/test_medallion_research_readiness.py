@@ -17,6 +17,7 @@ from nse_quant.data_platform import (
     medallion_regime_assembler,
     medallion_regime_gold,
     medallion_spot_features_gold,
+    medallion_evidence_registry,
 )
 from nse_quant.research.institutional_regime_v5 import DailyValue, PriceDiagnostics
 from nse_quant.research.medallion_research_readiness import (
@@ -881,3 +882,87 @@ def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> 
     assert audit["backtest_execution_attempted"] is False
     assert audit["decision_eligibility_asserted"] is False
     assert audit["execution_authorized"] is False
+
+def test_research_preflight_resolves_immutable_strategy_and_experiment_approvals() -> None:
+    conn = _connection()
+    try:
+        profile = _settings().get_strategy_profile("iron_condor_monitor")
+        strategy = medallion_evidence_registry.persist_strategy_version(
+            conn,
+            strategy_id="iron_condor_monitor",
+            strategy_config=profile.model_dump(mode="json"),
+        )
+        strategy_approval = medallion_evidence_registry.record_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=strategy["strategy_version_id"],
+            decision="APPROVED",
+            approver="platform-owner",
+            rationale="Reviewed the exact configured strategy version for research use.",
+            decided_at=datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
+        )
+        experiment = medallion_evidence_registry.persist_experiment_definition(
+            conn,
+            experiment_id="walk-forward-v1",
+            strategy_version_id=strategy["strategy_version_id"],
+            definition={"folds": "expanding", "train_sessions": 360},
+        )
+        experiment_approval = medallion_evidence_registry.record_research_approval(
+            conn,
+            artifact_type="EXPERIMENT_DEFINITION",
+            artifact_id=experiment["experiment_version_id"],
+            decision="APPROVED",
+            approver="platform-owner",
+            rationale="Reviewed the exact experiment definition for research use.",
+            decided_at=datetime(2026, 12, 3, 10, 1, tzinfo=UTC),
+        )
+        report = build_research_preflight_report(
+            conn,
+            settings=_settings(),
+            strategy_id="iron_condor_monitor",
+            underlying="NIFTY",
+            start_date=START,
+            end_date=END,
+            as_of=AS_OF,
+            experiment_artifact={
+                "experiment_id": "walk-forward-v1",
+                "strategy_version_id": strategy["strategy_version_id"],
+                "definition": {"folds": "expanding", "train_sessions": 360},
+            },
+        )
+        governance = report["research_gate_audit"]
+        assert governance["strategy_governance"]["immutable_approval_verified"] is True
+        assert governance["strategy_governance"]["approval_record"]["approval_id"] == strategy_approval["approval_id"]
+        assert governance["experiment_governance"]["immutable_definition_verified"] is True
+        assert governance["experiment_governance"]["approval_record"]["approval_id"] == experiment_approval["approval_id"]
+        assert report["research_execution_permitted"] is False
+        assert report["backtest_execution_attempted"] is False
+        assert report["decision_eligibility_asserted"] is False
+        assert report["execution_authorized"] is False
+    finally:
+        conn.close()
+
+
+def test_research_preflight_reports_unregistered_experiment_as_unverified() -> None:
+    conn = _connection()
+    try:
+        report = build_research_preflight_report(
+            conn,
+            settings=_settings(),
+            strategy_id="iron_condor_monitor",
+            underlying="NIFTY",
+            start_date=START,
+            end_date=END,
+            as_of=AS_OF,
+            experiment_artifact={
+                "experiment_id": "not-registered",
+                "strategy_version_id": "a" * 64,
+                "definition": {"folds": "expanding"},
+            },
+        )
+        governance = report["research_gate_audit"]
+        assert governance["experiment_governance"]["immutable_definition_verified"] is False
+        assert governance["experiment_governance"]["reason"] == "EXPERIMENT_STRATEGY_VERSION_MISMATCH"
+        assert report["research_execution_permitted"] is False
+    finally:
+        conn.close()
