@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from nse_quant.core.settings import Settings, get_settings
+from nse_quant.core.settings import Settings, get_settings, load_settings
 
 
 def test_yaml_load(tmp_path: Path):
@@ -97,3 +97,49 @@ def test_digest_does_not_notify_when_disabled(monkeypatch, tmp_path):
     # Generate an ALERT digest using the existing generate_digest() function.
     # Then assert:
     assert sent == []
+
+
+def test_nse_quant_settings_environment_selects_yaml_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("runtime:\n  stale_seconds: 42\n", encoding="utf-8")
+    monkeypatch.setenv("NSE_QUANT_SETTINGS", str(configured))
+
+    settings = load_settings()
+
+    assert settings.runtime.stale_seconds == 42
+
+
+def test_explicit_settings_path_takes_precedence_over_environment_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    environment_path = tmp_path / "environment.yaml"
+    explicit_path = tmp_path / "explicit.yaml"
+    environment_path.write_text("runtime:\n  stale_seconds: 42\n", encoding="utf-8")
+    explicit_path.write_text("runtime:\n  stale_seconds: 84\n", encoding="utf-8")
+    monkeypatch.setenv("NSE_QUANT_SETTINGS", str(environment_path))
+
+    settings = load_settings(explicit_path)
+
+    assert settings.runtime.stale_seconds == 84
+
+
+def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("runtime:\n  allow_out_of_hours_testing: false\n", encoding="utf-8")
+    monkeypatch.setenv("RUNTIME__ALLOW_OUT_OF_HOURS_TESTING", "true")
+
+    settings = load_settings(configured)
+
+    assert settings.runtime.allow_out_of_hours_testing is True
+
+
+def test_production_opt_ins_remain_disabled_until_acceptance() -> None:
+    settings = load_settings()
+
+    assert settings.runtime.allow_out_of_hours_testing is False
+    assert settings.quack.enabled is False
+    assert settings.native_surface_quack.enabled is False
+    assert settings.medallion.decision_context_relay_retention.enabled is False
+    assert settings.medallion.warmup.enabled is False
+    assert settings.medallion.warmup.policies == []
