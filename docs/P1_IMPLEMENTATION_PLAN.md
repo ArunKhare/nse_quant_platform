@@ -1891,3 +1891,21 @@ For each observed `gold.institutional_regime_builds` record in the requested und
 The query is bounded to 5,000 regime Gold builds. Missing build sessions are reported diagnostically; this extension does not assert a universal build cadence or historical completeness. A replay-verified build proves the integrity of that build's exact inputs and result, not adequate history, continuous source capture, sample sufficiency, regime quality, or research readiness. All research/backtest/decision/execution authority flags remain FALSE. The preflight remains SELECT-only and does not call schema initializers, publish Gold, or alter source data.
 
 Focused tests cover explicit source absence/no schema mutation and a positive source-replay fixture that compares all four pins plus the 40-session RR25, 121-session India VIX and 268-session candle inputs. Target Windows QA for this extension remains pending; the previously completed native IV30 extension was user-confirmed QA/test green on 2026-12-03.
+
+
+### 3.15 MD-03 — exact-replay spot, multi-timeframe and HAR-RV historical coverage (preflight v5)
+
+The existing read-only preflight now reports historical_spot_features_coverage, historical_multi_timeframe_coverage and historical_har_rv_coverage. This extends the existing family builders and does not add a source registry, Gold writer, schedule, freshness threshold or historical completeness rule.
+
+For each observed build in the requested underlying, regular-session date window and report knowledge cutoff, the preflight:
+
+- Checks the exact Gold family schema, immutable build reader, source-manifest/payload integrity and publication job/event lineage.
+- Calls each family's existing exact replay boundary to recompute the build from its original point-in-time Silver 1-minute candle view. The existing builders revalidate the selected source observation/revision pins, raw source-payload hashes, provider payload projections, OHLCV semantics and session-anchored calculations.
+- Replays MTF with the exact timeframe set stored in that immutable build; it does not infer, add or substitute timeframes from current strategy configuration.
+- Preserves the native family contracts: 50 complete sessions for Spot Features, the exact stored requested intervals and their existing bucket requirements for MTF, and the existing governed session/daily-observation and HAR calibration contract for HAR-RV.
+- Resolves instrument-token ambiguity explicitly. Each family query is bounded to 5,000 builds.
+- Reports missing build sessions diagnostically. A verified build establishes integrity of that build's exact source and result; it does not prove continuous capture, a universal build cadence, sufficient history, freshness for a live decision, or research readiness.
+
+The existing family replay functions now skip schema initialization when invoked with _persist=False; this avoids DDL on the read-only research connection. The preflight remains SELECT-only, creates no audit records, publishes no Gold, and leaves research/backtest/decision/execution authority flags FALSE.
+
+Focused source-absence/no-schema-mutation and positive multi-family audit/replay fixtures have been added. Target Windows QA for this extension is pending.
