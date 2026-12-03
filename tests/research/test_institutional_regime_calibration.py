@@ -125,7 +125,8 @@ def test_walk_forward_report_includes_nifty_forward_returns_as_oos_labels() -> N
     assert one_day["observations"] == 63
     assert one_day["benchmark"] == "NIFTY"
     assert one_day["label_only"] is True
-    assert math.isclose(one_day["mean_return"], 1.0 / 460.0)
+    expected_mean = sum(1.0 / (460.0 + index) for index in range(63)) / 63
+    assert math.isclose(one_day["mean_return"], expected_mean)
     assert first_fold["nifty_forward_returns"]["21"]["observations"] == 63
 
 
