@@ -286,7 +286,7 @@ decision-eligibility assertion remains FALSE.
 Focused acceptance:
 `uv run pytest tests/ui/test_dashboard_regime_vocabulary.py -q`
 plus Ruff, mypy for the changed module, full repository pytest and
-`git diff --check`. This code has not yet received target-Windows QA.
+`git diff --check`. User-confirmed target-Windows QA and tests passed on 2026-12-03.
 
 ### 3.8 MD-03 — published Gold family-result visibility
 
