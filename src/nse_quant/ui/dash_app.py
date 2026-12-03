@@ -855,10 +855,16 @@ def _gold_result_rows(family: str, payload: Any) -> list[list[str]]:
             [
                 ["Source quality", str(quality.get("status", "NOT PINNED"))],
                 ["Close", format_number(features.get("close"))],
-                ["SMA 20 / SMA 50", f"{format_number(features.get('sma_20'))} / {format_number(features.get('sma_50'))}"],
+                [
+                    "SMA 20 / SMA 50",
+                    f"{format_number(features.get('sma_20'))} / {format_number(features.get('sma_50'))}",
+                ],
                 ["Momentum 5", format_number(features.get("momentum_5"), 4)],
                 ["RSI 14", format_number(features.get("rsi_14"))],
-                ["Realized volatility 21d annualized", format_number(features.get("realized_volatility_21d_annualized"), 4)],
+                [
+                    "Realized volatility 21d annualized",
+                    format_number(features.get("realized_volatility_21d_annualized"), 4),
+                ],
                 ["Volume ratio 20", format_number(features.get("volume_ratio_20"), 3)],
             ]
         )
@@ -888,9 +894,15 @@ def _gold_result_rows(family: str, payload: Any) -> list[list[str]]:
         calibration = payload.get("calibration") or {}
         rows.extend(
             [
-                ["HAR-RV forecast annualized volatility", format_number(forecast.get("forecast_annualized_volatility"), 4)],
+                [
+                    "HAR-RV forecast annualized volatility",
+                    format_number(forecast.get("forecast_annualized_volatility"), 4),
+                ],
                 ["Forecast horizon (days)", str(forecast.get("horizon_days", "—"))],
-                ["Realized volatility 21d annualized", format_number(daily_rv.get("annualized_realized_volatility_21d"), 4)],
+                [
+                    "Realized volatility 21d annualized",
+                    format_number(daily_rv.get("annualized_realized_volatility_21d"), 4),
+                ],
                 ["Calibration samples", str(calibration.get("samples", "—"))],
                 ["Forecast diagnostic-only", str(forecast.get("diagnostic_only", "UNKNOWN"))],
                 ["HAR gate eligible", str(forecast.get("gate_eligible", "UNKNOWN"))],
@@ -907,7 +919,11 @@ def _gold_result_rows(family: str, payload: Any) -> list[list[str]]:
                 ["Variance risk premium", format_number(gate.get("variance_risk_premium"), 4)],
                 ["IV30 (internal constant maturity)", format_number(iv30.get("iv"), 4)],
                 ["Expected realized volatility", format_number(har_rv.get("forecast_annualized_volatility"), 4)],
-                ["Configured / effective minimum VRP", f"{format_number(gate.get('configured_minimum_vrp'), 4)} / {format_number(gate.get('effective_minimum_vrp'), 4)}"],
+                [
+                    "Configured / effective minimum VRP",
+                    f"{format_number(gate.get('configured_minimum_vrp'), 4)} / "
+                    f"{format_number(gate.get('effective_minimum_vrp'), 4)}",
+                ],
                 ["VRP gate reasons", ", ".join(str(item) for item in gate.get("reasons", [])) or "—"],
             ]
         )
@@ -930,7 +946,11 @@ def _gold_result_rows(family: str, payload: Any) -> list[list[str]]:
                 ["ATM IV", format_number(feature.get("atm_iv"), 4)],
                 ["Put/call OI ratio", format_number(feature.get("pcr"), 3)],
                 ["Expected move", format_number(feature.get("expected_move"), 2)],
-                ["Spot / ATM strike", f"{format_number(feature.get('spot'))} / {format_number(feature.get('atm_strike'))}"],
+                [
+                    "Spot / ATM strike",
+                    f"{format_number(feature.get('spot'))} / "
+                    f"{format_number(feature.get('atm_strike'))}",
+                ],
                 ["Quote marks complete", str(feature.get("quote_marks_complete", "UNKNOWN"))],
                 ["Observation count", str(feature.get("observation_count", "—"))],
             ]
