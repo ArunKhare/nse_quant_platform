@@ -857,10 +857,20 @@ def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> 
         {"first_session": "2026-12-03", "last_session": "2026-12-03", "session_count": 1},
     ]
     assert audit["oos_feasibility"]["minimum_history_or_sample_threshold_inferred"] is False
-    assert audit["transaction_cost_model"]["assessment"] == "not_assessed"
-    assert audit["transaction_cost_model"]["missing_costs_defaulted_to_zero"] is False
-    assert audit["decision_file_evidence"]["assessment"] == "not_assessed"
-    assert audit["decision_file_evidence"]["decision_store_inspected"] is False
+    costs = audit["transaction_cost_model"]
+    assert costs["assessment"] == "source_contract_audit_only"
+    assert costs["modern_backtest_engine"]["slippage_pct_default"] == 0.0005
+    assert costs["modern_backtest_engine"]["brokerage_or_exchange_fees_in_pnl"] is False
+    assert costs["legacy_iron_condor_backtester"]["slippage_per_leg_default"] == 0.50
+    assert costs["legacy_iron_condor_backtester"]["brokerage_per_lot_default"] == 20.0
+    assert costs["effective_dated_schedule_verified"] is False
+    assert costs["missing_costs_defaulted_to_zero"] is False
+    decision_files = audit["decision_file_evidence"]
+    assert decision_files["assessment"] == "export_contract_audit_only"
+    assert decision_files["decision_store_inspected"] is False
+    assert decision_files["known_export_contract"]["filename"] == "decisions.csv"
+    assert decision_files["known_export_contract"]["row_level_run_id_present"] is False
+    assert decision_files["known_export_contract"]["raw_proposal_and_gate_payload_preserved"] is False
     assert audit["research_execution_permitted"] is False
     assert audit["backtest_execution_attempted"] is False
     assert audit["decision_eligibility_asserted"] is False
