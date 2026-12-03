@@ -1512,8 +1512,9 @@ Supported bases are `TURNOVER_PERCENT`, `TURNOVER_BPS`,
 `TURNOVER_PER_CRORE`, `FLAT_PER_ORDER` and `TAXABLE_BASE_PERCENT`.
 STT and stamp duty require side-specific rows, including an explicit zero
 where a charge is not applicable. A zero rate is accepted only when explicitly
-supplied with source provenance. Missing or overlapping applicable rates fail
-the export; no rate is assumed to be zero. GST taxable-base codes are explicit
+supplied with source provenance. Missing or overlapping applicable rates
+make that trade's modeled cost unavailable; no rate is assumed to be zero.
+Outcome labels remain in the OOS cohort even when cost coverage is incomplete. GST taxable-base codes are explicit
 schedule inputs. Entry slippage is already embedded in the existing backtest
 entry prices and is not double-counted.
 
