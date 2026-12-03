@@ -21,8 +21,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--end-date", required=True, type=date.fromisoformat)
     parser.add_argument("--instrument-token", type=int)
     parser.add_argument("--settings", type=Path)
-    parser.add_argument("--decisions-db", type=Path, help="Existing decisions.duckdb, opened read-only")
-    parser.add_argument("--backtest-artifact-dir", type=Path, help="Existing BacktestEngine.save run directory")
+    parser.add_argument(
+        "--decisions-db", type=Path,
+        help="Existing decisions.duckdb, opened read-only",
+    )
+    parser.add_argument(
+        "--backtest-artifact-dir", type=Path,
+        help="Existing BacktestEngine.save run directory",
+    )
     parser.add_argument("--output", type=Path)
     return parser
 
