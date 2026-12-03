@@ -235,6 +235,7 @@ class BacktestEngine:
                 {
                     "strategy_position_id": trade.strategy_position_id,
                     "proposal_id": trade.proposal_id,
+                    "backtest_run_id": self.config.run_id,
                     "opened_at": trade.opened_at.astimezone(IST),
                     "closed_at": trade.closed_at.astimezone(IST) if trade.closed_at else None,
                     "last_marked_at": trade.last_marked_at.astimezone(IST) if trade.last_marked_at else None,
