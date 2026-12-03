@@ -82,6 +82,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                 output_rows.append(
                     {
                         "proposal_id": outcome.proposal_id,
+                        "backtest_run_id": row.get("backtest_run_id", ""),
                         "opened_at": outcome.opened_at,
                         "closed_at": outcome.closed_at,
                         "last_marked_at": trade.last_marked_at,
@@ -103,6 +104,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     temporary = args.output.with_suffix(args.output.suffix + ".tmp")
     columns = [
         "proposal_id",
+        "backtest_run_id",
         "opened_at",
         "closed_at",
         "last_marked_at",
