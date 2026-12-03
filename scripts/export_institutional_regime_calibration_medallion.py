@@ -128,7 +128,7 @@ def _load_governed_candles(
             row for row in variants
             if _aware(row[10], "daily_candle_recorded_at_invalid") == latest_recorded
         ]
-        if len({_sha([str(row[1]), str(row[2]), str(row[3])]) for row in latest}) != 1:
+        if len({str(row[2]) for row in latest}) != 1:
             raise RegimeSourceUnavailable("daily_candle_same_revision_clock_conflict")
         selected[stamp] = max(latest, key=lambda row: str(row[1]))
 
@@ -259,8 +259,14 @@ def _load_governed_option_surfaces(
             continue
         snapshot_id = next(iter(snapshots))
         revisions = {str(row[5]) for row in latest_rows}
-        if not _is_sha256(snapshot_id) or not all(_is_sha256(value) for value in revisions):
-            rejected["source_identity_invalid"] += 1
+        ordinals = [row[9] for row in latest_rows]
+        if (
+            not _is_sha256(snapshot_id)
+            or len(revisions) != 1
+            or not all(_is_sha256(value) for value in revisions)
+            or len(ordinals) != len(set(ordinals))
+        ):
+            rejected["source_identity_invalid_or_conflicted"] += 1
             continue
         surface_rows = [(row[1], row[2], row[3], row[4]) for row in latest_rows]
         calculated, missing = _option_features_with_diagnostics(surface_rows, session=session)
