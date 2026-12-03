@@ -87,7 +87,7 @@ implemented in `analytics_warmup_store.py`.
   the existing warmup policy and can persist the immutable checkpoint through
   the existing Medallion audit/CAS store. The HAR-RV forecast remains
   diagnostic-only and never grants gate or decision eligibility.
-- **Multi-timeframe adapter implemented; QA pending:**
+- **Multi-timeframe adapter implemented; focused QA user-confirmed passed 2026-12-03:**
   `medallion_multi_timeframe_warmup.py` evaluates only explicitly requested
   `1m`, `15m` and `60m` scopes using the existing NSE-session-anchored
   resampler and exact as-of Silver revisions. It checks source-minute quality,
