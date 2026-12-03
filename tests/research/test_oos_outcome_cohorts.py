@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -8,7 +9,9 @@ import pytest
 
 from nse_quant.research.oos_outcome_cohorts import (
     CohortInputError,
+    assess_oos_fold_feasibility,
     attach_modeled_costs,
+    audit_backtest_cost_schedule,
     build_oos_cohort,
     calculate_modeled_trade_costs,
     validate_backtest_session_coverage,
@@ -55,6 +58,119 @@ def test_oos_folds_use_governed_calendar_and_keep_train_before_test() -> None:
     assert summary["training_period_trade_count"] == 1
     assert summary["training_censored_trade_count"] == 1
     assert summary["folds"][0]["train_trade_count"] == 1
+
+
+
+def test_oos_fold_feasibility_counts_only_complete_segments() -> None:
+    first = [date(2026, 1, 1) + timedelta(days=index) for index in range(500)]
+    second = [date(2027, 7, 1) + timedelta(days=index) for index in range(422)]
+
+    result = assess_oos_fold_feasibility(
+        [first, second],
+        minimum_train_sessions=360,
+        test_sessions=63,
+    )
+
+    assert result["assessment"] == "assessed"
+    assert result["fold_geometry_supported"] is True
+    assert result["supported_fold_count"] == 2
+    assert result["complete_session_segments"][0]["supported_fold_count"] == 2
+    assert result["complete_session_segments"][1]["supported_fold_count"] == 0
+    assert result["backtest_executed"] is False
+    assert result["decision_eligibility_asserted"] is False
+
+
+def test_oos_fold_feasibility_requires_explicit_train_and_test_geometry() -> None:
+    result = assess_oos_fold_feasibility(
+        [[date(2026, 1, 1) + timedelta(days=index) for index in range(500)]],
+        minimum_train_sessions=360,
+        test_sessions=None,
+    )
+
+    assert result["assessment"] == "not_assessed"
+    assert result["reason"] == "test_sessions_must_be_positive_integer"
+
+
+def test_cost_schedule_audit_verifies_effective_rates_against_saved_leg_fills(tmp_path) -> None:
+    artifact_dir = tmp_path / "run-1"
+    artifact_dir.mkdir()
+    trades_path = artifact_dir / "trades.csv"
+    fills_path = artifact_dir / "trade_leg_fills.csv"
+    rates_path = tmp_path / "rates.csv"
+
+    with trades_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["proposal_id", "opened_at", "closed_at", "last_marked_at", "exit_mark_current"],
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "proposal_id": "trade-1",
+                "opened_at": "2026-01-05T10:00:00+05:30",
+                "closed_at": "2026-01-05T14:00:00+05:30",
+                "last_marked_at": "2026-01-05T14:00:00+05:30",
+                "exit_mark_current": "true",
+            }
+        )
+    with fills_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(_fill("ENTRY")))
+        writer.writeheader()
+        writer.writerows([_fill("ENTRY"), _fill("EXIT")])
+    rates = _rates()
+    with rates_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rates[0]))
+        writer.writeheader()
+        writer.writerows(rates)
+
+    result = audit_backtest_cost_schedule(artifact_dir, rates_path)
+
+    assert result["assessment"] == "verified"
+    assert result["effective_dated_schedule_verified"] is True
+    assert result["instrument_applicability_verified"] is True
+    assert result["trade_cost_count_verified"] == 1
+    assert result["actual_net_pnl_available"] is False
+
+
+def test_cost_schedule_audit_keeps_missing_rates_unavailable(tmp_path) -> None:
+    artifact_dir = tmp_path / "run-1"
+    artifact_dir.mkdir()
+    trades_path = artifact_dir / "trades.csv"
+    fills_path = artifact_dir / "trade_leg_fills.csv"
+    rates_path = tmp_path / "rates.csv"
+
+    with trades_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["proposal_id", "opened_at", "closed_at", "last_marked_at", "exit_mark_current"],
+        )
+        writer.writeheader()
+        writer.writerow(
+            {
+                "proposal_id": "trade-1",
+                "opened_at": "2026-01-05T10:00:00+05:30",
+                "closed_at": "2026-01-05T14:00:00+05:30",
+                "last_marked_at": "2026-01-05T14:00:00+05:30",
+                "exit_mark_current": "true",
+            }
+        )
+    with fills_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(_fill("ENTRY")))
+        writer.writeheader()
+        writer.writerows([_fill("ENTRY"), _fill("EXIT")])
+    rates = [row for row in _rates() if row["charge_code"] != "STT"]
+    with rates_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rates[0]))
+        writer.writeheader()
+        writer.writerows(rates)
+
+    result = audit_backtest_cost_schedule(artifact_dir, rates_path)
+
+    assert result["assessment"] == "partial"
+    assert result["trade_cost_count_verified"] == 0
+    assert result["trade_cost_count_unavailable"] == 1
+    assert result["trade_assessments"][0]["assessment"] == "unavailable"
+    assert result["actual_net_pnl_available"] is False
 
 
 def test_oos_cohort_requires_governed_calendar_and_complete_lineage() -> None:
