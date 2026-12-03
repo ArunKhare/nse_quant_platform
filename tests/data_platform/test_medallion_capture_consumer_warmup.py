@@ -8,12 +8,12 @@ from typing import cast
 
 import duckdb
 
+from nse_quant.core.constants import IST
 from nse_quant.core.settings import (
     MedallionWarmupPolicySettings,
     MedallionWarmupSettings,
 )
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.core.constants import IST
 from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 
