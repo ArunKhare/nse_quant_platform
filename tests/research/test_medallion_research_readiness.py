@@ -258,3 +258,23 @@ def test_invalid_scope_and_naive_as_of_are_rejected() -> None:
             )
     finally:
         conn.close()
+
+
+def test_institutional_regime_source_absence_is_reported_without_schema_mutation() -> None:
+    conn = _connection()
+    try:
+        before = conn.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        coverage = _report(conn)["historical_institutional_regime_coverage"]
+        after = conn.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        assert before == after
+        assert coverage["source_available"] is False
+        assert coverage["all_observed_builds_replay_verified"] is False
+        assert coverage["source_completeness_asserted"] is False
+        assert "gold.institutional_regime_builds" in coverage["missing_tables"]
+        assert "NO_INSTITUTIONAL_REGIME_GOLD_BUILDS" not in coverage["reason"]
+    finally:
+        conn.close()
