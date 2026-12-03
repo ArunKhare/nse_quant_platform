@@ -174,7 +174,7 @@ collapsed into one retirement target.
 | Published market-state snapshot facade | The supported non-replay `scripts/run_paper_loop.py` path now uses the receipt-confirmed Medallion context cache and does not open the snapshot facade; `SnapshotMarketDataStore` / `PersistedChainSnapshotProvider` remain in isolated replay and legacy compatibility paths. `kite_stream` still publishes market-state Parquet/JSON/Quack artifacts. | Keep replay isolated; migrate or quarantine remaining consumers of published snapshot history and remove its writer/publication only after inventory, parity and rollback acceptance |
 | `operational/market_data.duckdb` | `kite_stream` is the sole writer and uses it for spot candles/features, option-stream rows, chain summaries and feature snapshots; it also reads these tables to build the immutable market-state Parquet/JSON/Quack publication | Move all required live observations and historical candle capture to the durable Medallion intake, rebuild state/history from Medallion, and remove the writer only after capture parity and downstream reader cutover |
 | Legacy-compatible `DecisionLoop` mode | The non-replay `scripts/run_paper_loop.py` path uses `context_only_mode=True`, passes no market-data store, and supplies the receipt-confirmed context cache. In that mode the loop does not instantiate `FeatureStore`, `SpotFeatureService`, `FeatureAvailabilityChecker` or legacy evidence plugins. Replay/compatibility entry points still retain the legacy services. | Keep the supported non-replay runner on the context-only contract; validate receipt, exact pins, freshness, position-mark coverage and fail-closed behavior. Quarantine or replace compatibility runners before global legacy retirement |
-| Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` still instantiate the legacy default store and construct the legacy `DecisionLoop` without split-store ownership or a Medallion context provider | Retire or explicitly quarantine these compatibility entry points after a supported runner replaces them; verify dashboard and operational scripts no longer depend on the default monolith |
+| Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are now explicit fail-closed quarantine stubs; they no longer import or instantiate `DuckDBStore` or construct a legacy `DecisionLoop` | Keep both entry points quarantined; inventory remaining direct `DuckDBStore()` callers and dashboard/operational readers before any store retirement |
 
 ### 4.0.2 Context-only paper consumer boundary — 2026-12-04
 
@@ -222,10 +222,11 @@ owner produced the fixture or that a multi-day operational run has passed.
 This boundary does **not** establish global retirement readiness:
 `kite_stream` still opens `operational/market_data.duckdb`, writes legacy
 spot/option/feature state and builds the market-state history/Quack publication.
-The older `core.loop.py` / `run_platform.py` compatibility paths also retain
-the default `DuckDBStore()` and legacy `DecisionLoop` construction. These
-writers/readers and their data contracts must be migrated, stopped or
-explicitly quarantined under the existing migration gates.
+The older `core.loop.py` / `run_platform.py` compatibility entry points
+are now explicitly quarantined and fail before opening stores or starting a
+loop. Their legacy construction paths have been removed from those modules.
+Other direct legacy-store consumers, including capture and reporting paths,
+remain subject to the existing inventory and migration gates.
 
 **Retirement remains unauthorized.** Do not unlink, truncate, rename, redirect,
 or stop initializing either store until every reader/writer is inventoried,
