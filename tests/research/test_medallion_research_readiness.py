@@ -355,7 +355,7 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
     monkeypatch.setattr(
         medallion_regime_gold,
         "read",
-        lambda _conn, _build_id: {
+        lambda _conn, **_kwargs: {
             "payload": {"source_pins": expected_pins, "classifier_inputs": expected_inputs}
         },
     )
