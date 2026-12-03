@@ -147,3 +147,40 @@ def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
         assert [(item.symbol, item.instrument_token) for item in due] == [("BANKNIFTY", 260105)]
     finally:
         conn.close()
+
+
+
+def test_registry_blocks_symbol_token_remap_until_identity_review(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(registry, "initialize_market_candles_silver", lambda _conn: None)
+    conn = _store()
+    calendar = NSETradingCalendar()
+    first_as_of = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    first_session = calendar.session_for_date(first_as_of.date())
+    next_session = calendar.session_for_date(datetime(2026, 12, 4).date())
+    assert first_session is not None and next_session is not None
+    _admit(
+        conn,
+        symbol="NIFTY",
+        token=256265,
+        candle_ts=first_session.opens_at.astimezone(UTC) + timedelta(minutes=5),
+    )
+    _admit(
+        conn,
+        symbol="NIFTY",
+        token=999999,
+        candle_ts=next_session.opens_at.astimezone(UTC) + timedelta(minutes=5),
+    )
+    try:
+        registry.refresh_active_instrument_registry(conn, calendar=calendar, as_of=first_as_of)
+        result = registry.refresh_active_instrument_registry(
+            conn,
+            calendar=calendar,
+            as_of=datetime(2026, 12, 4, 10, 0, tzinfo=UTC),
+        )
+        assert result["status"] == "BLOCKED"
+        assert result["reason"] == "INSTRUMENT_TOKEN_REMAP_REQUIRES_REVIEW"
+        assert registry.read_active_instruments(conn) == []
+    finally:
+        conn.close()
