@@ -359,9 +359,9 @@ This is the operational configuration shape, not permission to enable every subs
 
 ## 9. Dashboard scope
 
-The current Dash dashboard is a read-only NIFTY paper-trading operations console.
+The current Dash dashboard is read-only. The legacy operations console remains available, and the MD-03 context view now displays receipt-confirmed published-context identity, six family build IDs, market/knowledge cutoffs, receipt time and explicit decision eligibility FALSE. Per-family freshness, evidence-evaluation results and strategy/policy impact remain open under roadmap item 15.
 
-It displays:
+The legacy operations surface displays:
 
 - Execution mode.
 - Live trading blocked.
@@ -395,7 +395,7 @@ It has no fields for P0-P5 governance results.
 
 ## 10. Dashboard integration proposal
 
-To surface the recent governance work, add a read-only `native_governance` section to the dashboard.
+The following was the earlier dashboard proposal. The receipt-confirmed context visibility is now implemented; the remaining dashboard scope is defined by roadmap item 15.
 
 Proposed cards:
 
@@ -480,15 +480,11 @@ http://127.0.0.1:8050
 
 ## 14. Decision record
 
-The platform coding scope is complete across P0-P5.
+The P0-P5 governance-envelope coding scope described above is not equivalent to application broker integration or platform acceptance.
 
-The Medallion architecture is the foundation.
+The Medallion architecture is the durable analytical and evidence foundation. The current paper-loop consumer uses receipt-confirmed published Medallion context in context-only mode, with no legacy analytical fallback. MD-03 remains incomplete pending sustained runtime acceptance, evidence calibration, dashboard policy-impact visibility and strategy/policy eligibility acceptance.
 
-The recent P0-P5 work is the governance layer built on top of it.
-
-The legacy paper loop remains the currently running application path.
-
-The dashboard currently shows only legacy paper-loop operational data, not the recent P0-P5 governance results.
+The dashboard now includes read-only receipt-confirmed context visibility; it does not grant eligibility or execution authority.
 
 The recommended next architecture step is:
 
