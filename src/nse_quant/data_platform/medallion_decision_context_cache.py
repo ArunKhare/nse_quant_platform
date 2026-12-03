@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -46,17 +47,22 @@ class MedallionDecisionContextCache:
         *,
         relay_root: Path,
         max_age_seconds: float,
-        read_limit: int = 100,
+        read_limit: int = 1000,
+        max_entries: int = 1000,
     ) -> None:
         if max_age_seconds <= 0:
             raise ValueError("decision_context_max_age_must_be_positive")
         if not 1 <= read_limit <= 1000:
             raise ValueError("decision_context_read_limit_invalid")
+        if not 1 <= max_entries <= 10000:
+            raise ValueError("decision_context_cache_capacity_invalid")
         self.relay_root = relay_root
         self.max_age_seconds = float(max_age_seconds)
         self.read_limit = read_limit
+        self.max_entries = max_entries
         self._lock = threading.RLock()
-        self._records: dict[str, dict[str, Any]] = {}
+        self._records: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._cache_evictions = 0
         self._last_refresh_at: datetime | None = None
         self._last_refresh_count = 0
         self._last_refresh_error: str | None = None
@@ -100,6 +106,10 @@ class MedallionDecisionContextCache:
                 current = self._records.get(symbol)
                 if current is None or record["publication_seq"] >= current.get("publication_seq", 0):
                     self._records[symbol] = record
+                    self._records.move_to_end(symbol)
+            while len(self._records) > self.max_entries:
+                self._records.popitem(last=False)
+                self._cache_evictions += 1
             self._last_refresh_at = datetime.now(UTC)
             self._last_refresh_count = len(latest)
             self._last_refresh_error = None
@@ -112,6 +122,8 @@ class MedallionDecisionContextCache:
         cutoff = as_of.astimezone(UTC)
         with self._lock:
             record = self._records.get(symbol)
+            if record is not None:
+                self._records.move_to_end(symbol)
         if record is None:
             return None
         payload = record.get("payload")
@@ -147,6 +159,8 @@ class MedallionDecisionContextCache:
                 ),
                 "last_refresh_count": self._last_refresh_count,
                 "last_refresh_error": self._last_refresh_error,
+                "cache_capacity": self.max_entries,
+                "cache_evictions": self._cache_evictions,
                 "read_mode": "in_memory",
                 "decision_eligibility_granted": False,
             }
@@ -155,31 +169,19 @@ class MedallionDecisionContextCache:
 def warmup_decision_context(
     *,
     cache: MedallionDecisionContextCache,
-    decisions_conn: Any,
-    relay_root: Path,
     symbol: str,
     timeout_seconds: float,
     poll_seconds: float = 0.25,
 ) -> dict[str, Any] | None:
-    """Bounded startup warmup: receive, receipt, cache, then freshness-check.
+    """Wait boundedly for the background relay worker to populate the cache.
 
-    Timeout is deliberately non-fatal. The caller starts in a fail-closed
-    state and retries on normal relay cycles; it must not block startup forever.
+    This startup wait performs only in-memory lookups. Relay file reads,
+    inbox writes, receipt writes and cache refreshes belong to the worker.
     """
     if timeout_seconds < 0 or poll_seconds <= 0:
         raise ValueError("decision_context_warmup_timing_invalid")
     deadline = time.monotonic() + timeout_seconds
     while True:
-        try:
-            medallion_decision_context_relay.consume_pending(
-                decisions_conn,
-                relay_root=relay_root,
-            )
-            cache.refresh()
-        except Exception as exc:  # noqa: BLE001
-            # Startup warmup must not prevent position monitoring from starting.
-            # The normal relay cycle retries; retain the fault for startup diagnostics.
-            cache.note_refresh_error(exc)
         record = cache.get(symbol, datetime.now(UTC))
         if record is not None:
             return record

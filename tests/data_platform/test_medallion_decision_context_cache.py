@@ -127,3 +127,29 @@ def test_cache_rejects_receipt_created_after_decision_clock(
     cache.refresh()
 
     assert cache.get("NIFTY", now) is None
+
+
+
+def test_context_cache_evicts_oldest_symbol_at_capacity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC)
+    records = [
+        _record(sequence=1, symbol="NIFTY"),
+        _record(sequence=2, symbol="BANKNIFTY"),
+    ]
+    monkeypatch.setattr(
+        medallion_decision_context_relay,
+        "read_received_contexts",
+        lambda *, relay_root, limit: records,
+    )
+    cache = MedallionDecisionContextCache(
+        relay_root=Path("unused"),
+        max_age_seconds=60,
+        max_entries=1,
+    )
+    assert cache.refresh() == 2
+    assert cache.diagnostics()["cache_capacity"] == 1
+    assert cache.diagnostics()["cache_evictions"] == 1
+    assert cache.get("NIFTY", now) is None
+    assert cache.get("BANKNIFTY", now) is not None

@@ -24,10 +24,12 @@ from zoneinfo import ZoneInfo
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
-from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.data_platform.medallion_decision_context_cache import (
     MedallionDecisionContextCache,
     warmup_decision_context,
+)
+from nse_quant.data_platform.medallion_decision_context_worker import (
+    MedallionDecisionContextRelayWorker,
 )
 from nse_quant.data_platform.native_surface_quack import (
     QuackNativeSurfaceIV30Provider,
@@ -297,6 +299,7 @@ def main() -> int:
     decisions_store: Any | None = None
     paper_orders_store: Any | None = None
     decision_context_cache: MedallionDecisionContextCache | None = None
+    decision_context_relay_worker: MedallionDecisionContextRelayWorker | None = None
 
     try:
         if replay_mode:
@@ -402,12 +405,19 @@ def main() -> int:
             decision_context_cache = MedallionDecisionContextCache(
                 relay_root=relay_root,
                 max_age_seconds=float(settings.runtime.stale_seconds),
+                read_limit=1000,
+                max_entries=1000,
             )
+            decision_context_relay_worker = MedallionDecisionContextRelayWorker(
+                decisions_db_path=Path(decisions_store.path),
+                relay_root=relay_root,
+                cache=decision_context_cache,
+                poll_seconds=float(args.context_poll_seconds),
+            )
+            decision_context_relay_worker.start()
             warmup_started = time.perf_counter()
             warm_context = warmup_decision_context(
                 cache=decision_context_cache,
-                decisions_conn=decisions_store.conn,
-                relay_root=relay_root,
                 symbol=settings.market_data.default_symbol,
                 timeout_seconds=float(args.context_warmup_seconds),
             )
@@ -530,6 +540,11 @@ def main() -> int:
         )
 
     except BaseException:
+        if decision_context_relay_worker is not None:
+            try:
+                decision_context_relay_worker.stop()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         if heartbeat is not None:
             try:
                 heartbeat.close(final_status="failed")
@@ -618,27 +633,6 @@ def main() -> int:
                     except Exception:  # noqa: BLE001
                         traceback.print_exc()
                     heartbeat = None
-
-            if not replay_mode:
-                try:
-                    relay_outcomes = medallion_decision_context_relay.consume_pending(
-                        decisions_store.conn,
-                        relay_root=settings.medallion.root_path / "decision_context_relay",
-                    )
-                    for relay_outcome in relay_outcomes:
-                        if relay_outcome.get("status") == "RECEIVED":
-                            print("Decision-context relay:", relay_outcome)
-                    if decision_context_cache is not None and any(
-                        outcome.get("receipt_status") == "WRITTEN"
-                        for outcome in relay_outcomes
-                    ):
-                        decision_context_cache.refresh()
-                except Exception as exc:  # noqa: BLE001
-                    print(
-                        "Decision-context relay deferred; no trading eligibility is granted:",
-                        type(exc).__name__,
-                        str(exc)[:240],
-                    )
 
             if kill_switch.is_active():
                 loop.handle_kill_switch()
@@ -792,6 +786,11 @@ def main() -> int:
         )
 
     finally:
+        if decision_context_relay_worker is not None:
+            try:
+                decision_context_relay_worker.stop()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         if heartbeat is not None:
             try:
                 heartbeat.close(final_status="failed" if loop_failed else "stopped")
