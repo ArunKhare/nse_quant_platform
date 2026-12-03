@@ -21,6 +21,7 @@ class BacktestTrade:
     proposal: TradeProposal
     opened_at: datetime
     closed_at: datetime | None = None
+    last_marked_at: datetime | None = None
     entry_credit: float = 0.0
     exit_debit: float = 0.0
     realized_pnl: float = 0.0
@@ -127,6 +128,7 @@ class BacktestPortfolio:
             if complete:
                 trade.exit_debit = -exit_debit
                 trade.realized_pnl = trade.entry_credit - trade.exit_debit
+                trade.last_marked_at = snapshot.ts.astimezone(UTC)
 
     def close_position(
         self,
