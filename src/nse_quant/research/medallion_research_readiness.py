@@ -18,7 +18,7 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records
 
-REPORT_VERSION = "medallion-research-preflight@1"
+REPORT_VERSION = "medallion-research-preflight@2"
 MAX_SESSION_COUNT = 1_000
 MAX_CANDLE_ROWS = 2_000_000
 MAX_OPTION_CHAIN_SNAPSHOTS = 20_000
@@ -787,11 +787,11 @@ def _option_chain_coverage(
             "decision_eligibility_asserted": False,
         },
         "reason": (
-            None if rows and failed_snapshots == 0
-            else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS" if not rows
-            else "ONE_OR_MORE_NATIVE_OPTION_CHAIN_SNAPSHOTS_FAILED_REPLAY_OR_LINEAGE"
-            if failed_snapshots
+            None if rows and failed_snapshots == 0 and unmatched_quote_count == 0
+            else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS" if not rows and total_quotes == 0
             else "NATIVE_OPTION_QUOTES_WITHOUT_MATCHING_SILVER_SNAPSHOT"
+            if unmatched_quote_count
+            else "ONE_OR_MORE_NATIVE_OPTION_CHAIN_SNAPSHOTS_FAILED_REPLAY_OR_LINEAGE"
         ),
         "sessions": [
             {
