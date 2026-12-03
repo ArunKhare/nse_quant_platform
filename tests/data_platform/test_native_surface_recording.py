@@ -40,13 +40,13 @@ from nse_quant.data_platform.native_surface_reference_resolver import (
     resolve_native_surface_reference_artifacts,
 )
 from nse_quant.data_platform.reference_data_silver import normalize_reference_data_batch
-from nse_quant.research.medallion_research_readiness import _native_iv30_coverage
 from nse_quant.market_data.provider_registry import (
     MarketDataProviderRegistry,
     ProviderCapability,
     ProviderPayload,
 )
 from nse_quant.market_data.reference_data_ingestion import ingest_reference_data
+from nse_quant.research.medallion_research_readiness import _native_iv30_coverage
 
 REVISION = "a" * 40
 IST = ZoneInfo("Asia/Kolkata")
