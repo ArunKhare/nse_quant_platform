@@ -1553,9 +1553,14 @@ def _institutional_regime_coverage(
         ORDER BY market_as_of,build_id
         """, params,
     ).fetchall()
-    by_day = {
-        item.session_date: {"build_count": 0, "verified_build_count": 0,
-                            "failed_build_count": 0, "build_ids": [], "reasons": []}
+    by_day: dict[date, dict[str, Any]] = {
+        item.session_date: {
+            "build_count": 0,
+            "verified_build_count": 0,
+            "failed_build_count": 0,
+            "build_ids": [],
+            "reasons": [],
+        }
         for item in sessions
     }
     observed = verified = failed = 0
