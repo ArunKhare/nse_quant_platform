@@ -212,7 +212,7 @@ def test_relay_worker_consumes_and_refreshes_outside_caller_thread(
     monkeypatch.setattr(worker_module.medallion_decision_context_relay, "consume_pending", consume)
     cache = MedallionDecisionContextCache(relay_root=Path("unused"), max_age_seconds=60)
 
-    def refresh() -> int:
+    def refresh(*, as_of: datetime | None = None) -> int:
         nonlocal refresh_count
         refresh_count += 1
         if refresh_count >= 2:
@@ -237,11 +237,11 @@ def test_relay_worker_consumes_and_refreshes_outside_caller_thread(
 def test_cache_evicts_stale_context_during_lookup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    now = datetime(2026, 12, 2, 8, 10, tzinfo=UTC)
-    record = _record(sequence=1, market_as_of=now - timedelta(seconds=120))
+    now = datetime.now(UTC)
+    record = _record(sequence=1, market_as_of=now)
     cache = _cache(monkeypatch, [record])
     cache.max_age_seconds = 60
     cache.refresh()
-    assert cache.get("NIFTY", now) is None
+    assert cache.get("NIFTY", now + timedelta(seconds=120)) is None
     assert cache.diagnostics()["cached_symbols"] == []
     assert cache.diagnostics()["cache_evictions"] == 1

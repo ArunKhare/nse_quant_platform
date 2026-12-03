@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +51,7 @@ class MedallionDecisionContextRelayWorker:
         try:
             conn = duckdb.connect(str(self.decisions_db_path))
             try:
-                self.cache.refresh()
+                self.cache.refresh(as_of=datetime.now(UTC))
             except Exception as exc:  # noqa: BLE001
                 self.cache.note_refresh_error(exc)
             while not self._stop.is_set():
@@ -62,7 +63,7 @@ class MedallionDecisionContextRelayWorker:
                     )
                     self._last_outcome_count = len(outcomes)
                     if any(item.get("receipt_status") == "WRITTEN" for item in outcomes):
-                        self.cache.refresh()
+                        self.cache.refresh(as_of=datetime.now(UTC))
                 except Exception as exc:  # noqa: BLE001
                     self.cache.note_refresh_error(exc)
                 self._stop.wait(self.poll_seconds)

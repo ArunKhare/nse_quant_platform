@@ -67,8 +67,13 @@ class MedallionDecisionContextCache:
         self._last_refresh_count = 0
         self._last_refresh_error: str | None = None
 
-    def refresh(self) -> int:
-        """Refresh once from the durable relay; safe to call after inbox consumption."""
+    def refresh(self, *, as_of: datetime | None = None) -> int:
+        """Refresh from the durable relay; optional TTL pruning uses an explicit clock."""
+        cutoff = None
+        if as_of is not None:
+            if as_of.tzinfo is None or as_of.utcoffset() is None:
+                raise ValueError("decision_context_refresh_clock_must_be_timezone_aware")
+            cutoff = as_of.astimezone(UTC)
         records = medallion_decision_context_relay.read_received_contexts(
             relay_root=self.relay_root,
             limit=self.read_limit,
@@ -112,24 +117,25 @@ class MedallionDecisionContextCache:
                 if current is None or record["publication_seq"] >= current.get("publication_seq", 0):
                     self._records[symbol] = record
                     self._records.move_to_end(symbol)
+            if cutoff is not None:
+                for symbol, record in tuple(self._records.items()):
+                    payload = record.get("payload")
+                    market_as_of = (
+                        _aware_clock(payload.get("market_as_of"))
+                        if isinstance(payload, dict)
+                        else None
+                    )
+                    received_at = _aware_clock(record.get("received_at"))
+                    if (
+                        market_as_of is None
+                        or received_at is None
+                        or market_as_of > cutoff
+                        or received_at > cutoff
+                        or (cutoff - market_as_of).total_seconds() > self.max_age_seconds
+                    ):
+                        self._records.pop(symbol, None)
+                        self._cache_evictions += 1
             refreshed_at = datetime.now(UTC)
-            for symbol, record in tuple(self._records.items()):
-                payload = record.get("payload")
-                market_as_of = (
-                    _aware_clock(payload.get("market_as_of"))
-                    if isinstance(payload, dict)
-                    else None
-                )
-                received_at = _aware_clock(record.get("received_at"))
-                if (
-                    market_as_of is None
-                    or received_at is None
-                    or market_as_of > refreshed_at
-                    or received_at > refreshed_at
-                    or (refreshed_at - market_as_of).total_seconds() > self.max_age_seconds
-                ):
-                    self._records.pop(symbol, None)
-                    self._cache_evictions += 1
             while len(self._records) > self.max_entries:
                 self._records.popitem(last=False)
                 self._cache_evictions += 1
