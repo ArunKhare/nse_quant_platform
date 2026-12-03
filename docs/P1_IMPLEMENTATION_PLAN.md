@@ -1540,9 +1540,10 @@ estimates, not actual realized net P&L. Instrument exchange, segment and
 instrument type are carried from the source option-stream rows when present;
 if any are absent, the cost engine rejects the missing applicability inputs
 rather than inferring NSE/NFO or index/stock classification. The OOS exporter
-requires each exit-mark timestamp to equal the closed timestamp. Partial fills
-are not yet reconciled: one row per leg/order/phase is required and duplicate
-partial-fill rows fail closed. The output always sets
+requires each exit-mark timestamp to equal the closed timestamp. Order IDs in this export are synthetic per-leg/per-phase identifiers, not
+broker order IDs; flat or capped brokerage is therefore modeled per leg order.
+Partial fills are not yet reconciled: one row per leg/order/phase is required
+and duplicate partial-fill rows fail closed. The output always sets
 `actual_net_pnl_available=false`, `decision_eligibility_asserted=false`
 and `execution_authorized=false`.
 
