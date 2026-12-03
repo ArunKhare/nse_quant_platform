@@ -1015,6 +1015,7 @@ def _native_iv30_coverage(
     cutoff = as_of.astimezone(UTC)
 
     for scope, digest, body_value, stored_job_id in rows:
+        current_report: dict[str, Any] | None = None
         try:
             if not isinstance(body_value, (bytes, bytearray)):
                 raise ValueError("NATIVE_IV30_SURFACE_BODY_INVALID")
@@ -1048,6 +1049,7 @@ def _native_iv30_coverage(
 
             observed += 1
             report = by_day[surface_day]
+            current_report = report
             report["surface_count"] += 1
             report["surface_ids"].append(f"{scope}:{digest}")
             session_freeze = document.get("session_freeze")
@@ -1188,7 +1190,10 @@ def _native_iv30_coverage(
                     or metadata.get("rate_artifact_sha256") != rate_digest
                     or metadata.get("rate_methodology_id") != session_freeze.get("rate_methodology_id")
                     or metadata.get("quality_status") != session_freeze.get("quality_status")
-                    or metadata.get("session_frozen_at") != session_freeze.get("session_frozen_at")
+                    or not isinstance(metadata.get("session_frozen_at"), str)
+                    or not isinstance(session_freeze.get("session_frozen_at"), str)
+                    or datetime.fromisoformat(metadata["session_frozen_at"]).astimezone(UTC)
+                    != datetime.fromisoformat(session_freeze["session_frozen_at"]).astimezone(UTC)
                     or metadata.get("source_record_id") != session_freeze.get("rbi_source_record_id")
                     or metadata.get("source_release_id") != session_freeze.get("rbi_source_release_id")
                 ):
@@ -1204,9 +1209,9 @@ def _native_iv30_coverage(
             report["verified_surface_count"] += 1
         except (ValueError, TypeError, KeyError, IndexError, OverflowError, json.JSONDecodeError) as exc:
             failed += 1
-            if 'report' in locals() and isinstance(report, dict) and report.get("surface_count", 0):
-                report["failed_surface_count"] += 1
-                report["reasons"].append(str(exc)[:180])
+            if current_report is not None:
+                current_report["failed_surface_count"] += 1
+                current_report["reasons"].append(str(exc)[:180])
             else:
                 unrelated_or_malformed += 1
 
