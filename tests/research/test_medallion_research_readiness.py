@@ -187,7 +187,7 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
         assert before == after
         assert coverage["complete_for_requested_window"] is True
         assert coverage["complete_session_count"] == 2
-        assert report["report_version"] == "medallion-research-preflight@6"
+        assert report["report_version"] == "medallion-research-preflight@7"
         gate_audit = report["research_gate_audit"]
         assert gate_audit["oos_feasibility"]["assessment"] == "not_assessed"
         assert gate_audit["oos_feasibility"]["complete_canonical_sessions_observed"] == 2
