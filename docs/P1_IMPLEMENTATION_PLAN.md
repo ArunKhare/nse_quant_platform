@@ -348,6 +348,100 @@ Focused acceptance:
 plus Ruff, mypy, full repository pytest and `git diff --check`. Target-Windows
 QA is pending for this tranche.
 
+### 3.11 MD-03 — research-readiness preflight audit (2026-12-03)
+
+The current implementation was inspected against the requirement to establish
+research readiness before any empirical backtest or strategy evaluation.
+There is currently insufficient historical data and the strategy definitions
+are not ready; no backtest, parameter experiment, OOS cohort or performance
+claim is authorized by this audit.
+
+**Existing mechanisms and their actual scope**
+
+- `medallion_instrument_registry.py` maintains the active processing scope
+  from successfully audited historical 1-minute candles in the latest
+  completed regular NSE session. It is an operational scheduling projection,
+  not a historical research-coverage registry.
+- `medallion_freshness.py` assesses the six exact published context families
+  against a versioned policy using market age, knowledge age, publication lag,
+  session age and configured MTF limits. This is point-in-time freshness, not
+  historical continuity or sufficient sample depth.
+- The six-family Gold coverage verifier checks exact scheduled build/revision
+  identities, integrity and audit lineage. A valid current build does not
+  establish a continuous historical window for research.
+- `medallion_decision_context.py` atomically publishes and retrieves the
+  exact six-family point-in-time bundle. It is a coherent publication/read
+  boundary, not a historical dataset-readiness assessment.
+- `medallion_evidence_registry.py` pins the configured strategy profile by
+  content hash, snapshots the six-family evidence policy and persists
+  immutable per-family/build evaluations. It does not provide a governed
+  strategy-library lifecycle, strategy approval state, experiment-family
+  lifecycle or experiment-version approval.
+- `BacktestConfig` and `scripts/run_backtest.py` accept strategy-version,
+  experiment-family and experiment-version identifiers, but the identifiers
+  are optional at the backtest entry point. Their presence alone is not proof
+  that a strategy or experiment has passed a readiness review.
+- The legacy `research.backtest_readiness` implementation scans Parquet
+  warehouse globs and counts distinct dates with option, IV and regime rows.
+  It does not verify a governed NSE session calendar, complete per-session
+  observations, continuous history, exact Silver/Gold revisions, the six
+  feature-family dependencies, or strategy/experiment completeness. Its
+  `ready` result is therefore not an authoritative MD-03 readiness decision.
+  The legacy walk-forward runner also exposes an explicit unready diagnostic
+  override; that path is not to be used to bypass the current research hold.
+
+**Audit findings**
+
+| Readiness dimension | Existing capability | Finding |
+|---|---|---|
+| Current instrument scope | Audited latest-session 1m admission | Operational scope only; not research history coverage |
+| Current Gold context | Exact six-family build verification and atomic context | Point-in-time integrity is implemented; historical continuity remains unproven |
+| Freshness | Versioned six-family policy and measured clocks | Current-context quality only; does not prove a long historical sample |
+| Strategy identity | Content-addressed configured strategy profile | Identity is available; strategy-library approval/completeness is not established |
+| Evidence policy | Immutable six-family role snapshot and evaluations | Policy provenance exists; unsupported role semantics remain unresolved by design |
+| Experiment identity | IDs captured in backtest configuration/run lineage | IDs are not a substitute for an approved experiment definition |
+| Historical readiness | Legacy Parquet date-count utility | Insufficient for current Medallion research-readiness decisions |
+| OOS feasibility | Governed session-calendar and actual-decision coverage checks in the OOS exporter | Applies only after a completed backtest; it is not a pre-backtest readiness check |
+| Cost schedule | Source-attributed, effective-dated fail-closed cost model | Cost methodology is implemented; instrument/rate applicability is unproven until real fills exist |
+
+**Implementation direction — no new readiness vocabulary or parallel registry**
+
+The next code tranche must remain within the existing MD-03 contracts and
+must not create a second evidence, instrument or experiment registry. Before
+any research run can be considered, a read-only preflight should report:
+
+1. Historical source coverage by admitted instrument, required dataset and
+   timeframe, using governed NSE sessions and exact source/revision lineage.
+   It must distinguish missing sessions, incomplete sessions, invalid
+   observations, unavailable source families and failed ingestion.
+2. Strategy-definition completeness from the actual versioned strategy
+   artifact: immutable identity, explicit entry/exit logic, risk constraints,
+   applicable instruments/timeframes, required evidence dependencies and
+   governance/approval state. A configured profile or hash alone is not
+   approval.
+3. Experiment-definition completeness: exact strategy version, experiment
+   family/version identity, declared data dependencies, evaluation window,
+   timeframe scope and risk/evaluation configuration.
+4. Feasibility of the requested research window from actual historical
+   session coverage—not calendar date span or trade-row counts.
+5. Cost-input availability and applicability as a separate diagnostic;
+   missing source rates or instrument classification must remain unavailable,
+   never assumed to be zero.
+
+The preflight must reuse existing Medallion audit, source-pin, session-calendar,
+Gold-coverage, evidence-policy and strategy configuration contracts wherever
+they apply. Any new query must be read-only, bounded, deterministic and
+diagnostic-only. It must not create a backtest, synthesize observations,
+promote evidence, alter policy roles, change decision eligibility or grant
+paper/live execution authority.
+
+No new status enum or numeric threshold is introduced by this audit. The
+existing contract vocabulary and configured requirements must be inspected
+before defining any additional state or acceptance threshold. Research
+execution and OOS validation remain blocked until real historical coverage and
+a governed strategy/experiment definition independently pass their respective
+preflight checks.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
