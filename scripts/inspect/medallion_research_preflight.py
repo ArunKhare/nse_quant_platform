@@ -49,8 +49,26 @@ def main() -> int:
     database = args.medallion_db.expanduser()
     if database.is_symlink() or not database.is_file():
         raise FileNotFoundError("Medallion database must be an existing non-symlink file")
-    if args.output is not None and args.output.resolve() == database.resolve():
-        raise ValueError("Preflight report output must not overwrite the Medallion database")
+    if args.output is not None:
+        output_path = args.output.expanduser().resolve()
+        protected_inputs = [
+            database.resolve(),
+            *(
+                item.expanduser().resolve()
+                for item in (
+                    args.decisions_db,
+                    args.experiment_definition_json,
+                    args.cost_schedule_csv,
+                )
+                if item is not None
+            ),
+        ]
+        if output_path in protected_inputs:
+            raise ValueError("Preflight report output must not overwrite an input artifact or database")
+        if args.backtest_artifact_dir is not None and output_path.is_relative_to(
+            args.backtest_artifact_dir.expanduser().resolve()
+        ):
+            raise ValueError("Preflight report output must not be written inside the backtest artifact directory")
 
     experiment_artifact = None
     if args.experiment_definition_json is not None:
