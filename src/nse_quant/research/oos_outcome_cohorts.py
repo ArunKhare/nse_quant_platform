@@ -1,0 +1,420 @@
+"""Leakage-safe backtest OOS cohorts and fail-closed Indian transaction-cost modelling.
+
+This module is research-only. It never asserts strategy eligibility or execution authority.
+Rates are supplied as effective-dated, source-attributed input rows; no statutory rate is
+embedded in code. Exit slippage is explicitly modelled from the supplied schedule because
+the current backtest exit observations are marks, not broker fills.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections import defaultdict
+from datetime import date, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
+LINEAGE_COLUMNS = (
+    "strategy_version_id",
+    "experiment_family_id",
+    "experiment_version_id",
+    "backtest_run_id",
+)
+FILL_COLUMNS = (
+    "proposal_id",
+    "leg_id",
+    "fill_phase",
+    "fill_at",
+    "exchange",
+    "segment",
+    "instrument_type",
+    "order_side",
+    "quantity",
+    "price",
+    "order_id",
+    "fill_kind",
+)
+RATE_COLUMNS = (
+    "charge_code",
+    "effective_from",
+    "effective_to",
+    "exchange",
+    "segment",
+    "instrument_type",
+    "order_side",
+    "calculation_basis",
+    "rate",
+    "taxable_base_codes",
+    "schedule_version",
+    "source_name",
+    "source_url",
+    "source_published_at",
+)
+REQUIRED_CHARGES = (
+    "BROKERAGE",
+    "STT",
+    "EXCHANGE_TRANSACTION",
+    "STAMP_DUTY",
+    "SEBI",
+    "GST",
+    "EXIT_SLIPPAGE",
+)
+FEE_ORDER = ("BROKERAGE", "STT", "EXCHANGE_TRANSACTION", "STAMP_DUTY", "SEBI", "GST", "EXIT_SLIPPAGE")
+
+
+class CohortInputError(ValueError):
+    """Raised when OOS cohort or cost inputs cannot be trusted."""
+
+
+def _aware(value: object, field: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise CohortInputError(f"{field}_missing")
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise CohortInputError(f"{field}_invalid") from exc
+    if result.tzinfo is None or result.utcoffset() is None:
+        raise CohortInputError(f"{field}_must_be_timezone_aware")
+    return result
+
+
+def _finite_positive(value: object, field: str) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError) as exc:
+        raise CohortInputError(f"{field}_invalid") from exc
+    if not math.isfinite(result) or result <= 0:
+        raise CohortInputError(f"{field}_must_be_finite_and_positive")
+    return result
+
+
+def _digest(value: object) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def build_oos_cohort(
+    trades: list[dict[str, str]],
+    *,
+    minimum_train_sessions: int = 360,
+    test_sessions: int = 63,
+    step_sessions: int = 63,
+    timezone: ZoneInfo = IST,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Assign completed trades to non-overlapping chronological OOS test windows.
+
+    Each fold trains only on sessions strictly preceding its test window. Windows
+    use unique observed trading dates; callers must provide the governed session
+    calendar separately if sessions without trades must count toward fold length.
+    """
+    if minimum_train_sessions < 1 or test_sessions < 1 or step_sessions != test_sessions:
+        raise CohortInputError("fold_configuration_invalid_non_overlapping_step_required")
+    if not trades:
+        raise CohortInputError("trades_empty")
+
+    seen: set[str] = set()
+    parsed: list[tuple[dict[str, str], date]] = []
+    lineage_values: dict[str, set[str]] = {key: set() for key in LINEAGE_COLUMNS}
+    for index, row in enumerate(trades, start=2):
+        proposal_id = row.get("proposal_id", "").strip()
+        if not proposal_id or proposal_id in seen:
+            raise CohortInputError(f"proposal_id_missing_or_duplicate_row_{index}")
+        seen.add(proposal_id)
+        opened = _aware(row.get("opened_at"), "opened_at")
+        closed = _aware(row.get("closed_at"), "closed_at")
+        if closed < opened:
+            raise CohortInputError(f"trade_closed_before_opened_row_{index}")
+        for key in LINEAGE_COLUMNS:
+            value = row.get(key, "").strip()
+            if not value:
+                raise CohortInputError(f"{key}_missing_row_{index}")
+            lineage_values[key].add(value)
+        parsed.append((row, opened.astimezone(timezone).date()))
+
+    for key, values in lineage_values.items():
+        if len(values) != 1:
+            raise CohortInputError(f"{key}_mixed_within_backtest_run")
+
+    sessions = sorted({session for _, session in parsed})
+    if len(sessions) < minimum_train_sessions + test_sessions:
+        raise CohortInputError("insufficient_unique_sessions_for_first_oos_fold")
+
+    folds: list[dict[str, Any]] = []
+    assignments: list[dict[str, Any]] = []
+    fold_index = 0
+    test_start_index = minimum_train_sessions
+    while test_start_index + test_sessions <= len(sessions):
+        train = sessions[:test_start_index]
+        test = sessions[test_start_index : test_start_index + test_sessions]
+        fold_id = "oos-" + _digest(
+            {
+                "train_start": train[0].isoformat(),
+                "train_end": train[-1].isoformat(),
+                "test_start": test[0].isoformat(),
+                "test_end": test[-1].isoformat(),
+                "minimum_train_sessions": minimum_train_sessions,
+                "test_sessions": test_sessions,
+                "step_sessions": step_sessions,
+            }
+        )[:16]
+        fold = {
+            "fold_id": fold_id,
+            "fold_index": fold_index,
+            "train_session_count": len(train),
+            "train_start": train[0].isoformat(),
+            "train_end": train[-1].isoformat(),
+            "test_session_count": len(test),
+            "test_start": test[0].isoformat(),
+            "test_end": test[-1].isoformat(),
+            "train_precedes_test": train[-1] < test[0],
+        }
+        if not fold["train_precedes_test"]:
+            raise CohortInputError("temporal_leakage_detected")
+        folds.append(fold)
+        test_set = set(test)
+        for row, session in parsed:
+            if session in test_set:
+                assignments.append(
+                    {
+                        **row,
+                        "session": session.isoformat(),
+                        "fold_id": fold_id,
+                        "fold_index": fold_index,
+                        "train_start": fold["train_start"],
+                        "train_end": fold["train_end"],
+                        "test_start": fold["test_start"],
+                        "test_end": fold["test_end"],
+                        "sample_role": "OUT_OF_SAMPLE_TEST",
+                    }
+                )
+        fold_index += 1
+        test_start_index += step_sessions
+
+    if not folds:
+        raise CohortInputError("no_complete_oos_fold")
+    assigned_ids = [row["proposal_id"] for row in assignments]
+    if len(assigned_ids) != len(set(assigned_ids)):
+        raise CohortInputError("trade_assigned_to_multiple_oos_folds")
+    summary = {
+        "method": "EXPANDING_WINDOW_CHRONOLOGICAL_WALK_FORWARD",
+        "method_version": "backtest-oos-cohort@1",
+        "minimum_train_sessions": minimum_train_sessions,
+        "test_sessions": test_sessions,
+        "step_sessions": step_sessions,
+        "session_basis": "unique IST dates observed in completed trades; not a substitute for a governed NSE calendar",
+        "fold_count": len(folds),
+        "input_trade_count": len(trades),
+        "oos_trade_count": len(assignments),
+        "not_assigned_count": len(trades) - len(assignments),
+        "folds": folds,
+        "lineage": {key: next(iter(values)) for key, values in lineage_values.items()},
+    }
+    return assignments, summary
+
+
+def _rate_for(
+    rates: list[dict[str, str]],
+    *,
+    code: str,
+    fill: dict[str, str],
+    fill_date: date,
+) -> dict[str, str]:
+    matches = []
+    for row in rates:
+        if row["charge_code"].strip().upper() != code:
+            continue
+        if row["exchange"] not in ("*", fill["exchange"]):
+            continue
+        if row["segment"] not in ("*", fill["segment"]):
+            continue
+        if row["instrument_type"] not in ("*", fill["instrument_type"]):
+            continue
+        if row["order_side"] not in ("ANY", "*", fill["order_side"]):
+            continue
+        start = date.fromisoformat(row["effective_from"])
+        end = date.fromisoformat(row["effective_to"]) if row["effective_to"].strip() else date.max
+        if start <= fill_date <= end:
+            matches.append(row)
+    if len(matches) != 1:
+        raise CohortInputError(f"{code.lower()}_rate_missing_or_ambiguous_for_{fill['proposal_id']}")
+    row = matches[0]
+    for key in ("schedule_version", "source_name", "source_url", "source_published_at"):
+        if not row[key].strip():
+            raise CohortInputError(f"{code.lower()}_rate_{key}_missing")
+    return row
+
+
+def calculate_modeled_trade_costs(
+    fills: list[dict[str, str]],
+    rates: list[dict[str, str]],
+) -> dict[str, dict[str, Any]]:
+    """Calculate cost estimates from leg/order-level fills and effective-dated rates.
+
+    One row represents one leg/order fill. Entry prices must already include the
+    backtest's entry-slippage adjustment. Exit rows must be marked as
+    EXIT_MARK_ESTIMATE; their slippage is modelled, not an actual broker fill.
+    """
+    for row_number, row in enumerate(fills, start=2):
+        missing = [key for key in FILL_COLUMNS if not row.get(key, "").strip()]
+        if missing:
+            raise CohortInputError(f"fill_columns_missing_row_{row_number}:{','.join(missing)}")
+        if row["fill_phase"] not in ("ENTRY", "EXIT"):
+            raise CohortInputError(f"fill_phase_invalid_row_{row_number}")
+        expected_kind = "SIMULATED_ENTRY_FILL" if row["fill_phase"] == "ENTRY" else "EXIT_MARK_ESTIMATE"
+        if row["fill_kind"] != expected_kind:
+            raise CohortInputError(f"fill_kind_mismatch_row_{row_number}")
+        if row["order_side"] not in ("BUY", "SELL"):
+            raise CohortInputError(f"order_side_invalid_row_{row_number}")
+        _finite_positive(row["quantity"], "fill_quantity")
+        _finite_positive(row["price"], "fill_price")
+        if not row["order_id"].strip():
+            raise CohortInputError(f"order_id_missing_row_{row_number}")
+
+    for row_number, row in enumerate(rates, start=2):
+        missing = [key for key in RATE_COLUMNS if not row.get(key, "").strip()]
+        if missing:
+            raise CohortInputError(f"rate_columns_missing_row_{row_number}:{','.join(missing)}")
+        try:
+            rate = float(row["rate"])
+            date.fromisoformat(row["effective_from"])
+            if row["effective_to"].strip():
+                date.fromisoformat(row["effective_to"])
+        except ValueError as exc:
+            raise CohortInputError(f"rate_row_invalid_{row_number}") from exc
+        if not math.isfinite(rate) or rate < 0:
+            raise CohortInputError(f"rate_value_invalid_row_{row_number}")
+        if row["calculation_basis"] not in (
+            "TURNOVER_PERCENT",
+            "FLAT_PER_ORDER",
+            "TAXABLE_BASE_PERCENT",
+            "TURNOVER_BPS",
+        ):
+            raise CohortInputError(f"rate_basis_invalid_row_{row_number}")
+
+    seen_orders: set[tuple[str, str, str]] = set()
+    by_trade: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {
+            "total_cost": 0.0,
+            "charge_totals": defaultdict(float),
+            "fill_count": 0,
+            "schedule_versions": set(),
+            "sources": set(),
+            "exit_slippage_estimate": 0.0,
+        }
+    )
+    by_leg_phase: set[tuple[str, str, str]] = set()
+    for fill in fills:
+        trade_id = fill["proposal_id"]
+        phase = fill["fill_phase"]
+        leg_id = fill["leg_id"]
+        leg_phase = (trade_id, leg_id, phase)
+        if leg_phase in by_leg_phase:
+            raise CohortInputError("duplicate_leg_phase_fill_requires_partial_fill_reconciliation")
+        by_leg_phase.add(leg_phase)
+        order_key = (trade_id, phase, fill["order_id"])
+        if order_key in seen_orders:
+            raise CohortInputError("duplicate_order_id_fill_requires_partial_fill_reconciliation")
+        seen_orders.add(order_key)
+        stamp = _aware(fill["fill_at"], "fill_at")
+        fill_date = stamp.astimezone(IST).date()
+        turnover = _finite_positive(fill["quantity"], "fill_quantity") * _finite_positive(
+            fill["price"], "fill_price"
+        )
+        record = by_trade[trade_id]
+        record["fill_count"] += 1
+        calculated: dict[str, float] = {}
+        for code in FEE_ORDER:
+            if code == "EXIT_SLIPPAGE" and phase != "EXIT":
+                continue
+            rate_row = _rate_for(rates, code=code, fill=fill, fill_date=fill_date)
+            rate = float(rate_row["rate"])
+            basis = rate_row["calculation_basis"]
+            if code == "EXIT_SLIPPAGE":
+                if basis != "TURNOVER_BPS":
+                    raise CohortInputError("exit_slippage_rate_must_use_turnover_bps")
+                amount = turnover * rate / 10_000
+                record["exit_slippage_estimate"] += amount
+            elif basis == "TURNOVER_PERCENT":
+                amount = turnover * rate / 100
+            elif basis == "FLAT_PER_ORDER":
+                amount = rate
+            elif basis == "TURNOVER_BPS":
+                amount = turnover * rate / 10_000
+            elif basis == "TAXABLE_BASE_PERCENT":
+                bases = [item for item in rate_row["taxable_base_codes"].split("|") if item]
+                if not bases:
+                    raise CohortInputError("taxable_base_codes_missing")
+                absent = [item for item in bases if item not in calculated]
+                if absent:
+                    raise CohortInputError("taxable_base_charge_not_calculated")
+                amount = sum(calculated[item] for item in bases) * rate / 100
+            else:
+                raise CohortInputError("unsupported_cost_calculation_basis")
+            if not math.isfinite(amount) or amount < 0:
+                raise CohortInputError("calculated_cost_invalid")
+            calculated[code] = amount
+            record["charge_totals"][code] += amount
+            record["total_cost"] += amount
+            record["schedule_versions"].add(rate_row["schedule_version"])
+            record["sources"].add(
+                (rate_row["source_name"], rate_row["source_url"], rate_row["source_published_at"])
+            )
+
+    results: dict[str, dict[str, Any]] = {}
+    for trade_id, record in by_trade.items():
+        if not any(key[0] == trade_id and key[2] == "ENTRY" for key in by_leg_phase):
+            raise CohortInputError(f"entry_fills_missing_for_{trade_id}")
+        if not any(key[0] == trade_id and key[2] == "EXIT" for key in by_leg_phase):
+            raise CohortInputError(f"exit_fills_missing_for_{trade_id}")
+        entry_legs = {key[1] for key in by_leg_phase if key[0] == trade_id and key[2] == "ENTRY"}
+        exit_legs = {key[1] for key in by_leg_phase if key[0] == trade_id and key[2] == "EXIT"}
+        if entry_legs != exit_legs:
+            raise CohortInputError(f"entry_exit_leg_coverage_mismatch_for_{trade_id}")
+        results[trade_id] = {
+            "modeled_cost_total": round(record["total_cost"], 8),
+            "modeled_charge_totals": {key: round(value, 8) for key, value in sorted(record["charge_totals"].items())},
+            "modeled_exit_slippage": round(record["exit_slippage_estimate"], 8),
+            "fill_count": record["fill_count"],
+            "cost_model_status": "COMPLETE_ESTIMATED_EXIT_MARK_NOT_EXECUTED_FILL",
+            "actual_net_pnl_available": False,
+            "schedule_versions": sorted(record["schedule_versions"]),
+            "rate_sources": [
+                {"source_name": name, "source_url": url, "source_published_at": published}
+                for name, url, published in sorted(record["sources"])
+            ],
+        }
+    return results
+
+
+def attach_modeled_costs(
+    assignments: list[dict[str, Any]],
+    costs: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Attach modeled costs; never relabel gross P&L as actual net P&L."""
+    output: list[dict[str, Any]] = []
+    for row in assignments:
+        trade_id = str(row["proposal_id"])
+        if trade_id not in costs:
+            raise CohortInputError(f"modeled_costs_missing_for_{trade_id}")
+        cost = costs[trade_id]
+        try:
+            gross = float(row["gross_realized_pnl"])
+        except (TypeError, ValueError) as exc:
+            raise CohortInputError(f"gross_realized_pnl_missing_for_{trade_id}") from exc
+        if not math.isfinite(gross):
+            raise CohortInputError(f"gross_realized_pnl_invalid_for_{trade_id}")
+        output.append(
+            {
+                **row,
+                **cost,
+                "modeled_net_pnl": round(gross - float(cost["modeled_cost_total"]), 8),
+                "modeled_net_pnl_is_estimate": True,
+                "actual_net_pnl": None,
+                "actual_net_pnl_available": False,
+                "decision_eligibility_asserted": False,
+                "execution_authorized": False,
+            }
+        )
+    return output
