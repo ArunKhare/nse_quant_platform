@@ -100,7 +100,7 @@ def _rates() -> list[dict[str, str]]:
         "STT": ("TURNOVER_PERCENT", "0.1", ""),
         "EXCHANGE_TRANSACTION": ("TURNOVER_PERCENT", "0.03", ""),
         "STAMP_DUTY": ("TURNOVER_PERCENT", "0.003", ""),
-        "SEBI": ("TURNOVER_PERCENT", "0.0001", ""),
+        "SEBI": ("TURNOVER_PER_CRORE", "10", ""),
         "GST": ("TAXABLE_BASE_PERCENT", "18", "BROKERAGE|EXCHANGE_TRANSACTION|SEBI"),
         "EXIT_SLIPPAGE": ("TURNOVER_BPS", "5", ""),
     }
