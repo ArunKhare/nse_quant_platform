@@ -442,6 +442,109 @@ execution and OOS validation remain blocked until real historical coverage and
 a governed strategy/experiment definition independently pass their respective
 preflight checks.
 
+### 3.12 MD-03 — read-only Medallion research preflight
+
+Added \`src/nse_quant/research/medallion_research_readiness.py\` and the
+operator-invoked \`scripts/inspect/medallion_research_preflight.py\` CLI.
+The CLI opens the existing unified Medallion database in DuckDB read-only mode;
+the report builder issues SELECT-only queries and does not initialize schemas,
+write audit rows, publish Gold, launch a backtest or alter configuration.
+
+**Historical canonical 1m coverage**
+
+- Uses the configured NSE calendar and the same regular-session-only scope as
+  the current canonical spot/HAR builders; special sessions are excluded.
+- Inspects only provider-captured historical Silver 1m candles with the
+  existing \`kite_rest_historical\` / \`historical_import\` source contract,
+  both publication and decision-eligibility assertions FALSE.
+- Requires the existing successful ingestion-job → successful
+  normalization-job relationship from \`medallion_audit.jobs\` and
+  \`job_events\`. It selects the latest recorded revision per source
+  observation at the report's knowledge cutoff.
+- Compares observed timestamps with the exact expected minute grid for every
+  governed session in the requested date range. It reports expected/observed
+  counts, missing timestamps, duplicate timestamps, first/last observations,
+  and sessions that are incomplete. It does not infer readiness from date
+  counts or from the latest active-instrument registry.
+- If a symbol maps to multiple instrument tokens in the requested window, the
+  CLI requires an explicit token rather than guessing. The query is bounded
+  to 1,000 sessions and 2,000,000 selected candle rows.
+
+This is a bounded session-grid and job-lineage assessment, not a replacement
+for exact source-payload replay. The report explicitly records that OHLCV
+payload hash/replay and semantic candle-value validation are not repeated by
+this preflight. Existing Silver normalization remains responsible for those
+source-integrity checks.
+
+**Gold family observations and governance**
+
+- Reports the presence and requested-window build counts for the existing
+  spot-feature, multi-timeframe, HAR-RV, VRP, institutional-regime and
+  option-chain Gold tables.
+- Scope-filters build tables where their schema carries the requested
+  underlying. The option-chain feature-set table has no underlying key in its
+  serving projection, so its count is explicitly marked unscoped.
+- Build counts are diagnostic observations only; they are not interpreted as
+  per-session family completeness or source-revision replay.
+- Includes the latest existing six-family point-in-time Gold coverage audit
+  when available, while explicitly marking it as non-historical evidence.
+
+**Strategy and experiment readiness**
+
+- Loads the selected strategy through the existing validated Settings model.
+  Reports profile type, enabled state, underlying applicability, required
+  timing-filter intervals, explicit versus defaulted profile fields, and a
+  deterministic profile fingerprint.
+- The fingerprint is not represented as strategy approval. The existing
+  evidence-policy snapshot/content-addressed strategy identity does not itself
+  prove an approved immutable strategy-library lifecycle.
+- The existing experiment registry records completed walk-forward run results;
+  it is not an approved immutable experiment-definition lifecycle. The report
+  therefore leaves experiment-definition verification false.
+- Research execution, backtest execution, decision eligibility and execution
+  authorization are hard-coded FALSE in every report. No new readiness enum,
+  minimum sample threshold, evidence role or promotion rule is introduced.
+
+**Operator command (PowerShell)**
+
+Use the actual unified Medallion database path and exact requested research
+window. The strategy ID must be present in the active settings file.
+
+\`\`\`powershell
+uv run python scripts/inspect/medallion_research_preflight.py \`
+  --medallion-db "<existing unified Medallion database path>" \`
+  --strategy-id iron_condor_monitor \`
+  --underlying NIFTY \`
+  --start-date 2026-01-01 \`
+  --end-date 2026-12-02 \`
+  --output data/research/medallion_research_preflight.json
+\`\`\`
+
+Omit \`--output\` to print the complete JSON report. Supply
+\`--instrument-token\` when the requested symbol has multiple tokens in the
+selected period. The CLI returns a diagnostic report even when blockers are
+present; a successful process exit means the report was produced, not that
+research is ready.
+
+**Focused tests added**
+
+\`tests/research/test_medallion_research_readiness.py\` covers complete and
+incomplete session grids, ambiguous token mappings, explicit-token mismatch,
+failed normalization lineage, read-only behavior, and the invariant that a
+complete candle grid does not grant strategy/experiment approval or execution
+authority.
+
+**Acceptance still pending**
+
+The implementation and tests are committed, but target-Windows execution of
+the focused tests, Ruff, mypy, full \`pytest -q\` and \`git diff --check\` has
+not yet been performed for this tranche. No independent CI result is
+available. The preflight currently measures the canonical 1m history and
+reports Gold family build observations; source-specific historical coverage
+for option-chain, native IV30, institutional-regime inputs, and full strategy
+dependency/experiment approval remains an explicit follow-on gap. This report
+must not be used to authorize a backtest or strategy optimization.
+
 ## 4. Sequential implementation order
 
 One tranche at a time; no parallel implementation.
