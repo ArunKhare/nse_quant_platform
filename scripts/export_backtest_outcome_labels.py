@@ -83,6 +83,9 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                     {
                         "proposal_id": outcome.proposal_id,
                         "backtest_run_id": row.get("backtest_run_id", ""),
+                        "strategy_version_id": row.get("strategy_version_id", ""),
+                        "experiment_family_id": row.get("experiment_family_id", ""),
+                        "experiment_version_id": row.get("experiment_version_id", ""),
                         "opened_at": outcome.opened_at,
                         "closed_at": outcome.closed_at,
                         "last_marked_at": trade.last_marked_at,
@@ -105,6 +108,9 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     columns = [
         "proposal_id",
         "backtest_run_id",
+        "strategy_version_id",
+        "experiment_family_id",
+        "experiment_version_id",
         "opened_at",
         "closed_at",
         "last_marked_at",
