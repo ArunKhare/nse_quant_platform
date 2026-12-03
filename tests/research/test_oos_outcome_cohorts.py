@@ -216,3 +216,12 @@ def test_leg_costs_reject_same_side_entry_and_exit() -> None:
 
     with pytest.raises(CohortInputError, match="entry_exit_order_side_not_opposite"):
         calculate_modeled_trade_costs([entry, exit_fill], _rates())
+
+
+
+def test_cost_rates_published_after_trade_time_are_rejected() -> None:
+    rates = _rates()
+    rates[0]["source_published_at"] = "2026-01-05T12:00:00+05:30"
+
+    with pytest.raises(CohortInputError, match="rate_not_published_at_trade_time"):
+        calculate_modeled_trade_costs([_fill("ENTRY"), _fill("EXIT")], rates)
