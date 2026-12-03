@@ -24,6 +24,9 @@ class BacktestConfig(BaseModel):
     min_iv_coverage: float = 0.80
 
     run_id: str = Field(default_factory=lambda: date.today().isoformat())
+    strategy_version_id: str | None = None
+    experiment_family_id: str | None = None
+    experiment_version_id: str | None = None
 
     max_open_positions: int = 1
     entry_cooldown_minutes: int = 15
