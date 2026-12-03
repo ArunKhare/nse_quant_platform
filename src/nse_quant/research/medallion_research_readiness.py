@@ -503,6 +503,48 @@ def _option_chain_coverage(
             "sessions": [],
         }
 
+    migrated_artifacts = conn.execute(
+        """
+        SELECT 1
+        FROM bronze.event_variants event
+        WHERE event.source='native_option_chain_snapshot_artifact'
+          AND event.capture_event_id IN (
+              SELECT capture_event_id FROM silver.native_option_chain_snapshots
+              WHERE underlying=? AND recorded_at<=?
+          )
+        LIMIT 1
+        """,
+        [underlying, as_of.astimezone(UTC)],
+    ).fetchone() is not None
+    if migrated_artifacts:
+        migration_table = "native_iv30_bronze_migrations"
+        if not _table_exists(conn, "medallion_audit", migration_table):
+            return {
+                "source_available": True,
+                "schema_compatible": False,
+                "all_observed_snapshots_replay_verified": False,
+                "capture_completeness_asserted": False,
+                "missing_tables": [f"medallion_audit.{migration_table}"],
+                "reason": "OPTION_CHAIN_MIGRATION_RECEIPT_TABLE_NOT_PRESENT",
+                "sessions": [],
+            }
+        migration_columns = _columns(conn, "medallion_audit", migration_table)
+        required_migration_columns = {
+            "source_capture_event_id", "source_envelope_hash", "source_database_sha256",
+            "source_recording_fingerprint", "source_batch_fingerprint", "target_batch_key",
+            "target_batch_fingerprint", "target_first_job_id", "migration_job_id", "status",
+        }
+        if not required_migration_columns <= migration_columns:
+            return {
+                "source_available": True,
+                "schema_compatible": False,
+                "all_observed_snapshots_replay_verified": False,
+                "capture_completeness_asserted": False,
+                "incompatible_tables": [f"medallion_audit.{migration_table}"],
+                "reason": "OPTION_CHAIN_MIGRATION_RECEIPT_SCHEMA_MISMATCH",
+                "sessions": [],
+            }
+
     start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
     end_at = datetime.combine(sessions[-1].session_date + timedelta(days=1), time.min, tzinfo=IST).astimezone(UTC)
     rows = conn.execute(
