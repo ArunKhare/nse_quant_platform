@@ -317,6 +317,69 @@ No source data is deleted or redirected by this guard. It does not grant
 decision eligibility, authorize paper/live order execution, or complete
 operational acceptance. Target-Windows QA for this change is pending.
 
+### 4.0.5 Original monolithic source database and captured-RV lineage — 2026-12-04
+
+The operator has clarified that the original local source database is
+`data/nse_quant.duckdb`, configured by the legacy
+`storage.db_path`. It is distinct from the transitional
+`data/operational/market_data.duckdb` discussed in sections 4.0.3–4.0.4.
+The absence of the latter does not imply that the original monolithic source
+database or its historical option-stream data is absent.
+
+The current legacy schema/code identifies these separate records:
+
+- `option_stream`: enriched option quote rows keyed by run/time/instrument.
+  It contains provider quote fields together with calculated IV/Greeks.
+  These rows are not equivalent to the native raw option-chain capture
+  contract. Preserve their existing schema, origin and hashes as legacy
+  derived evidence where needed; do not relabel calculated fields as raw
+  provider observations.
+- `feature_snapshots`: per-underlying/expiry feature rows including
+  `realized_vol` and `iv_rv_spread`, with `ts` and `run_id`. The
+  current live feature builder calculates RV from the latest 1-minute spot
+  close history; it is not a field in the `option_stream` table.
+- `spot_candles`: the legacy store's spot history used by
+  `latest_spot_closes` to supply the close series for that feature
+  calculation.
+
+The current calculation implementation uses the configured
+`analytics.rv_window` (default 20): sample standard deviation of the last
+20 percentage returns from 21 closes, multiplied by
+`sqrt(TRADING_DAYS_PER_YEAR)` (252 in the canonical kernel). This is an
+annualized decimal/fractional value, not a percentage-point value. The
+configured window may be overridden, so a migrated row must not assume the
+default without the source configuration that governed its run.
+
+The existing `live_option_stream_bronze.py` capture copies the enriched
+`option_stream` rows into its dedicated Bronze event. It does not capture
+the corresponding `feature_snapshots.realized_vol` row or the exact close
+series/revisions used to calculate it. The current feature-snapshot schema
+does not itself persist the resolved RV window, input close revision IDs,
+calculation version, or a separate durable-recording clock. Therefore the
+stored `ts` and `run_id` alone are insufficient to establish complete
+point-in-time RV lineage.
+
+**Migration treatment:** inventory `nse_quant.duckdb` read-only as a
+separate source. Do not open it through a writable constructor, alter its
+schema, or infer its local row coverage from repository schema definitions.
+Preserve historical `feature_snapshots.realized_vol` as provenance-limited
+legacy-derived evidence unless the exact source configuration and 21-close
+input lineage can be reconstructed and verified. Do not merge it into the
+native RV/HAR-RV Gold dataset, overwrite it with recomputed RV, or make it
+decision-eligible merely because the scalar value is present. A new live RV
+capture contract must explicitly record the value, units, resolved window,
+input observation/revision pins, event/as-of time, received/durable clocks,
+calculation identity and source run lineage before it can be accepted.
+
+The operator-provided local directory listing confirms the presence of
+`data/medallion/medallion.duckdb`, the separate
+`medallion_bronze.duckdb`, `medallion_silver.duckdb` and
+`medallion_gold.duckdb` files, plus market-state history/snapshot artifacts
+and `data/market_data/latest_stream.json`. This is recorded as operator
+evidence only; no independent local filesystem or database inspection has
+been performed here. These paths must be inventoried independently and must
+not be treated as interchangeable databases.
+
 ### 4.1 Preserve as source observations
 
 | Source | Treatment | Required provenance |
