@@ -377,7 +377,22 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     ]
     _write_csv(args.output, CSV_COLUMNS, output)
     _write_csv(args.benchmark_output, ["session", "nifty_close"], benchmark_rows)
-    ready = len(output) >= MINIMUM_CALIBRATION_SESSIONS
+    benchmark_index = {
+        date.fromisoformat(row["session"]): index
+        for index, row in enumerate(benchmark_rows)
+    }
+    longest_contiguous = 0
+    current_contiguous = 0
+    previous_index: int | None = None
+    for row in output:
+        current_index = benchmark_index[date.fromisoformat(row["session"])]
+        if previous_index is None or current_index == previous_index + 1:
+            current_contiguous += 1
+        else:
+            current_contiguous = 1
+        longest_contiguous = max(longest_contiguous, current_contiguous)
+        previous_index = current_index
+    ready = longest_contiguous >= MINIMUM_CALIBRATION_SESSIONS
     manifest: dict[str, Any] = {
         "export_version": EXPORT_VERSION,
         "status": "READY_FOR_DIAGNOSTIC_CALIBRATION" if ready else "INSUFFICIENT_SOURCE_COVERAGE",
@@ -394,6 +409,7 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "end_date_inclusive": end_date.isoformat(),
         "minimum_complete_sessions": MINIMUM_CALIBRATION_SESSIONS,
         "complete_sessions_exported": len(output),
+        "longest_contiguous_feature_sessions": longest_contiguous,
         "first_session": output[0]["session"] if output else None,
         "last_session": output[-1]["session"] if output else None,
         "missing_feature_session_counts": dict(sorted(missing.items())),
