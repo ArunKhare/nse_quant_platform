@@ -319,7 +319,51 @@ def test_context_binds_immutable_evidence_policy_and_six_evaluation_pins(
         assert evidence["decision_eligibility_asserted"] is False
         assert set(evidence["evaluations"]) == set(context.MEMBER_KEYS)
         assert evidence["policy_snapshot"]["strategy_id"] == "iron_condor_monitor"
+        assert evidence["policy_impact"]["strategy_config"] == policy["strategy_config"]
+        assert evidence["policy_impact"]["decision_eligibility_asserted"] is False
         assert conn.execute('SELECT count(*) FROM "gold"."evidence_evaluations"').fetchone()[0] == 6
+        replayed = context.replay(
+            conn,
+            bundle_id=receipt["bundle_id"],
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        assert replayed["status"] == "REPLAYED"
+        assert replayed["bundle_id"] == receipt["bundle_id"]
+    finally:
+        conn.close()
+
+
+def test_legacy_evidence_context_replay_does_not_add_policy_impact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    policy = {
+        "strategy_id": "iron_condor_monitor",
+        "strategy_config": {"strategy_type": "iron_condor", "enabled": True},
+        "policy_id": "iron-condor-evidence-policy",
+        "policy_version": "1",
+        "family_roles": {
+            family: "observation"
+            for family in context.medallion_evidence_registry.FAMILY_DEFINITIONS
+        },
+        "policy_impact_enabled": False,
+    }
+    try:
+        receipt = context.publish(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+            feature_set_version="nse-decision-context-v1",
+            member_build_ids=pins,
+            evidence_policy=policy,
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        record = context.read(conn, bundle_id=receipt["bundle_id"])
+        assert "policy_impact" not in record["payload"]["evidence"]
         replayed = context.replay(
             conn,
             bundle_id=receipt["bundle_id"],
