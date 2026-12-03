@@ -147,7 +147,7 @@ def test_native_iv30_source_absence_is_reported_without_claiming_coverage() -> N
         conn.close()
 
 
-def test_native_iv30_surface_schema_mismatch_fails_closed() -> None:
+def test_native_iv30_bronze_schema_mismatch_fails_closed() -> None:
     conn = _connection()
     try:
         conn.execute("CREATE SCHEMA bronze")
@@ -160,7 +160,7 @@ def test_native_iv30_surface_schema_mismatch_fails_closed() -> None:
         assert coverage["source_available"] is True
         assert coverage["schema_compatible"] is False
         assert coverage["all_observed_surfaces_replay_verified"] is False
-        assert coverage["reason"] == "NATIVE_IV30_SURFACE_SCHEMA_MISMATCH"
+        assert coverage["reason"] == "NATIVE_IV30_BRONZE_OR_AUDIT_SCHEMA_MISMATCH"
     finally:
         conn.close()
 
