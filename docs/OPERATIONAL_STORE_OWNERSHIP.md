@@ -306,6 +306,16 @@ Each capture opens, appends and closes it. The Silver/Gold worker reads at most
 and Gold. It never opens `market_data.duckdb`, authenticates to Kite, or writes
 to the operational plane. A transient Bronze file-lock collision is retried.
 
+The enriched option-stream Bronze payload is now assembled directly from the
+in-memory, timestamped snapshot batch through
+`build_live_option_stream_capture_rows`; its Bronze append no longer reads
+`option_stream` back from `market_data.duckdb`. The operational table write
+is intentionally still retained for transitional readers. This is only the
+first dependency-separation step: `kite_stream` still opens and writes
+`market_data.duckdb` for spot candles/features and legacy market-state
+publication. It is not yet a capture-only entry point, and the absent-database
+production-entrypoint test has not been established.
+
 The market-state JSON records the latest option-stream and native option-chain
 Bronze receipts/status as observational lineage. The enriched option-stream
 artifact preserves the exact operational rows, including IV/Greeks. The
