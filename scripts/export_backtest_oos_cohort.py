@@ -114,20 +114,61 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     fills_by_trade: dict[str, list[dict[str, str]]] = {}
     for fill in fills:
         fills_by_trade.setdefault(fill.get("proposal_id", ""), []).append(fill)
+    trade_ids = {row["proposal_id"] for row in trades}
+    if set(fills_by_trade) - trade_ids:
+        raise CohortInputError("leg_fills_contain_unknown_backtest_trade")
+    costs: dict[str, dict[str, Any]] = {}
     for trade in trades:
         trade_id = trade.get("proposal_id", "")
-        if trade.get("exit_mark_current", "").strip().lower() != "true":
-            raise CohortInputError(f"trade_exit_mark_not_current_for_{trade_id}")
-        opened = _aware(trade.get("opened_at", ""), "opened_at")
-        closed = _aware(trade.get("closed_at", ""), "closed_at")
-        last_marked = _aware(trade.get("last_marked_at", ""), "last_marked_at")
-        if last_marked != closed:
-            raise CohortInputError(f"trade_exit_mark_timestamp_not_equal_close_for_{trade_id}")
         trade_fills = fills_by_trade.get(trade_id, [])
-        entry_times = {_aware(fill["fill_at"], "entry_fill_at") for fill in trade_fills if fill.get("fill_phase") == "ENTRY"}
-        exit_times = {_aware(fill["fill_at"], "exit_fill_at") for fill in trade_fills if fill.get("fill_phase") == "EXIT"}
-        if entry_times != {opened} or exit_times != {closed}:
-            raise CohortInputError(f"leg_fill_timestamps_do_not_match_trade_lifecycle_for_{trade_id}")
+        unavailable_reason: str | None = None
+        if trade.get("exit_mark_current", "").strip().lower() != "true":
+            unavailable_reason = "trade_exit_mark_not_current"
+        elif not trade.get("gross_realized_pnl", "").strip():
+            unavailable_reason = "gross_realized_pnl_unavailable"
+        else:
+            try:
+                opened = _aware(trade.get("opened_at", ""), "opened_at")
+                closed = _aware(trade.get("closed_at", ""), "closed_at")
+                last_marked = _aware(trade.get("last_marked_at", ""), "last_marked_at")
+                if last_marked != closed:
+                    unavailable_reason = "trade_exit_mark_timestamp_not_equal_close"
+                else:
+                    entry_times = {
+                        _aware(fill["fill_at"], "entry_fill_at")
+                        for fill in trade_fills
+                        if fill.get("fill_phase") == "ENTRY"
+                    }
+                    exit_times = {
+                        _aware(fill["fill_at"], "exit_fill_at")
+                        for fill in trade_fills
+                        if fill.get("fill_phase") == "EXIT"
+                    }
+                    if entry_times != {opened} or exit_times != {closed}:
+                        unavailable_reason = "leg_fill_timestamps_do_not_match_trade_lifecycle"
+            except (KeyError, CohortInputError) as exc:
+                unavailable_reason = str(exc)
+        if unavailable_reason is None:
+            try:
+                trade_cost = calculate_modeled_trade_costs(trade_fills, rates)
+                if trade_id not in trade_cost:
+                    unavailable_reason = "leg_fill_cost_result_missing"
+                else:
+                    costs[trade_id] = trade_cost[trade_id]
+            except CohortInputError as exc:
+                unavailable_reason = str(exc)
+        if unavailable_reason is not None:
+            costs[trade_id] = {
+                "cost_model_status": "UNAVAILABLE",
+                "cost_model_reason": unavailable_reason,
+                "modeled_cost_total": None,
+                "modeled_charge_totals": {},
+                "modeled_exit_slippage": None,
+                "fill_count": len(trade_fills),
+                "actual_net_pnl_available": False,
+                "schedule_versions": [],
+                "rate_sources": [],
+            }
     assignments, cohort_summary = build_oos_cohort(
         trades,
         minimum_train_sessions=args.train_sessions,
@@ -135,11 +176,9 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         step_sessions=args.test_sessions,
         session_calendar=sessions,
     )
-    costs = calculate_modeled_trade_costs(fills, rates)
-    trade_ids = {row["proposal_id"] for row in trades}
-    if set(costs) != trade_ids:
-        raise CohortInputError("leg_fill_trade_coverage_does_not_match_backtest_trades")
     rows = attach_modeled_costs(assignments, costs)
+    cost_available_count = sum(1 for row in rows if row["modeled_cost_available"])
+    cost_unavailable_count = len(rows) - cost_available_count
     _write_csv(args.output, rows)
 
     manifest = {
@@ -176,7 +215,9 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
             "exit_slippage": "estimated from the effective-dated schedule against exit marks, not executed fills",
             "actual_net_pnl_available": False,
             "modeled_net_pnl_is_estimate": True,
-            "missing_rates_or_fills": "reject export; never assume zero",
+            "missing_rates_or_fills": "mark affected trade net P&L unavailable; never assume zero",
+            "oos_modeled_cost_available_count": cost_available_count,
+            "oos_modeled_cost_unavailable_count": cost_unavailable_count,
         },
         "decision_eligibility_asserted": False,
         "paper_trading_approval_asserted": False,
