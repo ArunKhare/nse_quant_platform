@@ -378,21 +378,21 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             {"session": session.isoformat(), **{key: float(values[key]) for key in required}}
         )
 
-    benchmark_rows = [
+    benchmark_rows: list[dict[str, str | float]] = [
         {"session": session.isoformat(), "nifty_close": close}
         for session, close in sorted(closes.items())
     ]
     _write_csv(args.output, CSV_COLUMNS, output)
     _write_csv(args.benchmark_output, ["session", "nifty_close"], benchmark_rows)
     benchmark_index = {
-        date.fromisoformat(row["session"]): index
+        date.fromisoformat(str(row["session"])): index
         for index, row in enumerate(benchmark_rows)
     }
     longest_contiguous = 0
     current_contiguous = 0
     previous_index: int | None = None
     for row in output:
-        current_index = benchmark_index[date.fromisoformat(row["session"])]
+        current_index = benchmark_index[date.fromisoformat(str(row["session"]))]
         if previous_index is None or current_index == previous_index + 1:
             current_contiguous += 1
         else:
