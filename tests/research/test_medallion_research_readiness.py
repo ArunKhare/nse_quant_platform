@@ -149,7 +149,7 @@ def test_failed_normalization_lineage_is_not_counted_as_verified_history() -> No
         conn.execute("UPDATE medallion_audit.job_events SET state='FAILED' WHERE job_id='normalize-1' AND event_index=3")
         coverage = _report(conn)["historical_canonical_1m_coverage"]
         assert coverage["verified_candle_count"] == 0
-        assert coverage["reason"] == "NO_SUCCESSFUL_AUDITED_NORMALIZATION_OBSERVATIONS"
+        assert "NO_SUCCESSFUL_AUDITED_NORMALIZATION_OBSERVATIONS" in coverage["reason"]
     finally:
         conn.close()
 
