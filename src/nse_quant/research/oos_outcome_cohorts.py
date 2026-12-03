@@ -88,6 +88,36 @@ def _digest(value: object) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def validate_backtest_session_coverage(
+    decisions: list[dict[str, str]],
+    session_calendar: list[date],
+    *,
+    timezone: ZoneInfo = IST,
+) -> dict[str, int]:
+    """Require at least one actual backtest decision snapshot in every governed session.
+
+    This prevents calendar sessions with no backtest observations from being
+    counted toward walk-forward train/test window geometry.
+    """
+    if not decisions:
+        raise CohortInputError("backtest_decisions_empty")
+    if not session_calendar or session_calendar != sorted(set(session_calendar)):
+        raise CohortInputError("governed_session_calendar_not_unique_and_chronological")
+
+    counts: dict[date, int] = defaultdict(int)
+    for row_number, row in enumerate(decisions, start=2):
+        stamp = _aware(row.get("ts"), "decision_ts")
+        session = stamp.astimezone(timezone).date()
+        if session not in session_calendar:
+            raise CohortInputError(f"backtest_decision_session_not_in_governed_calendar_row_{row_number}")
+        counts[session] += 1
+
+    missing = [session.isoformat() for session in session_calendar if counts[session] == 0]
+    if missing:
+        raise CohortInputError("backtest_session_coverage_missing:" + ",".join(missing))
+    return {session.isoformat(): counts[session] for session in session_calendar}
+
+
 def build_oos_cohort(
     trades: list[dict[str, str]],
     *,
