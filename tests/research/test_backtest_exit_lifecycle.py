@@ -320,3 +320,28 @@ def test_stop_loss_requires_negative_pnl():
     assert exit_reason.value == ExitReason.STOP_LOSS
     assert trade.realized_pnl < 0.0
     assert trade.realized_pnl == pytest.approx(-30.0)
+
+
+
+def test_target_stop_wait_for_complete_fresh_option_mark():
+    portfolio = make_portfolio()
+    trade = open_trade(portfolio)
+    incomplete_snapshot = make_snapshot(
+        NEXT_TS,
+        23000.0,
+        {
+            # The short call is present, but the long call mark is missing.
+            (23200.0, OptionType.CE): 1.0,
+        },
+    )
+    features = make_features(NEXT_TS, 23000.0)
+
+    portfolio.mark_to_market(incomplete_snapshot, features)
+    exit_reason = portfolio.evaluate_exit(
+        trade=trade,
+        snapshot=incomplete_snapshot,
+        features=features,
+    )
+
+    assert trade.last_marked_at is None
+    assert exit_reason is None
