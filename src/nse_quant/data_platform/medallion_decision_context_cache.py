@@ -112,10 +112,28 @@ class MedallionDecisionContextCache:
                 if current is None or record["publication_seq"] >= current.get("publication_seq", 0):
                     self._records[symbol] = record
                     self._records.move_to_end(symbol)
+            refreshed_at = datetime.now(UTC)
+            for symbol, record in tuple(self._records.items()):
+                payload = record.get("payload")
+                market_as_of = (
+                    _aware_clock(payload.get("market_as_of"))
+                    if isinstance(payload, dict)
+                    else None
+                )
+                received_at = _aware_clock(record.get("received_at"))
+                if (
+                    market_as_of is None
+                    or received_at is None
+                    or market_as_of > refreshed_at
+                    or received_at > refreshed_at
+                    or (refreshed_at - market_as_of).total_seconds() > self.max_age_seconds
+                ):
+                    self._records.pop(symbol, None)
+                    self._cache_evictions += 1
             while len(self._records) > self.max_entries:
                 self._records.popitem(last=False)
                 self._cache_evictions += 1
-            self._last_refresh_at = datetime.now(UTC)
+            self._last_refresh_at = refreshed_at
             self._last_refresh_count = len(latest)
             self._last_refresh_error = None
         return len(latest)
@@ -127,27 +145,32 @@ class MedallionDecisionContextCache:
         cutoff = as_of.astimezone(UTC)
         with self._lock:
             record = self._records.get(symbol)
-            if record is not None:
-                self._records.move_to_end(symbol)
         if record is None:
             return None
         payload = record.get("payload")
-        if not isinstance(payload, dict):
-            return None
-        market_as_of = _aware_clock(payload.get("market_as_of"))
-        knowledge_cutoff = _aware_clock(payload.get("knowledge_cutoff"))
+        market_as_of = _aware_clock(payload.get("market_as_of")) if isinstance(payload, dict) else None
+        knowledge_cutoff = _aware_clock(payload.get("knowledge_cutoff")) if isinstance(payload, dict) else None
         received_at = _aware_clock(record.get("received_at"))
-        if market_as_of is None or knowledge_cutoff is None or received_at is None:
-            return None
-        age = (cutoff - market_as_of).total_seconds()
+        age = (cutoff - market_as_of).total_seconds() if market_as_of is not None else None
         if (
-            market_as_of > cutoff
+            market_as_of is None
+            or knowledge_cutoff is None
+            or received_at is None
+            or market_as_of > cutoff
             or knowledge_cutoff > cutoff
             or received_at > cutoff
+            or age is None
             or age < 0
             or age > self.max_age_seconds
         ):
+            with self._lock:
+                if self._records.get(symbol) is record:
+                    self._records.pop(symbol, None)
+                    self._cache_evictions += 1
             return None
+        with self._lock:
+            if self._records.get(symbol) is record:
+                self._records.move_to_end(symbol)
         return record
 
     def note_refresh_error(self, exc: Exception) -> None:

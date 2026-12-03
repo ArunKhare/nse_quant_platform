@@ -231,3 +231,17 @@ def test_relay_worker_consumes_and_refreshes_outside_caller_thread(
     assert refreshed_after_receipt.wait(2)
     worker.stop()
     assert worker.is_alive is False
+
+
+
+def test_cache_evicts_stale_context_during_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 2, 8, 10, tzinfo=UTC)
+    record = _record(sequence=1, market_as_of=now - timedelta(seconds=120))
+    cache = _cache(monkeypatch, [record])
+    cache.max_age_seconds = 60
+    cache.refresh()
+    assert cache.get("NIFTY", now) is None
+    assert cache.diagnostics()["cached_symbols"] == []
+    assert cache.diagnostics()["cache_evictions"] == 1

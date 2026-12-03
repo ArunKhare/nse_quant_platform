@@ -134,3 +134,9 @@ def test_policy_rejects_duplicate_dependencies() -> None:
         MedallionWarmupPolicySettings(
             **{**_mtf_policy(), "required_dependencies": ["calendar", "calendar"]}
         )
+
+
+
+def test_warmup_batch_limit_is_bounded_to_registry_selector_capacity() -> None:
+    with pytest.raises(ValidationError):
+        MedallionWarmupSettings(max_instruments_per_cycle=1001)

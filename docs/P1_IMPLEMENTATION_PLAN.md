@@ -1352,3 +1352,12 @@ thread. Decision cycles perform only bounded in-memory context lookup and
 freshness validation. The cache has a bounded entry capacity and evicts the
 least-recently-used receipt context. Receipt confirmation continues not to
 assert decision or execution eligibility.
+
+
+The active registry scheduler now selects due work directly in DuckDB with
+oldest-due ordering and a hard per-cycle limit for warmup, Spot Features, MTF
+and HAR-RV. It does not load the full active universe and every persisted
+schedule row into Python dictionaries on each owner cycle. The decision-context
+cache is bounded to 1,000 records, evicts expired records and uses LRU
+replacement; relay polling, receipt writes and cache refresh remain in the
+background worker.

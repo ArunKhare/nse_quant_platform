@@ -786,7 +786,7 @@ class MedallionWarmupSettings(BaseModel):
 
     enabled: bool = False
     evaluation_interval_seconds: int = Field(default=60, ge=1, strict=True)
-    max_instruments_per_cycle: int = Field(default=5, ge=1, strict=True)
+    max_instruments_per_cycle: int = Field(default=5, ge=1, le=1000, strict=True)
     # Legacy compatibility only: runtime scope is discovered from Medallion Silver.
     instruments: list[MedallionWarmupInstrumentSettings] = Field(default_factory=list)
     policies: list[MedallionWarmupPolicySettings] = Field(default_factory=list)
