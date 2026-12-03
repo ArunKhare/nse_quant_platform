@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 import pytest
@@ -324,7 +324,11 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
         },
     }
     rr25_history = tuple(
-        DailyValue(date.fromisoformat(row["session"]), float(row["rr25"]), "surface_rr25")
+        DailyValue(
+            date.fromisoformat(cast(str, row["session"])),
+            cast(float, row["rr25"]),
+            "surface_rr25",
+        )
         for row in rr25_rows
     )
     expected_inputs = medallion_regime_gold._plain(
@@ -334,9 +338,17 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
             "iv30": 0.20,
             "iv90": 0.23,
             "iv30_source": "internal_cm",
-            "eod_iv_close": DailyValue(vix_rows[-1]["trade_date"], vix_rows[-1]["close"], "india_vix_eod"),
+            "eod_iv_close": DailyValue(
+                cast(date, vix_rows[-1]["trade_date"]),
+                cast(float, vix_rows[-1]["close"]),
+                "india_vix_eod",
+            ),
             "eod_iv_history": tuple(
-                DailyValue(row["trade_date"], row["close"], "india_vix_eod")
+                DailyValue(
+                    cast(date, row["trade_date"]),
+                    cast(float, row["close"]),
+                    "india_vix_eod",
+                )
                 for row in vix_rows[:-1]
             ),
             "rr25": -0.035,
