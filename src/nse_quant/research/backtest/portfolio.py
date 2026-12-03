@@ -187,22 +187,23 @@ class BacktestPortfolio:
         target_price = proposal.target_price
         stop_loss_price = proposal.stop_loss_price
 
-        if trade.entry_credit > 0:
-            if target_price is not None and exit_value <= target_price:
-                return ExitReason.TARGET_PROFIT
+        if trade.last_marked_at == snapshot.ts.astimezone(UTC):
+            if trade.entry_credit > 0:
+                if target_price is not None and exit_value <= target_price:
+                    return ExitReason.TARGET_PROFIT
 
-            if stop_loss_price is not None and exit_value >= stop_loss_price:
-                return ExitReason.STOP_LOSS
+                if stop_loss_price is not None and exit_value >= stop_loss_price:
+                    return ExitReason.STOP_LOSS
 
-        else:
-            entry_debit = -trade.entry_credit
-            current_pnl = -exit_value - entry_debit
+            else:
+                entry_debit = -trade.entry_credit
+                current_pnl = -exit_value - entry_debit
 
-            if target_price is not None and current_pnl >= target_price:
-                return ExitReason.TARGET_PROFIT
+                if target_price is not None and current_pnl >= target_price:
+                    return ExitReason.TARGET_PROFIT
 
-            if stop_loss_price is not None and current_pnl <= -stop_loss_price:
-                return ExitReason.STOP_LOSS
+                if stop_loss_price is not None and current_pnl <= -stop_loss_price:
+                    return ExitReason.STOP_LOSS
 
         # 3. IV collapse.
         if (
