@@ -132,6 +132,8 @@ def test_decision_context_section_displays_freshness_and_registry_provenance() -
     assert "publication_allowed=True" in rendered
     assert "Har Rv" in rendered
     assert "STALE" in rendered
+    assert "MARKET_AGE_EXCEEDED" in rendered
+    assert "Freshness reason" in rendered
     assert "12.5s / 30.0s" in rendered
     assert "Evidence policy: iron-condor v2" in rendered
     assert "hard_gate" in rendered
