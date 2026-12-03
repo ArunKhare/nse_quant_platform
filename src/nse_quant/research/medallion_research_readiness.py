@@ -10,7 +10,13 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform import medallion_india_vix_history, medallion_regime_assembler, medallion_regime_gold, native_surface_recording, rbi_session_freeze_store
+from nse_quant.data_platform import (
+    medallion_india_vix_history,
+    medallion_regime_assembler,
+    medallion_regime_gold,
+    native_surface_recording,
+    rbi_session_freeze_store,
+)
 from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND, NORMALIZE_COMMAND
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
 from nse_quant.data_platform.medallion_native_option_chain_silver import (
@@ -1371,7 +1377,10 @@ def _verify_india_vix_file_source(
         ).fetchall()
         if len(events) != 1:
             raise ValueError("INDIA_VIX_BRONZE_EVENT_MISSING_OR_AMBIGUOUS")
-        source, capture_session, source_record, payload_format, origin, capture_job, envelope, payload_hash, raw_payload = events[0]
+        (
+            source, capture_session, source_record, payload_format, origin,
+            capture_job, envelope, payload_hash, raw_payload,
+        ) = events[0]
         payload = bytes(raw_payload)
         expected_payload = medallion_india_vix_history._json({
             "version": medallion_india_vix_history.VERSION,
