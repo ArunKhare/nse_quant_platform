@@ -16,6 +16,7 @@ from typing import Any, Protocol
 import duckdb
 from kiteconnect import KiteTicker
 
+from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.constants import IST
 from nse_quant.data_platform.audit import AuditLedger, JobState
@@ -36,10 +37,16 @@ from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFram
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
 from ..core.settings import get_settings
+from ..features.feature_store import FeatureStore
 from ..market_data.decision_event_transport import DecisionEventPublisher
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
-from ..market_data.market_state_publication import atomic_write_json
+from ..market_data.market_state_history import publish_market_state_history
+from ..market_data.market_state_publication import (
+    atomic_write_json,
+    publish_market_state_snapshot,
+)
+from ..market_data.minute_bar_aggregator import SpotMinuteBarAggregator
 from ..market_data.normalizer import normalize_tick
 from ..market_data.provider_registry import (
     HistoricalCandleProvider,
@@ -48,8 +55,11 @@ from ..market_data.provider_registry import (
     ProviderRequest,
     select_provider_for_requests,
 )
+from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, serve
 from ..ops.paper_loop_lock import OperationalProcessLock
 from ..ops.redis_heartbeat import RedisProcessHeartbeatWorker
+from ..persistence.store_factory import open_market_data_store
+from ..persistence.store_paths import market_data_store_path
 
 
 class _CaptureIntakeSubmitter(Protocol):
@@ -211,6 +221,52 @@ def _refresh_snapshot_quotes(
         )
 
 
+def _persist_option_feature_snapshot(
+    *,
+    store: Any,
+    run_id: str,
+    snapshots: list[Any],
+    spot_token: int,
+) -> str | None:
+    """Persist the canonical option feature row beside its captured chain batch."""
+    if not snapshots:
+        return None
+    chain_status = store.conn.execute(
+        """
+        SELECT complete
+        FROM option_chain_snapshots
+        WHERE underlying = ? AND run_id = ? AND ts = ?
+        LIMIT 1
+        """,
+        [snapshots[0].underlying, run_id, snapshots[0].ts],
+    ).fetchone()
+    if chain_status is None or chain_status[0] is not True:
+        return None
+    combined_snapshot = snapshots[0].model_copy(
+        update={
+            "expiry": min(snapshot.expiry for snapshot in snapshots),
+            "quotes": [quote for snapshot in snapshots for quote in snapshot.quotes],
+        }
+    )
+    iv_history = store.latest_iv_history(
+        combined_snapshot.underlying,
+        as_of=combined_snapshot.ts,
+    )
+    spot_history = store.latest_spot_closes(
+        instrument_token=spot_token,
+        interval="1m",
+        limit=60,
+        as_of=combined_snapshot.ts,
+    )
+    features = build_features(
+        combined_snapshot,
+        iv_history=iv_history,
+        close_history=spot_history,
+        now=combined_snapshot.ts,
+    )
+    return FeatureStore(store.conn).save(run_id, features)
+
+
 def atomic_write(
     path: Path,
     payload: dict[str, Any],
@@ -229,6 +285,187 @@ def _aware_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+def _market_state_payload(
+    *,
+    store: Any,
+    run_id: str,
+    symbol: str,
+    spot_token: int,
+    snapshots: list[Any],
+    ticks: dict[int, dict[str, Any]],
+    connected: bool,
+    source_ts: datetime,
+    max_age_seconds: int,
+) -> dict[str, Any]:
+    header = store.conn.execute(
+        """
+        SELECT complete, expiry_count, quote_count, completeness
+        FROM option_chain_snapshots
+        WHERE underlying = ? AND run_id = ? AND ts = ?
+        ORDER BY ts DESC LIMIT 1
+        """,
+        [symbol, run_id, source_ts],
+    ).fetchone()
+    feature_columns = (
+        "symbol",
+        "ts",
+        "close",
+        "return_1m",
+        "rv_1m_30",
+        "atr_1m_14",
+        "vwap_1m",
+        "vwap_distance_1m",
+        "volume_zscore_1m_30",
+        "trend_15m",
+        "atr_15m_14",
+        "range_position_15m",
+        "trend_60m",
+        "atr_60m_14",
+        "range_position_60m",
+        "refreshed_at",
+    )
+    feature_row = store.conn.execute(
+        """
+        SELECT symbol, ts, close, return_1m, rv_1m_30, atr_1m_14,
+               vwap_1m, vwap_distance_1m, volume_zscore_1m_30,
+               trend_15m, atr_15m_14, range_position_15m,
+               trend_60m, atr_60m_14, range_position_60m, refreshed_at
+        FROM spot_features
+        WHERE symbol = ? AND ts <= ?
+        ORDER BY ts DESC LIMIT 1
+        """,
+        [symbol, source_ts],
+    ).fetchone()
+    candle_row = store.conn.execute(
+        """
+        SELECT ts FROM spot_candles
+        WHERE instrument_token = ? AND interval = '1m'
+          AND ts + INTERVAL '1 minute' <= ?
+        ORDER BY ts DESC LIMIT 1
+        """,
+        [spot_token, source_ts],
+    ).fetchone()
+
+    option_feature_columns = (
+        "feature_id",
+        "ts",
+        "run_id",
+        "underlying",
+        "expiry",
+        "spot",
+        "atm_iv",
+        "iv_rank",
+        "iv_percentile",
+        "realized_vol",
+        "iv_rv_spread",
+        "pcr",
+        "total_call_oi",
+        "total_put_oi",
+        "max_pain",
+        "liquidity_score",
+        "intraday_shape",
+        "short_momentum",
+        "straddle_price",
+        "expected_move_pct",
+        "expected_move_points",
+        "diagnostics",
+    )
+    option_feature_row = store.conn.execute(
+        """
+        SELECT feature_id, ts, run_id, underlying, expiry, spot, atm_iv,
+               iv_rank, iv_percentile, realized_vol, iv_rv_spread, pcr,
+               total_call_oi, total_put_oi, max_pain, liquidity_score,
+               intraday_shape, short_momentum, straddle_price,
+               expected_move_pct, expected_move_points, diagnostics
+        FROM feature_snapshots
+        WHERE underlying = ? AND run_id = ? AND ts = ?
+        ORDER BY expiry LIMIT 1
+        """,
+        [symbol, run_id, source_ts],
+    ).fetchone()
+
+    spot_tick = ticks.get(spot_token)
+    tick_ts = _aware_datetime(
+        (spot_tick or {}).get("exchange_ts")
+        or (spot_tick or {}).get("trade_ts")
+        or (spot_tick or {}).get("received_at")
+    )
+    feature_ts = _aware_datetime(feature_row[1]) if feature_row else None
+    feature_refreshed_at = _aware_datetime(feature_row[15]) if feature_row else None
+    candle_ts = _aware_datetime(candle_row[0]) if candle_row else None
+    tick_age = (source_ts - tick_ts).total_seconds() if tick_ts else None
+    feature_age = (source_ts - feature_refreshed_at).total_seconds() if feature_refreshed_at else None
+    feature_source_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
+    candle_age = (source_ts - candle_ts).total_seconds() if candle_ts else None
+    chain_complete = bool(header and header[0])
+    option_features_complete = option_feature_row is not None
+    spot_complete = bool(
+        spot_tick
+        and spot_tick.get("ltp") is not None
+        and tick_age is not None
+        and 0 <= tick_age <= max_age_seconds
+        and feature_row
+        and feature_age is not None
+        and 0 <= feature_age <= max_age_seconds
+        and candle_age is not None
+        and 0 <= candle_age <= max_age_seconds
+    )
+    completeness = {
+        "complete": chain_complete and spot_complete and option_features_complete,
+        "chain": {
+            "complete": chain_complete,
+            "expiry_count": int(header[1]) if header else 0,
+            "quote_count": int(header[2]) if header else 0,
+            "expiry_manifest": header[3] if header else {},
+        },
+        "option_features": {
+            "complete": option_features_complete,
+            "feature_ts": option_feature_row[1].isoformat() if option_feature_row else None,
+            "expiry": option_feature_row[4].isoformat() if option_feature_row else None,
+        },
+        "spot": {
+            "complete": spot_complete,
+            "tick_available": spot_tick is not None,
+            "tick_age_seconds": tick_age,
+            "latest_candle_ts": candle_ts.isoformat() if candle_ts else None,
+            "candle_age_seconds": candle_age,
+            "latest_feature_ts": feature_ts.isoformat() if feature_ts else None,
+            "feature_refreshed_at": (feature_refreshed_at.isoformat() if feature_refreshed_at else None),
+            "feature_age_seconds": feature_age,
+            "feature_source_age_seconds": feature_source_age,
+        },
+    }
+    latest_features = dict(zip(feature_columns, feature_row, strict=True)) if feature_row else None
+    return {
+        "run_id": run_id,
+        "source_ts": source_ts.isoformat(),
+        "complete": completeness["complete"],
+        "artifact_scope": "live_capture_observation",
+        "option_features": (
+            dict(zip(option_feature_columns, option_feature_row, strict=True)) if option_feature_row else None
+        ),
+        "decision_eligibility_asserted": False,
+        "capture": {
+            "connected": connected,
+            "symbol": symbol,
+            "spot_instrument_token": spot_token,
+            "max_age_seconds": max_age_seconds,
+        },
+        "spot": {
+            "latest_tick": spot_tick,
+            "latest_feature": latest_features,
+        },
+        "option_chain": [snapshot.model_dump(mode="json") for snapshot in snapshots],
+        "completeness": completeness,
+        "provenance": {
+            "spot_tick": "kite_websocket",
+            "spot_candles": "kite_websocket_completed_1m_bars",
+            "spot_features": "spot_candles_1m",
+            "option_chain": "kite_rest_chain_with_websocket_quote_refresh",
+        },
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
@@ -239,10 +476,9 @@ def main() -> int:
     if args.candle_poll_seconds < 30:
         raise ValueError("--candle-poll-seconds must be at least 30")
     settings = get_settings()
-    data_root = Path(settings.medallion.root_path).expanduser().parent
 
     process_lock = OperationalProcessLock(
-        data_root / "kite_stream.lock",
+        market_data_store_path().with_suffix(".lock"),
         role="kite_stream",
     )
     process_lock.acquire()
@@ -284,15 +520,21 @@ def main() -> int:
             raise TypeError("selected_provider_does_not_implement_historical_candle_contract")
         historical_provider: HistoricalCandleProvider = provider
 
+        # The legacy market-data DB is transitional. Never recreate it implicitly.
+        store = open_market_data_store(require_existing=True)
     except BaseException:
         process_lock.release()
         raise
     ws: KiteTicker | None = None
+    aggregator = SpotMinuteBarAggregator()
+    completed_spot_candles: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
     decision_event_publisher: DecisionEventPublisher | None = None
     heartbeat: RedisProcessHeartbeatWorker | None = None
     stream_final_status = "failed"
+    data_root = store.path.parent.parent
     status_path = data_root / "market_data" / "latest_stream.json"
+    market_state_root = data_root / "market_state"
     medallion_capture_enabled = settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
     medallion_code_revision: str | None = None
     medallion_status: dict[str, Any] = {
@@ -416,6 +658,7 @@ def main() -> int:
     next_bronze_retry = 0.0
     next_native_capture = 0.0
     next_native_retry = 0.0
+    quack_uri: str | None = None
 
     try:
         heartbeat = _start_optional_redis_heartbeat(
@@ -423,7 +666,21 @@ def main() -> int:
             run_id=run_id,
             ttl_seconds=90,
         )
-        if settings.decision_event_transport.enabled:        if settings.decision_event_transport.enabled:
+        quack_publisher: MarketStateSnapshotPublisher | None = None
+        if settings.quack.enabled:
+            quack_publisher = MarketStateSnapshotPublisher(store.conn)
+            quack_publisher.initialize()
+            quack_uri, _ = serve(
+                store.conn,
+                port=settings.quack.port,
+                memory_limit=settings.quack.memory_limit,
+                threads=settings.quack.threads,
+                token=settings.quack.token,
+                service="market_state_snapshot",
+            )
+            print("Authorized Quack market-state service enabled:", quack_uri)
+
+        if settings.decision_event_transport.enabled:
             decision_event_publisher = DecisionEventPublisher(
                 host=settings.decision_event_transport.host,
                 port=settings.decision_event_transport.port,
@@ -443,8 +700,6 @@ def main() -> int:
 
         if historical_provider is not None and warmup_from is not None and warmup_to is not None:
             for interval in settings.market_data.candle_intervals:
-                if interval != "1m":
-                    continue
                 candles = historical_provider.get_historical_candles(
                     symbol=provider.underlying,
                     interval=interval,
@@ -483,8 +738,19 @@ def main() -> int:
                                 historical_candle_capture.submitted_count
                             )
                             print(f"Journaled completed provider 1m candles: {submitted}")
+                    persisted = store.write_spot_candles(
+                        candles=candles,
+                        symbol=provider.underlying,
+                        instrument_token=spot_token,
+                        interval=interval,
+                    )
+                    print(f"Warm-up {provider.underlying} {interval}: fetched={len(candles)} persisted={persisted}")
+            store.refresh_latest_spot_feature(
+                symbol=provider.underlying,
+                instrument_token=spot_token,
+                as_of=datetime.now(UTC),
+            )
 
-        ws = KiteTicker(
         ws = KiteTicker(
             settings.secrets.kite_api_key,
             kite.access_token,
@@ -512,9 +778,12 @@ def main() -> int:
                     if decision_event_publisher is not None:
                         decision_events.append((token, normalized_quote))
                     if token == spot_token:
-
-
-            if decision_event_publisher is not None:
+                        completed_spot_candles.extend(
+                            aggregator.update(
+                                instrument_token=spot_token,
+                                tick=quote.model_dump(mode="python"),
+                            )
+                        )
 
             if decision_event_publisher is not None:
                 for instrument_token, normalized_quote in decision_events:
@@ -537,7 +806,8 @@ def main() -> int:
         ws.connect(threaded=True)
 
         end = time.monotonic() + args.seconds
-            next_historical_candle_poll = 0.0
+        next_publication = 0.0
+        next_historical_candle_poll = 0.0
         while time.monotonic() < end:
             if decision_event_publisher is not None and decision_event_publisher.fault is not None:
                 print("Decision event channel degraded; durable capture continues:", decision_event_publisher.fault)
@@ -545,6 +815,23 @@ def main() -> int:
             heartbeat = _publish_optional_redis_heartbeat(heartbeat, "running")
             with lock:
                 current = dict(state)
+                completed = list(completed_spot_candles)
+                completed_spot_candles.clear()
+
+            if completed:
+                rows_written = store.write_spot_candles(
+                    candles=completed,
+                    symbol=provider.underlying,
+                    instrument_token=spot_token,
+                    interval="1m",
+                )
+                store.refresh_latest_spot_feature(
+                    symbol=provider.underlying,
+                    instrument_token=spot_token,
+                    as_of=datetime.now(UTC),
+                )
+                print(f"Persisted completed 1m spot candles: {rows_written}")
+
             capture_ts = datetime.now(UTC)
             _stamp_snapshot_batch(snapshots, capture_ts)
             for snapshot in snapshots:
@@ -555,6 +842,15 @@ def main() -> int:
                     now=capture_ts,
                     rate=settings.analytics.risk_free_rate,
                 )
+                store.write_option_stream(run_id, snapshot, current)
+
+            store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
+            _persist_option_feature_snapshot(
+                store=store,
+                run_id=run_id,
+                snapshots=snapshots,
+                spot_token=spot_token,
+            )
 
             monotonic_now = time.monotonic()
             if (
@@ -795,6 +1091,7 @@ def main() -> int:
                     "connected": connected.is_set(),
                     "ticks": len(current),
                     "expiries": len(snapshots),
+                    "completed_spot_candles": len(completed),
                     "medallion_option_stream": medallion_status,
                     "medallion_native_option_chain": native_medallion_status,
                     "provider_candles_1m": historical_candle_capture_status,
@@ -815,6 +1112,66 @@ def main() -> int:
                     ),
                 },
             )
+
+            if time.monotonic() >= next_publication:
+                try:
+                    history_manifest = publish_market_state_history(
+                        store,
+                        market_state_root,
+                        symbol=provider.underlying,
+                        spot_instrument_token=spot_token,
+                        near_expiry=min(snapshot.expiry for snapshot in snapshots),
+                        source_ts=capture_ts,
+                        settings=settings,
+                    )
+                    payload = _market_state_payload(
+                        store=store,
+                        run_id=run_id,
+                        symbol=provider.underlying,
+                        spot_token=spot_token,
+                        snapshots=snapshots,
+                        ticks=current,
+                        connected=connected.is_set(),
+                        source_ts=capture_ts,
+                        max_age_seconds=int(settings.runtime.stale_seconds),
+                    )
+                    payload["history_manifest"] = history_manifest
+                    payload["medallion"] = {
+                        "option_stream": medallion_status,
+                        "native_option_chain": native_medallion_status,
+                        "provider_candles_1m": historical_candle_capture_status,
+                        "capture_intake": (
+                            {
+                                "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
+                                "submitted": capture_intake_worker.submitted_count,
+                                "durable": capture_intake_worker.durable_count,
+                                "pending": capture_intake_worker.pending_count,
+                                "rejected": capture_intake_worker.rejected_count,
+                                "last_error": capture_intake_worker.last_error,
+                            }
+                            if capture_intake_worker is not None
+                            else capture_intake_status
+                        ),
+                        "decision_eligibility_asserted": False,
+                    }
+                    published_path = publish_market_state_snapshot(
+                        market_state_root,
+                        payload,
+                        published_at=datetime.now(UTC),
+                    )
+                    if quack_publisher is not None:
+                        published_payload = json.loads(published_path.read_text(encoding="utf-8"))
+                        quack_publisher.publish(
+                            published_payload,
+                            max_age_seconds=settings.quack.max_age_seconds,
+                        )
+                    next_publication = time.monotonic() + 15
+                except Exception as exc:
+                    next_publication = time.monotonic() + 15
+                    print(
+                        "Market-state file/Quack publication failed; paper-loop consumers must reject "
+                        f"missing or mismatched service state: {type(exc).__name__}: {exc}"
+                    )
 
         stream_final_status = "stopped" if connected.is_set() else "failed"
     except KeyboardInterrupt:
@@ -878,8 +1235,23 @@ def main() -> int:
                         if capture_audit_conn is not None:
                             capture_audit_conn.close()
                     finally:
-                        process_lock.release()
-                        _close_optional_redis_heartbeat(heartbeat, stream_final_status)
+                        try:
+                            if quack_uri is not None:
+                                try:
+                                    store.conn.execute("CALL quack_stop(?)", [quack_uri])
+                                except Exception as exc:  # noqa: BLE001
+                                    print(
+                                        "Quack market-state service shutdown failed; closing the owner connection:",
+                                        f"{type(exc).__name__}: {exc}",
+                                    )
+                        finally:
+                            try:
+                                store.close()
+                            finally:
+                                try:
+                                    process_lock.release()
+                                finally:
+                                    _close_optional_redis_heartbeat(heartbeat, stream_final_status)
     return 0
 
 
