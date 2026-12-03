@@ -11,7 +11,10 @@ import pytest
 from nse_quant.core.settings import Settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    medallion_har_rv_gold,
     medallion_india_vix_history,
+    medallion_multi_timeframe_gold,
+    medallion_spot_features_gold,
     medallion_regime_assembler,
     medallion_regime_gold,
 )
@@ -265,6 +268,227 @@ def test_invalid_scope_and_naive_as_of_are_rejected() -> None:
                 end_date=END,
                 as_of=datetime(2026, 12, 3),
             )
+    finally:
+        conn.close()
+
+
+
+def test_spot_mtf_har_source_absence_is_reported_without_schema_mutation() -> None:
+    conn = _connection()
+    try:
+        before = conn.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        report = _report(conn)
+        after = conn.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables ORDER BY 1,2"
+        ).fetchall()
+        assert before == after
+        for key, table in (
+            ("historical_spot_features_coverage", "gold.spot_feature_builds"),
+            ("historical_multi_timeframe_coverage", "gold.multi_timeframe_builds"),
+            ("historical_har_rv_coverage", "gold.har_rv_builds_v2"),
+        ):
+            coverage = report[key]
+            assert coverage["source_available"] is False
+            assert coverage["all_observed_builds_replay_verified"] is False
+            assert coverage["source_completeness_asserted"] is False
+            assert table in coverage["missing_tables"]
+    finally:
+        conn.close()
+
+
+def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = _connection()
+    calendar = NSETradingCalendar()
+    session = calendar.sessions_between(START, END)[-1]
+    market = session.closes_at.astimezone(UTC)
+    as_of = AS_OF - timedelta(minutes=90)
+    knowledge = AS_OF - timedelta(minutes=105)
+    evaluated = AS_OF - timedelta(minutes=60)
+    published = AS_OF - timedelta(minutes=30)
+    created = AS_OF - timedelta(minutes=55)
+    planned = AS_OF - timedelta(minutes=54)
+    running = AS_OF - timedelta(minutes=53)
+
+    conn.execute("CREATE SCHEMA gold")
+    conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN actor_id VARCHAR")
+    conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN scope_ref VARCHAR")
+    conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN code_revision VARCHAR")
+    conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN config_hash VARCHAR")
+    conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN created_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE medallion_audit.job_events ADD COLUMN recorded_at TIMESTAMPTZ")
+    conn.execute("ALTER TABLE medallion_audit.job_events ADD COLUMN reason_code VARCHAR")
+
+    conn.execute("""
+        CREATE TABLE gold.spot_feature_builds (
+            build_id VARCHAR, version VARCHAR, symbol VARCHAR, instrument_token BIGINT,
+            session_date DATE, market_as_of TIMESTAMPTZ, as_of TIMESTAMPTZ,
+            evaluated_at TIMESTAMPTZ, source_manifest_sha256 VARCHAR, source_pins BLOB,
+            payload BLOB, payload_sha256 VARCHAR, source_row_count BIGINT,
+            daily_session_count BIGINT, job_id VARCHAR, published_at TIMESTAMPTZ,
+            decision_eligibility_asserted BOOLEAN
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE gold.multi_timeframe_builds (
+            build_id VARCHAR, version VARCHAR, symbol VARCHAR, instrument_token BIGINT,
+            timeframes VARCHAR, market_as_of TIMESTAMPTZ, as_of TIMESTAMPTZ,
+            knowledge_cutoff TIMESTAMPTZ, evaluated_at TIMESTAMPTZ,
+            source_manifest_sha256 VARCHAR, source_pins BLOB, payload BLOB,
+            payload_sha256 VARCHAR, source_row_count BIGINT, job_id VARCHAR,
+            published_at TIMESTAMPTZ, decision_eligibility_asserted BOOLEAN
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE gold.har_rv_builds_v2 (
+            build_id VARCHAR, version VARCHAR, symbol VARCHAR, instrument_token BIGINT,
+            market_as_of TIMESTAMPTZ, as_of TIMESTAMPTZ, knowledge_cutoff TIMESTAMPTZ,
+            evaluated_at TIMESTAMPTZ, source_manifest_sha256 VARCHAR, source_pins BLOB,
+            payload BLOB, payload_sha256 VARCHAR, source_row_count BIGINT,
+            daily_observation_count BIGINT, complete_session_count BIGINT,
+            job_id VARCHAR, published_at TIMESTAMPTZ, decision_eligibility_asserted BOOLEAN
+        )
+    """)
+
+    specs = [
+        {
+            "family": "spot_features", "table": "gold.spot_feature_builds",
+            "build_id": "a" * 64, "manifest": "d" * 64, "payload_sha": "e" * 64,
+            "job_id": "spot-gold-job", "command": medallion_spot_features_gold.COMMAND,
+            "scope": f"NSE:NIFTY:{session.session_date.isoformat()}",
+        },
+        {
+            "family": "multi_timeframe", "table": "gold.multi_timeframe_builds",
+            "build_id": "b" * 64, "manifest": "f" * 64, "payload_sha": "1" * 64,
+            "job_id": "mtf-gold-job", "command": medallion_multi_timeframe_gold.COMMAND,
+            "scope": f"NSE:NIFTY:1m,15m,60m:{market.isoformat()}",
+        },
+        {
+            "family": "har_rv", "table": "gold.har_rv_builds_v2",
+            "build_id": "c" * 64, "manifest": "2" * 64, "payload_sha": "3" * 64,
+            "job_id": "har-gold-job", "command": medallion_har_rv_gold.COMMAND,
+            "scope": f"NSE:NIFTY:{market.isoformat()}",
+        },
+    ]
+    readers: dict[str, Any] = {}
+    replayers: dict[str, Any] = {}
+    for item in specs:
+        item["stored"] = {
+            "build_id": item["build_id"], "job_id": item["job_id"],
+            "source_manifest_sha256": item["manifest"],
+            "payload_sha256": item["payload_sha"],
+            "decision_eligibility_asserted": False,
+            "market_as_of": market, "as_of": as_of, "evaluated_at": evaluated,
+            "knowledge_cutoff": knowledge,
+        }
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.jobs
+            (job_id,command_name,parent_job_id,actor_id,scope_ref,code_revision,config_hash,created_at)
+            VALUES (?,?,NULL,?,?,?,?,?)
+            """,
+            [
+                item["job_id"], item["command"], "test-actor", item["scope"],
+                "test-revision", item["manifest"], created,
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO medallion_audit.job_events
+            (job_id,event_index,state,recorded_at,reason_code) VALUES (?,?,?,?,NULL)
+            """,
+            [
+                (item["job_id"], 1, "PLANNED", planned),
+                (item["job_id"], 2, "RUNNING", running),
+                (item["job_id"], 3, "SUCCEEDED", published + timedelta(seconds=1)),
+            ],
+        )
+        if item["family"] == "spot_features":
+            conn.execute(
+                """
+                INSERT INTO gold.spot_feature_builds
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)
+                """,
+                [
+                    item["build_id"], medallion_spot_features_gold.VERSION, "NIFTY",
+                    256265, session.session_date, market, as_of, evaluated,
+                    item["manifest"], b"[]", b"{}", item["payload_sha"], 1, 50,
+                    item["job_id"], published,
+                ],
+            )
+        elif item["family"] == "multi_timeframe":
+            conn.execute(
+                """
+                INSERT INTO gold.multi_timeframe_builds
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)
+                """,
+                [
+                    item["build_id"], medallion_multi_timeframe_gold.VERSION, "NIFTY",
+                    256265, "1m,15m,60m", market, as_of, knowledge, evaluated,
+                    item["manifest"], b"[]", b"{}", item["payload_sha"], 1,
+                    item["job_id"], published,
+                ],
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO gold.har_rv_builds_v2
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)
+                """,
+                [
+                    item["build_id"], medallion_har_rv_gold.VERSION, "NIFTY", 256265,
+                    market, as_of, knowledge, evaluated, item["manifest"], b"[]",
+                    b"{}", item["payload_sha"], 1, 1, 2, item["job_id"], published,
+                ],
+            )
+        readers[item["family"]] = lambda _conn, build_id, stored=item["stored"]: stored
+        replayers[item["family"]] = lambda _conn, build_id, **_kwargs, item=item: {
+            "status": "REPLAYED", "build_id": build_id,
+            "payload_sha256": item["payload_sha"],
+            "source_manifest_sha256": item["manifest"],
+            "decision_eligibility_asserted": False,
+        }
+
+    monkeypatch.setattr(
+        medallion_spot_features_gold, "read_spot_features_gold", readers["spot_features"]
+    )
+    monkeypatch.setattr(
+        medallion_spot_features_gold, "replay_spot_features_gold", replayers["spot_features"]
+    )
+    monkeypatch.setattr(
+        medallion_multi_timeframe_gold, "read_multi_timeframe_gold", readers["multi_timeframe"]
+    )
+    monkeypatch.setattr(
+        medallion_multi_timeframe_gold, "replay_multi_timeframe_gold", replayers["multi_timeframe"]
+    )
+    monkeypatch.setattr(
+        medallion_har_rv_gold, "read_har_rv_gold", readers["har_rv"]
+    )
+    monkeypatch.setattr(
+        medallion_har_rv_gold, "replay_har_rv_gold", replayers["har_rv"]
+    )
+
+    try:
+        report = _report(conn)
+        for key in (
+            "historical_spot_features_coverage",
+            "historical_multi_timeframe_coverage",
+            "historical_har_rv_coverage",
+        ):
+            coverage = report[key]
+            assert coverage["all_observed_builds_replay_verified"] is True
+            assert coverage["observed_build_count"] == 1
+            assert coverage["verified_build_count"] == 1
+            assert coverage["failed_build_count"] == 0
+            assert coverage["source_completeness_asserted"] is False
+            assert coverage["missing_sessions_are_diagnostic_only"] is True
+        assert report["research_execution_permitted"] is False
+        assert report["backtest_execution_attempted"] is False
+        assert report["decision_eligibility_asserted"] is False
+        assert report["execution_authorized"] is False
     finally:
         conn.close()
 
