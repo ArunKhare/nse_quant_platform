@@ -19,6 +19,7 @@ REQUIRED_COLUMNS = {
     "proposal_id",
     "opened_at",
     "closed_at",
+    "last_marked_at",
     "entry_credit",
     "exit_debit",
     "realized_pnl",
@@ -70,6 +71,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                     proposal=proposal,
                     opened_at=row["opened_at"],
                     closed_at=row["closed_at"] or None,
+                    last_marked_at=row["last_marked_at"] or None,
                     entry_credit=float(row["entry_credit"]),
                     exit_debit=float(row["exit_debit"]),
                     realized_pnl=float(row["realized_pnl"]),
@@ -82,6 +84,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                         "proposal_id": outcome.proposal_id,
                         "opened_at": outcome.opened_at,
                         "closed_at": outcome.closed_at,
+                        "last_marked_at": trade.last_marked_at,
                         "exit_reason": outcome.exit_reason,
                         "outcome_label": outcome.label,
                         "entry_credit": trade.entry_credit,
@@ -89,6 +92,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
                         "gross_realized_pnl": outcome.gross_realized_pnl,
                         "target_triggered_at_exit": outcome.target_triggered_at_exit,
                         "stop_triggered_at_exit": outcome.stop_triggered_at_exit,
+                        "exit_mark_current": outcome.exit_mark_current,
                         "cost_model_status": outcome.cost_model_status,
                     }
                 )
@@ -98,9 +102,9 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_suffix(args.output.suffix + ".tmp")
     columns = [
-        "proposal_id", "opened_at", "closed_at", "exit_reason", "outcome_label",
+        "proposal_id", "opened_at", "closed_at", "last_marked_at", "exit_reason", "outcome_label",
         "entry_credit", "exit_debit", "gross_realized_pnl",
-        "target_triggered_at_exit", "stop_triggered_at_exit", "cost_model_status",
+        "target_triggered_at_exit", "stop_triggered_at_exit", "exit_mark_current", "cost_model_status",
     ]
     with temporary.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="raise")
