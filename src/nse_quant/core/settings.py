@@ -1013,58 +1013,6 @@ class Settings(BaseSettings):
         return self
 
 
-        # Extract sub-dictionaries or use defaults if keys are missing
-        safety = data.get("safety", {})
-        runtime = data.get("runtime", {})
-        analytics = data.get("analytics", {})
-        risk = data.get("risk", {})
-
-        # 1. Check Safety Rules
-        # Handle both dictionary objects and pre-parsed instances (if mixed in tests)
-        trading_enabled = (
-            safety.get("trading_enabled", False)
-            if isinstance(safety, dict)
-            else getattr(safety, "trading_enabled", False)
-        )
-        dry_run = safety.get("dry_run", True) if isinstance(safety, dict) else getattr(safety, "dry_run", True)
-        paper_trading = (
-            safety.get("paper_trading", True) if isinstance(safety, dict) else getattr(safety, "paper_trading", True)
-        )
-
-        if trading_enabled and (dry_run or paper_trading):
-            raise ValueError("Live mode requires DRY_RUN=false and PAPER_TRADING=false")
-        if trading_enabled:
-            raise ValueError("Live trading is blocked in this milestone")
-
-        # 2. Check Runtime Timing
-        stale_seconds = (
-            runtime.get("stale_seconds", 15.0) if isinstance(runtime, dict) else getattr(runtime, "stale_seconds", 15.0)
-        )
-        loop_interval_seconds = (
-            runtime.get("loop_interval_seconds", 15)
-            if isinstance(runtime, dict)
-            else getattr(runtime, "loop_interval_seconds", 15)
-        )
-
-        if stale_seconds <= 0 or loop_interval_seconds <= 0:
-            raise ValueError("Runtime timing must be positive")
-
-        # 3. Check Analytics Constraints
-        min_iv_rank = (
-            analytics.get("min_iv_rank", 40) if isinstance(analytics, dict) else getattr(analytics, "min_iv_rank", 40)
-        )
-        if not 0 <= min_iv_rank <= 100:
-            raise ValueError("min_iv_rank must be 0-100")
-
-        # 4. Check Risk Constraints
-        max_lots_per_order = (
-            risk.get("max_lots_per_order", 2) if isinstance(risk, dict) else getattr(risk, "max_lots_per_order", 2)
-        )
-        if max_lots_per_order < 1:
-            raise ValueError("max_lots_per_order must be >=1")
-
-        return data
-
     @model_validator(mode="after")
     def validate_candle_intervals(self) -> Self:
         if not self.market_data.candle_intervals:
