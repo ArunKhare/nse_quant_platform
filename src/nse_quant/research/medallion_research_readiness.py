@@ -400,6 +400,8 @@ def _option_chain_coverage(
         ("silver", "native_option_quotes"),
         ("bronze", "event_variants"),
         ("bronze", "ingest_batches"),
+        ("bronze", "input_artifacts"),
+        ("medallion_audit", "capture_session_receipts"),
         ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
     }
@@ -449,6 +451,55 @@ def _option_chain_coverage(
             "all_observed_snapshots_replay_verified": False,
             "capture_completeness_asserted": False,
             "reason": "OPTION_CHAIN_SILVER_SCHEMA_MISMATCH",
+            "sessions": [],
+        }
+
+    bronze_event_columns = _columns(conn, "bronze", "event_variants")
+    bronze_batch_columns = _columns(conn, "bronze", "ingest_batches")
+    bronze_artifact_columns = _columns(conn, "bronze", "input_artifacts")
+    capture_receipt_columns = _columns(conn, "medallion_audit", "capture_session_receipts")
+    audit_job_columns = _columns(conn, "medallion_audit", "jobs")
+    audit_event_columns = _columns(conn, "medallion_audit", "job_events")
+    required_bronze_event_columns = {
+        "capture_event_id", "envelope_hash", "ingest_sequence", "source",
+        "capture_session_id", "source_record_id", "received_at", "recorded_at",
+        "exchange_ts", "payload", "payload_hash", "payload_format", "origin_kind",
+        "envelope_json", "first_batch_key", "first_job_id",
+    }
+    required_bronze_batch_columns = {
+        "batch_key", "batch_fingerprint", "input_file_hash", "input_events",
+        "inserted_variants", "exact_retries", "conflict_variants", "last_sequence",
+        "job_id", "committed_at",
+    }
+    required_bronze_artifact_columns = {"artifact_hash", "artifact_bytes", "first_job_id", "recorded_at"}
+    required_capture_receipt_columns = {
+        "capture_session_id", "ingestion_job_id", "manifest_sha256",
+        "segment_count", "record_count", "ingested_at",
+    }
+    required_audit_job_columns = {
+        "job_id", "parent_job_id", "command_name", "actor_id",
+        "scope_ref", "code_revision", "config_hash", "created_at",
+    }
+    required_audit_event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
+    incompatible = []
+    for label, columns, required in (
+        ("bronze.event_variants", bronze_event_columns, required_bronze_event_columns),
+        ("bronze.ingest_batches", bronze_batch_columns, required_bronze_batch_columns),
+        ("bronze.input_artifacts", bronze_artifact_columns, required_bronze_artifact_columns),
+        ("medallion_audit.capture_session_receipts", capture_receipt_columns, required_capture_receipt_columns),
+        ("medallion_audit.jobs", audit_job_columns, required_audit_job_columns),
+        ("medallion_audit.job_events", audit_event_columns, required_audit_event_columns),
+    ):
+        if not required <= columns:
+            incompatible.append(label)
+    if incompatible:
+        return {
+            "source_available": True,
+            "schema_compatible": False,
+            "incompatible_tables": incompatible,
+            "all_observed_snapshots_replay_verified": False,
+            "capture_completeness_asserted": False,
+            "reason": "OPTION_CHAIN_BRONZE_OR_AUDIT_SCHEMA_MISMATCH",
             "sessions": [],
         }
 
