@@ -1472,3 +1472,19 @@ classification, P&L validation, evidence-family correlation/ablation, and
 operational acceptance remain open. No eligibility, threshold, or execution
 authority is changed.
 
+
+
+## MD-03 research validation tranche — governed calibration and strategy outcomes
+
+**Implementation status: code added; target-Windows QA and data-coverage acceptance pending.**
+
+- Added `scripts/export_institutional_regime_calibration_medallion.py` as a separate governed exporter. It reads NIFTY 1-minute candle revisions from unified `medallion.duckdb`, reads option IV/delta observations from the configured reference Silver database, and reads India VIX only from the explicitly supplied, hashed NSE CSV.
+- The candle path uses the configured `NSETradingCalendar`, exact latest-as-of Silver revisions, a complete 375-minute regular-session grid, and per-session revision manifests. It requires 688 consecutive complete sessions to produce the 423-session minimum after price-feature initialization. It does not fall back to `spot_candles` or other legacy monolithic tables.
+- The option path selects the latest timestamp per IST session from `silver.silver.option_stream_observations`, requires one exact Bronze snapshot identity at that timestamp, preserves Silver revision IDs, uses valid rows only, and does not fall back to an older snapshot or extrapolate constant-maturity IV/skew.
+- The exporter writes the feature CSV and a separate full NSE-session NIFTY close CSV. The latter preserves forward-return horizons across sessions where another evidence family is missing. The calibration runner accepts this file through `--benchmark-closes`; old prepared CSV inputs remain supported.
+- NIFTY forward returns are now indexed against the complete supplied session series (1/5/10/21 sessions), not the subset of sessions with complete calibration features. Invalid/duplicate benchmark sessions fail closed.
+- Added `research/backtest_outcomes.py` to label completed backtest trades from the actual sequential portfolio exit lifecycle: `TARGET_FIRST`, `STOP_FIRST`, `TIME_EXIT`, `AMBIGUOUS`, or `UNRESOLVED`. It does not infer option-spread exits from NIFTY OHLC. It marks overlapping target/stop contracts ambiguous and does not mislabel IV-collapse/expected-move exits.
+- The current backtest P&L is not a complete net-cost result: entry slippage is modeled, but fees/taxes and exit slippage are not. The outcome summary explicitly reports gross P&L and `net_pnl_available=false`; no net-P&L claim is made.
+- These artifacts are diagnostic only. They do not alter policy roles, thresholds, decision eligibility, paper execution, or live trading.
+
+**Remaining MD-03 research acceptance:** full local QA; real-data source coverage and calendar continuity; target/stop outcome integration with a reproducible chronological walk-forward cohort; complete fee/tax/exit-slippage model; evidence-family correlation and ablation from actual pinned decision-context member payloads; and review of the resulting OOS evidence. No threshold promotion or policy activation is included.
