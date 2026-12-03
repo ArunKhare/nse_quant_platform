@@ -1949,7 +1949,9 @@ The extension keeps three artifacts distinct:
 
 - A strategy version is the exact strategy configuration, identified using
   the same content-addressed `strategy_version_id` already used by evidence
-  policy snapshots.
+  policy snapshots. The existing Medallion evidence-bundle publisher
+  idempotently persists this artifact whenever the full strategy config is
+  present; it does not synthesize a payload for hash-only legacy snapshots.
 - An experiment definition is a separate immutable definition whose identity
   pins its experiment ID, exact definition hash and parent strategy version.
   It cannot be persisted unless that strategy version is already registered.
