@@ -2175,6 +2175,8 @@ def _research_gate_audit(
             "configured_profile_enabled": strategy_profile.get("enabled") is True,
             "underlying_applicable": strategy_profile.get("underlying_applicable") is True,
             "immutable_approval_verified": strategy_approved,
+            "strategy_version_id": strategy_profile.get("strategy_version_id"),
+            "approval_record": strategy_profile.get("approval_record"),
             "assessment": "verified" if strategy_approved else "not_verified",
             "reason": strategy_profile.get(
                 "approval_reason", "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED"
@@ -2182,6 +2184,9 @@ def _research_gate_audit(
         },
         "experiment_governance": {
             "immutable_definition_verified": experiment_approved,
+            "experiment_version_id": experiment_definition.get("experiment_version_id"),
+            "strategy_version_id": experiment_definition.get("strategy_version_id"),
+            "approval_record": experiment_definition.get("approval_record"),
             "assessment": "verified" if experiment_approved else "not_verified",
             "reason": experiment_definition.get(
                 "reason", "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED"
