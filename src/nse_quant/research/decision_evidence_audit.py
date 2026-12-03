@@ -163,7 +163,7 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or received_at is None
                     or getattr(received_at, "tzinfo", None) is None
                     or received_at.utcoffset() is None
-                    or not isinstance(receiver, str) or not receiver
+                    or receiver != "paper_loop"
                     or eligible is not False
                 ):
                     raise ValueError("receipt_contract_invalid")
