@@ -1760,7 +1760,7 @@ def _historical_feature_gold_coverage(
         "spot_features": {
             "table": "spot_feature_builds",
             "required": {
-                "build_id", "symbol", "instrument_token", "session_date", "market_as_of",
+                "build_id", "version", "symbol", "instrument_token", "session_date", "market_as_of",
                 "as_of", "evaluated_at", "source_manifest_sha256", "source_pins",
                 "payload", "payload_sha256", "source_row_count", "daily_session_count",
                 "job_id", "published_at", "decision_eligibility_asserted",
@@ -1772,7 +1772,7 @@ def _historical_feature_gold_coverage(
         "multi_timeframe": {
             "table": "multi_timeframe_builds",
             "required": {
-                "build_id", "symbol", "instrument_token", "timeframes", "market_as_of",
+                "build_id", "version", "symbol", "instrument_token", "timeframes", "market_as_of",
                 "as_of", "knowledge_cutoff", "evaluated_at", "source_manifest_sha256",
                 "source_pins", "payload", "payload_sha256", "source_row_count", "job_id",
                 "published_at", "decision_eligibility_asserted",
@@ -1784,7 +1784,7 @@ def _historical_feature_gold_coverage(
         "har_rv": {
             "table": "har_rv_builds_v2",
             "required": {
-                "build_id", "symbol", "instrument_token", "market_as_of", "as_of",
+                "build_id", "version", "symbol", "instrument_token", "market_as_of", "as_of",
                 "knowledge_cutoff", "evaluated_at", "source_manifest_sha256",
                 "source_pins", "payload", "payload_sha256", "source_row_count",
                 "daily_observation_count", "complete_session_count", "job_id",
@@ -1846,6 +1846,22 @@ def _historical_feature_gold_coverage(
             "all_observed_builds_replay_verified": False,
             "source_completeness_asserted": False,
             "reason": "FEATURE_GOLD_AUDIT_TABLES_NOT_PRESENT", "sessions": [],
+        }
+
+    audit_job_columns = {
+        "job_id", "command_name", "actor_id", "scope_ref", "code_revision",
+        "config_hash", "parent_job_id", "created_at",
+    }
+    audit_event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
+    if (
+        not audit_job_columns <= _columns(conn, "medallion_audit", "jobs")
+        or not audit_event_columns <= _columns(conn, "medallion_audit", "job_events")
+    ):
+        return {
+            "source_available": True, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_AUDIT_SCHEMA_MISMATCH", "sessions": [],
         }
 
     start_at = datetime.combine(sessions[0].session_date, time.min, tzinfo=IST).astimezone(UTC)
