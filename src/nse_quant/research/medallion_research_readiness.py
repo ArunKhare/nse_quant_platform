@@ -31,7 +31,7 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records, replay_snapshot
 from nse_quant.research.institutional_regime_v5 import DailyValue
 
-REPORT_VERSION = "medallion-research-preflight@5"
+REPORT_VERSION = "medallion-research-preflight@6"
 MAX_SESSION_COUNT = 1_000
 MAX_CANDLE_ROWS = 2_000_000
 MAX_OPTION_CHAIN_SNAPSHOTS = 20_000
@@ -2113,6 +2113,80 @@ def _historical_har_rv_coverage(
     )
 
 
+
+def _research_gate_audit(
+    *,
+    strategy_profile: dict[str, Any],
+    experiment_definition: dict[str, Any],
+    candle_coverage: dict[str, Any],
+) -> dict[str, Any]:
+    """Describe research gates not established by historical source replay.
+
+    Diagnostic only: no sample thresholds are introduced and no artifacts
+    outside the supplied Medallion connection are inspected or written.
+    """
+    session_rows = candle_coverage.get("sessions", [])
+    complete_sessions = [
+        row for row in session_rows
+        if isinstance(row, dict) and row.get("complete") is True
+        and isinstance(row.get("session"), str)
+    ]
+    segments: list[dict[str, Any]] = []
+    current: list[str] = []
+    for row in session_rows:
+        if isinstance(row, dict) and row.get("complete") is True and isinstance(row.get("session"), str):
+            current.append(row["session"])
+        else:
+            if current:
+                segments.append({"first_session": current[0], "last_session": current[-1], "session_count": len(current)})
+                current = []
+    if current:
+        segments.append({"first_session": current[0], "last_session": current[-1], "session_count": len(current)})
+
+    strategy_approved = strategy_profile.get("immutable_strategy_approval_verified") is True
+    experiment_approved = experiment_definition.get("immutable_definition_verified") is True
+    return {
+        "strategy_governance": {
+            "configured_profile_found": strategy_profile.get("profile_found") is True,
+            "configured_profile_enabled": strategy_profile.get("enabled") is True,
+            "underlying_applicable": strategy_profile.get("underlying_applicable") is True,
+            "immutable_approval_verified": strategy_approved,
+            "assessment": "verified" if strategy_approved else "not_verified",
+            "reason": strategy_profile.get("approval_reason", "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED"),
+        },
+        "experiment_governance": {
+            "immutable_definition_verified": experiment_approved,
+            "assessment": "verified" if experiment_approved else "not_verified",
+            "reason": experiment_definition.get("reason", "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED"),
+        },
+        "oos_feasibility": {
+            "assessment": "not_assessed",
+            "complete_canonical_sessions_observed": len(complete_sessions),
+            "complete_session_segments": segments,
+            "fold_geometry_assessed": False,
+            "backtest_executed": False,
+            "reason": "IMMUTABLE_EXPERIMENT_DEFINITION_AND_FOLD_CONFIGURATION_NOT_VERIFIED; SESSION_SEGMENTS_ARE_DESCRIPTIVE_NOT_OOS_FEASIBILITY",
+            "minimum_history_or_sample_threshold_inferred": False,
+        },
+        "transaction_cost_model": {
+            "assessment": "not_assessed",
+            "effective_dated_schedule_verified": False,
+            "instrument_applicability_verified": False,
+            "missing_costs_defaulted_to_zero": False,
+            "reason": "GOVERNED_TRANSACTION_COST_ARTIFACT_IS_NOT_AN_INPUT_TO_THIS_MEDALLION_PREFLIGHT",
+        },
+        "decision_file_evidence": {
+            "assessment": "not_assessed",
+            "decision_store_inspected": False,
+            "decision_export_artifacts_inspected": False,
+            "reason": "PREFLIGHT_RECEIVES_ONLY_THE_MEDALLION_CONNECTION; DECISIONS_STORE_AND_EXPORTED_RUN_ARTIFACTS_ARE_OUT_OF_SCOPE",
+        },
+        "research_execution_permitted": False,
+        "backtest_execution_attempted": False,
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }
+
 def build_research_preflight_report(
     conn: Any,
     *,
@@ -2214,9 +2288,24 @@ def build_research_preflight_report(
         conn, underlying=underlying, sessions=sessions, as_of=cutoff,
         instrument_token=instrument_token, calendar=calendar,
     )
+    experiment_definition = {
+        "immutable_definition_verified": False,
+        "reason": (
+            "CURRENT_EXPERIMENT_REGISTRY_RECORDS_COMPLETED_RUN_RESULTS; "
+            "IT_DOES_NOT_ESTABLISH_AN_APPROVED_IMMUTABLE_EXPERIMENT_DEFINITION"
+        ),
+    }
+    gate_audit = _research_gate_audit(
+        strategy_profile=profile_report,
+        experiment_definition=experiment_definition,
+        candle_coverage=candles,
+    )
     reasons = [
         "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED",
         "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED",
+        "OOS_FEASIBILITY_NOT_ASSESSED",
+        "TRANSACTION_COST_MODEL_NOT_ASSESSED",
+        "DECISION_FILE_EVIDENCE_NOT_ASSESSED",
         "GOLD_BUILD_COUNTS_ARE_OBSERVATIONS_NOT_HISTORICAL_COMPLETENESS_PROOF",
     ]
     if not profile_report.get("profile_found"):
@@ -2271,13 +2360,9 @@ def build_research_preflight_report(
         ),
         "latest_point_in_time_gold_coverage": _latest_gold_coverage(conn, underlying),
         "strategy_profile": profile_report,
-        "experiment_definition": {
-            "immutable_definition_verified": False,
-            "reason": (
-                "CURRENT_EXPERIMENT_REGISTRY_RECORDS_COMPLETED_RUN_RESULTS; "
-                "IT_DOES_NOT_ESTABLISH_AN_APPROVED_IMMUTABLE_EXPERIMENT_DEFINITION"
-            ),
-        },
+        "experiment_definition": experiment_definition,
+        "research_gate_audit": gate_audit,
+
         "research_execution_permitted": False,
         "backtest_execution_attempted": False,
         "decision_eligibility_asserted": False,
