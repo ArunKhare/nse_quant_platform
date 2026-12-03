@@ -206,7 +206,18 @@ construction, ineligible-context entry blocking, no order submission and
 open-position fail-closed behavior when Gold context is unavailable. This is
 code-level consumer-boundary evidence, not a substitute for target-Windows QA
 or operational acceptance with the real Medallion owner, relay, runner and
-dashboard.
+dashboard. The relay-to-consumer regression uses a contract-valid test
+publication with pinned family/evaluation metadata; it does not claim that a
+real Medallion owner produced the fixture or that a multi-day operational run
+has passed.
+
+| Final-acceptance item | Current status |
+|---|---|
+| Demonstrate the migrated decision path has no legacy `FeatureStore` consumers | Context-only construction and no-fallback behavior are covered by focused regression tests; target-Windows QA pending |
+| Validate consumer acceptance before retiring legacy storage | Partial — relay/receipt/cache/consumer boundary is tested; real-process, dashboard, replay, recovery and multi-day operational acceptance remain open |
+| Retire legacy storage | Not authorized — active `kite_stream` writer and compatibility consumers remain |
+| Complete end-to-end paper-loop acceptance using published Gold and pinned evidence | Partial — receipt transport and exact pin audit projection are tested with a contract fixture; real source-produced Gold publication, all-position quote parity and sustained paper-loop acceptance remain open |
+| Confirm decision eligibility and execution authorization remain governed and fail-closed | Explicit `decision_eligibility_asserted=false` and `execution_authorized=false` are persisted in the decision-context audit; paper runner remains `PaperBroker` and no order is submitted by the acceptance path |
 
 This boundary does **not** establish global retirement readiness:
 `kite_stream` still opens `operational/market_data.duckdb`, writes legacy
