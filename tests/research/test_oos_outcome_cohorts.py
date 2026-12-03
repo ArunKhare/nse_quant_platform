@@ -10,6 +10,7 @@ from nse_quant.research.oos_outcome_cohorts import (
     attach_modeled_costs,
     build_oos_cohort,
     calculate_modeled_trade_costs,
+    validate_backtest_session_coverage,
 )
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -225,3 +226,27 @@ def test_cost_rates_published_after_trade_time_are_rejected() -> None:
 
     with pytest.raises(CohortInputError, match="rate_not_published_at_trade_time"):
         calculate_modeled_trade_costs([_fill("ENTRY"), _fill("EXIT")], rates)
+
+
+def test_oos_cohort_requires_actual_backtest_observation_for_every_calendar_session() -> None:
+    sessions = [date(2026, 1, 5) + timedelta(days=index) for index in range(3)]
+    decisions = [
+        {"ts": datetime.combine(session, datetime.min.time(), tzinfo=IST).replace(hour=10).isoformat()}
+        for session in sessions
+    ]
+
+    counts = validate_backtest_session_coverage(decisions, sessions)
+
+    assert counts == {session.isoformat(): 1 for session in sessions}
+
+    with pytest.raises(CohortInputError, match="backtest_session_coverage_missing"):
+        validate_backtest_session_coverage(decisions[:1] + decisions[2:], sessions)
+
+
+def test_oos_cohort_rejects_decision_observations_outside_governed_calendar() -> None:
+    sessions = [date(2026, 1, 5)]
+    decisions = [{"ts": "2026-01-06T10:00:00+05:30"}]
+
+    with pytest.raises(CohortInputError, match="backtest_decision_session_not_in_governed_calendar"):
+        validate_backtest_session_coverage(decisions, sessions)
+
