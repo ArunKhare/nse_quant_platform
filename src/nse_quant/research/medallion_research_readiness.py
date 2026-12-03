@@ -1699,8 +1699,10 @@ def _verify_feature_gold_audit(
 
 
 
-def _verify_feature_candle_source_lineage(conn: Any, source_pins: object) -> int:
-    """Verify every pinned Silver normalization job has successful ingest lineage."""
+def _verify_feature_candle_source_lineage(
+    conn: Any, source_pins: object, verified_cache: set[str],
+) -> int:
+    """Verify pinned Silver normalization jobs, caching immutable successful job IDs."""
     if not isinstance(source_pins, list):
         raise ValueError("FEATURE_GOLD_SOURCE_PINS_INVALID")
     job_ids: set[str] = set()
@@ -1713,10 +1715,10 @@ def _verify_feature_candle_source_lineage(conn: Any, source_pins: object) -> int
         job_ids.add(pin[10])
     if not job_ids:
         raise ValueError("FEATURE_GOLD_SOURCE_PINS_EMPTY")
-    ordered = sorted(job_ids)
+    pending = sorted(job_ids - verified_cache)
     verified: set[str] = set()
-    for offset in range(0, len(ordered), 500):
-        batch = ordered[offset:offset + 500]
+    for offset in range(0, len(pending), 500):
+        batch = pending[offset:offset + 500]
         placeholders = ",".join("?" for _ in batch)
         rows = conn.execute(
             f"""
@@ -1743,9 +1745,10 @@ def _verify_feature_candle_source_lineage(conn: Any, source_pins: object) -> int
             [*batch, NORMALIZE_COMMAND, INGEST_COMMAND],
         ).fetchall()
         verified.update(str(row[0]) for row in rows)
-    if verified != job_ids:
+    if verified != set(pending):
         raise ValueError("FEATURE_GOLD_SOURCE_INGEST_NORMALIZATION_LINEAGE_INVALID")
-    return len(verified)
+    verified_cache.update(verified)
+    return len(job_ids)
 
 
 def _historical_feature_gold_coverage(
@@ -1928,6 +1931,7 @@ def _historical_feature_gold_coverage(
         for item in sessions
     }
     observed = verified = failed = out_of_scope = 0
+    verified_source_job_cache: set[str] = set()
     read_fn = spec["read"]
     replay_fn = spec["replay"]
     for row in rows:
@@ -1991,7 +1995,9 @@ def _historical_feature_gold_coverage(
                 raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_RECORD_MISMATCH")
             if len(stored.get("source_pins", [])) != stored.get("source_row_count"):
                 raise ValueError("FEATURE_GOLD_SOURCE_PIN_COUNT_MISMATCH")
-            _verify_feature_candle_source_lineage(conn, stored.get("source_pins"))
+            _verify_feature_candle_source_lineage(
+                conn, stored.get("source_pins"), verified_source_job_cache
+            )
             if family == "multi_timeframe":
                 if not isinstance(timeframe_key, str) or not timeframe_key:
                     raise ValueError("MULTI_TIMEFRAME_BUILD_SCOPE_INVALID")
@@ -2037,6 +2043,7 @@ def _historical_feature_gold_coverage(
         "source_available": True, "schema_compatible": True,
         "build_query_bounded": True, "candidate_build_count": candidate_count,
         "candidate_source_row_count": candidate_source_rows,
+        "verified_source_job_count": len(verified_source_job_cache),
         "observed_build_count": observed, "verified_build_count": verified,
         "failed_build_count": failed,
         "out_of_scope_build_count": out_of_scope,
