@@ -89,8 +89,11 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_gold_coverage_verifies_all_six_exact_members_and_persists_audit(tmp_path: Path, monkeypatch: Any) -> None:
+def test_gold_coverage_verifies_all_six_exact_members_without_native_surface_and_persists_audit(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
     owner = _owner(tmp_path)
+    owner.native_surface_underlyings = ()
     conn = _connection()
     seen: list[tuple[str, str]] = []
 
