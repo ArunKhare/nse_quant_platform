@@ -29,6 +29,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     preserve_live_native_option_chain_snapshots,
 )
 from nse_quant.data_platform.live_option_stream_bronze import (
+    build_live_option_stream_capture_rows,
     preserve_live_option_stream_snapshots,
     resolve_code_revision,
 )
@@ -974,11 +975,9 @@ def main() -> int:
                 and pending_bronze_capture is None
                 and monotonic_now >= next_bronze_capture
             ):
-                bronze_groups = _option_stream_capture_rows(
-                    store=store,
-                    run_id=run_id,
-                    underlying=provider.underlying,
-                    source_ts=capture_ts,
+                bronze_groups = build_live_option_stream_capture_rows(
+                    snapshots=snapshots,
+                    ticks=current,
                 )
                 if bronze_groups:
                     pending_bronze_capture = (capture_ts, bronze_groups)
