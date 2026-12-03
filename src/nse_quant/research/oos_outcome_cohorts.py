@@ -53,15 +53,6 @@ RATE_COLUMNS = (
     "source_url",
     "source_published_at",
 )
-REQUIRED_CHARGES = (
-    "BROKERAGE",
-    "STT",
-    "EXCHANGE_TRANSACTION",
-    "STAMP_DUTY",
-    "SEBI",
-    "GST",
-    "EXIT_SLIPPAGE",
-)
 FEE_ORDER = ("BROKERAGE", "STT", "EXCHANGE_TRANSACTION", "STAMP_DUTY", "SEBI", "GST", "EXIT_SLIPPAGE")
 
 
@@ -305,8 +296,9 @@ def calculate_modeled_trade_costs(
         try:
             rate = float(row["rate"])
             date.fromisoformat(row["effective_from"])
-            if row["effective_to"].strip():
-                date.fromisoformat(row["effective_to"])
+            effective_to = row.get("effective_to", "").strip()
+            if effective_to:
+                date.fromisoformat(effective_to)
         except ValueError as exc:
             raise CohortInputError(f"rate_row_invalid_{row_number}") from exc
         if not math.isfinite(rate) or rate < 0:
