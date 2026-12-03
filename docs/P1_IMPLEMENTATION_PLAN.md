@@ -1513,18 +1513,26 @@ overlapping applicable rates fail the export; no rate is assumed to be zero.
 GST taxable-base codes are explicit schedule inputs. Entry slippage is already
 embedded in the existing backtest entry prices and is not double-counted.
 
-The current backtest does not persist broker-executed exit fills. Accordingly,
-the required EXIT observations are explicitly marked `EXIT_MARK_ESTIMATE`;
+The BacktestEngine now writes `trade_leg_fills.csv` alongside
+`trades.csv`: entry rows preserve the slippage-adjusted simulated leg prices,
+and exit rows preserve the exact per-leg marks at the current exit-mark
+timestamp. The current backtest does not persist broker-executed exit fills.
+Accordingly, EXIT observations are explicitly marked `EXIT_MARK_ESTIMATE`;
 the schedule-derived exit slippage and resulting `modeled_net_pnl` are
-estimates, not actual realized net P&L. The output always sets
+estimates, not actual realized net P&L. Instrument exchange, segment and
+instrument type are carried from the source option-stream rows when present;
+if any are absent, the cost engine rejects the missing applicability inputs
+rather than inferring NSE/NFO or index/stock classification. The OOS exporter
+also requires each exit-mark timestamp to equal the closed timestamp. The output always sets
 `actual_net_pnl_available=false`, `decision_eligibility_asserted=false`
 and `execution_authorized=false`. Partial fills are not yet reconciled by
 this input contract: one row per leg/order/phase is required and duplicate
 partial-fill rows fail closed.
 
 The exporter requires four input files:
-- completed outcome `trades.csv`, including the four immutable lineage fields;
+- completed outcome-label CSV produced by `scripts/export_backtest_outcome_labels.py`; the exact strategy/experiment/run lineage is supplied separately as JSON;
 - leg/order-level fills CSV with proposal/leg identity, phase, timestamp,
+  `BacktestEngine.save()` now produces `trade_leg_fills.csv` with leg identity,
   instrument identity, exchange, segment, instrument type, side, quantity,
   price, order ID and explicit fill kind;
 - effective-dated charge schedule CSV with the fields implemented in
@@ -1532,7 +1540,7 @@ The exporter requires four input files:
 - governed NSE sessions CSV with a `session` ISO-date column.
 
 Example:
-`uv run python scripts/export_backtest_oos_cohort.py --trades <trades.csv> --fills <leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
+`uv run python scripts/export_backtest_oos_cohort.py --trades <outcome_labels.csv> --fills <trade_leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
 
 The uploaded market-data sample archive contains capture/Medallion evidence,
 not a prebuilt backtest outcome export or leg-fill file. It therefore does not
