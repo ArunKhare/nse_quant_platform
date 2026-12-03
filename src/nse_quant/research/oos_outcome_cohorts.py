@@ -242,7 +242,10 @@ def build_oos_cohort(
         and _aware(row["closed_at"], "closed_at").astimezone(timezone).date() > first_train_end
     )
     trailing_trade_count = sum(1 for _, session in parsed if session > last_test_end)
-    censored_test_trade_count = len(test_candidates) - len(assigned_set.intersection(row["proposal_id"] for row, _ in test_candidates))
+    assigned_test_ids = assigned_set.intersection(
+        row["proposal_id"] for row, _ in test_candidates
+    )
+    censored_test_trade_count = len(test_candidates) - len(assigned_test_ids)
     summary = {
         "method": "EXPANDING_WINDOW_CHRONOLOGICAL_WALK_FORWARD",
         "method_version": "backtest-oos-cohort@1",
