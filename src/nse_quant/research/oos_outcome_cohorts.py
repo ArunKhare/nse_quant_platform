@@ -554,8 +554,8 @@ def audit_backtest_cost_schedule(
             "trade_count": len(trades),
             "trade_cost_count_verified": complete_count,
             "trade_cost_count_unavailable": len(trades) - complete_count,
-            "effective_dated_schedule_verified": complete_count > 0,
-            "instrument_applicability_verified": complete_count > 0,
+            "effective_dated_schedule_verified": complete_count == len(trades) and bool(trades),
+            "instrument_applicability_verified": complete_count == len(trades) and bool(trades),
             "schedule_versions": sorted(versions),
             "rate_sources": [
                 {"source_name": name, "source_url": url, "source_published_at": published}
