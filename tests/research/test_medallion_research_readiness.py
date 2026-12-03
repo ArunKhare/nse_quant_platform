@@ -192,7 +192,7 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
         assert gate_audit["oos_feasibility"]["assessment"] == "not_assessed"
         assert gate_audit["oos_feasibility"]["complete_canonical_sessions_observed"] == 2
         assert gate_audit["transaction_cost_model"]["assessment"] == "source_contract_audit_only"
-        assert gate_audit["decision_file_evidence"]["assessment"] == "export_contract_audit_only"
+        assert gate_audit["decision_file_evidence"]["assessment"] == "partial_or_failed"
         assert report["strategy_profile"]["profile_found"] is True
         assert report["strategy_profile"]["immutable_strategy_approval_verified"] is False
         assert report["experiment_definition"]["immutable_definition_verified"] is False
@@ -852,6 +852,8 @@ def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> 
                 {"session": "2026-12-03", "complete": True},
             ]
         },
+        decision_store={"assessment": "not_supplied"},
+        backtest_artifacts={"assessment": "not_supplied"},
     )
 
     assert audit["strategy_governance"]["immutable_approval_verified"] is False
@@ -872,14 +874,9 @@ def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> 
     assert costs["effective_dated_schedule_verified"] is False
     assert costs["missing_costs_defaulted_to_zero"] is False
     decision_files = audit["decision_file_evidence"]
-    assert decision_files["assessment"] == "export_contract_audit_only"
-    assert decision_files["decision_store_inspected"] is False
-    assert decision_files["known_export_contract"]["filename"] == "decisions.csv"
-    assert decision_files["known_export_contract"]["row_level_run_id_present"] is False
-    assert (
-        decision_files["known_export_contract"]["raw_proposal_and_gate_payload_preserved"]
-        is False
-    )
+    assert decision_files["assessment"] == "partial_or_failed"
+    assert decision_files["decision_store"]["assessment"] == "not_supplied"
+    assert decision_files["backtest_artifacts"]["assessment"] == "not_supplied"
     assert audit["research_execution_permitted"] is False
     assert audit["backtest_execution_attempted"] is False
     assert audit["decision_eligibility_asserted"] is False
