@@ -463,10 +463,12 @@ def test_bundle_evidence_verification_fails_closed_without_schema_read_only(tmp_
                 {
                     "registry_version": registry.REGISTRY_VERSION,
                     "decision_eligibility_asserted": False,
-                    "policy_snapshot": _policy(),
-                    "policy_snapshot_id": "0" * 64,
-                    "policy_snapshot_sha256": "0" * 64,
-                    "evaluations": {},
+                    "policy_snapshot": registry.normalize_policy_snapshot(_policy()),
+                    "policy_snapshot_id": registry.normalize_policy_snapshot(_policy())["snapshot_id"],
+                    "policy_snapshot_sha256": registry.normalize_policy_snapshot(_policy())["policy_sha256"],
+                    "evaluations": {
+                        family: {} for family in registry.FAMILY_DEFINITIONS
+                    },
                 },
                 symbol="NIFTY",
                 members=_members(),
