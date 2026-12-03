@@ -211,7 +211,7 @@ def _refresh_snapshot_quotes(
         )
 
 
-def atomic_write(def atomic_write(
+def atomic_write(
     path: Path,
     payload: dict[str, Any],
     retries: int = 3,
@@ -229,7 +229,7 @@ def _aware_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-def main() -> int:def main() -> int:
+def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
     parser.add_argument("--warmup-from", default=None)
@@ -816,7 +816,7 @@ def main() -> int:def main() -> int:
                 },
             )
 
-        stream_final_status =        stream_final_status = "stopped" if connected.is_set() else "failed"
+        stream_final_status = "stopped" if connected.is_set() else "failed"
     except KeyboardInterrupt:
         stream_final_status = "stopped"
     finally:
@@ -878,9 +878,8 @@ def main() -> int:def main() -> int:
                         if capture_audit_conn is not None:
                             capture_audit_conn.close()
                     finally:
-                        process_lock.release()                        process_lock.release()
-                                finally:
-                                    _close_optional_redis_heartbeat(heartbeat, stream_final_status)
+                        process_lock.release()
+                        _close_optional_redis_heartbeat(heartbeat, stream_final_status)
     return 0
 
 
