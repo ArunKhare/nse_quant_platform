@@ -351,7 +351,7 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
     monkeypatch.setattr(
         medallion_regime_gold,
         "read",
-        lambda _conn, build_id: {
+        lambda _conn, _build_id: {
             "payload": {"source_pins": expected_pins, "classifier_inputs": expected_inputs}
         },
     )
@@ -372,7 +372,7 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
     )
     monkeypatch.setattr(
         medallion_india_vix_history, "read_eod_history",
-        lambda _conn, as_of: tuple(vix_rows),
+        lambda _conn, _as_of: tuple(vix_rows),
     )
     verified_vix: list[str] = []
     monkeypatch.setattr(
