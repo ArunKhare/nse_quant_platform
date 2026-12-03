@@ -160,10 +160,25 @@ def build_oos_cohort(
                 "step_sessions": step_sessions,
             }
         )[:16]
+        train_end = train[-1]
+        train_trade_count = sum(
+            1
+            for row, opened_session in parsed
+            if opened_session <= train_end
+            and _aware(row["closed_at"], "closed_at").astimezone(timezone).date() <= train_end
+        )
+        train_censored_trade_count = sum(
+            1
+            for row, opened_session in parsed
+            if opened_session <= train_end
+            and _aware(row["closed_at"], "closed_at").astimezone(timezone).date() > train_end
+        )
         fold = {
             "fold_id": fold_id,
             "fold_index": fold_index,
             "train_session_count": len(train),
+            "train_trade_count": train_trade_count,
+            "train_censored_trade_count": train_censored_trade_count,
             "train_start": train[0].isoformat(),
             "train_end": train[-1].isoformat(),
             "test_session_count": len(test),
@@ -212,7 +227,19 @@ def build_oos_cohort(
     last_test_end = date.fromisoformat(folds[-1]["test_end"])
     test_candidates = [row for row, session in parsed if first_test_start <= session <= last_test_end]
     assigned_set = set(assigned_ids)
-    training_trade_count = sum(1 for _, session in parsed if session < first_test_start)
+    first_train_end = date.fromisoformat(folds[0]["train_end"])
+    training_trade_count = sum(
+        1
+        for row, session in parsed
+        if session <= first_train_end
+        and _aware(row["closed_at"], "closed_at").astimezone(timezone).date() <= first_train_end
+    )
+    training_censored_trade_count = sum(
+        1
+        for row, session in parsed
+        if session <= first_train_end
+        and _aware(row["closed_at"], "closed_at").astimezone(timezone).date() > first_train_end
+    )
     trailing_trade_count = sum(1 for _, session in parsed if session > last_test_end)
     censored_test_trade_count = len(test_candidates) - len(assigned_set.intersection(row["proposal_id"] for row, _ in test_candidates))
     summary = {
@@ -227,6 +254,7 @@ def build_oos_cohort(
         "oos_trade_count": len(assignments),
         "not_assigned_count": len(trades) - len(assignments),
         "training_period_trade_count": training_trade_count,
+        "training_censored_trade_count": training_censored_trade_count,
         "censored_test_trade_count": censored_test_trade_count,
         "trailing_partial_window_trade_count": trailing_trade_count,
         "folds": folds,
