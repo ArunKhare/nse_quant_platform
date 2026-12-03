@@ -1211,7 +1211,15 @@ def _native_iv30_coverage(
 
             verified += 1
             report["verified_surface_count"] += 1
-        except (ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError, json.JSONDecodeError) as exc:
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            IndexError,
+            OverflowError,
+            AttributeError,
+            json.JSONDecodeError,
+        ) as exc:
             failed += 1
             if current_report is not None:
                 current_report["failed_surface_count"] += 1
