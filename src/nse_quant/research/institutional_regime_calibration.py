@@ -344,7 +344,7 @@ def _fold_report(
             "horizon_sessions": int(horizon_key),
             "available": count > 0,
             "observations": count,
-            "unavailable_observations": forward_return_unavailable[horizon],
+            "unavailable_observations": forward_return_unavailable[horizon_key],
             "mean_return": sum(values) / count if count else None,
             "median_return": median,
             "positive_return_fraction": (
