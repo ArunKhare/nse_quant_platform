@@ -1,9 +1,9 @@
-"""Immutable evidence-family registry, strategy policy snapshots and evaluations.
+"""Immutable Medallion evidence, policy, and research-governance records.
 
-This layer records immutable evidence evaluations and computes a bounded
-policy-impact projection from approved, source-published hard-gate semantics.
-It does not calculate scores, size positions or grant decision/execution
-eligibility.
+This layer records immutable evidence evaluations, strategy/experiment
+artifacts and research approval events. It computes bounded policy-impact
+projections but does not calculate scores, size positions or grant
+decision/execution eligibility.
 """
 from __future__ import annotations
 
@@ -187,7 +187,16 @@ def initialize(conn: Any) -> None:
             "PRAGMA table_info('gold.evidence_evaluations')"
         ).fetchall()
     )
-    if policy_columns != expected_policy_columns or evaluation_columns != expected_evaluation_columns:
+    governance_columns = tuple(
+        str(row[1]) for row in conn.execute(
+            "PRAGMA table_info('gold.research_governance_records')"
+        ).fetchall()
+    )
+    if (
+        policy_columns != expected_policy_columns
+        or evaluation_columns != expected_evaluation_columns
+        or governance_columns != GOVERNANCE_RECORD_COLUMNS
+    ):
         raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
 
 
