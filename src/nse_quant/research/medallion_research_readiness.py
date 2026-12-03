@@ -30,7 +30,10 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
     PREVIOUS_VERSION as NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records, replay_snapshot
-from nse_quant.research.decision_evidence_audit import audit_backtest_artifacts, audit_decision_store
+from nse_quant.research.decision_evidence_audit import (
+    audit_backtest_artifacts,
+    audit_decision_store,
+)
 from nse_quant.research.institutional_regime_v5 import DailyValue
 
 REPORT_VERSION = "medallion-research-preflight@7"
