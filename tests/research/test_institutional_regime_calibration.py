@@ -107,3 +107,43 @@ def test_overlapping_test_windows_are_rejected() -> None:
 
     assert report["status"] == "INSUFFICIENT_OR_INVALID_EVIDENCE"
     assert report["reason"] == "invalid_fold_configuration"
+
+def test_walk_forward_report_includes_nifty_forward_returns_as_oos_labels() -> None:
+    rows = [
+        replace(row, nifty_close=100.0 + index)
+        for index, row in enumerate(observations())
+    ]
+    report = build_institutional_regime_calibration_report(rows)
+    first_fold = report["folds"][0]
+    one_day = first_fold["nifty_forward_returns"]["1"]
+
+    assert one_day["available"] is True
+    assert one_day["horizon_sessions"] == 1
+    assert one_day["observations"] == 63
+    assert one_day["benchmark"] == "NIFTY"
+    assert one_day["label_only"] is True
+    assert math.isclose(one_day["mean_return"], 1.0 / 460.0)
+    assert first_fold["nifty_forward_returns"]["21"]["observations"] == 63
+
+
+def test_nifty_forward_returns_fail_closed_for_missing_future_close() -> None:
+    rows = [
+        replace(row, nifty_close=None if index == 365 else 100.0 + index)
+        for index, row in enumerate(observations())
+    ]
+    report = build_institutional_regime_calibration_report(rows)
+    one_day = report["folds"][0]["nifty_forward_returns"]["1"]
+
+    assert one_day["observations"] == 62
+    assert one_day["unavailable_observations"] == 1
+    assert one_day["mean_return"] is not None
+
+
+def test_invalid_nifty_close_rejects_calibration_input() -> None:
+    rows = observations()
+    rows[10] = replace(rows[10], nifty_close=0.0)
+    report = build_institutional_regime_calibration_report(rows)
+
+    assert report["status"] == "INSUFFICIENT_OR_INVALID_EVIDENCE"
+    assert report["reason"] == "invalid_nifty_close"
+
