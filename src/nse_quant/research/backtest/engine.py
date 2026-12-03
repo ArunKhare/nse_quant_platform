@@ -279,7 +279,7 @@ class BacktestEngine:
                             "fill_at": trade.opened_at.astimezone(IST).isoformat(),
                             "order_side": leg.side.value,
                             "price": leg.entry_price,
-                            "order_id": f"{trade.proposal_id}:{leg_index}:ENTRY",
+                            "order_id": f"SIM:{trade.proposal_id}:{leg_index}:ENTRY",
                             "fill_kind": "SIMULATED_ENTRY_FILL",
                         }
                     )
@@ -292,7 +292,7 @@ class BacktestEngine:
                             "fill_at": trade.last_marked_at.astimezone(IST).isoformat(),
                             "order_side": "SELL" if leg.side.value == "BUY" else "BUY",
                             "price": exit_mark,
-                            "order_id": f"{trade.proposal_id}:{leg_index}:EXIT",
+                            "order_id": f"SIM:{trade.proposal_id}:{leg_index}:EXIT_MARK",
                             "fill_kind": "EXIT_MARK_ESTIMATE",
                         }
                     )
