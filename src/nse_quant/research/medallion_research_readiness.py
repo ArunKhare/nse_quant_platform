@@ -12,6 +12,7 @@ from typing import Any
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    medallion_evidence_registry,
     medallion_har_rv_gold,
     medallion_india_vix_history,
     medallion_multi_timeframe_gold,
@@ -22,7 +23,6 @@ from nse_quant.data_platform import (
     rbi_session_freeze_store,
 )
 from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND, NORMALIZE_COMMAND
-from nse_quant.data_platform import medallion_evidence_registry
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
 from nse_quant.data_platform.medallion_native_option_chain_silver import (
     COMMAND as NATIVE_OPTION_CHAIN_NORMALIZE_COMMAND,
@@ -2280,9 +2280,11 @@ def build_research_preflight_report(
     if len(sessions) > MAX_SESSION_COUNT:
         raise ValueError(f"requested_window_exceeds_session_query_bound:{MAX_SESSION_COUNT}")
 
+    strategy_config_document: dict[str, Any] | None = None
     try:
         profile = settings.get_strategy_profile(strategy_id)
         document = profile.model_dump(mode="json")
+        strategy_config_document = document
         declared = sorted(getattr(profile, "model_fields_set", set()))
         all_fields = getattr(type(profile), "model_fields", {})
         profile_report = {
@@ -2313,9 +2315,9 @@ def build_research_preflight_report(
             "immutable_strategy_approval_verified": False,
         }
 
-    if profile_report.get("profile_found") is True:
+    if profile_report.get("profile_found") is True and strategy_config_document is not None:
         strategy_artifact = medallion_evidence_registry.normalize_strategy_version(
-            strategy_id, document
+            strategy_id, strategy_config_document
         )
         try:
             strategy_approval = medallion_evidence_registry.verify_research_approval(
