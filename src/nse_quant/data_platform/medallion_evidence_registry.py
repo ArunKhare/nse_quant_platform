@@ -976,6 +976,12 @@ def record_research_approval(
         )
         if parent.get("verified") is not True:
             raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_NOT_APPROVED")
+    # Validate the existing approval chain before appending a superseding event.
+    verify_research_approval(
+        conn,
+        artifact_type=artifact_type,
+        artifact_id=artifact_id,
+    )
     prior_rows = conn.execute(
         """
         SELECT record_id FROM gold.research_governance_records
