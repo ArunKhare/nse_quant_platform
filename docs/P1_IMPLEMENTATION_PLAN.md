@@ -1525,14 +1525,14 @@ partial-fill rows fail closed.
 The exporter requires four input files:
 - completed outcome `trades.csv`, including the four immutable lineage fields;
 - leg/order-level fills CSV with proposal/leg identity, phase, timestamp,
-  exchange, segment, instrument type, side, quantity, price, order ID and
-  explicit fill kind;
+  instrument identity, exchange, segment, instrument type, side, quantity,
+  price, order ID and explicit fill kind;
 - effective-dated charge schedule CSV with the fields implemented in
   `oos_outcome_cohorts.py`;
 - governed NSE sessions CSV with a `session` ISO-date column.
 
 Example:
-`uv run python scripts/export_backtest_oos_cohort.py --trades <trades.csv> --fills <leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
+`uv run python scripts/export_backtest_oos_cohort.py --trades <trades.csv> --fills <leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
 
 The uploaded market-data sample archive contains capture/Medallion evidence,
 not a prebuilt backtest outcome export or leg-fill file. It therefore does not
