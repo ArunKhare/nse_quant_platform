@@ -20,7 +20,6 @@ from nse_quant.core.s2_input_settings import IndiaVixInputSettings
 
 CONFIG_DIR = Path("config")
 SETTINGS_YAML = CONFIG_DIR / "settings.yaml"
-Path(os.getenv("NSE_QUANT_SETTINGS", str(CONFIG_DIR / "settings.yaml")))
 
 class SafetySettings(BaseModel):
     dry_run: bool = True
@@ -958,6 +957,18 @@ class Settings(BaseSettings):
         env_nested_delimiter="__",  # Allows setting secrets via SECRETS__KITE_API_KEY
     )
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """Apply deployment environment overrides above YAML-supplied init values."""
+        return env_settings, dotenv_settings, init_settings, file_secret_settings
+
     safety: SafetySettings = Field(default_factory=SafetySettings)
     universe: UniverseSettings = Field(default_factory=UniverseSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
@@ -1212,10 +1223,14 @@ def _apply_trading_data_root(settings: Settings) -> Settings:
     return settings.model_copy(update={"storage": storage, "medallion": medallion})
 
 def load_settings(path: str | Path | None = None) -> Settings:
-    # Read the YAML file dictionary
-    yaml_data = _load_yaml(Path(path) if path else SETTINGS_YAML)
+    """Load YAML settings, with explicit path > NSE_QUANT_SETTINGS > default path.
 
-    # BaseSettings automatically merges kwargs, files, and environment variables
+    Environment variables and .env values override YAML values through the
+    Settings source ordering; secrets remain environment-only.
+    """
+    configured_path = path if path is not None else os.environ.get("NSE_QUANT_SETTINGS")
+    settings_path = Path(configured_path) if configured_path is not None else SETTINGS_YAML
+    yaml_data = _load_yaml(settings_path)
     return _apply_trading_data_root(Settings(**yaml_data))
 
 def get_settings(path: str | Path | None = None) -> Settings:
