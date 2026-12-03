@@ -11,13 +11,13 @@ import pytest
 from nse_quant.core.settings import Settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    medallion_evidence_registry,
     medallion_har_rv_gold,
     medallion_india_vix_history,
     medallion_multi_timeframe_gold,
     medallion_regime_assembler,
     medallion_regime_gold,
     medallion_spot_features_gold,
-    medallion_evidence_registry,
 )
 from nse_quant.research.institutional_regime_v5 import DailyValue, PriceDiagnostics
 from nse_quant.research.medallion_research_readiness import (
