@@ -113,6 +113,20 @@ def _report(conn: duckdb.DuckDBPyConnection, *, instrument_token: int | None = N
     )
 
 
+def test_option_chain_source_absence_is_reported_without_inventing_coverage() -> None:
+    conn = _connection()
+    try:
+        report = _report(conn)
+        coverage = report["historical_option_chain_coverage"]
+        assert coverage["source_available"] is False
+        assert coverage["all_observed_snapshots_replay_verified"] is False
+        assert coverage["capture_completeness_asserted"] is False
+        assert "silver.native_option_chain_snapshots" in coverage["missing_tables"]
+        assert "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS" not in coverage["reason"]
+    finally:
+        conn.close()
+
+
 def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
     conn = _connection()
     try:
