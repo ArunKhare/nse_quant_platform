@@ -201,6 +201,13 @@ def _candle_coverage(
         instrument_token = tokens[0]
     elif instrument_token <= 0:
         raise ValueError("instrument_token_must_be_positive")
+    elif instrument_token not in tokens:
+        return {
+            "source_table_present": True, "schema_compatible": True,
+            "candidate_row_count": candidate_count, "instrument_token": instrument_token,
+            "instrument_tokens": tokens, "complete_for_requested_window": False,
+            "reason": "EXPLICIT_INSTRUMENT_TOKEN_HAS_NO_SOURCE_OBSERVATIONS", "sessions": [],
+        }
 
     if not (
         _table_exists(conn, "medallion_audit", "jobs")
@@ -307,6 +314,8 @@ def _candle_coverage(
     reasons: list[str] = []
     if not rows and candidate_count:
         reasons.append("NO_SUCCESSFUL_AUDITED_NORMALIZATION_OBSERVATIONS")
+    elif not rows:
+        reasons.append("NO_SOURCE_OBSERVATIONS_IN_REQUESTED_WINDOW")
     if complete_count != len(sessions):
         reasons.append("ONE_OR_MORE_GOVERNED_SESSIONS_HAVE_MISSING_OR_DUPLICATE_CANDLES")
     if out_of_session:
@@ -316,6 +325,12 @@ def _candle_coverage(
         "schema_compatible": True,
         "candidate_row_count": candidate_count,
         "verified_candle_count": len(rows),
+        "validation_scope": {
+            "governed_regular_session_timestamp_grid": True,
+            "successful_ingestion_and_normalization_job_lineage": True,
+            "source_revision_payload_hash_replay": False,
+            "ohlcv_value_integrity_revalidated": False,
+        },
         "instrument_token": instrument_token,
         "instrument_tokens": tokens,
         "session_count": len(sessions),
