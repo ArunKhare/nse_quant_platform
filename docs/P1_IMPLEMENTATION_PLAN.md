@@ -1504,14 +1504,18 @@ and backtest-run lineage must be present and consistent within the run.
 
 The modeled cost engine consumes leg/order-level fill observations and a
 separate effective-dated charge schedule. The schedule must provide explicit
-source name, URL, publication timestamp, schedule version, applicability
-(exchange, segment, instrument type and side), effective dates, calculation
-basis and rate for each required charge code: brokerage, STT, exchange
-transaction charges, stamp duty, SEBI fees, GST and exit slippage. A zero rate
-is accepted only when explicitly supplied with source provenance. Missing or
-overlapping applicable rates fail the export; no rate is assumed to be zero.
-GST taxable-base codes are explicit schedule inputs. Entry slippage is already
-embedded in the existing backtest entry prices and is not double-counted.
+source name, URL, timezone-aware publication timestamp, schedule version,
+applicability (exchange, segment, instrument type and side), effective dates,
+calculation basis and rate for each required charge code: brokerage, STT,
+exchange transaction charges, stamp duty, SEBI fees, GST and exit slippage.
+Supported bases are `TURNOVER_PERCENT`, `TURNOVER_BPS`,
+`TURNOVER_PER_CRORE`, `FLAT_PER_ORDER` and `TAXABLE_BASE_PERCENT`.
+STT and stamp duty require side-specific rows, including an explicit zero
+where a charge is not applicable. A zero rate is accepted only when explicitly
+supplied with source provenance. Missing or overlapping applicable rates fail
+the export; no rate is assumed to be zero. GST taxable-base codes are explicit
+schedule inputs. Entry slippage is already embedded in the existing backtest
+entry prices and is not double-counted.
 
 The BacktestEngine now writes `trade_leg_fills.csv` alongside
 `trades.csv`: entry rows preserve the slippage-adjusted simulated leg prices,
@@ -1523,21 +1527,21 @@ estimates, not actual realized net P&L. Instrument exchange, segment and
 instrument type are carried from the source option-stream rows when present;
 if any are absent, the cost engine rejects the missing applicability inputs
 rather than inferring NSE/NFO or index/stock classification. The OOS exporter
-also requires each exit-mark timestamp to equal the closed timestamp. The output always sets
+requires each exit-mark timestamp to equal the closed timestamp. Partial fills
+are not yet reconciled: one row per leg/order/phase is required and duplicate
+partial-fill rows fail closed. The output always sets
 `actual_net_pnl_available=false`, `decision_eligibility_asserted=false`
-and `execution_authorized=false`. Partial fills are not yet reconciled by
-this input contract: one row per leg/order/phase is required and duplicate
-partial-fill rows fail closed.
+and `execution_authorized=false`.
 
-The exporter requires four input files:
-- completed outcome-label CSV produced by `scripts/export_backtest_outcome_labels.py`; the exact strategy/experiment/run lineage is supplied separately as JSON;
-- leg/order-level fills CSV with proposal/leg identity, phase, timestamp,
-  `BacktestEngine.save()` now produces `trade_leg_fills.csv` with leg identity,
-  instrument identity, exchange, segment, instrument type, side, quantity,
-  price, order ID and explicit fill kind;
+The exporter requires five input files:
+- completed outcome-label CSV produced by `scripts/export_backtest_outcome_labels.py`;
+- per-leg fill observations CSV produced by `BacktestEngine.save()` as `trade_leg_fills.csv`;
 - effective-dated charge schedule CSV with the fields implemented in
   `oos_outcome_cohorts.py`;
-- governed NSE sessions CSV with a `session` ISO-date column.
+- governed NSE sessions CSV with a `session` ISO-date column; and
+- lineage JSON containing exact `strategy_version_id`,
+  `experiment_family_id`, `experiment_version_id` and `backtest_run_id`.
+  The run ID is cross-checked against the backtest output.
 
 Example:
 `uv run python scripts/export_backtest_oos_cohort.py --trades <outcome_labels.csv> --fills <trade_leg_fills.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
