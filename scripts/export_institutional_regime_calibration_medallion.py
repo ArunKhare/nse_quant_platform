@@ -330,11 +330,16 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     cutoff = cutoff.astimezone(UTC)
     end_date = cutoff.astimezone(IST).date() - timedelta(days=1)
     calendar = NSETradingCalendar.from_settings(settings.trading_calendar)
+    valid_vix_sessions = {
+        session.session_date
+        for session in calendar.sessions_between(date(1990, 1, 1), end_date)
+    }
     ivp, vix_summary = _load_india_vix(
         args.india_vix_csv,
         lookback_sessions=args.iv_lookback_sessions,
         minimum_observations=args.iv_min_observations,
         end_date=end_date,
+        valid_sessions=valid_vix_sessions,
     )
 
     with duckdb.connect(str(medallion_db), read_only=True) as conn:
