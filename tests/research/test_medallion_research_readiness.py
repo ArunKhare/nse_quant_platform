@@ -57,7 +57,7 @@ def _connection(*, omit_last_candle: bool = False, second_token: bool = False) -
     conn.execute("CREATE TABLE medallion_audit.jobs (job_id VARCHAR,command_name VARCHAR,parent_job_id VARCHAR,config_hash VARCHAR)")
     conn.execute("CREATE TABLE medallion_audit.job_events (job_id VARCHAR,event_index INTEGER,state VARCHAR)")
     conn.executemany(
-        "INSERT INTO medallion_audit.jobs VALUES (?,?,?)",
+        "INSERT INTO medallion_audit.jobs (job_id,command_name,parent_job_id) VALUES (?,?,?)",
         [
             ("ingest-1", "medallion.ingest_kite_session@1", None),
             ("normalize-1", "medallion.normalize_historical_candles_1m@1", "ingest-1"),
