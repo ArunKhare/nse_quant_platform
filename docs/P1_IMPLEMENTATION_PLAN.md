@@ -562,9 +562,9 @@ research is ready.
 
 `tests/research/test_medallion_research_readiness.py` covers complete and
 incomplete session grids, ambiguous token mappings, explicit-token mismatch,
-failed normalization lineage, read-only behavior, and the invariant that a
-complete candle grid does not grant strategy/experiment approval or execution
-authority.
+failed normalization lineage, native IV30 source absence and Bronze/audit
+schema mismatch, read-only behavior, and the invariant that a complete candle
+grid does not grant strategy/experiment approval or execution authority.
 
 **Acceptance still pending**
 
