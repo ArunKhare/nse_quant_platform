@@ -536,6 +536,11 @@ def _option_chain_coverage(
     quotes_by_event: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
     for quote in quote_rows:
         quotes_by_event[str(quote[0])].append(quote)
+    snapshot_event_ids = {str(row[0]) for row in rows}
+    unmatched_quote_count = sum(
+        len(items) for event_id, items in quotes_by_event.items()
+        if event_id not in snapshot_event_ids
+    )
 
     verified_snapshots = 0
     failed_snapshots = 0
@@ -684,10 +689,14 @@ def _option_chain_coverage(
         "missing_session_count": len(missing_days),
         "snapshot_count": len(rows),
         "quote_count": total_quotes,
+        "unmatched_quote_count": unmatched_quote_count,
         "verified_snapshot_count": verified_snapshots,
         "verified_quote_count": verified_quotes,
         "failed_snapshot_count": failed_snapshots,
-        "all_observed_snapshots_replay_verified": bool(rows) and failed_snapshots == 0 and verified_snapshots == len(rows),
+        "all_observed_snapshots_replay_verified": (
+            bool(rows) and failed_snapshots == 0 and verified_snapshots == len(rows)
+            and unmatched_quote_count == 0
+        ),
         "capture_completeness_asserted": False,
         "missing_sessions_are_diagnostic_only": True,
         "validation_scope": {
@@ -702,6 +711,8 @@ def _option_chain_coverage(
             None if rows and failed_snapshots == 0
             else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS" if not rows
             else "ONE_OR_MORE_NATIVE_OPTION_CHAIN_SNAPSHOTS_FAILED_REPLAY_OR_LINEAGE"
+            if failed_snapshots
+            else "NATIVE_OPTION_QUOTES_WITHOUT_MATCHING_SILVER_SNAPSHOT"
         ),
         "sessions": [
             {
