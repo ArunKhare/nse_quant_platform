@@ -488,6 +488,8 @@ def main() -> int:
     if args.candle_poll_seconds < 30:
         raise ValueError("--candle-poll-seconds must be at least 30")
     settings = get_settings()
+    if args.capture_only and not (settings.medallion.enabled and settings.medallion.bronze.enabled):
+        raise RuntimeError("CAPTURE_ONLY_REQUIRES_MEDALLION_BRONZE_ENABLED")
     data_root = Path(settings.medallion.root_path).expanduser().parent
 
     process_lock = OperationalProcessLock(
@@ -517,7 +519,7 @@ def main() -> int:
         required_capabilities.append(
             ProviderRequest(asset_class, "historical_ohlcv", "historical", "1m")
         )
-        if warmup_from is not None:
+        if warmup_from is not None and not args.capture_only:
             required_capabilities.extend(
                 ProviderRequest(asset_class, "historical_ohlcv", "historical", interval)
                 for interval in settings.market_data.candle_intervals
@@ -760,7 +762,10 @@ def main() -> int:
                         )
                         print(f"Warm-up {provider.underlying} {interval}: fetched={len(candles)} persisted={persisted}")
                     else:
-                        print(f"Capture-only warm-up {provider.underlying} {interval}: provider_journaled={len(completed_candles)}")
+                        print(
+                            f"Capture-only warm-up {provider.underlying} {interval}: "
+                            f"journaled={historical_candle_capture.submitted_count if historical_candle_capture is not None else 0}"
+                        )
             if store is not None:
                 store.refresh_latest_spot_feature(
                     symbol=provider.underlying,
