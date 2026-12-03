@@ -1101,7 +1101,10 @@ def _native_iv30_coverage(
             report["surface_count"] += 1
             report["surface_ids"].append(f"{scope}:{digest}")
             session_freeze = document.get("session_freeze")
-            rate_artifact = document.get("artifacts", {}).get("rate")
+            artifacts = document.get("artifacts")
+            if not isinstance(artifacts, dict):
+                raise ValueError("NATIVE_IV30_SURFACE_ARTIFACTS_INVALID")
+            rate_artifact = artifacts.get("rate")
             if not isinstance(rate_artifact, list) or len(rate_artifact) != 2:
                 raise ValueError("NATIVE_IV30_RATE_ARTIFACT_PIN_MISSING")
             rate_raw = bytes.fromhex(rate_artifact[0])
@@ -1291,7 +1294,7 @@ def _native_iv30_coverage(
 
             verified += 1
             report["verified_surface_count"] += 1
-        except (ValueError, TypeError, KeyError, IndexError, OverflowError, json.JSONDecodeError) as exc:
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError, AttributeError, json.JSONDecodeError) as exc:
             failed += 1
             if current_report is not None:
                 current_report["failed_surface_count"] += 1
