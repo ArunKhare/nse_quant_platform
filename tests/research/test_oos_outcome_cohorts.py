@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from nse_quant.research.oos_outcome_cohorts import (
+    CohortInputError,
+    attach_modeled_costs,
+    build_oos_cohort,
+    calculate_modeled_trade_costs,
+)
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _trade(proposal_id: str, opened: date, closed: date) -> dict[str, str]:
+    return {
+        "proposal_id": proposal_id,
+        "opened_at": datetime.combine(opened, datetime.min.time(), tzinfo=IST).isoformat(),
+        "closed_at": datetime.combine(closed, datetime.min.time(), tzinfo=IST).isoformat(),
+        "gross_realized_pnl": "100.0",
+        "strategy_version_id": "strategy-v1",
+        "experiment_family_id": "family-1",
+        "experiment_version_id": "experiment-v1",
+        "backtest_run_id": "run-1",
+    }
+
+
+def test_oos_folds_use_governed_calendar_and_keep_train_before_test() -> None:
+    sessions = [date(2026, 1, 1) + timedelta(days=index) for index in range(425)]
+    trades = [
+        _trade("train-trade", sessions[10], sessions[11]),
+        _trade("test-trade", sessions[360], sessions[361]),
+    ]
+
+    rows, summary = build_oos_cohort(
+        trades,
+        minimum_train_sessions=360,
+        test_sessions=63,
+        step_sessions=63,
+        session_calendar=sessions,
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["proposal_id"] == "test-trade"
+    assert rows[0]["sample_role"] == "OUT_OF_SAMPLE_TEST"
+    assert rows[0]["train_end"] < rows[0]["test_start"]
+    assert summary["fold_count"] == 1
+    assert summary["not_assigned_count"] == 1
+
+
+def test_oos_cohort_requires_governed_calendar_and_complete_lineage() -> None:
+    session = date(2026, 1, 1)
+    trades = [_trade("trade-1", session, session)]
+
+    with pytest.raises(CohortInputError, match="governed_session_calendar_required"):
+        build_oos_cohort(trades, session_calendar=[])
+
+    trades[0]["experiment_version_id"] = ""
+    sessions = [session + timedelta(days=index) for index in range(423)]
+    with pytest.raises(CohortInputError, match="experiment_version_id_missing"):
+        build_oos_cohort(trades, session_calendar=sessions)
+
+
+def test_oos_fold_rejects_overlap_configuration() -> None:
+    sessions = [date(2026, 1, 1) + timedelta(days=index) for index in range(423)]
+    with pytest.raises(CohortInputError, match="fold_configuration_invalid"):
+        build_oos_cohort(
+            [_trade("trade-1", sessions[360], sessions[360])],
+            step_sessions=30,
+            session_calendar=sessions,
+        )
+
+
+def _fill(phase: str) -> dict[str, str]:
+    entry = phase == "ENTRY"
+    return {
+        "proposal_id": "trade-1",
+        "leg_id": "leg-1",
+        "fill_phase": phase,
+        "fill_at": "2026-01-05T10:00:00+05:30" if entry else "2026-01-05T14:00:00+05:30",
+        "exchange": "NSE",
+        "segment": "NFO",
+        "instrument_type": "OPTIDX",
+        "order_side": "SELL" if entry else "BUY",
+        "quantity": "50",
+        "price": "100" if entry else "80",
+        "order_id": f"order-{phase.lower()}",
+        "fill_kind": "SIMULATED_ENTRY_FILL" if entry else "EXIT_MARK_ESTIMATE",
+    }
+
+
+def _rates() -> list[dict[str, str]]:
+    rows = []
+    specs = {
+        "BROKERAGE": ("FLAT_PER_ORDER", "20", ""),
+        "STT": ("TURNOVER_PERCENT", "0.1", ""),
+        "EXCHANGE_TRANSACTION": ("TURNOVER_PERCENT", "0.03", ""),
+        "STAMP_DUTY": ("TURNOVER_PERCENT", "0.003", ""),
+        "SEBI": ("TURNOVER_PERCENT", "0.0001", ""),
+        "GST": ("TAXABLE_BASE_PERCENT", "18", "BROKERAGE|EXCHANGE_TRANSACTION|SEBI"),
+        "EXIT_SLIPPAGE": ("TURNOVER_BPS", "5", ""),
+    }
+    for code, (basis, rate, taxable) in specs.items():
+        rows.append(
+            {
+                "charge_code": code,
+                "effective_from": "2026-01-01",
+                "effective_to": "",
+                "exchange": "NSE",
+                "segment": "NFO",
+                "instrument_type": "OPTIDX",
+                "order_side": "ANY",
+                "calculation_basis": basis,
+                "rate": rate,
+                "taxable_base_codes": taxable,
+                "schedule_version": "nse-options-costs-v1",
+                "source_name": "test-source",
+                "source_url": "https://example.invalid/rates",
+                "source_published_at": "2026-01-01T00:00:00+05:30",
+            }
+        )
+    return rows
+
+
+def test_modeled_costs_require_effective_rates_and_disclose_exit_mark_estimate() -> None:
+    costs = calculate_modeled_trade_costs([_fill("ENTRY"), _fill("EXIT")], _rates())
+
+    result = costs["trade-1"]
+    assert result["modeled_cost_total"] > 0
+    assert result["modeled_exit_slippage"] > 0
+    assert result["cost_model_status"] == "COMPLETE_ESTIMATED_EXIT_MARK_NOT_EXECUTED_FILL"
+    assert result["actual_net_pnl_available"] is False
+
+
+def test_missing_statutory_rate_fails_closed_not_zero() -> None:
+    rates = [row for row in _rates() if row["charge_code"] != "STT"]
+
+    with pytest.raises(CohortInputError, match="stt_rate_missing_or_ambiguous"):
+        calculate_modeled_trade_costs([_fill("ENTRY"), _fill("EXIT")], rates)
+
+
+def test_actual_net_pnl_is_never_claimed_from_exit_marks() -> None:
+    costs = calculate_modeled_trade_costs([_fill("ENTRY"), _fill("EXIT")], _rates())
+    row = {
+        "proposal_id": "trade-1",
+        "gross_realized_pnl": "100.0",
+        "fold_id": "oos-1",
+    }
+
+    result = attach_modeled_costs([row], costs)[0]
+
+    assert result["modeled_net_pnl"] < 100.0
+    assert result["modeled_net_pnl_is_estimate"] is True
+    assert result["actual_net_pnl"] is None
+    assert result["actual_net_pnl_available"] is False
+    assert result["decision_eligibility_asserted"] is False
