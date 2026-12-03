@@ -100,12 +100,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         raise CohortInputError("session_calendar_empty")
     sessions = [date.fromisoformat(row["session"]) for row in session_rows]
     lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
-    lineage_fields = (
-        "strategy_version_id",
-        "experiment_family_id",
-        "experiment_version_id",
-        "backtest_run_id",
-    )
+    lineage_fields = LINEAGE_COLUMNS
     if not isinstance(lineage, dict) or any(not isinstance(lineage.get(key), str) or not lineage[key].strip() for key in lineage_fields):
         raise CohortInputError("lineage_manifest_missing_required_identity")
     for row in trades:
