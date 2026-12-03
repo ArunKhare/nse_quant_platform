@@ -4475,10 +4475,9 @@ class MedallionCaptureConsumer:
                             and self._instrument_registry_session_date != latest_registry_session.isoformat()
                         )
                         or any(
-                            isinstance(item, dict)
-                            and item.get("status") == "INGESTED"
-                            and isinstance(item.get("silver"), dict)
-                            and item["silver"].get("status") == "NORMALIZED"
+                            item.get("status") == "INGESTED"
+                            and isinstance(silver := item.get("silver"), dict)
+                            and silver.get("status") == "NORMALIZED"
                             for item in outcomes
                         )
                     ):
