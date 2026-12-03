@@ -934,7 +934,10 @@ def test_research_preflight_resolves_immutable_strategy_and_experiment_approvals
         assert governance["strategy_governance"]["immutable_approval_verified"] is True
         assert governance["strategy_governance"]["approval_record"]["approval_id"] == strategy_approval["approval_id"]
         assert governance["experiment_governance"]["immutable_definition_verified"] is True
-        assert governance["experiment_governance"]["approval_record"]["approval_id"] == experiment_approval["approval_id"]
+        assert (
+            governance["experiment_governance"]["approval_record"]["approval_id"]
+            == experiment_approval["approval_id"]
+        )
         assert report["research_execution_permitted"] is False
         assert report["backtest_execution_attempted"] is False
         assert report["decision_eligibility_asserted"] is False
