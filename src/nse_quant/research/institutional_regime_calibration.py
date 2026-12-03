@@ -297,29 +297,25 @@ def _fold_report(
             }
         )
 
-    session_index = {row.session: index for index, row in enumerate(all_observations)}
+    benchmark = benchmark_closes or [
+        (row.session, row.nifty_close)
+        for row in all_observations
+        if row.nifty_close is not None
+    ]
+    benchmark_index = {session: index for index, (session, _close) in enumerate(benchmark)}
     forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
     forward_return_unavailable: dict[str, int] = {
         str(horizon): 0 for horizon in (1, 5, 10, 21)
     }
     for observation in test:
-        start_index = session_index[observation.session]
-        start_close = observation.nifty_close
+        start_index = benchmark_index.get(observation.session)
         for horizon in (1, 5, 10, 21):
-            end_index = start_index + horizon
             key = str(horizon)
-            if (
-                start_close is None
-                or end_index >= len(all_observations)
-                or any(
-                    item.nifty_close is None
-                    for item in all_observations[start_index : end_index + 1]
-                )
-            ):
+            if start_index is None or start_index + horizon >= len(benchmark):
                 forward_return_unavailable[key] += 1
                 continue
-            end_close = all_observations[end_index].nifty_close
-            assert end_close is not None
+            start_close = benchmark[start_index][1]
+            end_close = benchmark[start_index + horizon][1]
             forward_return_rows[key].append(end_close / start_close - 1.0)
 
     nifty_forward_returns: dict[str, Any] = {}
