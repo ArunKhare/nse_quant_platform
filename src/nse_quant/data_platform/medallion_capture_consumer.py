@@ -712,7 +712,7 @@ class MedallionCaptureConsumer:
             conn, calendar=calendar, as_of=now or datetime.now(UTC)
         )
         session_date = result.get("session_date")
-        if result.get("status") == "RECONCILED" and isinstance(session_date, str):
+        if isinstance(session_date, str):
             self._instrument_registry_session_date = session_date
         return {"family": "instrument_processing_registry", **result}
 
