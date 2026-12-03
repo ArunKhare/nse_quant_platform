@@ -105,24 +105,31 @@ def _rates() -> list[dict[str, str]]:
         "EXIT_SLIPPAGE": ("TURNOVER_BPS", "5", ""),
     }
     for code, (basis, rate, taxable) in specs.items():
-        rows.append(
-            {
+        sides = ("BUY", "SELL") if code in ("STT", "STAMP_DUTY") else ("ANY",)
+        for side in sides:
+            side_rate = rate
+            if code == "STT" and side == "BUY":
+                side_rate = "0"
+            if code == "STAMP_DUTY" and side == "SELL":
+                side_rate = "0"
+            rows.append(
+                {
                 "charge_code": code,
                 "effective_from": "2026-01-01",
                 "effective_to": "",
                 "exchange": "NSE",
                 "segment": "NFO",
                 "instrument_type": "OPTIDX",
-                "order_side": "ANY",
+                "order_side": side,
                 "calculation_basis": basis,
-                "rate": rate,
+                "rate": side_rate,
                 "taxable_base_codes": taxable,
                 "schedule_version": "nse-options-costs-v1",
                 "source_name": "test-source",
                 "source_url": "https://example.invalid/rates",
                 "source_published_at": "2026-01-01T00:00:00+05:30",
-            }
-        )
+                }
+            )
     return rows
 
 
