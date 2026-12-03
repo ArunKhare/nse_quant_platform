@@ -185,7 +185,7 @@ def _load_governed_option_surfaces(
         """
         SELECT ts, expiry, option_type, iv, delta, revision_id,
                bronze_snapshot_id, recorded_at, quality_status
-        FROM silver.silver.option_stream_observations
+        FROM silver.option_stream_observations
         WHERE underlying='NIFTY' AND quality_status='VALID'
           AND ts <= ? AND recorded_at <= ?
           AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) BETWEEN ? AND ?
@@ -229,7 +229,7 @@ def _load_governed_option_surfaces(
             "rows": len(latest_rows),
         }
     return features, {
-        "table": "silver.silver.option_stream_observations",
+        "table": "silver.option_stream_observations",
         "selection": "latest timestamp per IST session; exact single Bronze snapshot required; no older-snapshot fallback",
         "sessions_with_snapshot": len(by_session),
         "sessions_with_complete_surface": len(features),
