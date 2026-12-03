@@ -20,11 +20,20 @@ def test_decision_store_verifies_existing_role_schema_and_bundle_receipt() -> No
         payload = {
             "version": "medallion-decision-context@1",
             "symbol": "NIFTY",
+            "instrument": "NSE:NIFTY",
             "instrument_token": 256265,
             "market_as_of": "2026-12-03T04:30:00+00:00",
             "knowledge_cutoff": "2026-12-03T04:31:00+00:00",
             "feature_set_version": "feature-set-v1",
             "member_manifest_sha256": "a" * 64,
+            "publication_asserted": True,
+            "members": {
+                family: {"build_id": f"{index + 1:064x}"}
+                for index, family in enumerate((
+                    "spot_features", "multi_timeframe", "har_rv", "vrp",
+                    "institutional_regime", "option_chain",
+                ))
+            },
             "decision_eligibility_asserted": False,
         }
         raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False)
@@ -45,7 +54,7 @@ def test_decision_store_verifies_existing_role_schema_and_bundle_receipt() -> No
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE)
             """,
             [
-                "event-1", bundle_id, "NIFTY", 1,
+                bundle_id, bundle_id, "NIFTY", 1,
                 payload_sha,
                 raw, "2026-12-03T10:00:00+05:30", "paper-loop-test",
             ],
