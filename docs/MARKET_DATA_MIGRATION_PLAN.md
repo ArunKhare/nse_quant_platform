@@ -1,8 +1,8 @@
 # Market-Data and Native Analytics Migration to Medallion
 
-**Status:** Proposed migration contract; migration execution and consumer cutover are not authorized  
-**Branch:** `feat/md02-native-surface-integration`  
-**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
+**Status (2026-12-03):** Migration contract remains authoritative. Receipt-confirmed paper-loop context-only consumer cutover is implemented and local QA was user-confirmed passed; source migration, full operational acceptance, production cutover authorization, and legacy-store retirement remain separate open gates.  
+**Branch baseline:** `feat/md3-decision-context-cutover`  
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
 **Scope:** Retire the transitional `market_data.duckdb` path and consolidate live/historical market observations and analytical artifacts into the target Medallion store.
 
 ## Native analytics reconciliation reference
