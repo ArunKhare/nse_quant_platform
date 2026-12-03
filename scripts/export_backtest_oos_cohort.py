@@ -5,7 +5,7 @@ import argparse
 import csv
 import hashlib
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from nse_quant.research.oos_outcome_cohorts import (
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trades", required=True, type=Path, help="Completed BacktestEngine trades.csv")
+    parser.add_argument("--trades", required=True, type=Path, help="Outcome-label CSV exported from export_backtest_outcome_labels.py")
     parser.add_argument("--fills", required=True, type=Path, help="Leg/order-level entry and exit observations CSV")
     parser.add_argument("--rates", required=True, type=Path, help="Effective-dated, source-attributed charge schedule CSV")
     parser.add_argument("--sessions", required=True, type=Path, help="Governed NSE session calendar CSV with a session column")
@@ -34,6 +34,16 @@ def _parser() -> argparse.ArgumentParser:
 def _read_csv(path: Path) -> list[dict[str, str]]:
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def _aware(value: str, field: str) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise CohortInputError(f"{field}_invalid") from exc
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise CohortInputError(f"{field}_must_be_timezone_aware")
+    return stamp
 
 
 def _sha(path: Path) -> str:
@@ -94,6 +104,23 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
             if existing and existing != lineage[key]:
                 raise CohortInputError(f"trade_lineage_conflicts_with_manifest:{key}")
             row[key] = lineage[key]
+    fills_by_trade: dict[str, list[dict[str, str]]] = {}
+    for fill in fills:
+        fills_by_trade.setdefault(fill.get("proposal_id", ""), []).append(fill)
+    for trade in trades:
+        trade_id = trade.get("proposal_id", "")
+        if trade.get("exit_mark_current", "").strip().lower() != "true":
+            raise CohortInputError(f"trade_exit_mark_not_current_for_{trade_id}")
+        opened = _aware(trade.get("opened_at", ""), "opened_at")
+        closed = _aware(trade.get("closed_at", ""), "closed_at")
+        last_marked = _aware(trade.get("last_marked_at", ""), "last_marked_at")
+        if last_marked != closed:
+            raise CohortInputError(f"trade_exit_mark_timestamp_not_equal_close_for_{trade_id}")
+        trade_fills = fills_by_trade.get(trade_id, [])
+        entry_times = {_aware(fill["fill_at"], "entry_fill_at") for fill in trade_fills if fill.get("fill_phase") == "ENTRY"}
+        exit_times = {_aware(fill["fill_at"], "exit_fill_at") for fill in trade_fills if fill.get("fill_phase") == "EXIT"}
+        if entry_times != {opened} or exit_times != {closed}:
+            raise CohortInputError(f"leg_fill_timestamps_do_not_match_trade_lifecycle_for_{trade_id}")
     assignments, cohort_summary = build_oos_cohort(
         trades,
         minimum_train_sessions=args.train_sessions,
