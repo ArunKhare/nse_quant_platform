@@ -23,6 +23,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--fills", required=True, type=Path, help="Leg/order-level entry and exit observations CSV")
     parser.add_argument("--rates", required=True, type=Path, help="Effective-dated, source-attributed charge schedule CSV")
     parser.add_argument("--sessions", required=True, type=Path, help="Governed NSE session calendar CSV with a session column")
+    parser.add_argument("--lineage", required=True, type=Path, help="JSON with strategy_version_id, experiment_family_id, experiment_version_id and backtest_run_id")
     parser.add_argument("--output", required=True, type=Path, help="OOS cohort CSV")
     parser.add_argument("--manifest", required=True, type=Path, help="Cohort manifest JSON")
     parser.add_argument("--train-sessions", type=int, default=360)
@@ -63,7 +64,7 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def export(args: argparse.Namespace) -> dict[str, Any]:
-    paths = (args.trades, args.fills, args.rates, args.sessions)
+    paths = (args.trades, args.fills, args.rates, args.sessions, args.lineage)
     for path in paths:
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -78,6 +79,21 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     if not session_rows or "session" not in session_rows[0]:
         raise CohortInputError("session_calendar_requires_session_column")
     sessions = [date.fromisoformat(row["session"]) for row in session_rows]
+    lineage = json.loads(args.lineage.read_text(encoding="utf-8"))
+    lineage_fields = (
+        "strategy_version_id",
+        "experiment_family_id",
+        "experiment_version_id",
+        "backtest_run_id",
+    )
+    if not isinstance(lineage, dict) or any(not isinstance(lineage.get(key), str) or not lineage[key].strip() for key in lineage_fields):
+        raise CohortInputError("lineage_manifest_missing_required_identity")
+    for row in trades:
+        for key in lineage_fields:
+            existing = row.get(key, "").strip()
+            if existing and existing != lineage[key]:
+                raise CohortInputError(f"trade_lineage_conflicts_with_manifest:{key}")
+            row[key] = lineage[key]
     assignments, cohort_summary = build_oos_cohort(
         trades,
         minimum_train_sessions=args.train_sessions,
@@ -108,6 +124,7 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
             "leg_fills_csv": {"path": str(args.fills), "sha256": _sha(args.fills), "rows": len(fills)},
             "effective_dated_rates_csv": {"path": str(args.rates), "sha256": _sha(args.rates), "rows": len(rates)},
             "nse_sessions_csv": {"path": str(args.sessions), "sha256": _sha(args.sessions), "rows": len(sessions)},
+            "lineage_json": {"path": str(args.lineage), "sha256": _sha(args.lineage)},
         },
         "output": {"path": str(args.output), "sha256": _sha(args.output), "rows": len(rows)},
         "cost_model": {
