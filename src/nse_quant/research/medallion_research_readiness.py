@@ -2184,6 +2184,7 @@ def _research_gate_audit(
         session_date_segments.append(current_dates)
 
     strategy_approved = strategy_profile.get("immutable_strategy_approval_verified") is True
+    experiment_approved = experiment_definition.get("immutable_definition_verified") is True
     definition_identity_verified = experiment_definition.get("definition_identity_verified") is True
     definition = experiment_definition.get("definition")
     fold_config: dict[str, Any] | None = None
@@ -2232,7 +2233,6 @@ def _research_gate_audit(
         "reason": "COST_SCHEDULE_NOT_SUPPLIED",
         "actual_net_pnl_available": False,
     }
-    experiment_approved = experiment_definition.get("immutable_definition_verified") is True
     return {
         "strategy_governance": {
             "configured_profile_found": strategy_profile.get("profile_found") is True,
@@ -2265,8 +2265,6 @@ def _research_gate_audit(
             "assessment": (
                 "run_schedule_verified"
                 if cost_audit.get("assessment") == "verified"
-                else "run_schedule_partial"
-                if cost_audit.get("assessment") == "partial"
                 else "run_schedule_partial"
                 if cost_audit.get("assessment") == "partial"
                 else "run_schedule_failed"
