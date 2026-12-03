@@ -77,6 +77,7 @@ def test_report_markdown_states_non_promotion_governance() -> None:
 
     assert "Thresholds changed/promoted: False/False" in markdown
     assert "No result in this report grants publication" in markdown
+    assert "NIFTY forward returns (outcome labels)" in markdown
 
 
 def test_insufficient_history_fails_closed_without_folds() -> None:
