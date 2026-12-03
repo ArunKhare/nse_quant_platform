@@ -834,27 +834,75 @@ def control_kill_switch(
 
 
 
+def _context_age(value: Any, limit: Any) -> str:
+    """Format an age and its configured limit without deriving a status."""
+    if value is None:
+        return "—"
+    age = format_number(value, 1)
+    return f"{age}s / {format_number(limit, 1)}s" if limit is not None else f"{age}s"
+
+
 def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
-    """Render receipt-confirmed Medallion context without deriving decisions."""
+    """Render receipt-confirmed context, freshness and registry metadata read-only."""
     if not contexts:
         return empty_state("No receipt-confirmed Medallion decision context is available yet.")
 
+    families = (
+        "spot_features",
+        "multi_timeframe",
+        "har_rv",
+        "vrp",
+        "institutional_regime",
+        "option_chain",
+    )
     cards: list[html.Div] = []
     for context in contexts:
         payload = context.get("payload") or {}
         members = payload.get("members") or {}
-        rows = []
-        for family in (
-            "spot_features",
-            "multi_timeframe",
-            "har_rv",
-            "vrp",
-            "institutional_regime",
-            "option_chain",
-        ):
+        freshness = payload.get("freshness_assessment") or {}
+        freshness_families = freshness.get("families") or {}
+        evidence = payload.get("evidence") or {}
+        policy_snapshot = evidence.get("policy_snapshot") or {}
+        evaluations = evidence.get("evaluations") or {}
+        rows: list[list[str]] = []
+        for family in families:
             member = members.get(family) or {}
-            build_id = member.get("build_id", "UNAVAILABLE")
-            rows.append([family.replace("_", " ").title(), str(build_id)])
+            assessment = freshness_families.get(family) or {}
+            evaluation = evaluations.get(family) or {}
+            rows.append(
+                [
+                    family.replace("_", " ").title(),
+                    str(member.get("build_id", "UNAVAILABLE")),
+                    str(assessment.get("status", "NOT PINNED")),
+                    _context_age(
+                        assessment.get("market_age_seconds"),
+                        assessment.get("max_market_age_seconds"),
+                    ),
+                    _context_age(
+                        assessment.get("knowledge_age_seconds"),
+                        assessment.get("max_knowledge_age_seconds"),
+                    ),
+                    _context_age(
+                        assessment.get("publication_lag_seconds"),
+                        assessment.get("max_publication_lag_seconds"),
+                    ),
+                    str(evaluation.get("role", "NOT PINNED")),
+                    str(evaluation.get("evaluation_id", "NOT PINNED")),
+                ]
+            )
+
+        freshness_summary = (
+            f"Freshness policy: {freshness.get('policy_id', 'NOT PINNED')} "
+            f"v{freshness.get('policy_version', '—')} · "
+            f"mode={freshness.get('mode', '—')} · "
+            f"all_fresh={freshness.get('all_fresh', 'UNKNOWN')} · "
+            f"publication_allowed={freshness.get('publication_allowed', 'UNKNOWN')}"
+        )
+        evidence_summary = (
+            f"Evidence policy: {policy_snapshot.get('policy_id', 'NOT PINNED')} "
+            f"v{policy_snapshot.get('policy_version', '—')} · "
+            f"snapshot={evidence.get('policy_snapshot_id', 'NOT PINNED')}"
+        )
         cards.append(
             html.Div(
                 [
@@ -866,8 +914,28 @@ def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
                     html.P(f"Market as of: {format_time(payload.get('market_as_of'))}"),
                     html.P(f"Knowledge cutoff: {format_time(payload.get('knowledge_cutoff'))}"),
                     html.P(f"Received by paper_loop: {format_time(context.get('received_at'))}"),
-                    data_table(["Context family", "Exact immutable build ID"], rows),
-                    html.P("Publication confirmed · decision eligibility asserted: FALSE"),
+                    html.P(freshness_summary),
+                    html.P(evidence_summary),
+                    data_table(
+                        [
+                            "Context family",
+                            "Exact build ID",
+                            "Freshness",
+                            "Market age / limit",
+                            "Knowledge age / limit",
+                            "Publication lag / limit",
+                            "Assigned policy role",
+                            "Evaluation ID",
+                        ],
+                        rows,
+                    ),
+                    html.P(
+                        "Registry roles are provenance/classification metadata only; "
+                        "they do not execute gates, scores, vetoes or risk sizing."
+                    ),
+                    html.P(
+                        "Publication confirmed · decision eligibility asserted: FALSE"
+                    ),
                 ],
                 style={
                     "backgroundColor": "#0f172a",
