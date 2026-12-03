@@ -12,7 +12,6 @@ from nse_quant.core.settings import (
     MedallionWarmupSettings,
 )
 
-
 def _rv_policy() -> dict[str, object]:
     return {
         "policy_id": "har-rv-nse-equity",
@@ -24,7 +23,6 @@ def _rv_policy() -> dict[str, object]:
         "maximum_age_seconds": 86_400,
         "maximum_gap_seconds": 172_800,
     }
-
 
 def _mtf_policy(timeframe: str = "60m", minimum_observations: int = 61) -> dict[str, object]:
     return {
@@ -38,7 +36,6 @@ def _mtf_policy(timeframe: str = "60m", minimum_observations: int = 61) -> dict[
         "maximum_gap_seconds": 0,
     }
 
-
 def test_warmup_configuration_is_disabled_and_empty_by_default() -> None:
     settings = MedallionWarmupSettings()
 
@@ -46,11 +43,9 @@ def test_warmup_configuration_is_disabled_and_empty_by_default() -> None:
     assert settings.instruments == []
     assert settings.policies == []
 
-
 def test_enabled_warmup_requires_versioned_policies_not_a_manual_instrument_list() -> None:
     with pytest.raises(ValidationError, match="requires a non-empty versioned policy registry"):
         MedallionWarmupSettings(enabled=True)
-
 
 def test_dynamic_warmup_scope_accepts_versioned_policies_without_instrument_list() -> None:
     settings = MedallionWarmupSettings(enabled=True, policies=[_rv_policy(), _mtf_policy()])
@@ -58,7 +53,6 @@ def test_dynamic_warmup_scope_accepts_versioned_policies_without_instrument_list
     assert settings.enabled is True
     assert settings.instruments == []
     assert {policy.timeframe for policy in settings.policies} == {"1d", "60m"}
-
 
 @pytest.mark.parametrize(
     ("symbol", "token"),
@@ -72,7 +66,6 @@ def test_dynamic_warmup_scope_accepts_versioned_policies_without_instrument_list
 def test_instrument_scope_rejects_noncanonical_identity(symbol: str, token: int) -> None:
     with pytest.raises(ValidationError):
         MedallionWarmupInstrumentSettings(symbol=symbol, instrument_token=token)
-
 
 def test_instrument_scope_rejects_duplicate_symbols_and_tokens() -> None:
     with pytest.raises(ValidationError, match="duplicate symbols"):
@@ -91,7 +84,6 @@ def test_instrument_scope_rejects_duplicate_symbols_and_tokens() -> None:
             ]
         )
 
-
 @pytest.mark.parametrize(
     "policy",
     [
@@ -106,7 +98,6 @@ def test_policy_rejects_unsupported_or_insufficient_family_scope(policy: dict[st
     with pytest.raises(ValidationError):
         MedallionWarmupPolicySettings(**policy)
 
-
 def test_policy_registry_rejects_duplicate_family_timeframe_and_policy_id() -> None:
     policy = _mtf_policy()
     duplicate_scope = {**policy, "policy_id": "another-id"}
@@ -116,8 +107,6 @@ def test_policy_registry_rejects_duplicate_family_timeframe_and_policy_id() -> N
     duplicate_id = {**_rv_policy(), "policy_id": policy["policy_id"]}
     with pytest.raises(ValidationError, match="policy_id values must be unique"):
         MedallionWarmupSettings(policies=[policy, duplicate_id])
-
-
 
 def test_enabled_warmup_requires_medallion_bronze_and_silver() -> None:
     with pytest.raises(ValidationError, match="requires Medallion, Bronze, and Silver"):
@@ -134,8 +123,6 @@ def test_policy_rejects_duplicate_dependencies() -> None:
         MedallionWarmupPolicySettings(
             **{**_mtf_policy(), "required_dependencies": ["calendar", "calendar"]}
         )
-
-
 
 def test_warmup_batch_limit_is_bounded_to_registry_selector_capacity() -> None:
     with pytest.raises(ValidationError):
