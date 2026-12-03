@@ -2222,7 +2222,7 @@ def _research_gate_audit(
         {
             "experiment_definition_identity_verified": definition_identity_verified,
             "experiment_definition_approved": experiment_approved,
-            "fold_method": fold_method,
+            "experiment_fold_method": fold_method,
         }
     )
     cost_audit = cost_schedule_audit or {
@@ -2267,6 +2267,10 @@ def _research_gate_audit(
                 if cost_audit.get("assessment") == "verified"
                 else "run_schedule_partial"
                 if cost_audit.get("assessment") == "partial"
+                else "run_schedule_partial"
+                if cost_audit.get("assessment") == "partial"
+                else "run_schedule_failed"
+                if cost_audit.get("assessment") == "failed"
                 else "source_contract_audit_only"
             ),
             "effective_dated_schedule_verified": cost_audit.get("effective_dated_schedule_verified") is True,
@@ -2326,7 +2330,7 @@ def build_research_preflight_report(
     experiment_artifact: dict[str, Any] | None = None,
     cost_schedule_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Inspect source/configuration state with SELECT-only queries."""
+    """Inspect source, configuration and existing artifacts without mutation."""
     if not isinstance(strategy_id, str) or not strategy_id or strategy_id != strategy_id.strip():
         raise ValueError("strategy_id_required")
     if (
@@ -2476,7 +2480,16 @@ def build_research_preflight_report(
             experiment_definition["reason"] = str(exc)[:240]
     decision_store_audit = audit_decision_store(decision_conn)
     backtest_artifact_audit = audit_backtest_artifacts(backtest_artifact_dir)
-    cost_schedule_audit = audit_backtest_cost_schedule(backtest_artifact_dir, cost_schedule_path)
+    if backtest_artifact_audit.get("assessment") == "verified":
+        cost_schedule_audit = audit_backtest_cost_schedule(backtest_artifact_dir, cost_schedule_path)
+    else:
+        cost_schedule_audit = {
+            "assessment": "not_assessed" if cost_schedule_path is not None else "not_supplied",
+            "effective_dated_schedule_verified": False,
+            "instrument_applicability_verified": False,
+            "reason": "BACKTEST_ARTIFACT_AUDIT_NOT_VERIFIED" if cost_schedule_path is not None else "COST_SCHEDULE_NOT_SUPPLIED",
+            "actual_net_pnl_available": False,
+        }
     gate_audit = _research_gate_audit(
         strategy_profile=profile_report,
         experiment_definition=experiment_definition,
