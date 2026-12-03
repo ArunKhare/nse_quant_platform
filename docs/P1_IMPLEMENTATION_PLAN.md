@@ -505,6 +505,38 @@ source-integrity checks.
   authorization are hard-coded FALSE in every report. No new readiness enum,
   minimum sample threshold, evidence role or promotion rule is introduced.
 
+**Native IV30 historical coverage (preflight v3)**
+
+The report now includes `historical_native_iv30_coverage`, using the existing
+`silver.s2_surface_variants` owner-recording contract. It does not read a
+legacy feature table or substitute India VIX/ATM IV for the native surface.
+
+- Inspects audited Silver S2 surface records within the requested underlying,
+  governed regular-session dates and report knowledge cutoff.
+- Verifies each exact surface body digest and successful persistence audit,
+  then recomputes the complete surface from its pinned unified Bronze option
+  snapshots. Each snapshot's source recording fingerprint and native payload
+  are checked through the existing owner-only Bronze reader.
+- The existing Bronze reader validates the native sidecar migration receipt
+  when a source event was migrated from the former native-IV30 sidecar. The
+  preflight checks the exact surface migration receipt when one exists;
+  owner-created unified surfaces do not require a sidecar receipt.
+- For surfaces whose rate artifact uses the RBI 91-day primary-auction proxy,
+  independently replays `silver.rbi_session_rate_freezes` and compares the
+  freeze identity, immutable record digest, rate-artifact hash, methodology,
+  quality status, freeze clock and RBI source record/release pins with the
+  surface's embedded provenance. Missing or inconsistent freezes fail
+  provenance verification.
+- Reports sessions without a surface as diagnostic observations only. No
+  universal surface-capture cadence or per-session completeness assertion is
+  inferred. The query is bounded to 20,000 surface records.
+- Remains read-only: it creates no freeze, persists no surface, publishes no
+  Gold artifact and changes no decision or execution authority.
+
+A replay-verified surface proves that its own pinned inputs reproduce its
+result. It does not prove adequate quote depth, expiry coverage, sample size,
+continuous daily capture or research readiness.
+
 **Operator command (PowerShell)**
 
 Use the actual unified Medallion database path and exact requested research
@@ -538,11 +570,12 @@ authority.
 
 The implementation and tests are committed, but target-Windows execution of
 the focused tests, Ruff, mypy, full `pytest -q` and `git diff --check` has
-not yet been performed for this tranche. No independent CI result is
-available. The preflight currently measures the canonical 1m history and
-reports Gold family build observations; source-specific historical coverage
-for option-chain, native IV30, institutional-regime inputs, and full strategy
-dependency/experiment approval remains an explicit follow-on gap. This report
+not yet been performed for the current extension. No independent CI result
+is available. The preflight measures canonical 1m history, exact native
+option-chain Bronze/Silver replay, and exact native IV30 surface/RBI freeze
+provenance, and reports Gold family build observations. Institutional-regime
+input coverage and full strategy dependency/experiment approval remain
+explicit follow-on gaps. This report
 must not be used to authorize a backtest or strategy optimization.
 
 ## 4. Sequential implementation order
