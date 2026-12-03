@@ -61,3 +61,101 @@ def test_market_metric_cards_display_intraday_shape_not_legacy_regime() -> None:
     assert "Intraday shape" in rendered
     assert "TREND UP" in rendered
     assert "BULL|NORMAL" not in rendered
+
+
+def test_decision_context_section_displays_freshness_and_registry_provenance() -> None:
+    from nse_quant.ui.dash_app import decision_context_section
+
+    families = (
+        "spot_features",
+        "multi_timeframe",
+        "har_rv",
+        "vrp",
+        "institutional_regime",
+        "option_chain",
+    )
+    members = {family: {"build_id": f"{index:064x}"} for index, family in enumerate(families, 1)}
+    freshness_families = {
+        family: {
+            "build_id": members[family]["build_id"],
+            "status": "STALE" if family == "har_rv" else "FRESH",
+            "market_age_seconds": 12.5,
+            "max_market_age_seconds": 30.0,
+            "knowledge_age_seconds": 8.0,
+            "max_knowledge_age_seconds": 20.0,
+            "publication_lag_seconds": 1.5,
+            "max_publication_lag_seconds": 5.0,
+            "reason": "MARKET_AGE_EXCEEDED" if family == "har_rv" else None,
+        }
+        for family in families
+    }
+    evaluations = {
+        family: {
+            "role": "hard_gate" if family == "vrp" else "observation",
+            "evaluation_id": f"{index + 10:064x}",
+        }
+        for index, family in enumerate(families)
+    }
+    context = {
+        "symbol": "NIFTY",
+        "publication_seq": 7,
+        "bundle_id": "bundle-1",
+        "received_at": "2026-12-03T10:00:00+00:00",
+        "payload": {
+            "market_as_of": "2026-12-03T09:59:00+00:00",
+            "knowledge_cutoff": "2026-12-03T10:00:00+00:00",
+            "decision_eligibility_asserted": False,
+            "members": members,
+            "freshness_assessment": {
+                "policy_id": "freshness-policy",
+                "policy_version": "1",
+                "mode": "observe",
+                "all_fresh": False,
+                "publication_allowed": True,
+                "families": freshness_families,
+            },
+            "evidence": {
+                "policy_snapshot_id": "policy-snapshot-1",
+                "policy_snapshot": {
+                    "policy_id": "iron-condor",
+                    "policy_version": "2",
+                },
+                "evaluations": evaluations,
+            },
+        },
+    }
+
+    rendered = _component_text(decision_context_section([context]))
+
+    assert "Freshness policy: freshness-policy v1" in rendered
+    assert "all_fresh=False" in rendered
+    assert "publication_allowed=True" in rendered
+    assert "HAR RV" in rendered
+    assert "STALE" in rendered
+    assert "12.5s / 30.0s" in rendered
+    assert "Evidence policy: iron-condor v2" in rendered
+    assert "hard_gate" in rendered
+    assert "observation" in rendered
+    assert "Evaluation ID" in rendered
+    assert "Registry roles are provenance/classification metadata only" in rendered
+    assert "decision eligibility asserted: FALSE" in rendered
+
+
+def test_decision_context_section_marks_absent_metadata_as_not_pinned() -> None:
+    from nse_quant.ui.dash_app import decision_context_section
+
+    rendered = _component_text(
+        decision_context_section(
+            [
+                {
+                    "symbol": "NIFTY",
+                    "payload": {
+                        "members": {"spot_features": {"build_id": "a" * 64}},
+                    },
+                }
+            ]
+        )
+    )
+
+    assert "NOT PINNED" in rendered
+    assert "decision eligibility asserted: FALSE" in rendered
