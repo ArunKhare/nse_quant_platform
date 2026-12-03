@@ -380,6 +380,88 @@ evidence only; no independent local filesystem or database inspection has
 been performed here. These paths must be inventoried independently and must
 not be treated as interchangeable databases.
 
+### 4.0.6 Operator-locked migration scope for the original monolith — 2026-12-04
+
+The operator has explicitly narrowed the source-data migration from
+`data/nse_quant.duckdb` to two retained source families only:
+
+1. Provider-captured option-stream observations from `option_stream`.
+2. Existing daily realized-volatility observations from
+   `daily_rv_observations`.
+
+No other table in the original monolithic database is in scope for migration
+as a historical source dataset. The operator-provided inventory is the
+planning baseline below; it has not been independently queried in this
+environment.
+
+| Source table / family | Operator-reported rows | Migration treatment |
+|---|---:|---|
+| `option_stream` | 1,984,250 | Preserve provider-captured option-stream records in Bronze with exact source identity, run/time/contract keys, quote fields, payload and hashes. Keep any calculated IV/Greeks explicitly marked as legacy-derived fields; do not promote them as raw provider observations. |
+| `daily_rv_observations` | 81 | Preserve the exact daily RV records as a distinct legacy RV observation family, retaining original `symbol`, `trading_date`, `rv` and `observation_count`. Their method, units/annualization and source lineage must be assessed before Silver normalization or decision eligibility. |
+| `spot_candles` | 55,630 | Do not migrate historical rows from this table. Acquire required daily candles from explicitly supported providers through the governed provider-candle Bronze ingestion path. |
+| `feature_snapshots` | 11,410 | Exclude from historical migration. Rebuild features from eligible Silver inputs. |
+| `spot_features` | 30,148 | Exclude from historical migration. Rebuild Gold spot features from provider candles and governed inputs. |
+| `underlying_iv_observations` | 26,817 | Exclude from historical migration as a source family under this scope. Rebuild IV analytics from the retained option-stream/native option-chain source observations and approved inputs. |
+| `daily_iv_regime` | 0 | No rows reported; no migration job. |
+| `market_regimes` | 517 | Exclude; rebuild canonical regimes from approved Gold features. |
+| Decisions, decision evidence, gate results, orders, positions, reviews, policies and other legacy tables | Various | Exclude from this market-data source migration. They are not source market observations and are not to be copied into Medallion. Decisions and paper-order records remain governed by their separate operational-store contracts. |
+| Other empty or legacy analytical/event tables | 0 or various | Exclude unless a separately approved, versioned migration contract is raised. |
+
+The reported option-stream coverage is NIFTY, 1,984,250 rows across 30
+calendar days from 2026-10-18 through 2026-11-30. The reported daily-RV
+coverage is NIFTY, 81 observations/days from 2026-08-03 through 2026-11-27.
+The reported candle inventory includes NIFTY daily bars from 2023-10-19
+through 2026-11-27; these rows are deliberately not copied. Provider
+acquisition must independently validate supported interval coverage,
+calendar/session completeness, source authority, timestamp semantics and
+gap status. Do not silently combine vendors or fill gaps.
+
+The reported 78 IV/RV aligned days and the 26,817
+`underlying_iv_observations` rows do not expand the migration scope. They
+are inventory facts only; underlying-IV observations are not an additional
+retained historical source family under this decision.
+
+#### Daily RV preservation constraints
+
+The inspected legacy schema for `daily_rv_observations` contains only
+`symbol`, `trading_date`, `rv` and `observation_count`, with
+(symbol, trading_date) as its key. It does not itself persist the calculation
+window, return sampling convention, annualization factor, source candle
+revision IDs, source clock, calculation version or a separate durable clock.
+Consequently:
+
+- Preserve all 81 source rows byte/value-faithfully as legacy RV observations,
+  together with source database identity, extraction manifest and row hashes.
+- Do not infer the RV units, annualization or calculation method from the
+  column name or observation count.
+- Do not overwrite the historical values with recomputed RV or relabel them
+  as provider-native RV/HAR-RV.
+- Mark missing methodology and input lineage explicitly. Such rows remain
+  provenance-limited and are not decision-eligible unless their source
+  methodology and inputs are independently reconstructed and verified.
+- New live/daily RV Gold calculations are separate versioned derived outputs
+  with exact Silver candle revision pins and calculation metadata.
+
+#### Provider candle acquisition
+
+Historical daily candles are acquired from an explicitly selected provider
+using the provider registry and governed historical-candle ingestion
+contract. The resulting Bronze records must preserve provider identity,
+instrument identity, interval, original timestamp convention, event time,
+receipt/durable clocks, payload hash and acquisition audit identity. Silver
+validates trading sessions, duplicate/conflicting bars, gaps, OHLCV
+semantics and source consistency. Gold derives daily and intraday features
+from eligible Silver candle revisions. A provider's advertised capability
+must be checked before acquisition; unsupported history is unavailable,
+not silently substituted or synthesized.
+
+This scope decision does not authorize immediate bulk extraction or
+provider backfill. The read-only preflight, closed-source snapshot, extraction
+manifest, row-level reconciliation, Bronze exact-retry checks, Silver
+normalization and Gold rebuild remain separate gated steps. The original
+`nse_quant.duckdb` remains unchanged and available for rollback/audit until
+migration acceptance and retention approval.
+
 ### 4.1 Preserve as source observations
 
 | Source | Treatment | Required provenance |
