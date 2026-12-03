@@ -1584,6 +1584,7 @@ def _institutional_regime_coverage(
                 publication is not False or eligible is not False
                 or not isinstance(build_as_of, datetime) or build_as_of.tzinfo is None
                 or build_as_of.astimezone(UTC) > cutoff
+                or market.astimezone(UTC) > build_as_of.astimezone(UTC)
                 or not isinstance(knowledge, datetime) or knowledge.tzinfo is None
                 or knowledge.astimezone(UTC) > cutoff
                 or not isinstance(published, datetime) or published.tzinfo is None
