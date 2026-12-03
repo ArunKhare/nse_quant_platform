@@ -883,6 +883,65 @@ def test_research_gate_audit_keeps_unverified_gates_explicit_and_read_only() -> 
     assert audit["decision_eligibility_asserted"] is False
     assert audit["execution_authorized"] is False
 
+
+def test_research_gate_audit_assesses_explicit_fold_geometry_without_running_backtest() -> None:
+    sessions = [
+        {"session": (date(2026, 1, 1) + timedelta(days=index)).isoformat(), "complete": True}
+        for index in range(423)
+    ]
+    audit = _research_gate_audit(
+        strategy_profile={"immutable_strategy_approval_verified": False},
+        experiment_definition={
+            "definition_identity_verified": True,
+            "immutable_definition_verified": False,
+            "definition": {
+                "folds": "expanding",
+                "train_sessions": 360,
+                "test_sessions": 63,
+            },
+        },
+        candle_coverage={"sessions": sessions},
+        decision_store={"assessment": "not_supplied"},
+        backtest_artifacts={"assessment": "not_supplied"},
+    )
+
+    oos = audit["oos_feasibility"]
+    assert oos["assessment"] == "assessed"
+    assert oos["fold_geometry_assessed"] is True
+    assert oos["fold_geometry_supported"] is True
+    assert oos["supported_fold_count"] == 1
+    assert oos["experiment_definition_identity_verified"] is True
+    assert oos["experiment_definition_approved"] is False
+    assert oos["backtest_executed"] is False
+    assert oos["minimum_history_or_sample_threshold_inferred"] is False
+    assert audit["research_execution_permitted"] is False
+    assert audit["decision_eligibility_asserted"] is False
+    assert audit["execution_authorized"] is False
+
+
+def test_research_gate_audit_does_not_infer_missing_fold_parameters() -> None:
+    audit = _research_gate_audit(
+        strategy_profile={"immutable_strategy_approval_verified": False},
+        experiment_definition={
+            "definition_identity_verified": True,
+            "immutable_definition_verified": False,
+            "definition": {"folds": "expanding", "train_sessions": 360},
+        },
+        candle_coverage={
+            "sessions": [
+                {"session": (date(2026, 1, 1) + timedelta(days=index)).isoformat(), "complete": True}
+                for index in range(500)
+            ]
+        },
+        decision_store={"assessment": "not_supplied"},
+        backtest_artifacts={"assessment": "not_supplied"},
+    )
+
+    assert audit["oos_feasibility"]["assessment"] == "not_assessed"
+    assert audit["oos_feasibility"]["reason"] == "test_sessions_must_be_positive_integer"
+    assert audit["oos_feasibility"]["minimum_history_or_sample_threshold_inferred"] is False
+
+
 def test_research_preflight_resolves_immutable_strategy_and_experiment_approvals() -> None:
     conn = _connection()
     try:
