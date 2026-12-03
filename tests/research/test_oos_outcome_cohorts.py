@@ -32,6 +32,7 @@ def test_oos_folds_use_governed_calendar_and_keep_train_before_test() -> None:
     sessions = [date(2026, 1, 1) + timedelta(days=index) for index in range(425)]
     trades = [
         _trade("train-trade", sessions[10], sessions[11]),
+        _trade("training-censored", sessions[20], sessions[361]),
         _trade("test-trade", sessions[360], sessions[361]),
     ]
 
@@ -48,7 +49,10 @@ def test_oos_folds_use_governed_calendar_and_keep_train_before_test() -> None:
     assert rows[0]["sample_role"] == "OUT_OF_SAMPLE_TEST"
     assert rows[0]["train_end"] < rows[0]["test_start"]
     assert summary["fold_count"] == 1
-    assert summary["not_assigned_count"] == 1
+    assert summary["not_assigned_count"] == 2
+    assert summary["training_period_trade_count"] == 1
+    assert summary["training_censored_trade_count"] == 1
+    assert summary["folds"][0]["train_trade_count"] == 1
 
 
 def test_oos_cohort_requires_governed_calendar_and_complete_lineage() -> None:
