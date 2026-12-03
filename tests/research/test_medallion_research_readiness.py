@@ -9,8 +9,13 @@ import duckdb
 import pytest
 
 from nse_quant.core.settings import Settings
+from nse_quant.data_platform import medallion_india_vix_history, medallion_regime_assembler, medallion_regime_gold
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.research.medallion_research_readiness import build_research_preflight_report
+from nse_quant.research.institutional_regime_v5 import DailyValue, PriceDiagnostics
+from nse_quant.research.medallion_research_readiness import (
+    _institutional_regime_source_replay,
+    build_research_preflight_report,
+)
 
 START = date(2026, 12, 1)
 END = date(2026, 12, 2)
@@ -278,3 +283,114 @@ def test_institutional_regime_source_absence_is_reported_without_schema_mutation
         assert "NO_INSTITUTIONAL_REGIME_GOLD_BUILDS" not in coverage["reason"]
     finally:
         conn.close()
+
+
+def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeypatch: pytest.MonkeyPatch) -> None:
+    cutoff = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    surface_time = cutoff - timedelta(seconds=30)
+    file_sha = "b" * 64
+    daily_sha = "c" * 64
+    rr25_rows = [
+        {
+            "session": (date(2026, 9, 1) + timedelta(days=index)).isoformat(),
+            "surface_time": surface_time.isoformat(),
+            "observation_id": f"surface-{index}",
+            "sha256": f"{index + 1:064x}",
+            "rr25": -0.04 + index * 0.0001,
+        }
+        for index in range(40)
+    ]
+    vix_rows = [
+        {
+            "trade_date": date(2026, 7, 1) + timedelta(days=index),
+            "close": 0.12 + index * 0.0001,
+            "source_file_sha256": file_sha,
+        }
+        for index in range(121)
+    ]
+    previous = PriceDiagnostics(date(2026, 11, 30), 18, 0.2, 65, 80, 45, 0.6, 1, 0.5, 2)
+    latest = PriceDiagnostics(date(2026, 12, 2), 20, 0.25, 62, 82, 48, 0.65, 1.2, 0.6, 2.2)
+    surface = {
+        "sha256": "a" * 64,
+        "surface_time": surface_time,
+        "result": {
+            "iv30": {"iv": 0.20},
+            "iv90": {"iv": 0.23},
+            "rr25": -0.035,
+        },
+    }
+    rr25_history = tuple(
+        DailyValue(date.fromisoformat(row["session"]), float(row["rr25"]), "surface_rr25")
+        for row in rr25_rows
+    )
+    expected_inputs = medallion_regime_gold._plain(
+        {
+            "as_of": cutoff,
+            "surface_time": surface_time,
+            "iv30": 0.20,
+            "iv90": 0.23,
+            "iv30_source": "internal_cm",
+            "eod_iv_close": DailyValue(vix_rows[-1]["trade_date"], vix_rows[-1]["close"], "india_vix_eod"),
+            "eod_iv_history": tuple(
+                DailyValue(row["trade_date"], row["close"], "india_vix_eod")
+                for row in vix_rows[:-1]
+            ),
+            "rr25": -0.035,
+            "rr25_source": "surface_rr25",
+            "rr25_history": rr25_history,
+            "previous_close": previous,
+            "latest_close": latest,
+        }
+    )
+    expected_pins = {
+        "native_surface_recording": surface["sha256"],
+        "india_vix_history_file": file_sha,
+        "daily_candle_manifest": daily_sha,
+        "rr25_history_manifest": medallion_regime_assembler._sha(rr25_rows),
+    }
+    monkeypatch.setattr(
+        medallion_regime_gold,
+        "read",
+        lambda _conn, build_id: {
+            "payload": {"source_pins": expected_pins, "classifier_inputs": expected_inputs}
+        },
+    )
+    monkeypatch.setattr(
+        medallion_regime_gold, "replay", lambda _conn, build_id: {"status": "REPLAYED"}
+    )
+    monkeypatch.setattr(
+        medallion_regime_assembler, "_surface_records",
+        lambda _conn, **_kwargs: (surface, rr25_rows),
+    )
+    monkeypatch.setattr(
+        medallion_regime_assembler, "_daily_bars",
+        lambda _conn, **_kwargs: ([object()] * 268, daily_sha),
+    )
+    monkeypatch.setattr(
+        medallion_regime_assembler, "_price_diagnostics",
+        lambda _bars: (previous, latest),
+    )
+    monkeypatch.setattr(
+        medallion_india_vix_history, "read_eod_history",
+        lambda _conn, as_of: tuple(vix_rows),
+    )
+    verified_vix: list[str] = []
+    monkeypatch.setattr(
+        "nse_quant.research.medallion_research_readiness._verify_india_vix_file_source",
+        lambda _conn, *, rows, file_sha256: verified_vix.append(file_sha256),
+    )
+
+    result = _institutional_regime_source_replay(
+        object(),
+        underlying="NIFTY",
+        build_id="d" * 64,
+        calendar=NSETradingCalendar(),
+        vix_verified_cache=set(),
+    )
+
+    assert result["gold_replay_verified"] is True
+    assert result["source_pins_verified"] is True
+    assert result["rr25_history_session_count"] == 40
+    assert result["india_vix_history_session_count"] == 121
+    assert result["daily_bar_session_count"] == 268
+    assert verified_vix == [file_sha]
