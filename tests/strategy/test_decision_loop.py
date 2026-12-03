@@ -13,6 +13,7 @@ from nse_quant.core.models import (
 )
 from nse_quant.core.settings import get_settings
 from nse_quant.execution.broker import PaperBroker
+from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.market_data.replay_provider import (
     ReplayMarketDataProvider,
 )
