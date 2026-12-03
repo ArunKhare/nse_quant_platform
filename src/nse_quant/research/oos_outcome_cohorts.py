@@ -74,6 +74,8 @@ def _aware(value: object, field: str) -> datetime:
 
 
 def _finite_positive(value: object, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise CohortInputError(f"{field}_invalid")
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:
@@ -287,7 +289,7 @@ def build_oos_cohort(
     )
     trailing_trade_count = sum(1 for _, session in parsed if session > last_test_end)
     assigned_test_ids = assigned_set.intersection(
-        row["proposal_id"] for row, _ in test_candidates
+        candidate["proposal_id"] for candidate in test_candidates
     )
     censored_test_trade_count = len(test_candidates) - len(assigned_test_ids)
     summary = {
