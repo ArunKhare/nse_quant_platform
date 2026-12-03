@@ -1,8 +1,9 @@
-"""Live option-stream Bronze capture owned by the Kite market-data process.
+"""Live enriched option-stream Bronze capture owned by the Kite process.
 
-The operational option_stream remains the low-latency source for current state.
-This module snapshots the exact persisted capture batch into a separate,
-append-only Bronze database. It never opens or mutates market_data.duckdb.
+The capture rows are built from the in-memory, timestamped provider batch.
+Calculated IV/Greeks remain explicitly derived fields in this legacy enriched
+contract; native raw option-chain snapshots use a separate Bronze contract.
+This module writes only the dedicated append-only Bronze database.
 """
 
 from __future__ import annotations
