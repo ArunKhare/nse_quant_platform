@@ -583,7 +583,7 @@ def audit_backtest_cost_schedule(
             "execution_authorized": False,
             "reason": None if complete_count == len(trades) else "ONE_OR_MORE_TRADE_COSTS_UNAVAILABLE",
         }
-    except (OSError, csv.Error, CohortInputError, TypeError, ValueError) as exc:
+    except (OSError, csv.Error, TypeError, ValueError) as exc:
         return {
             "assessment": "failed",
             "reason": f"{type(exc).__name__}:{str(exc)[:240]}",
