@@ -60,7 +60,7 @@ def _insert_surface(
                 """,
                 [
                     observed, expiry, option_type, iv, delta,
-                    f"{len(snapshot_id)}" * 64, snapshot_id, recorded,
+                    "c" * 64, snapshot_id, recorded,
                     len(conn.execute(
                         "SELECT * FROM silver.option_stream_observations"
                     ).fetchall()),
