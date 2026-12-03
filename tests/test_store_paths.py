@@ -97,6 +97,17 @@ def test_read_only_market_store_factory(tmp_path: Path) -> None:
         reader.close()
 
 
+def test_market_store_require_existing_does_not_create_absent_database(tmp_path: Path) -> None:
+    base = tmp_path / "legacy.duckdb"
+    market_path = market_data_store_path(base_path=base)
+
+    with pytest.raises(FileNotFoundError, match="refusing to create it"):
+        open_market_data_store(require_existing=True, base_path=base)
+
+    assert not market_path.exists()
+    assert not market_path.parent.exists()
+
+
 def test_trading_data_root_rebases_storage_and_medallion_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
