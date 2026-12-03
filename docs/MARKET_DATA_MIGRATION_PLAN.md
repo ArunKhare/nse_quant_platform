@@ -283,6 +283,40 @@ that would also remove the current legacy market-state publication inputs.
 No writer cutover, path redirection, source deletion or execution-authority
 change is authorized by this inventory update.
 
+### 4.0.4 Prevent implicit recreation during the incomplete cutover — 2026-12-04
+
+The compatibility writer now uses
+`open_market_data_store(require_existing=True)`. The store factory checks
+the resolved operational path before constructing `DuckDBStore`; when the
+file is absent, it raises `FileNotFoundError` rather than initializing the
+database or creating its parent directory. The default factory behavior is
+unchanged for explicitly named migration/test callers.
+
+A regression test asserts that this fail-closed open leaves both the absent
+database and its parent directory absent. This is an interim safety guard,
+not the capture-only migration: because the current `kite_stream` still
+depends on the legacy tables for enriched option-stream/RV persistence and
+market-state history publication, its legacy-backed startup now stops when
+the file is absent. Do not interpret this as a working live-capture path or
+start the runner expecting it to proceed without the transitional database.
+
+The following remain required before removing the guard and completing
+capture-only operation:
+- preserve the exact option-stream-time RV observations, units, windows,
+  event/as-of and receipt/recording clocks, calculation identity and payload
+  lineage without importing derived spot/option features;
+- verify decoded ticks, native option-chain snapshots and provider 1m candle
+  sessions are durably journaled and owner-ingested with exact receipts;
+- replace or retire the legacy market-state history/JSON/Quack publication
+  only after confirming the supported paper-loop and dashboard consumers use
+  the approved Medallion context boundary;
+- add end-to-end tests proving capture remains live without creating or
+  opening the transitional database.
+
+No source data is deleted or redirected by this guard. It does not grant
+decision eligibility, authorize paper/live order execution, or complete
+operational acceptance. Target-Windows QA for this change is pending.
+
 ### 4.1 Preserve as source observations
 
 | Source | Treatment | Required provenance |
