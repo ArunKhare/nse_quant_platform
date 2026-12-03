@@ -247,7 +247,7 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     if cutoff.tzinfo is None or cutoff.utcoffset() is None:
         raise ValueError("--as-of must be timezone-aware")
     cutoff = cutoff.astimezone(UTC)
-    end_date = min(cutoff.astimezone(IST).date() - timedelta(days=1), cutoff.date())
+    end_date = cutoff.astimezone(IST).date() - timedelta(days=1)
     if args.output.resolve() in {db_path.resolve(), args.india_vix_csv.resolve()}:
         raise ValueError("output_path_must_not_overwrite_source")
     if args.manifest.resolve() in {db_path.resolve(), args.india_vix_csv.resolve(), args.output.resolve()}:
