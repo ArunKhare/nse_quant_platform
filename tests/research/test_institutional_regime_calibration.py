@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import math
-
-import pytest
 from dataclasses import replace
 from datetime import date, timedelta
+
+import pytest
 
 from nse_quant.research.institutional_regime_calibration import (
     CALIBRATION_REPORT_VERSION,
@@ -111,11 +111,9 @@ def test_overlapping_test_windows_are_rejected() -> None:
     assert report["status"] == "INSUFFICIENT_OR_INVALID_EVIDENCE"
     assert report["reason"] == "invalid_fold_configuration"
 
+
 def test_walk_forward_report_includes_nifty_forward_returns_as_oos_labels() -> None:
-    rows = [
-        replace(row, nifty_close=100.0 + index)
-        for index, row in enumerate(observations())
-    ]
+    rows = [replace(row, nifty_close=100.0 + index) for index, row in enumerate(observations())]
     report = build_institutional_regime_calibration_report(rows)
     first_fold = report["folds"][0]
     one_day = first_fold["nifty_forward_returns"]["1"]
@@ -132,8 +130,7 @@ def test_walk_forward_report_includes_nifty_forward_returns_as_oos_labels() -> N
 
 def test_nifty_forward_returns_fail_closed_for_missing_future_close() -> None:
     rows = [
-        replace(row, nifty_close=None if index == 365 else 100.0 + index)
-        for index, row in enumerate(observations())
+        replace(row, nifty_close=None if index == 365 else 100.0 + index) for index, row in enumerate(observations())
     ]
     report = build_institutional_regime_calibration_report(rows)
     one_day = report["folds"][0]["nifty_forward_returns"]["1"]
@@ -152,14 +149,9 @@ def test_invalid_nifty_close_rejects_calibration_input() -> None:
     assert report["reason"] == "invalid_nifty_close"
 
 
-
-
 def test_nifty_forward_returns_use_full_session_calendar_when_feature_rows_are_missing() -> None:
     full_rows = observations()
-    benchmark = [
-        (row.session, 100.0 + index)
-        for index, row in enumerate(full_rows)
-    ]
+    benchmark = [(row.session, 100.0 + index) for index, row in enumerate(full_rows)]
     # A feature outage must not collapse two real NSE sessions into one
     # forward-return step.
     feature_rows = [row for index, row in enumerate(full_rows) if index != 350]

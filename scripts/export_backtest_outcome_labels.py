@@ -1,4 +1,5 @@
 """Export target/stop/time labels from a completed BacktestEngine trades.csv."""
+
 from __future__ import annotations
 
 import argparse
@@ -13,7 +14,6 @@ from nse_quant.research.backtest_outcomes import (
     classify_backtest_trade,
     summarize_backtest_outcomes,
 )
-
 
 REQUIRED_COLUMNS = {
     "proposal_id",
@@ -102,9 +102,19 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_suffix(args.output.suffix + ".tmp")
     columns = [
-        "proposal_id", "opened_at", "closed_at", "last_marked_at", "exit_reason", "outcome_label",
-        "entry_credit", "exit_debit", "gross_realized_pnl",
-        "target_triggered_at_exit", "stop_triggered_at_exit", "exit_mark_current", "cost_model_status",
+        "proposal_id",
+        "opened_at",
+        "closed_at",
+        "last_marked_at",
+        "exit_reason",
+        "outcome_label",
+        "entry_credit",
+        "exit_debit",
+        "gross_realized_pnl",
+        "target_triggered_at_exit",
+        "stop_triggered_at_exit",
+        "exit_mark_current",
+        "cost_model_status",
     ]
     with temporary.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="raise")
@@ -120,7 +130,8 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         "summary": summary,
         "mode": "diagnostic_only",
         "walk_forward_split_performed": False,
-        "label_resolution": "first qualifying exit condition at the BacktestEngine snapshot evaluation cadence; no intrabar path reconstruction",
+        "label_resolution": "first qualifying exit condition at the BacktestEngine snapshot \
+            evaluation cadence; no intrabar path reconstruction",
         "decision_eligibility_asserted": False,
         "paper_trading_approval_asserted": False,
         "live_execution_authorized": False,

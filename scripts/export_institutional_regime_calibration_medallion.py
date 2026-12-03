@@ -5,6 +5,7 @@ come from the separately configured reference Silver database. India VIX is
 an explicitly supplied and hashed NSE CSV. Legacy monolithic tables are not
 read by this exporter.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -36,10 +37,23 @@ DAILY_MINUTES = 375
 DAILY_BARS_REQUIRED = 688
 EXPORT_VERSION = "institutional_regime_calibration_medallion_export_v1"
 CSV_COLUMNS = [
-    "session", "ivp", "iv30_minus_iv90", "rr25", "adx14", "plus_di14",
-    "minus_di14", "er20", "chop14", "atr14", "atr_percentile",
-    "bandwidth_percentile", "range_position", "change20", "sma20_slope",
-    "realized_variance", "nifty_close",
+    "session",
+    "ivp",
+    "iv30_minus_iv90",
+    "rr25",
+    "adx14",
+    "plus_di14",
+    "minus_di14",
+    "er20",
+    "chop14",
+    "atr14",
+    "atr_percentile",
+    "bandwidth_percentile",
+    "range_position",
+    "change20",
+    "sma20_slope",
+    "realized_variance",
+    "nifty_close",
 ]
 
 
@@ -63,11 +77,7 @@ def _aware(value: Any, reason: str) -> datetime:
 
 
 def _is_sha256(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -121,13 +131,8 @@ def _load_governed_candles(
     for stamp, variants in revisions.items():
         if any(row[11] is not False or row[12] is not False for row in variants):
             raise RegimeSourceUnavailable("daily_candle_eligibility_flags_invalid")
-        latest_recorded = max(
-            _aware(row[10], "daily_candle_recorded_at_invalid") for row in variants
-        )
-        latest = [
-            row for row in variants
-            if _aware(row[10], "daily_candle_recorded_at_invalid") == latest_recorded
-        ]
+        latest_recorded = max(_aware(row[10], "daily_candle_recorded_at_invalid") for row in variants)
+        latest = [row for row in variants if _aware(row[10], "daily_candle_recorded_at_invalid") == latest_recorded]
         if len({str(row[2]) for row in latest}) != 1:
             raise RegimeSourceUnavailable("daily_candle_same_revision_clock_conflict")
         selected[stamp] = max(latest, key=lambda row: str(row[1]))
@@ -138,8 +143,7 @@ def _load_governed_candles(
         open_at = datetime.combine(session.session_date, session.open_time, tzinfo=IST)
         close_at = datetime.combine(session.session_date, session.close_time, tzinfo=IST)
         expected = [
-            open_at + timedelta(minutes=offset)
-            for offset in range(int((close_at - open_at).total_seconds() // 60))
+            open_at + timedelta(minutes=offset) for offset in range(int((close_at - open_at).total_seconds() // 60))
         ]
         if len(expected) != DAILY_MINUTES:
             continue
@@ -157,10 +161,7 @@ def _load_governed_candles(
             or min(lows) > min(ohlc)
         ):
             raise RegimeSourceUnavailable("daily_candle_ohlc_invalid")
-        rv = sum(
-            math.log(current / previous) ** 2
-            for previous, current in zip(prices, prices[1:])
-        )
+        rv = sum(math.log(current / previous) ** 2 for previous, current in zip(prices, prices[1:], strict=False))
         bar = DailyBar(
             trade_date=session.session_date,
             open=float(exact[0][5]),
@@ -172,7 +173,10 @@ def _load_governed_candles(
         session_pin = _sha(
             [
                 [
-                    str(row[0]), str(row[1]), str(row[2]), str(row[3]),
+                    str(row[0]),
+                    str(row[1]),
+                    str(row[2]),
+                    str(row[3]),
                     row[4].isoformat(),
                     _aware(row[10], "daily_candle_recorded_at_invalid").isoformat(),
                 ]
@@ -200,8 +204,7 @@ def _load_governed_candles(
         "origin_kind": "historical_import",
         "instrument_tokens": instrument_tokens,
         "sessions": [
-            {"session": item[0].trade_date.isoformat(), "revision_manifest_sha256": item[2]}
-            for item in chosen
+            {"session": item[0].trade_date.isoformat(), "revision_manifest_sha256": item[2]} for item in chosen
         ],
         "manifest_sha256": _sha([item[2] for item in chosen]),
         "complete_sessions": len(bars),
@@ -249,10 +252,7 @@ def _load_governed_option_surfaces(
     pins: dict[str, Any] = {}
     for session, candidates in by_session.items():
         latest_ts = max(_aware(row[0], "option_surface_timestamp_invalid") for row in candidates)
-        latest_rows = [
-            row for row in candidates
-            if _aware(row[0], "option_surface_timestamp_invalid") == latest_ts
-        ]
+        latest_rows = [row for row in candidates if _aware(row[0], "option_surface_timestamp_invalid") == latest_ts]
         snapshots = {row[6] for row in latest_rows}
         if len(snapshots) != 1:
             rejected["same_clock_snapshot_conflict"] += 1
@@ -274,9 +274,7 @@ def _load_governed_option_surfaces(
             for reason in missing:
                 rejected[reason] += 1
             continue
-        recorded_at = max(
-            _aware(row[7], "option_surface_recorded_at_invalid") for row in latest_rows
-        )
+        recorded_at = max(_aware(row[7], "option_surface_recorded_at_invalid") for row in latest_rows)
         if recorded_at < latest_ts:
             rejected["recorded_before_observation"] += 1
             continue
@@ -291,7 +289,8 @@ def _load_governed_option_surfaces(
 
     return features, {
         "table": "silver.option_stream_observations",
-        "selection": "latest in-session timestamp per IST session; one exact Bronze snapshot; no older-snapshot fallback",
+        "selection": "latest in-session timestamp per IST session; \
+            one exact Bronze snapshot; no older-snapshot fallback",
         "sessions_with_snapshot": len(by_session),
         "sessions_with_complete_surface": len(features),
         "rejection_reason_counts": dict(sorted(rejected.items())),
@@ -312,10 +311,7 @@ def _write_csv(path: Path, columns: list[str], rows: list[dict[str, Any]]) -> No
 def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     settings = get_settings()
     medallion_db = args.medallion_db or settings.medallion.root_path / "medallion.duckdb"
-    reference_silver_db = (
-        args.reference_silver_db
-        or settings.medallion.silver.root_path / "reference_data.duckdb"
-    )
+    reference_silver_db = args.reference_silver_db or settings.medallion.silver.root_path / "reference_data.duckdb"
     for source in (medallion_db, reference_silver_db, args.india_vix_csv):
         if not source.is_file():
             raise FileNotFoundError(source)
@@ -332,10 +328,7 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     cutoff = cutoff.astimezone(UTC)
     end_date = cutoff.astimezone(IST).date() - timedelta(days=1)
     calendar = NSETradingCalendar.from_settings(settings.trading_calendar)
-    valid_vix_sessions = {
-        session.session_date
-        for session in calendar.sessions_between(date(1990, 1, 1), end_date)
-    }
+    valid_vix_sessions = {session.session_date for session in calendar.sessions_between(date(1990, 1, 1), end_date)}
     ivp, vix_summary = _load_india_vix(
         args.india_vix_csv,
         lookback_sessions=args.iv_lookback_sessions,
@@ -346,12 +339,17 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
     with duckdb.connect(str(medallion_db), read_only=True) as conn:
         bars, rv, closes, candle_manifest = _load_governed_candles(
-            conn, end_date=end_date, as_of=cutoff, calendar=calendar,
+            conn,
+            end_date=end_date,
+            as_of=cutoff,
+            calendar=calendar,
         )
     price = _price_features(bars)
     with duckdb.connect(str(reference_silver_db), read_only=True) as silver_conn:
         option, option_manifest = _load_governed_option_surfaces(
-            silver_conn, sessions=set(closes), as_of=cutoff,
+            silver_conn,
+            sessions=set(closes),
+            as_of=cutoff,
         )
 
     output: list[dict[str, Any]] = []
@@ -366,28 +364,19 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         }
         values.update(price.get(session, {}))
         required = CSV_COLUMNS[1:]
-        absent = [
-            key for key in required
-            if values.get(key) is None or not math.isfinite(float(values[key]))
-        ]
+        absent = [key for key in required if values.get(key) is None or not math.isfinite(float(values[key]))]
         if absent:
             for key in absent:
                 missing[key] += 1
             continue
-        output.append(
-            {"session": session.isoformat(), **{key: float(values[key]) for key in required}}
-        )
+        output.append({"session": session.isoformat(), **{key: float(values[key]) for key in required}})
 
     benchmark_rows: list[dict[str, str | float]] = [
-        {"session": session.isoformat(), "nifty_close": close}
-        for session, close in sorted(closes.items())
+        {"session": session.isoformat(), "nifty_close": close} for session, close in sorted(closes.items())
     ]
     _write_csv(args.output, CSV_COLUMNS, output)
     _write_csv(args.benchmark_output, ["session", "nifty_close"], benchmark_rows)
-    benchmark_index = {
-        date.fromisoformat(str(row["session"])): index
-        for index, row in enumerate(benchmark_rows)
-    }
+    benchmark_index = {date.fromisoformat(str(row["session"])): index for index, row in enumerate(benchmark_rows)}
     longest_contiguous = 0
     current_contiguous = 0
     previous_index: int | None = None

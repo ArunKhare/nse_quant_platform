@@ -3,6 +3,7 @@
 These labels consume closed BacktestTrade records. They do not infer option
 spread exits from underlying OHLC bars and do not change strategy execution.
 """
+
 from __future__ import annotations
 
 import math
@@ -12,10 +13,7 @@ from typing import Any
 
 from nse_quant.core.models import ExitReason
 
-
-OUTCOME_LABELS = frozenset(
-    {"TARGET_FIRST", "STOP_FIRST", "TIME_EXIT", "AMBIGUOUS", "UNRESOLVED"}
-)
+OUTCOME_LABELS = frozenset({"TARGET_FIRST", "STOP_FIRST", "TIME_EXIT", "AMBIGUOUS", "UNRESOLVED"})
 
 
 @dataclass(frozen=True)
@@ -42,7 +40,9 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
     exit_reason = (
         exit_reason_value.value
         if isinstance(exit_reason_value, ExitReason)
-        else str(exit_reason_value) if exit_reason_value is not None else None
+        else str(exit_reason_value)
+        if exit_reason_value is not None
+        else None
     )
     pnl_value = getattr(trade, "realized_pnl", None)
     mark_time = getattr(trade, "last_marked_at", None)

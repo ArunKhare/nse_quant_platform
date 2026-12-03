@@ -4,6 +4,7 @@ A cohort is a deterministic serving envelope over already-published option-chain
 Gold v2 revisions. It does not rewrite source revisions or confer decision
 eligibility. Every expiry retains its exact Gold/Silver/Bronze lineage pins.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -50,11 +51,7 @@ def _aware(value: object, field: str) -> datetime:
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def assemble_option_chain_cohort(
@@ -74,9 +71,19 @@ def assemble_option_chain_cohort(
     knowledge = _aware(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
     if market > knowledge:
         raise OptionChainCohortRejected("OPTION_CHAIN_COHORT_CUTOFF_ORDER_INVALID")
-    if not isinstance(underlying, str) or not underlying or underlying != underlying.strip() or underlying != underlying.upper():
+    if (
+        not isinstance(underlying, str)
+        or not underlying
+        or underlying != underlying.strip()
+        or underlying != underlying.upper()
+    ):
         raise OptionChainCohortRejected("OPTION_CHAIN_COHORT_UNDERLYING_INVALID")
-    if not isinstance(revisions, Sequence) or isinstance(revisions, (str, bytes)) or not revisions or len(revisions) > 32:
+    if (
+        not isinstance(revisions, Sequence)
+        or isinstance(revisions, (str, bytes))
+        or not revisions
+        or len(revisions) > 32
+    ):
         raise OptionChainCohortRejected("OPTION_CHAIN_COHORT_REVISION_COUNT_INVALID")
 
     expiries: dict[str, dict[str, Any]] = {}
@@ -194,8 +201,16 @@ def assemble_option_chain_cohort(
             "feature": {
                 key: feature.get(key)
                 for key in (
-                    "spot", "atm_strike", "atm_iv", "pcr", "call_oi", "put_oi",
-                    "total_volume", "straddle", "expected_move", "observation_count",
+                    "spot",
+                    "atm_strike",
+                    "atm_iv",
+                    "pcr",
+                    "call_oi",
+                    "put_oi",
+                    "total_volume",
+                    "straddle",
+                    "expected_move",
+                    "observation_count",
                     "quality_status",
                 )
             },
