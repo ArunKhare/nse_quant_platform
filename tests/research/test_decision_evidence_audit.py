@@ -56,7 +56,7 @@ def test_decision_store_verifies_existing_role_schema_and_bundle_receipt() -> No
             [
                 bundle_id, bundle_id, "NIFTY", 1,
                 payload_sha,
-                raw, "2026-12-03T10:00:00+05:30", "paper-loop-test",
+                raw, "2026-12-03T10:00:00+05:30", "paper_loop",
             ],
         )
         result = audit_decision_store(conn)
@@ -76,7 +76,7 @@ def test_decision_store_fails_closed_for_receipt_hash_mismatch() -> None:
         conn.execute(
             """
             INSERT INTO decision_context_inbox
-            VALUES ('event-1','bundle-1','NIFTY',1,?, ?, CURRENT_TIMESTAMP,'paper-loop',FALSE)
+            VALUES ('bundle-1','bundle-1','NIFTY',1,?, ?, CURRENT_TIMESTAMP,'paper-loop',FALSE)
             """,
             ["0" * 64, '{"bundle_id":"bundle-1","symbol":"NIFTY"}'],
         )
