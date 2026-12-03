@@ -137,7 +137,16 @@ def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_
     assert settings.runtime.allow_out_of_hours_testing is True
 
 
-def test_production_opt_ins_remain_disabled_until_acceptance() -> None:
+def test_production_opt_ins_remain_disabled_until_acceptance(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "RUNTIME__ALLOW_OUT_OF_HOURS_TESTING",
+        "QUACK__ENABLED",
+        "NATIVE_SURFACE_QUACK__ENABLED",
+        "MEDALLION__DECISION_CONTEXT_RELAY_RETENTION__ENABLED",
+        "MEDALLION__WARMUP__ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
     settings = load_settings(Path("config/settings.yaml"))
 
     assert settings.runtime.allow_out_of_hours_testing is False
