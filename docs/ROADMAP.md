@@ -167,7 +167,7 @@ predictive value must be evaluated before observational items are promoted to
 active decision roles.
 
 
-### Roadmap items 9–17 — implementation reconciliation (2026-12-02)
+### Roadmap items 9–17 — implementation reconciliation (2026-12-03)
 
 The numbers and names below retain the existing roadmap labels. Status is
 based on the current branch implementation, not on whether an earlier plan
