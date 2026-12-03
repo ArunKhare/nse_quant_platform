@@ -353,7 +353,7 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
         )
     """)
 
-    specs = [
+    specs: list[dict[str, Any]] = [
         {
             "family": "spot_features", "table": "gold.spot_feature_builds",
             "build_id": "a" * 64, "manifest": "d" * 64, "payload_sha": "e" * 64,
