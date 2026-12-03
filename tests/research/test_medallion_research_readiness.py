@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import duckdb
 import pytest
@@ -78,10 +79,13 @@ def _connection(*, omit_last_candle: bool = False, second_token: bool = False) -
     return conn
 
 
-def _report(conn: duckdb.DuckDBPyConnection, **kwargs: object) -> dict:
+def _report(
+    conn: duckdb.DuckDBPyConnection, *, instrument_token: int | None = None
+) -> dict[str, Any]:
     return build_research_preflight_report(
         conn, settings=_settings(), strategy_id="iron_condor_monitor",
-        underlying="NIFTY", start_date=START, end_date=END, as_of=AS_OF, **kwargs,
+        underlying="NIFTY", start_date=START, end_date=END,
+        instrument_token=instrument_token, as_of=AS_OF,
     )
 
 
@@ -125,6 +129,16 @@ def test_ambiguous_instrument_tokens_fail_closed() -> None:
         assert coverage["complete_for_requested_window"] is False
         assert coverage["reason"] == "INSTRUMENT_TOKEN_AMBIGUOUS_SUPPLY_EXPLICIT_TOKEN"
         assert coverage["instrument_tokens"] == [256265, 999999]
+    finally:
+        conn.close()
+
+
+def test_explicit_instrument_token_without_matching_source_rows_is_reported() -> None:
+    conn = _connection()
+    try:
+        coverage = _report(conn, instrument_token=123456)["historical_canonical_1m_coverage"]
+        assert coverage["complete_for_requested_window"] is False
+        assert coverage["reason"] == "EXPLICIT_INSTRUMENT_TOKEN_HAS_NO_SOURCE_OBSERVATIONS"
     finally:
         conn.close()
 
