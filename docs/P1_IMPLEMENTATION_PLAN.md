@@ -444,8 +444,8 @@ preflight checks.
 
 ### 3.12 MD-03 — read-only Medallion research preflight
 
-Added \`src/nse_quant/research/medallion_research_readiness.py\` and the
-operator-invoked \`scripts/inspect/medallion_research_preflight.py\` CLI.
+Added `src/nse_quant/research/medallion_research_readiness.py` and the
+operator-invoked `scripts/inspect/medallion_research_preflight.py` CLI.
 The CLI opens the existing unified Medallion database in DuckDB read-only mode;
 the report builder issues SELECT-only queries and does not initialize schemas,
 write audit rows, publish Gold, launch a backtest or alter configuration.
@@ -455,11 +455,11 @@ write audit rows, publish Gold, launch a backtest or alter configuration.
 - Uses the configured NSE calendar and the same regular-session-only scope as
   the current canonical spot/HAR builders; special sessions are excluded.
 - Inspects only provider-captured historical Silver 1m candles with the
-  existing \`kite_rest_historical\` / \`historical_import\` source contract,
+  existing `kite_rest_historical` / `historical_import` source contract,
   both publication and decision-eligibility assertions FALSE.
 - Requires the existing successful ingestion-job → successful
-  normalization-job relationship from \`medallion_audit.jobs\` and
-  \`job_events\`. It selects the latest recorded revision per source
+  normalization-job relationship from `medallion_audit.jobs` and
+  `job_events`. It selects the latest recorded revision per source
   observation at the report's knowledge cutoff.
 - Compares observed timestamps with the exact expected minute grid for every
   governed session in the requested date range. It reports expected/observed
@@ -510,25 +510,25 @@ source-integrity checks.
 Use the actual unified Medallion database path and exact requested research
 window. The strategy ID must be present in the active settings file.
 
-\`\`\`powershell
-uv run python scripts/inspect/medallion_research_preflight.py \`
-  --medallion-db "<existing unified Medallion database path>" \`
-  --strategy-id iron_condor_monitor \`
-  --underlying NIFTY \`
-  --start-date 2026-01-01 \`
-  --end-date 2026-12-02 \`
+```powershell
+uv run python scripts/inspect/medallion_research_preflight.py `
+  --medallion-db "<existing unified Medallion database path>" `
+  --strategy-id iron_condor_monitor `
+  --underlying NIFTY `
+  --start-date 2026-01-01 `
+  --end-date 2026-12-02 `
   --output data/research/medallion_research_preflight.json
-\`\`\`
+```
 
-Omit \`--output\` to print the complete JSON report. Supply
-\`--instrument-token\` when the requested symbol has multiple tokens in the
+Omit `--output` to print the complete JSON report. Supply
+`--instrument-token` when the requested symbol has multiple tokens in the
 selected period. The CLI returns a diagnostic report even when blockers are
 present; a successful process exit means the report was produced, not that
 research is ready.
 
 **Focused tests added**
 
-\`tests/research/test_medallion_research_readiness.py\` covers complete and
+`tests/research/test_medallion_research_readiness.py` covers complete and
 incomplete session grids, ambiguous token mappings, explicit-token mismatch,
 failed normalization lineage, read-only behavior, and the invariant that a
 complete candle grid does not grant strategy/experiment approval or execution
@@ -537,7 +537,7 @@ authority.
 **Acceptance still pending**
 
 The implementation and tests are committed, but target-Windows execution of
-the focused tests, Ruff, mypy, full \`pytest -q\` and \`git diff --check\` has
+the focused tests, Ruff, mypy, full `pytest -q` and `git diff --check` has
 not yet been performed for this tranche. No independent CI result is
 available. The preflight currently measures the canonical 1m history and
 reports Gold family build observations; source-specific historical coverage
