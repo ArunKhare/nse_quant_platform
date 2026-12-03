@@ -388,7 +388,7 @@ def test_institutional_regime_build_replay_compares_all_four_source_pins(monkeyp
     )
     monkeypatch.setattr(
         medallion_india_vix_history, "read_eod_history",
-        lambda _conn, _as_of: tuple(vix_rows),
+        lambda _conn, **_kwargs: tuple(vix_rows),
     )
     verified_vix: list[str] = []
     monkeypatch.setattr(
