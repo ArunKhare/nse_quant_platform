@@ -1476,7 +1476,7 @@ def _institutional_regime_source_replay(
         "native_surface_recording": surface["sha256"],
         "india_vix_history_file": vix_hash,
         "daily_candle_manifest": daily_manifest,
-        "rr25_history_manifest": _sha(rr25_rows),
+        "rr25_history_manifest": medallion_regime_assembler._sha(rr25_rows),
     }
     if _canonical(expected_pins) != _canonical(pins):
         raise ValueError("INSTITUTIONAL_REGIME_SOURCE_PIN_REPLAY_MISMATCH")
@@ -1488,7 +1488,7 @@ def _institutional_regime_source_replay(
         "native_surface_recording_sha256": surface["sha256"],
         "india_vix_history_file_sha256": vix_hash,
         "daily_candle_manifest_sha256": daily_manifest,
-        "rr25_history_manifest_sha256": _sha(rr25_rows),
+        "rr25_history_manifest_sha256": medallion_regime_assembler._sha(rr25_rows),
         "rr25_history_session_count": len(rr25_rows),
         "india_vix_history_session_count": len(vix_rows),
         "daily_bar_session_count": len(bars),
