@@ -1566,7 +1566,7 @@ def _institutional_regime_coverage(
         }
         for item in sessions
     }
-    observed = verified = failed = 0
+    observed = verified = failed = out_of_scope = 0
     vix_cache: set[tuple[str, tuple[date, ...]]] = set()
     for build_id, market, build_as_of, knowledge, published, publication, eligible in rows:
         if not isinstance(market, datetime) or market.tzinfo is None:
@@ -1616,6 +1616,7 @@ def _institutional_regime_coverage(
         "source_available": True, "schema_compatible": True, "build_query_bounded": True,
         "candidate_build_count": count, "observed_build_count": observed,
         "verified_build_count": verified, "failed_build_count": failed,
+        "out_of_scope_build_count": out_of_scope,
         "all_observed_builds_replay_verified": all_verified,
         "source_completeness_asserted": False,
         "missing_build_sessions": [day.isoformat() for day, item in by_day.items() if not item["build_count"]],
