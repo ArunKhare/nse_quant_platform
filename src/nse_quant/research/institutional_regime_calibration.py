@@ -300,11 +300,12 @@ def _fold_report(
 
     # Preserve missing closes as explicit session slots. Dropping them would
     # compress the benchmark calendar and incorrectly bridge a missing session.
-    benchmark: list[tuple[date, float | None]] = (
-        benchmark_closes
-        if benchmark_closes is not None
-        else [(row.session, row.nifty_close) for row in all_observations]
-    )
+    if benchmark_closes is not None:
+        benchmark: list[tuple[date, float | None]] = [
+            (session, close) for session, close in benchmark_closes
+        ]
+    else:
+        benchmark = [(row.session, row.nifty_close) for row in all_observations]
     benchmark_index = {session: index for index, (session, _close) in enumerate(benchmark)}
     forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
     forward_return_unavailable: dict[str, int] = {
