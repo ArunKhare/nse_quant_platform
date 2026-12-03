@@ -545,6 +545,20 @@ def persist_bundle_evidence(
     return result
 
 
+def _catalog_table_columns(conn: Any, *, schema: str, table: str) -> tuple[str, ...]:
+    """Read table columns without PRAGMA errors for absent schemas or tables."""
+    rows = conn.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema=? AND table_name=?
+        ORDER BY ordinal_position
+        """,
+        [schema, table],
+    ).fetchall()
+    return tuple(str(row[0]) for row in rows)
+
+
 def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members: dict[str, Any]) -> None:
     """Verify all persisted policy/evaluation references embedded in a context."""
     if not isinstance(evidence, dict) or evidence.get("registry_version") != REGISTRY_VERSION:
@@ -573,10 +587,7 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
         ),
     }
     for table, expected in expected_columns.items():
-        actual = tuple(
-            str(row[1])
-            for row in conn.execute(f"PRAGMA table_info('gold.{table}')").fetchall()
-        )
+        actual = _catalog_table_columns(conn, schema="gold", table=table)
         if actual != expected:
             raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
 
@@ -679,11 +690,8 @@ GOVERNANCE_RECORD_COLUMNS = (
 
 
 def _governance_schema(conn: Any) -> None:
-    columns = tuple(
-        str(row[1])
-        for row in conn.execute(
-            "PRAGMA table_info('gold.research_governance_records')"
-        ).fetchall()
+    columns = _catalog_table_columns(
+        conn, schema="gold", table="research_governance_records"
     )
     if columns != GOVERNANCE_RECORD_COLUMNS:
         raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_SCHEMA_UNSUPPORTED")
