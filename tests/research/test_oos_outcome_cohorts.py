@@ -79,6 +79,7 @@ def _fill(phase: str) -> dict[str, str]:
     return {
         "proposal_id": "trade-1",
         "leg_id": "leg-1",
+        "instrument_id": "NIFTY26JAN25000CE",
         "fill_phase": phase,
         "fill_at": "2026-01-05T10:00:00+05:30" if entry else "2026-01-05T14:00:00+05:30",
         "exchange": "NSE",
