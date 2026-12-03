@@ -44,6 +44,20 @@ def test_policy_snapshot_and_evaluation_ids_are_deterministic_and_immutable() ->
         assert first == second
         assert first["decision_eligibility_asserted"] is False
         assert set(first["evaluations"]) == set(registry.FAMILY_DEFINITIONS)
+        strategy_version_id = first["policy_snapshot"]["strategy_version_id"]
+        strategy_record = conn.execute(
+            """
+            SELECT count(*) FROM gold.research_governance_records
+            WHERE record_type='STRATEGY_VERSION' AND artifact_id=?
+            """,
+            [strategy_version_id],
+        ).fetchone()
+        assert strategy_record is not None and strategy_record[0] == 1
+        assert registry.verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=strategy_version_id,
+        )["verified"] is False
         policy_snapshot_count = conn.execute(
             'SELECT count(*) FROM "gold"."evidence_policy_snapshots"'
         ).fetchone()
