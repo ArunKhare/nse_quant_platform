@@ -161,3 +161,116 @@ def test_decision_context_section_marks_absent_metadata_as_not_pinned() -> None:
 
     assert "NOT PINNED" in rendered
     assert "decision eligibility asserted: FALSE" in rendered
+
+
+def test_decision_context_section_displays_published_gold_family_results() -> None:
+    from nse_quant.ui.dash_app import decision_context_section
+
+    families = (
+        "spot_features",
+        "multi_timeframe",
+        "har_rv",
+        "vrp",
+        "institutional_regime",
+        "option_chain",
+    )
+    payloads = {
+        "spot_features": {
+            "quality": {"status": "COMPLETE"},
+            "features": {
+                "close": 25000.0,
+                "sma_20": 24900.0,
+                "sma_50": 24800.0,
+                "momentum_5": 0.0125,
+                "rsi_14": 62.0,
+                "realized_volatility_21d_annualized": 0.18,
+                "volume_ratio_20": 1.25,
+            },
+        },
+        "multi_timeframe": {
+            "alignment": "BULLISH",
+            "timeframes_features": {
+                "15m": {
+                    "features": {"trend": "UP", "relative_change": 0.004},
+                    "completed_buckets": 16,
+                    "required_buckets": 16,
+                }
+            },
+        },
+        "har_rv": {
+            "har_rv_forecast": {
+                "forecast_annualized_volatility": 0.16,
+                "horizon_days": 30,
+                "diagnostic_only": True,
+                "gate_eligible": False,
+            },
+            "daily_rv": {"annualized_realized_volatility_21d": 0.17},
+            "calibration": {"samples": 252},
+        },
+        "vrp": {
+            "iv30": {"iv": 0.22},
+            "har_rv": {"forecast_annualized_volatility": 0.16},
+            "gate": {
+                "available": True,
+                "passed": True,
+                "variance_risk_premium": 0.06,
+                "configured_minimum_vrp": 0.02,
+                "effective_minimum_vrp": 0.03,
+                "reasons": [],
+            },
+        },
+        "institutional_regime": {
+            "result": {
+                "regime_label": "HIGH_IV_CONTANGO_NORMAL_SKEW_TREND_UP",
+                "complete": True,
+                "thresholds_provisional": True,
+                "research_only": True,
+                "missing_components": [],
+            }
+        },
+        "option_chain": {
+            "feature": {
+                "quality_status": "VALID",
+                "atm_iv": 0.21,
+                "pcr": 1.12,
+                "expected_move": 240.0,
+                "spot": 25000.0,
+                "atm_strike": 25000.0,
+                "quote_marks_complete": True,
+                "observation_count": 24,
+            }
+        },
+    }
+    members = {
+        family: {
+            "build_id": f"{index:064x}",
+            "payload": payloads[family],
+        }
+        for index, family in enumerate(families, 1)
+    }
+    context = {
+        "symbol": "NIFTY",
+        "publication_seq": 8,
+        "bundle_id": "bundle-results",
+        "payload": {
+            "members": members,
+            "decision_eligibility_asserted": False,
+        },
+    }
+
+    rendered = _component_text(decision_context_section([context]))
+
+    assert "Published Gold results" in rendered
+    assert "Close" in rendered
+    assert "25,000.00" in rendered
+    assert "Cross-timeframe alignment" in rendered
+    assert "BULLISH" in rendered
+    assert "HAR-RV forecast annualized volatility" in rendered
+    assert "True" in rendered
+    assert "Published VRP gate passed" in rendered
+    assert "0.06" in rendered
+    assert "Regime label" in rendered
+    assert "research-only" in rendered.lower()
+    assert "Option-chain quality" in rendered
+    assert "VALID" in rendered
+    assert "decision eligibility asserted: FALSE" in rendered

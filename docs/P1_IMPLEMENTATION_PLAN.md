@@ -286,7 +286,31 @@ decision-eligibility assertion remains FALSE.
 Focused acceptance:
 `uv run pytest tests/ui/test_dashboard_regime_vocabulary.py -q`
 plus Ruff, mypy for the changed module, full repository pytest and
-`git diff --check`. This code has not yet received target-Windows QA.
+`git diff --check`. User-confirmed target-Windows QA and tests passed on 2026-12-03.
+
+### 3.8 MD-03 — published Gold family-result visibility
+
+The dashboard now renders compact, family-specific summaries from the exact
+published Gold member payloads already carried by the receipt-confirmed
+decision-context bundle. It displays the spot-feature values and quality,
+multi-timeframe alignment/trends and completed-bucket counts, HAR-RV forecast
+and diagnostic-only status, the already-published VRP gate result and its
+inputs/thresholds/reasons, institutional-regime label and research-only
+qualification, and option-chain quality/selected market measures.
+
+This is a read-only projection of immutable source payloads. It does not
+recompute any feature, forecast, regime, VRP result or policy impact. In
+particular, the published VRP gate result remains distinct from the evidence
+registry's family-role classification. HAR-RV and institutional-regime
+research-only/provisional constraints remain visible; this change does not
+promote them. No strategy-level hard-gate/score/veto/sizing policy is executed,
+and decision eligibility remains FALSE.
+
+Focused acceptance:
+`uv run pytest tests/ui/test_dashboard_regime_vocabulary.py -q`
+plus Ruff, mypy for the changed module, full repository pytest and
+`git diff --check`. Target-Windows QA is pending for this additional
+published-result presentation tranche.
 
 ## 4. Sequential implementation order
 
