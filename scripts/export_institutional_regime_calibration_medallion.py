@@ -1,9 +1,9 @@
 """Export diagnostic calibration inputs exclusively from governed Medallion Silver.
 
-The exporter reads canonical Silver 1-minute NIFTY candles and point-in-time
-Silver option observations. India VIX remains an explicitly hashed external
-NSE CSV input. No legacy monolithic database or legacy option-stream fallback
-is permitted.
+NIFTY candles come from unified Medallion Silver. Option IV/delta observations
+come from the separately configured reference Silver database. India VIX is
+an explicitly supplied and hashed NSE CSV. Legacy monolithic tables are not
+read by this exporter.
 """
 from __future__ import annotations
 
@@ -62,12 +62,22 @@ def _aware(value: Any, reason: str) -> datetime:
     return value.astimezone(UTC)
 
 
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--india-vix-csv", required=True, type=Path)
     parser.add_argument("--medallion-db", type=Path)
+    parser.add_argument("--reference-silver-db", type=Path)
     parser.add_argument("--output", type=Path, default=Path("data/research/nifty_regime_calibration.csv"))
-    parser.add_argument("--manifest", type=Path, default=Path("data/research/nifty_regime_sources.json"))\n    parser.add_argument("--benchmark-output", type=Path, default=Path("data/research/nifty_benchmark_closes.csv"))
+    parser.add_argument("--manifest", type=Path, default=Path("data/research/nifty_regime_sources.json"))
+    parser.add_argument("--benchmark-output", type=Path, default=Path("data/research/nifty_benchmark_closes.csv"))
     parser.add_argument("--as-of", type=datetime.fromisoformat)
     parser.add_argument("--iv-lookback-sessions", type=int, default=252)
     parser.add_argument("--iv-min-observations", type=int, default=30)
@@ -91,12 +101,14 @@ def _load_governed_candles(
         FROM silver.market_candles_1m
         WHERE symbol='NIFTY' AND "interval"='1m'
           AND source='kite_rest_historical' AND origin_kind='historical_import'
-          AND candle_ts < ? AND recorded_at <= ?
-          AND candle_ts >= ?
+          AND candle_ts < ? AND recorded_at <= ? AND candle_ts >= ?
         ORDER BY candle_ts, recorded_at, revision_id
         """,
-        [datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=IST), as_of,
-         datetime.combine(start_date, time.min, tzinfo=IST)],
+        [
+            datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=IST),
+            as_of,
+            datetime.combine(start_date, time.min, tzinfo=IST),
+        ],
     ).fetchall()
     if not rows:
         raise RegimeSourceUnavailable("canonical_historical_1m_candles_unavailable")
@@ -104,13 +116,19 @@ def _load_governed_candles(
     revisions: dict[datetime, list[tuple[Any, ...]]] = defaultdict(list)
     for row in rows:
         revisions[_aware(row[4], "daily_candle_timestamp_invalid")].append(row)
+
     selected: dict[datetime, tuple[Any, ...]] = {}
     for stamp, variants in revisions.items():
         if any(row[11] is not False or row[12] is not False for row in variants):
             raise RegimeSourceUnavailable("daily_candle_eligibility_flags_invalid")
-        latest_recorded = max(_aware(row[10], "daily_candle_recorded_at_invalid") for row in variants)
-        latest = [row for row in variants if _aware(row[10], "daily_candle_recorded_at_invalid") == latest_recorded]
-        if len({str(row[2]) for row in latest}) != 1:
+        latest_recorded = max(
+            _aware(row[10], "daily_candle_recorded_at_invalid") for row in variants
+        )
+        latest = [
+            row for row in variants
+            if _aware(row[10], "daily_candle_recorded_at_invalid") == latest_recorded
+        ]
+        if len({_sha([str(row[1]), str(row[2]), str(row[3])]) for row in latest}) != 1:
             raise RegimeSourceUnavailable("daily_candle_same_revision_clock_conflict")
         selected[stamp] = max(latest, key=lambda row: str(row[1]))
 
@@ -119,7 +137,10 @@ def _load_governed_candles(
     for session in sessions:
         open_at = datetime.combine(session.session_date, session.open_time, tzinfo=IST)
         close_at = datetime.combine(session.session_date, session.close_time, tzinfo=IST)
-        expected = [open_at + timedelta(minutes=i) for i in range(int((close_at-open_at).total_seconds()//60))]
+        expected = [
+            open_at + timedelta(minutes=offset)
+            for offset in range(int((close_at - open_at).total_seconds() // 60))
+        ]
         if len(expected) != DAILY_MINUTES:
             continue
         candles = [selected.get(stamp.astimezone(UTC)) for stamp in expected]
@@ -127,39 +148,57 @@ def _load_governed_candles(
             continue
         exact = [row for row in candles if row is not None]
         prices = [float(row[8]) for row in exact]
-        if any(not math.isfinite(value) or value <= 0 for value in prices):
-            continue
-        rv = sum(math.log(current/previous)**2 for previous,current in zip(prices,prices[1:]))
+        ohlc = [float(value) for value in (exact[0][5], exact[-1][8])]
+        highs = [float(row[6]) for row in exact]
+        lows = [float(row[7]) for row in exact]
+        if (
+            any(not math.isfinite(value) or value <= 0 for value in prices + ohlc + highs + lows)
+            or max(highs) < max(ohlc)
+            or min(lows) > min(ohlc)
+        ):
+            raise RegimeSourceUnavailable("daily_candle_ohlc_invalid")
+        rv = sum(
+            math.log(current / previous) ** 2
+            for previous, current in zip(prices, prices[1:])
+        )
         bar = DailyBar(
             trade_date=session.session_date,
             open=float(exact[0][5]),
-            high=max(float(row[6]) for row in exact),
-            low=min(float(row[7]) for row in exact),
+            high=max(highs),
+            low=min(lows),
             close=prices[-1],
             volume=float(sum(int(row[9]) for row in exact)),
         )
-        pin = _sha([
-            [str(row[0]),str(row[1]),str(row[2]),str(row[3]),row[4].isoformat(),
-             _aware(row[10],"daily_candle_recorded_at_invalid").isoformat()]
-            for row in exact
-        ])
-        complete.append((bar,rv,pin))
+        session_pin = _sha(
+            [
+                [
+                    str(row[0]), str(row[1]), str(row[2]), str(row[3]),
+                    row[4].isoformat(),
+                    _aware(row[10], "daily_candle_recorded_at_invalid").isoformat(),
+                ]
+                for row in exact
+            ]
+        )
+        complete.append((bar, rv, session_pin))
 
-    if len(complete) < DAILY_BARS_REQUIRED:
+    if len(complete) < DAILY_BARS_REQUIRED or len(sessions) < DAILY_BARS_REQUIRED:
         raise RegimeSourceUnavailable("insufficient_complete_governed_daily_sessions")
-    # Require the trailing calendar sessions to be contiguous; never bridge a gap.
     expected_dates = [item.session_date for item in sessions[-DAILY_BARS_REQUIRED:]]
     chosen = complete[-DAILY_BARS_REQUIRED:]
     if [item[0].trade_date for item in chosen] != expected_dates:
         raise RegimeSourceUnavailable("daily_candle_session_gap_in_history")
+
+    instrument_tokens = sorted({int(row[13]) for row in rows})
+    if len(instrument_tokens) != 1:
+        raise RegimeSourceUnavailable("daily_candle_instrument_identity_ambiguous")
     bars = [item[0] for item in chosen]
-    rv_by_session = {item[0].trade_date:item[1] for item in chosen}
-    close_by_session = {item[0].trade_date:item[0].close for item in chosen}
+    rv_by_session = {item[0].trade_date: item[1] for item in chosen}
+    close_by_session = {item[0].trade_date: item[0].close for item in chosen}
     manifest = {
         "table": "silver.market_candles_1m",
         "source": "kite_rest_historical",
         "origin_kind": "historical_import",
-        "instrument_tokens": sorted({int(row[13]) for row in rows}),
+        "instrument_tokens": instrument_tokens,
         "sessions": [
             {"session": item[0].trade_date.isoformat(), "revision_manifest_sha256": item[2]}
             for item in chosen
@@ -169,8 +208,6 @@ def _load_governed_candles(
         "daily_minutes_required": DAILY_MINUTES,
         "realized_variance": "sum of squared consecutive within-session 1m log returns",
     }
-    if len(manifest["instrument_tokens"]) != 1:
-        raise RegimeSourceUnavailable("daily_candle_instrument_identity_ambiguous")
     return bars, rv_by_session, close_by_session, manifest
 
 
@@ -180,11 +217,13 @@ def _load_governed_option_surfaces(
     sessions: set[date],
     as_of: datetime,
 ) -> tuple[dict[date, dict[str, float]], dict[str, Any]]:
-    """Select the latest same-session Silver snapshot and retain exact revision pins."""
+    """Select latest in-session Silver snapshot per date and retain exact source pins."""
+    if not sessions:
+        raise RegimeSourceUnavailable("no_governed_candle_sessions")
     rows = conn.execute(
         """
         SELECT ts, expiry, option_type, iv, delta, revision_id,
-               bronze_snapshot_id, recorded_at, quality_status
+               bronze_snapshot_id, recorded_at, quality_status, source_ordinal
         FROM silver.option_stream_observations
         WHERE underlying='NIFTY' AND quality_status='VALID'
           AND ts <= ? AND recorded_at <= ?
@@ -194,43 +233,59 @@ def _load_governed_option_surfaces(
         [as_of, as_of, min(sessions), max(sessions)],
     ).fetchall()
     by_session: dict[date, list[tuple[Any, ...]]] = defaultdict(list)
+    rejected: dict[str, int] = defaultdict(int)
     for row in rows:
         stamp = _aware(row[0], "option_surface_timestamp_invalid")
-        session = stamp.astimezone(IST).date()
-        if session in sessions:
-            by_session[session].append(row)
+        local_stamp = stamp.astimezone(IST)
+        session = local_stamp.date()
+        if session not in sessions:
+            continue
+        if not time(9, 15) <= local_stamp.time().replace(tzinfo=None) <= time(15, 30):
+            rejected["outside_regular_session"] += 1
+            continue
+        by_session[session].append(row)
 
     features: dict[date, dict[str, float]] = {}
     pins: dict[str, Any] = {}
-    rejected: dict[str, int] = defaultdict(int)
     for session, candidates in by_session.items():
         latest_ts = max(_aware(row[0], "option_surface_timestamp_invalid") for row in candidates)
-        latest_rows = [row for row in candidates if _aware(row[0],"option_surface_timestamp_invalid")==latest_ts]
-        snapshots = {str(row[6]) for row in latest_rows}
+        latest_rows = [
+            row for row in candidates
+            if _aware(row[0], "option_surface_timestamp_invalid") == latest_ts
+        ]
+        snapshots = {row[6] for row in latest_rows}
         if len(snapshots) != 1:
             rejected["same_clock_snapshot_conflict"] += 1
             continue
         snapshot_id = next(iter(snapshots))
-        if not snapshot_id:
-            rejected["snapshot_pin_missing"] += 1
+        revisions = {str(row[5]) for row in latest_rows}
+        if not _is_sha256(snapshot_id) or not all(_is_sha256(value) for value in revisions):
+            rejected["source_identity_invalid"] += 1
             continue
-        surface_rows = [(row[1],row[2],row[3],row[4]) for row in latest_rows]
-        calculated, missing = _option_features_with_diagnostics(surface_rows,session=session)
+        surface_rows = [(row[1], row[2], row[3], row[4]) for row in latest_rows]
+        calculated, missing = _option_features_with_diagnostics(surface_rows, session=session)
         if calculated is None:
             for reason in missing:
                 rejected[reason] += 1
             continue
+        recorded_at = max(
+            _aware(row[7], "option_surface_recorded_at_invalid") for row in latest_rows
+        )
+        if recorded_at < latest_ts:
+            rejected["recorded_before_observation"] += 1
+            continue
         features[session] = calculated
         pins[session.isoformat()] = {
             "snapshot_id": snapshot_id,
-            "silver_revision_ids": sorted({str(row[5]) for row in latest_rows}),
+            "silver_revision_ids": sorted(revisions),
             "observed_at": latest_ts.isoformat(),
-            "recorded_at_max": max(_aware(row[7],"option_surface_recorded_at_invalid") for row in latest_rows).isoformat(),
+            "recorded_at_max": recorded_at.isoformat(),
             "rows": len(latest_rows),
         }
+
     return features, {
         "table": "silver.option_stream_observations",
-        "selection": "latest timestamp per IST session; exact single Bronze snapshot required; no older-snapshot fallback",
+        "selection": "latest in-session timestamp per IST session; one exact Bronze snapshot; no older-snapshot fallback",
         "sessions_with_snapshot": len(by_session),
         "sessions_with_complete_surface": len(features),
         "rejection_reason_counts": dict(sorted(rejected.items())),
@@ -238,118 +293,155 @@ def _load_governed_option_surfaces(
     }
 
 
+def _write_csv(path: Path, columns: list[str], rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="raise")
+        writer.writeheader()
+        writer.writerows(rows)
+    temporary.replace(path)
+
+
 def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     settings = get_settings()
-    db_path = args.medallion_db or settings.medallion.root_path / "medallion.duckdb"
-    if not db_path.is_file():
-        raise FileNotFoundError(db_path)
+    medallion_db = args.medallion_db or settings.medallion.root_path / "medallion.duckdb"
+    reference_silver_db = (
+        args.reference_silver_db
+        or settings.medallion.silver.root_path / "reference_data.duckdb"
+    )
+    for source in (medallion_db, reference_silver_db, args.india_vix_csv):
+        if not source.is_file():
+            raise FileNotFoundError(source)
+    output_paths = {args.output.resolve(), args.manifest.resolve(), args.benchmark_output.resolve()}
+    source_paths = {medallion_db.resolve(), reference_silver_db.resolve(), args.india_vix_csv.resolve()}
+    if len(output_paths) != 3 or output_paths & source_paths:
+        raise ValueError("export_output_paths_must_be_distinct_from_each_other_and_sources")
+
     cutoff = args.as_of or datetime.now(UTC)
     if cutoff.tzinfo is None or cutoff.utcoffset() is None:
         raise ValueError("--as-of must be timezone-aware")
     cutoff = cutoff.astimezone(UTC)
     end_date = cutoff.astimezone(IST).date() - timedelta(days=1)
-    if args.output.resolve() in {db_path.resolve(), args.india_vix_csv.resolve()}:
-        raise ValueError("output_path_must_not_overwrite_source")
-    if args.manifest.resolve() in {db_path.resolve(), args.india_vix_csv.resolve(), args.output.resolve()}:
-        raise ValueError("manifest_path_must_be_distinct")
-
     calendar = NSETradingCalendar.from_settings(settings.trading_calendar)
     ivp, vix_summary = _load_india_vix(
-        args.india_vix_csv, lookback_sessions=args.iv_lookback_sessions,
-        minimum_observations=args.iv_min_observations, end_date=end_date,
+        args.india_vix_csv,
+        lookback_sessions=args.iv_lookback_sessions,
+        minimum_observations=args.iv_min_observations,
+        end_date=end_date,
     )
-    with duckdb.connect(str(db_path), read_only=True) as conn:
+
+    with duckdb.connect(str(medallion_db), read_only=True) as conn:
         bars, rv, closes, candle_manifest = _load_governed_candles(
             conn, end_date=end_date, as_of=cutoff, calendar=calendar,
         )
-        price = _price_features(bars)
+    price = _price_features(bars)
+    with duckdb.connect(str(reference_silver_db), read_only=True) as silver_conn:
         option, option_manifest = _load_governed_option_surfaces(
-            conn, sessions=set(closes), as_of=cutoff,
+            silver_conn, sessions=set(closes), as_of=cutoff,
         )
 
     output: list[dict[str, Any]] = []
-    missing: dict[str,int] = defaultdict(int)
-    for session in sorted(set(closes)):
+    missing: dict[str, int] = defaultdict(int)
+    for session in sorted(closes):
         values: dict[str, Any] = {
             "ivp": ivp.get(session),
-            "iv30_minus_iv90": option.get(session,{}).get("iv30_minus_iv90"),
-            "rr25": option.get(session,{}).get("rr25"),
+            "iv30_minus_iv90": option.get(session, {}).get("iv30_minus_iv90"),
+            "rr25": option.get(session, {}).get("rr25"),
             "realized_variance": rv.get(session),
             "nifty_close": closes.get(session),
         }
-        values.update(price.get(session,{}))
+        values.update(price.get(session, {}))
         required = CSV_COLUMNS[1:]
-        absent = [key for key in required if values.get(key) is None or not math.isfinite(float(values[key]))]
+        absent = [
+            key for key in required
+            if values.get(key) is None or not math.isfinite(float(values[key]))
+        ]
         if absent:
             for key in absent:
                 missing[key] += 1
             continue
-        output.append({"session":session.isoformat(), **{key:float(values[key]) for key in required}})
+        output.append(
+            {"session": session.isoformat(), **{key: float(values[key]) for key in required}}
+        )
 
-    args.output.parent.mkdir(parents=True,exist_ok=True)
-    temporary=args.output.with_suffix(args.output.suffix+".tmp")
-    with temporary.open("w",encoding="utf-8",newline="") as handle:
-        writer=csv.DictWriter(handle,fieldnames=CSV_COLUMNS,extrasaction="raise")
-        writer.writeheader()
-        writer.writerows(output)
-    temporary.replace(args.output)
-    ready=len(output)>=MINIMUM_CALIBRATION_SESSIONS
-    manifest: dict[str,Any]={
-        "export_version":EXPORT_VERSION,
-        "status":"READY_FOR_DIAGNOSTIC_CALIBRATION" if ready else "INSUFFICIENT_SOURCE_COVERAGE",
-        "calibration_ready":ready,
-        "mode":"diagnostic_only",
-        "decision_eligibility_asserted":False,
-        "paper_trading_approval_asserted":False,
-        "thresholds_changed":False,
-        "thresholds_promoted":False,
-        "point_in_time":True,
-        "no_forward_fill":True,
-        "no_term_structure_extrapolation":True,
-        "as_of_exclusive":cutoff.isoformat(),
-        "end_date_inclusive":end_date.isoformat(),
-        "minimum_complete_sessions":MINIMUM_CALIBRATION_SESSIONS,
-        "complete_sessions_exported":len(output),
-        "first_session":output[0]["session"] if output else None,
-        "last_session":output[-1]["session"] if output else None,
-        "missing_feature_session_counts":dict(sorted(missing.items())),
-        "output_csv":{"path":str(args.output),"sha256":_file_sha(args.output),"rows":len(output)},\n        "benchmark_closes_csv":{"path":str(args.benchmark_output),"sha256":_file_sha(args.benchmark_output),"rows":len(closes)},
-        "sources":{
-            "medallion_db":{"path":str(db_path),"read_only":True,"sha256":_file_sha(db_path)},
-            "silver_candles":candle_manifest,
-            "silver_option_surface":option_manifest,
-            "india_vix":vix_summary,
+    benchmark_rows = [
+        {"session": session.isoformat(), "nifty_close": close}
+        for session, close in sorted(closes.items())
+    ]
+    _write_csv(args.output, CSV_COLUMNS, output)
+    _write_csv(args.benchmark_output, ["session", "nifty_close"], benchmark_rows)
+    ready = len(output) >= MINIMUM_CALIBRATION_SESSIONS
+    manifest: dict[str, Any] = {
+        "export_version": EXPORT_VERSION,
+        "status": "READY_FOR_DIAGNOSTIC_CALIBRATION" if ready else "INSUFFICIENT_SOURCE_COVERAGE",
+        "calibration_ready": ready,
+        "mode": "diagnostic_only",
+        "decision_eligibility_asserted": False,
+        "paper_trading_approval_asserted": False,
+        "thresholds_changed": False,
+        "thresholds_promoted": False,
+        "point_in_time": True,
+        "no_forward_fill": True,
+        "no_term_structure_extrapolation": True,
+        "as_of_exclusive": cutoff.isoformat(),
+        "end_date_inclusive": end_date.isoformat(),
+        "minimum_complete_sessions": MINIMUM_CALIBRATION_SESSIONS,
+        "complete_sessions_exported": len(output),
+        "first_session": output[0]["session"] if output else None,
+        "last_session": output[-1]["session"] if output else None,
+        "missing_feature_session_counts": dict(sorted(missing.items())),
+        "output_csv": {"path": str(args.output), "sha256": _file_sha(args.output), "rows": len(output)},
+        "benchmark_closes_csv": {
+            "path": str(args.benchmark_output),
+            "sha256": _file_sha(args.benchmark_output),
+            "rows": len(benchmark_rows),
         },
-        "feature_definitions":{
-            "ivp":"point-in-time trailing percentile rank of India VIX Close",
-            "iv30_minus_iv90":"30D minus 90D constant-maturity ATM IV, total-variance interpolation",
-            "rr25":"30D constant-maturity call 25-delta IV minus put 25-delta IV",
-            "realized_variance":"sum of squared consecutive within-session 1-minute log returns; not annualized",
-            "nifty_close":"governed NIFTY Silver daily close derived from complete 1-minute session",
+        "sources": {
+            "medallion_db": {"path": str(medallion_db), "read_only": True, "sha256": _file_sha(medallion_db)},
+            "reference_silver_db": {
+                "path": str(reference_silver_db),
+                "read_only": True,
+                "sha256": _file_sha(reference_silver_db),
+            },
+            "silver_candles": candle_manifest,
+            "silver_option_surface": option_manifest,
+            "india_vix": vix_summary,
         },
-        "governance":{
-            "legacy_monolithic_database_used":False,
-            "legacy_option_stream_table_used":False,
-            "missing_values_imputed":False,
-            "older_option_snapshot_fallback":False,
-            "automatic_threshold_promotion":False,
+        "feature_definitions": {
+            "ivp": "point-in-time trailing percentile rank of India VIX Close",
+            "iv30_minus_iv90": "30D minus 90D constant-maturity ATM IV, total-variance interpolation",
+            "rr25": "30D constant-maturity call 25-delta IV minus put 25-delta IV",
+            "realized_variance": "sum of squared consecutive within-session 1-minute log returns; not annualized",
+            "nifty_close": "governed NIFTY Silver daily close derived from complete 1-minute session",
+        },
+        "governance": {
+            "legacy_monolithic_database_used": False,
+            "legacy_option_stream_table_used": False,
+            "missing_values_imputed": False,
+            "older_option_snapshot_fallback": False,
+            "automatic_threshold_promotion": False,
         },
     }
-    args.manifest.parent.mkdir(parents=True,exist_ok=True)
-    args.manifest.write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n",encoding="utf-8")
-    return (0 if ready else 2),manifest
+    args.manifest.parent.mkdir(parents=True, exist_ok=True)
+    args.manifest.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return (0 if ready else 2), manifest
 
 
 def main() -> int:
-    args=_parser().parse_args()
-    status,manifest=export(args)
+    args = _parser().parse_args()
+    status, manifest = export(args)
     print(f"status={manifest['status']}")
     print(f"complete_sessions={manifest['complete_sessions_exported']}")
     print(f"minimum_required_sessions={manifest['minimum_complete_sessions']}")
     print(f"csv={args.output}")
-    print(f"manifest={args.manifest}")\n    print(f"benchmark_closes={args.benchmark_output}")
+    print(f"manifest={args.manifest}")
+    print(f"benchmark_closes={args.benchmark_output}")
     return status
 
 
-if __name__=="__main__":
+if __name__ == "__main__":
     raise SystemExit(main())
