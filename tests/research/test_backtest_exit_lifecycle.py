@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -16,6 +17,7 @@ from nse_quant.core.models import (
     TradeProposal,
 )
 from nse_quant.research.backtest.config import BacktestConfig
+from nse_quant.research.backtest.engine import BacktestEngine, BacktestResult
 from nse_quant.research.backtest.portfolio import BacktestPortfolio, BacktestTrade
 
 EXPIRY = date(2026, 10, 30)
@@ -32,6 +34,9 @@ def make_instrument(strike: float, option_type: OptionType) -> Instrument:
         strike=strike,
         option_type=option_type,
         lot_size=1,
+        exchange="NSE",
+        segment="NFO",
+        instrument_type="OPTIDX",
     )
 
 
