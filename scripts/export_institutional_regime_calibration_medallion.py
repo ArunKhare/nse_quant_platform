@@ -319,6 +319,8 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     for source in (medallion_db, reference_silver_db, args.india_vix_csv):
         if not source.is_file():
             raise FileNotFoundError(source)
+    if medallion_db.resolve() == reference_silver_db.resolve():
+        raise ValueError("medallion_and_reference_silver_stores_must_be_separate")
     output_paths = {args.output.resolve(), args.manifest.resolve(), args.benchmark_output.resolve()}
     source_paths = {medallion_db.resolve(), reference_silver_db.resolve(), args.india_vix_csv.resolve()}
     if len(output_paths) != 3 or output_paths & source_paths:
