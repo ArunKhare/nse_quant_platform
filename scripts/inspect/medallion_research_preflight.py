@@ -31,7 +31,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--experiment-definition-json", type=Path,
-        help="Optional immutable experiment artifact input (JSON object with experiment_id, strategy_version_id and definition)",
+        help=(
+            "Optional immutable experiment artifact JSON object with experiment_id, "
+            "strategy_version_id and definition"
+        ),
     )
     parser.add_argument("--output", type=Path)
     return parser
