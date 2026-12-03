@@ -1773,3 +1773,68 @@ by itself establish OOS trade results or permit a real-data cost calculation.
 The new exporter and tests are committed to PR #10. User confirmed that target-Windows QA and tests passed in the original working tree on 2026-12-03; the exact command output was not supplied and no independent CI result is asserted. Empirical OOS/cost execution against actual completed backtest outputs and source-attributed rate inputs remains pending.
 This is diagnostic research only; it does not promote evidence, change policy
 roles, decision eligibility, paper execution or live execution authority.
+
+
+### 3.13 MD-03 — exact-replay native option-chain research coverage
+
+Extended the existing read-only research preflight with
+`historical_option_chain_coverage`. This is source-specific coverage reporting,
+not a new registry, capture scheduler, readiness enum or publication path.
+
+**Source and lineage checks**
+
+- Inspects the existing unified Silver tables
+  `silver.native_option_chain_snapshots`,
+  `silver.native_option_quotes` and
+  `silver.native_option_chain_session_receipts`, scoped to the requested
+  underlying, requested regular-session date range and report knowledge cutoff.
+- Requires the existing Bronze event/batch tables and Medallion audit job
+  tables. Missing source/audit tables and incompatible Silver schemas are
+  reported explicitly; the preflight does not initialize or repair them.
+- Replays each observed snapshot through the existing read-only
+  `read_recording_owner` boundary. It verifies the exact Bronze capture event,
+  envelope, payload bytes, recording fingerprint and retained ingestion
+  lineage against the Silver snapshot pins.
+- Re-derives the quote observation identity/revision set from the exact Bronze
+  snapshot using the existing native snapshot codec. The derived quote IDs and
+  revisions must match the Silver quote rows for that capture event, and quote
+  rows must reference the same normalization job as the snapshot.
+- Requires the existing Silver capture-session receipt and a successful
+  `medallion.normalize_native_option_chain@2` audit job with the recorded
+  parent capture job. Orphan Silver quote rows are reported and prevent the
+  observed snapshot/quote replay check from passing.
+- Reports snapshot and quote counts, verified/failed snapshot counts, sessions
+  with and without observations, capture-session identities and bounded-query
+  outcomes.
+
+**Interpretation and safety**
+
+- The stream does not have a universal per-session capture cadence in its
+  current contract. Sessions without observations are therefore reported as
+  missing observations, not asserted to be failed or incomplete captures.
+- A verified Bronze/Silver observation proves exact source/revision lineage
+  for that observation; it does not prove that the requested research window
+  has sufficient option-chain sampling, expiry coverage, quote quality or
+  usable Gold features.
+- Gold option-chain serving counts remain diagnostic only. The serving
+  projection does not provide a reliable underlying-scoped historical
+  completeness proof.
+- All report fields remain diagnostic. Research execution, backtest execution,
+  decision eligibility and execution authorization remain FALSE.
+
+**Tests added**
+
+- The existing native option-chain integration test now exercises the
+  preflight against a real committed capture → Bronze → Silver session and
+  asserts exact snapshot replay, quote revision-set agreement and
+  non-assertion of capture completeness.
+- The research-preflight test verifies that missing native option-chain source
+  tables are reported explicitly without treating missing schema as a valid
+  empty history.
+
+**Validation pending**
+
+The latest branch head has no GitHub status checks or workflow runs. Target
+Windows focused tests, Ruff, mypy, full `pytest -q` and
+`git diff --check` have not yet been verified for this extension. This
+section records implementation scope, not QA acceptance.
