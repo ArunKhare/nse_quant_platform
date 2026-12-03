@@ -91,7 +91,16 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
 
     trades = _read_csv(
         args.trades,
-        ("proposal_id", "backtest_run_id", "opened_at", "closed_at", "last_marked_at", "exit_mark_current", "gross_realized_pnl"),
+        (
+            "proposal_id",
+            "backtest_run_id",
+            "opened_at",
+            "closed_at",
+            "last_marked_at",
+            "exit_mark_current",
+            "gross_realized_pnl",
+            *LINEAGE_COLUMNS,
+        ),
     )
     fills = _read_csv(args.fills, FILL_COLUMNS)
     rates = _read_csv(args.rates, RATE_COLUMNS)
@@ -107,10 +116,8 @@ def export(args: argparse.Namespace) -> dict[str, Any]:
         if row.get("backtest_run_id", "").strip() != lineage["backtest_run_id"]:
             raise CohortInputError("backtest_run_id_does_not_match_lineage_manifest")
         for key in lineage_fields:
-            existing = row.get(key, "").strip()
-            if existing and existing != lineage[key]:
+            if row.get(key, "").strip() != lineage[key]:
                 raise CohortInputError(f"trade_lineage_conflicts_with_manifest:{key}")
-            row[key] = lineage[key]
     fills_by_trade: dict[str, list[dict[str, str]]] = {}
     for fill in fills:
         fills_by_trade.setdefault(fill.get("proposal_id", ""), []).append(fill)
