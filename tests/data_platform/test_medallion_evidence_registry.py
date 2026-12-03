@@ -429,7 +429,7 @@ def test_policy_impact_requires_explicit_regime_decision_use_approval() -> None:
     finally:
         conn.close()
 
-def test_bundle_evidence_verification_is_read_only(tmp_path) -> None:
+def test_bundle_evidence_verification_is_read_only(tmp_path: Any) -> None:
     database = tmp_path / "evidence.duckdb"
     writer = duckdb.connect(str(database))
     members = _members()
@@ -447,12 +447,13 @@ def test_bundle_evidence_verification_is_read_only(tmp_path) -> None:
         reader.close()
 
 
-def test_bundle_evidence_verification_fails_closed_without_schema_read_only(tmp_path) -> None:
+def test_bundle_evidence_verification_fails_closed_without_schema_read_only(tmp_path: Any) -> None:
     database = tmp_path / "empty.duckdb"
     writer = duckdb.connect(str(database))
     writer.close()
 
     reader = duckdb.connect(str(database), read_only=True)
+    snapshot = registry.normalize_policy_snapshot(_policy())
     try:
         with pytest.raises(
             registry.EvidenceRegistryRejected,
@@ -463,9 +464,9 @@ def test_bundle_evidence_verification_fails_closed_without_schema_read_only(tmp_
                 {
                     "registry_version": registry.REGISTRY_VERSION,
                     "decision_eligibility_asserted": False,
-                    "policy_snapshot": registry.normalize_policy_snapshot(_policy()),
-                    "policy_snapshot_id": registry.normalize_policy_snapshot(_policy())["snapshot_id"],
-                    "policy_snapshot_sha256": registry.normalize_policy_snapshot(_policy())["policy_sha256"],
+                    "policy_snapshot": snapshot,
+                    "policy_snapshot_id": snapshot["snapshot_id"],
+                    "policy_snapshot_sha256": snapshot["policy_sha256"],
                     "evaluations": {
                         family: {} for family in registry.FAMILY_DEFINITIONS
                     },
