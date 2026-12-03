@@ -191,7 +191,7 @@ def test_decision_context_section_displays_published_gold_family_results() -> No
             "alignment": "BULLISH",
             "timeframes_features": {
                 "15m": {
-                    "features": {"trend": "UP", "change": 0.004},
+                    "features": {"trend": "UP", "relative_change": 0.004},
                     "completed_buckets": 16,
                     "required_buckets": 16,
                 }
