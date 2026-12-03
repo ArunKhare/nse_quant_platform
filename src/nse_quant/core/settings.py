@@ -993,12 +993,25 @@ class Settings(BaseSettings):
     debug: DebugSettings = Field(default_factory=DebugSettings)
     medallion: MedallionSettings = Field(default_factory=MedallionSettings)
 
-    @model_validator(mode="before")
-    @classmethod
-    def validate_safety_before(cls, data: Any) -> Any:
-        """Validates incoming configuration data before the full model object is instantiated."""
-        if not isinstance(data, dict):
-            return data
+    @model_validator(mode="after")
+    def validate_safety(self) -> Self:
+        """Validate safety and numeric constraints after Pydantic has parsed all sources."""
+        if self.safety.trading_enabled and (self.safety.dry_run or self.safety.paper_trading):
+            raise ValueError("Live mode requires DRY_RUN=false and PAPER_TRADING=false")
+        if self.safety.trading_enabled:
+            raise ValueError("Live trading is blocked in this milestone")
+
+        if self.runtime.stale_seconds <= 0 or self.runtime.loop_interval_seconds <= 0:
+            raise ValueError("Runtime timing must be positive")
+
+        if not 0 <= self.analytics.min_iv_rank <= 100:
+            raise ValueError("min_iv_rank must be 0-100")
+
+        if self.risk.max_lots_per_order < 1:
+            raise ValueError("max_lots_per_order must be >=1")
+
+        return self
+
 
         # Extract sub-dictionaries or use defaults if keys are missing
         safety = data.get("safety", {})
