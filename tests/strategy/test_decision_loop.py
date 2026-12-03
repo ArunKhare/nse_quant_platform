@@ -588,6 +588,8 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
         assert loop.feature_store is None
         assert loop.feature_service is None
         assert loop.availability_checker is None
+        assert isinstance(loop.broker, PaperBroker)
+        assert settings.safety.trading_enabled is False
         result = loop.run_once(as_of=now)
 
         assert result["status"] == "decision_context_not_eligible"
@@ -609,6 +611,7 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
         assert audit["payload_sha256"] == "a" * 64
         assert audit["publication_seq"] == 7
         assert audit["decision_eligibility_asserted"] is False
+        assert audit["execution_authorized"] is False
         assert audit["legacy_analytics_read"] is False
         assert audit["policy_snapshot_id"] == "policy-snapshot-1"
         assert set(audit["member_pins"]) == set(families)
@@ -667,6 +670,7 @@ def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
         audit = json.loads(event[0])
         assert audit["legacy_analytics_read"] is False
         assert audit["decision_eligibility_asserted"] is False
+        assert audit["execution_authorized"] is False
     finally:
         decisions_store.close()
         paper_orders_store.close()
