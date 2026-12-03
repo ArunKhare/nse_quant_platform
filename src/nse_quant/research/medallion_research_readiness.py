@@ -22,6 +22,7 @@ from nse_quant.data_platform import (
     rbi_session_freeze_store,
 )
 from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND, NORMALIZE_COMMAND
+from nse_quant.data_platform import medallion_evidence_registry
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
 from nse_quant.data_platform.medallion_native_option_chain_silver import (
     COMMAND as NATIVE_OPTION_CHAIN_NORMALIZE_COMMAND,
@@ -36,7 +37,7 @@ from nse_quant.research.decision_evidence_audit import (
 )
 from nse_quant.research.institutional_regime_v5 import DailyValue
 
-REPORT_VERSION = "medallion-research-preflight@7"
+REPORT_VERSION = "medallion-research-preflight@8"
 MAX_SESSION_COUNT = 1_000
 MAX_CANDLE_ROWS = 2_000_000
 MAX_OPTION_CHAIN_SNAPSHOTS = 20_000
@@ -2249,6 +2250,7 @@ def build_research_preflight_report(
     as_of: datetime | None = None,
     decision_conn: Any | None = None,
     backtest_artifact_dir: Path | None = None,
+    experiment_artifact: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Inspect source/configuration state with SELECT-only queries."""
     if not isinstance(strategy_id, str) or not strategy_id or strategy_id != strategy_id.strip():
@@ -2306,6 +2308,29 @@ def build_research_preflight_report(
             "immutable_strategy_approval_verified": False,
         }
 
+    if profile_report.get("profile_found") is True:
+        strategy_artifact = medallion_evidence_registry.normalize_strategy_version(
+            strategy_id, document
+        )
+        try:
+            strategy_approval = medallion_evidence_registry.verify_research_approval(
+                conn,
+                artifact_type="STRATEGY_VERSION",
+                artifact_id=strategy_artifact["strategy_version_id"],
+            )
+        except medallion_evidence_registry.EvidenceRegistryRejected as exc:
+            strategy_approval = {
+                "verified": False,
+                "reason": str(exc),
+                "artifact_id": strategy_artifact["strategy_version_id"],
+            }
+        profile_report.update(
+            strategy_version_id=strategy_artifact["strategy_version_id"],
+            immutable_strategy_approval_verified=strategy_approval.get("verified") is True,
+            approval_reason=strategy_approval.get("reason"),
+            approval_record=strategy_approval,
+        )
+
     candles = _candle_coverage(
         conn,
         underlying=underlying,
@@ -2340,13 +2365,35 @@ def build_research_preflight_report(
         conn, underlying=underlying, sessions=sessions, as_of=cutoff,
         instrument_token=instrument_token, calendar=calendar,
     )
-    experiment_definition = {
+    experiment_definition: dict[str, Any] = {
         "immutable_definition_verified": False,
-        "reason": (
-            "CURRENT_EXPERIMENT_REGISTRY_RECORDS_COMPLETED_RUN_RESULTS; "
-            "IT_DOES_NOT_ESTABLISH_AN_APPROVED_IMMUTABLE_EXPERIMENT_DEFINITION"
-        ),
+        "reason": "NO_EXPERIMENT_DEFINITION_SUPPLIED",
     }
+    if experiment_artifact is not None:
+        try:
+            normalized_experiment = medallion_evidence_registry.normalize_experiment_definition(
+                str(experiment_artifact.get("experiment_id", "")),
+                strategy_version_id=str(experiment_artifact.get("strategy_version_id", "")),
+                definition=experiment_artifact.get("definition"),
+            )
+            if normalized_experiment["strategy_version_id"] != profile_report.get("strategy_version_id"):
+                experiment_definition["reason"] = "EXPERIMENT_STRATEGY_VERSION_MISMATCH"
+            else:
+                experiment_approval = medallion_evidence_registry.verify_research_approval(
+                    conn,
+                    artifact_type="EXPERIMENT_DEFINITION",
+                    artifact_id=normalized_experiment["experiment_version_id"],
+                )
+                experiment_definition.update(
+                    immutable_definition_verified=experiment_approval.get("verified") is True,
+                    experiment_id=normalized_experiment["experiment_id"],
+                    experiment_version_id=normalized_experiment["experiment_version_id"],
+                    strategy_version_id=normalized_experiment["strategy_version_id"],
+                    approval_record=experiment_approval,
+                    reason=experiment_approval.get("reason"),
+                )
+        except (medallion_evidence_registry.EvidenceRegistryRejected, TypeError, ValueError) as exc:
+            experiment_definition["reason"] = str(exc)[:240]
     decision_store_audit = audit_decision_store(decision_conn)
     backtest_artifact_audit = audit_backtest_artifacts(backtest_artifact_dir)
     gate_audit = _research_gate_audit(
@@ -2357,12 +2404,14 @@ def build_research_preflight_report(
         backtest_artifacts=backtest_artifact_audit,
     )
     reasons = [
-        "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED",
-        "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED",
         "OOS_FEASIBILITY_NOT_ASSESSED",
         "TRANSACTION_COST_MODEL_NOT_ASSESSED",
         "GOLD_BUILD_COUNTS_ARE_OBSERVATIONS_NOT_HISTORICAL_COMPLETENESS_PROOF",
     ]
+    if not profile_report.get("immutable_strategy_approval_verified", False):
+        reasons.append("IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED")
+    if not experiment_definition.get("immutable_definition_verified", False):
+        reasons.append("IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED")
     if decision_store_audit.get("assessment") != "verified":
         reasons.append("DECISIONS_STORE_RECEIPT_OR_SCHEMA_AUDIT_NOT_VERIFIED")
     if backtest_artifact_audit.get("assessment") != "verified":
