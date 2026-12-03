@@ -272,6 +272,7 @@ def _rate_for(
     fill_at: datetime,
 ) -> dict[str, str]:
     matches = []
+    fill_date = fill_at.astimezone(IST).date()
     for row in rates:
         if row["charge_code"].strip().upper() != code:
             continue
@@ -285,7 +286,6 @@ def _rate_for(
             continue
         if row["order_side"] not in ("ANY", "*", fill["order_side"]):
             continue
-        fill_date = fill_at.astimezone(IST).date()
         start = date.fromisoformat(row["effective_from"])
         effective_to = row.get("effective_to", "").strip()
         end = date.fromisoformat(effective_to) if effective_to else date.max
@@ -398,7 +398,6 @@ def calculate_modeled_trade_costs(
         if order_key in seen_orders:
             raise CohortInputError("duplicate_order_id_fill_requires_partial_fill_reconciliation")
         seen_orders.add(order_key)
-        fill_date = stamp.astimezone(IST).date()
         turnover = _finite_positive(fill["quantity"], "fill_quantity") * _finite_positive(
             fill["price"], "fill_price"
         )
