@@ -78,6 +78,14 @@ def _latest_completed_session(calendar: NSETradingCalendar, as_of: datetime):
     return completed[-1] if completed else None
 
 
+def latest_completed_regular_session_date(
+    calendar: NSETradingCalendar, as_of: datetime
+) -> date | None:
+    """Return the governed latest completed regular session date."""
+    session = _latest_completed_session(calendar, as_of)
+    return session.session_date if session is not None else None
+
+
 def refresh_active_instrument_registry(
     conn: Any, *, calendar: NSETradingCalendar, as_of: datetime
 ) -> dict[str, object]:

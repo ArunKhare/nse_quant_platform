@@ -427,6 +427,7 @@ def main() -> int:
                     "status": "READY" if warm_context is not None else "WAITING_FAIL_CLOSED",
                     "elapsed_seconds": round(time.perf_counter() - warmup_started, 3),
                     "cache": decision_context_cache.diagnostics(),
+                    "relay_worker": decision_context_relay_worker.diagnostics(),
                     "decision_eligibility_granted": False,
                 },
                 flush=True,

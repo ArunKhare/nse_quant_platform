@@ -64,6 +64,7 @@ from nse_quant.data_platform.medallion_market_candles import (
     normalize_historical_candle_session,
 )
 from nse_quant.data_platform.medallion_instrument_registry import (
+    latest_completed_regular_session_date,
     read_active_instruments,
     refresh_active_instrument_registry,
 )
@@ -254,6 +255,7 @@ class MedallionCaptureConsumer:
             raise ValueError("Ingestion manifests must not overlap the Medallion database file")
         self._completed_session_ids: set[str] = set()
         self._instrument_registry_initialized = False
+        self._instrument_registry_session_date: str | None = None
 
     @contextmanager
     def _owner_lock(self) -> Iterator[None]:
@@ -708,6 +710,9 @@ class MedallionCaptureConsumer:
         result = refresh_active_instrument_registry(
             conn, calendar=calendar, as_of=now or datetime.now(UTC)
         )
+        session_date = result.get("session_date")
+        if result.get("status") == "RECONCILED" and isinstance(session_date, str):
+            self._instrument_registry_session_date = session_date
         return {"family": "instrument_processing_registry", **result}
 
     def _run_warmup_cycle(self, conn: duckdb.DuckDBPyConnection) -> list[dict[str, object]]:
@@ -4493,11 +4498,25 @@ class MedallionCaptureConsumer:
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
                     outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
-                    if not self._instrument_registry_initialized or any(
-                        item.get("status") == "INGESTED"
-                        and isinstance(item.get("silver"), dict)
-                        and item["silver"].get("status") == "NORMALIZED"
-                        for item in outcomes
+                    latest_registry_session = (
+                        latest_completed_regular_session_date(
+                            self.trading_calendar, datetime.now(UTC)
+                        )
+                        if self.trading_calendar is not None
+                        else None
+                    )
+                    if (
+                        not self._instrument_registry_initialized
+                        or (
+                            latest_registry_session is not None
+                            and self._instrument_registry_session_date != latest_registry_session.isoformat()
+                        )
+                        or any(
+                            item.get("status") == "INGESTED"
+                            and isinstance(item.get("silver"), dict)
+                            and item["silver"].get("status") == "NORMALIZED"
+                            for item in outcomes
+                        )
                     ):
                         outcomes.append(self._refresh_instrument_processing_registry(conn))
                         self._instrument_registry_initialized = True

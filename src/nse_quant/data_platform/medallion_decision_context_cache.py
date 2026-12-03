@@ -102,7 +102,12 @@ class MedallionDecisionContextCache:
                 continue
             latest[symbol] = record
         with self._lock:
-            for symbol, record in latest.items():
+            ordered_latest = sorted(
+                latest.items(),
+                key=lambda item: _aware_clock(item[1].get("received_at"))
+                or datetime.min.replace(tzinfo=UTC),
+            )
+            for symbol, record in ordered_latest:
                 current = self._records.get(symbol)
                 if current is None or record["publication_seq"] >= current.get("publication_seq", 0):
                     self._records[symbol] = record

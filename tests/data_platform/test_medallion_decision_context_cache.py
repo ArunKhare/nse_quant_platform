@@ -153,3 +153,81 @@ def test_context_cache_evicts_oldest_symbol_at_capacity(
     assert cache.diagnostics()["cache_evictions"] == 1
     assert cache.get("NIFTY", now) is None
     assert cache.get("BANKNIFTY", now) is not None
+
+
+
+def test_context_cache_evicts_oldest_receipt_when_capacity_is_reached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    newer = _record(
+        sequence=2,
+        market_as_of=datetime(2026, 12, 2, 8, 1, tzinfo=UTC),
+        symbol="BANKNIFTY",
+    )
+    older = _record(
+        sequence=1,
+        market_as_of=datetime(2026, 12, 2, 8, 0, tzinfo=UTC),
+        symbol="NIFTY",
+    )
+    monkeypatch.setattr(
+        medallion_decision_context_relay,
+        "read_received_contexts",
+        lambda *, relay_root, limit: [newer, older],
+    )
+    cache = MedallionDecisionContextCache(
+        relay_root=Path("unused"),
+        max_age_seconds=300,
+        max_entries=1,
+    )
+    cache.refresh()
+    now = datetime(2026, 12, 2, 8, 2, tzinfo=UTC)
+    assert cache.get("NIFTY", now) is None
+    assert cache.get("BANKNIFTY", now) is not None
+    assert cache.diagnostics()["cache_evictions"] == 1
+
+
+def test_relay_worker_consumes_and_refreshes_outside_caller_thread(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+
+    from nse_quant.data_platform import medallion_decision_context_worker as worker_module
+
+    class _Connection:
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(worker_module.duckdb, "connect", lambda _path: _Connection())
+    consumed = threading.Event()
+    refreshed_after_receipt = threading.Event()
+    caller = threading.current_thread()
+    refresh_count = 0
+
+    def consume(_conn: object, *, relay_root: Path, limit: int) -> list[dict[str, object]]:
+        assert threading.current_thread() is not caller
+        consumed.set()
+        return [{"receipt_status": "WRITTEN"}]
+
+    monkeypatch.setattr(worker_module.medallion_decision_context_relay, "consume_pending", consume)
+    cache = MedallionDecisionContextCache(relay_root=Path("unused"), max_age_seconds=60)
+
+    def refresh() -> int:
+        nonlocal refresh_count
+        refresh_count += 1
+        if refresh_count >= 2:
+            refreshed_after_receipt.set()
+        return 0
+
+    monkeypatch.setattr(cache, "refresh", refresh)
+    worker = worker_module.MedallionDecisionContextRelayWorker(
+        decisions_db_path=tmp_path / "decisions.duckdb",
+        relay_root=tmp_path / "relay",
+        cache=cache,
+        poll_seconds=0.01,
+    )
+    worker.start()
+    assert consumed.wait(2)
+    assert refreshed_after_receipt.wait(2)
+    worker.stop()
+    assert worker.is_alive is False

@@ -1327,3 +1327,28 @@ capture writer. Remaining item-11 acceptance includes sustained six-family
 coverage, Gold leg-level quote coverage for position monitoring, calibrated
 evidence/policy impact, and an explicitly approved strategy adapter before
 any future decision-eligibility change.
+
+## MD-03 active instrument scope and decision-path isolation
+
+Warmup instrument scope is derived from the owner-maintained
+`medallion_audit.instrument_processing_registry`, not a manually curated
+YAML symbol/token list. The registry is reconciled from successful
+`kite_rest_historical` / `historical_import` Silver 1m candle inputs in the
+latest completed regular NSE session. Both the candle-normalization audit job
+and its sealed-session ingestion parent must have successful terminal states.
+Older-only history, failed sessions and unresolved live tick-only tokens are
+excluded. The Kite native-reference pipeline is not treated as a canonical
+underlying resolver.
+
+Analytics warmup consumes the wider active processing scope. Six-family
+decision-context publication and Gold coverage use only the intersection with
+enabled strategy underlyings. Native-surface and VRP scope remains separately
+governed. Existing explicit, versioned warmup policies remain mandatory.
+
+The paper-loop relay consumer runs in a dedicated background worker with its
+own connection to the paper-loop-owned decisions store. It performs relay
+file reads, inbox receipt writes and cache refreshes away from the decision
+thread. Decision cycles perform only bounded in-memory context lookup and
+freshness validation. The cache has a bounded entry capacity and evicts the
+least-recently-used receipt context. Receipt confirmation continues not to
+assert decision or execution eligibility.
