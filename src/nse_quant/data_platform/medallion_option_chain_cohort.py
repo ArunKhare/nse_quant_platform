@@ -91,7 +91,8 @@ def assemble_option_chain_cohort(
         source_sha = revision.get("source_manifest_sha256")
         job_id = revision.get("job_id")
         if (
-            not _pin(build_id)
+            not isinstance(build_id, str)
+            or not _pin(build_id)
             or not _pin(payload_sha)
             or not _pin(source_sha)
             or not isinstance(job_id, str)
