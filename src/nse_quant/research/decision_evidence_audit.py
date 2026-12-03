@@ -249,16 +249,32 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
                 raise ValueError(f"{key}_missing")
 
         csv_data: dict[str, list[dict[str, str]]] = {}
+        csv_columns: dict[str, set[str]] = {}
         for name in required_files[1:]:
             with (root / name).open("r", encoding="utf-8-sig", newline="") as handle:
                 reader = csv.DictReader(handle)
                 if not reader.fieldnames:
                     raise ValueError(f"{name}_header_missing")
+                csv_columns[name] = set(reader.fieldnames)
                 csv_data[name] = list(reader)
 
         decisions = csv_data["decisions.csv"]
         trades = csv_data["trades.csv"]
         fills = csv_data["trade_leg_fills.csv"]
+        required_columns = {
+            "decisions.csv": {"ts", "proposal_id"},
+            "equity_curve.csv": {"ts", "equity"},
+            "trades.csv": {
+                "proposal_id", "backtest_run_id", "strategy_version_id",
+                "experiment_family_id", "experiment_version_id",
+            },
+            "trade_leg_fills.csv": {"proposal_id", "fill_kind"},
+        }
+        for name, required in required_columns.items():
+            if not required.issubset(csv_columns[name]):
+                raise ValueError(f"{name}_required_columns_missing")
+        if root.name != expected["run_id"]:
+            raise ValueError("artifact_directory_name_does_not_match_run_id")
         if len(decisions) != int(summary.get("snapshot_count", -1)):
             raise ValueError("decision_snapshot_count_mismatch")
         if len(trades) != int(summary.get("closed_trade_count", -1)):
@@ -266,6 +282,11 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         if len(fills) != int(summary.get("trade_leg_fill_observation_count", -1)):
             raise ValueError("trade_leg_fill_count_mismatch")
         proposal_ids = {row.get("proposal_id", "") for row in trades}
+        decision_proposal_ids = {
+            row.get("proposal_id", "") for row in decisions if row.get("proposal_id", "")
+        }
+        if not proposal_ids.issubset(decision_proposal_ids):
+            raise ValueError("closed_trade_proposal_missing_from_decisions")
         if any(
             row.get("backtest_run_id") != expected["run_id"]
             or any(row.get(key) != expected[key] for key in (
