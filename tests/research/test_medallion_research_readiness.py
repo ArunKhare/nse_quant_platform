@@ -372,7 +372,7 @@ def test_gold_replay_builders_skip_schema_initialization_in_read_only_mode(
         )
         assert spot["status"] == "INCOMPLETE_SOURCE_COVERAGE"
         assert mtf["status"] == "WARMING"
-        assert har["status"] in {"WARMING", "INCOMPLETE_SOURCE_COVERAGE"}
+        assert str(har["status"]) in {"WARMING", "INCOMPLETE_SOURCE_COVERAGE"}
         schemas = {
             str(row[0])
             for row in conn.execute(
