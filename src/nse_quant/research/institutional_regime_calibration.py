@@ -434,34 +434,63 @@ def build_institutional_regime_calibration_report(
         invalid = "calibration_underlying_must_be_NIFTY"
     if training_sessions < max(HAR_TRAINING_WINDOW + 22, 324) or test_sessions < 21 or step_sessions < test_sessions:
         invalid = "invalid_fold_configuration"
+    benchmark_index: dict[date, int] = {}
     if benchmark_closes is not None:
         benchmark_sessions = [item[0] for item in benchmark_closes]
         if (
-            benchmark_sessions != sorted(set(benchmark_sessions))
+            not benchmark_closes
+            or benchmark_sessions != sorted(set(benchmark_sessions))
             or any(not _finite(close) or close <= 0 for _session, close in benchmark_closes)
         ):
             invalid = "invalid_nifty_benchmark_session_series"
+        else:
+            benchmark_index = {
+                session: index for index, (session, _close) in enumerate(benchmark_closes)
+            }
+            if any(row.session not in benchmark_index for row in observations):
+                invalid = "calibration_session_missing_from_nifty_benchmark"
     if invalid:
         report["status"] = "INSUFFICIENT_OR_INVALID_EVIDENCE"
         report["reason"] = invalid
         return report
 
     folds: list[dict[str, Any]] = []
-    start = 0
-    while start + training_sessions + test_sessions <= len(observations):
-        train_start = start
-        test_start = start + training_sessions
-        test_end = test_start + test_sessions
-        folds.append(
-            _fold_report(
-                observations[train_start:test_start],
-                observations[test_start:test_end],
-                fold_id=len(folds),
-                all_observations=observations,
-                benchmark_closes=benchmark_closes,
+    segments: list[list[CalibrationObservation]] = []
+    if benchmark_closes is None:
+        segments = [observations]
+    else:
+        current_segment: list[CalibrationObservation] = []
+        previous_benchmark_index: int | None = None
+        for observation in observations:
+            current_index = benchmark_index[observation.session]
+            if (
+                previous_benchmark_index is not None
+                and current_index != previous_benchmark_index + 1
+            ):
+                if current_segment:
+                    segments.append(current_segment)
+                current_segment = []
+            current_segment.append(observation)
+            previous_benchmark_index = current_index
+        if current_segment:
+            segments.append(current_segment)
+
+    for segment in segments:
+        start = 0
+        while start + training_sessions + test_sessions <= len(segment):
+            train_start = start
+            test_start = start + training_sessions
+            test_end = test_start + test_sessions
+            folds.append(
+                _fold_report(
+                    segment[train_start:test_start],
+                    segment[test_start:test_end],
+                    fold_id=len(folds),
+                    all_observations=observations,
+                    benchmark_closes=benchmark_closes,
+                )
             )
-        )
-        start += step_sessions
+            start += step_sessions
 
     if not folds:
         report["status"] = "INSUFFICIENT_OR_INVALID_EVIDENCE"
