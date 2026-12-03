@@ -148,3 +148,44 @@ def test_invalid_nifty_close_rejects_calibration_input() -> None:
     assert report["status"] == "INSUFFICIENT_OR_INVALID_EVIDENCE"
     assert report["reason"] == "invalid_nifty_close"
 
+
+
+
+def test_nifty_forward_returns_use_full_session_calendar_when_feature_rows_are_missing() -> None:
+    full_rows = observations()
+    benchmark = [
+        (row.session, 100.0 + index)
+        for index, row in enumerate(full_rows)
+    ]
+    # A feature outage must not collapse two real NSE sessions into one
+    # forward-return step.
+    feature_rows = [row for index, row in enumerate(full_rows) if index != 400]
+    report = build_institutional_regime_calibration_report(
+        feature_rows,
+        benchmark_closes=benchmark,
+    )
+    first_fold = report["folds"][0]
+    test_sessions = {row.session for row in feature_rows[360:423]}
+    expected = [
+        (benchmark[index + 1][1] / benchmark[index][1]) - 1.0
+        for index, (session, _close) in enumerate(benchmark[:-1])
+        if session in test_sessions
+    ]
+
+    assert first_fold["nifty_forward_returns"]["1"]["observations"] == len(expected)
+    assert first_fold["nifty_forward_returns"]["1"]["mean_return"] == pytest.approx(
+        sum(expected) / len(expected)
+    )
+
+
+def test_invalid_nifty_benchmark_calendar_fails_closed() -> None:
+    rows = observations()
+    benchmark = [(row.session, 100.0 + index) for index, row in enumerate(rows)]
+    benchmark[1] = benchmark[0]
+    report = build_institutional_regime_calibration_report(
+        rows,
+        benchmark_closes=benchmark,
+    )
+
+    assert report["status"] == "INSUFFICIENT_OR_INVALID_EVIDENCE"
+    assert report["reason"] == "invalid_nifty_benchmark_session_series"
