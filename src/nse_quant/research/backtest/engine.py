@@ -236,6 +236,9 @@ class BacktestEngine:
                     "strategy_position_id": trade.strategy_position_id,
                     "proposal_id": trade.proposal_id,
                     "backtest_run_id": self.config.run_id,
+                    "strategy_version_id": self.config.strategy_version_id or "",
+                    "experiment_family_id": self.config.experiment_family_id or "",
+                    "experiment_version_id": self.config.experiment_version_id or "",
                     "opened_at": trade.opened_at.astimezone(IST),
                     "closed_at": trade.closed_at.astimezone(IST) if trade.closed_at else None,
                     "last_marked_at": trade.last_marked_at.astimezone(IST) if trade.last_marked_at else None,
@@ -302,6 +305,9 @@ class BacktestEngine:
         )
         summary = {
             "run_id": self.config.run_id,
+            "strategy_version_id": self.config.strategy_version_id,
+            "experiment_family_id": self.config.experiment_family_id,
+            "experiment_version_id": self.config.experiment_version_id,
             "underlying": self.config.underlying,
             "start_date": self.config.start_date.isoformat(),
             "end_date": self.config.end_date.isoformat(),
