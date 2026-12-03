@@ -1508,10 +1508,13 @@ JSON is a verification manifest, not a post-hoc mechanism for assigning
 missing identities. The supplied NSE calendar is clipped to that exact run
 date range before fold construction. The OOS exporter also consumes the exact
 BacktestEngine `decisions.csv` and requires at least one observed decision
-snapshot on every governed session in the clipped run range. Missing or
-out-of-calendar decision sessions fail closed; they cannot silently count
-toward the 360/63 fold geometry. Per-session snapshot counts and the decisions
-CSV hash are recorded in the cohort manifest. The single-run `scripts/run_backtest.py`
+snapshot on every governed session in the clipped run range. The default
+minimum is 100 snapshots per session, matching `BacktestConfig.min_snapshots`;
+`--minimum-snapshots-per-session` must be aligned if a run used a non-default
+minimum. Missing, below-minimum or out-of-calendar decision sessions fail
+closed; they cannot silently count toward the 360/63 fold geometry.
+Per-session snapshot counts and the decisions CSV hash are recorded in the
+cohort manifest. The single-run `scripts/run_backtest.py`
 CLI exposes `--strategy-version-id`, `--experiment-family-id` and
 `--experiment-version-id`; the OOS exporter intentionally rejects runs that
 were not launched with all three immutable identifiers.
