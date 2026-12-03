@@ -268,8 +268,11 @@ build market-state history and JSON/Parquet/Quack publications.
 
 The supported non-replay `run_paper_loop.py` path does not open this store;
 its remaining market-data database use is isolated replay from an explicit,
-operator-supplied source copy. This does not neutralize the `kite_stream`
-writer.
+operator-supplied source copy. The supported `src/nse_quant/ui/dash_app.py`
+dashboard reads the paper-loop `live_snapshot.json` status artifact and the
+receipt-confirmed decision-context relay; it does not open this database or
+the legacy market-state history facade. This does not neutralize the
+`kite_stream` writer.
 
 **Implementation consequence:** the next code tranche is to remove
 `kite_stream`'s operational market-data database dependency only after every
