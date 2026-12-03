@@ -250,3 +250,18 @@ def test_oos_cohort_rejects_decision_observations_outside_governed_calendar() ->
     with pytest.raises(CohortInputError, match="backtest_decision_session_not_in_governed_calendar"):
         validate_backtest_session_coverage(decisions, sessions)
 
+
+def test_oos_cohort_rejects_sessions_below_snapshot_quality_floor() -> None:
+    sessions = [date(2026, 1, 5), date(2026, 1, 6)]
+    decisions = [
+        {"ts": datetime.combine(session, datetime.min.time(), tzinfo=IST).replace(hour=10).isoformat()}
+        for session in sessions
+    ]
+
+    with pytest.raises(CohortInputError, match="backtest_session_coverage_below_minimum"):
+        validate_backtest_session_coverage(
+            decisions,
+            sessions,
+            minimum_snapshots_per_session=2,
+        )
+
