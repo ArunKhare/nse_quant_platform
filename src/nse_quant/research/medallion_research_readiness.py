@@ -2084,6 +2084,18 @@ def build_research_preflight_report(
     institutional_regime = _institutional_regime_coverage(
         conn, underlying=underlying, sessions=sessions, as_of=cutoff, calendar=calendar
     )
+    spot_features = _historical_spot_features_coverage(
+        conn, underlying=underlying, sessions=sessions, as_of=cutoff,
+        instrument_token=instrument_token, calendar=calendar,
+    )
+    multi_timeframe = _historical_multi_timeframe_coverage(
+        conn, underlying=underlying, sessions=sessions, as_of=cutoff,
+        instrument_token=instrument_token, calendar=calendar,
+    )
+    har_rv = _historical_har_rv_coverage(
+        conn, underlying=underlying, sessions=sessions, as_of=cutoff,
+        instrument_token=instrument_token, calendar=calendar,
+    )
     reasons = [
         "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED",
         "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED",
@@ -2107,6 +2119,12 @@ def build_research_preflight_report(
         reasons.append("NATIVE_IV30_RBI_SESSION_FREEZE_PROVENANCE_NOT_VERIFIED")
     if not institutional_regime.get("all_observed_builds_replay_verified", False):
         reasons.append(str(institutional_regime.get("reason") or "INSTITUTIONAL_REGIME_HISTORY_NOT_VERIFIED"))
+    if not spot_features.get("all_observed_builds_replay_verified", False):
+        reasons.append(str(spot_features.get("reason") or "SPOT_FEATURE_HISTORY_NOT_VERIFIED"))
+    if not multi_timeframe.get("all_observed_builds_replay_verified", False):
+        reasons.append(str(multi_timeframe.get("reason") or "MULTI_TIMEFRAME_HISTORY_NOT_VERIFIED"))
+    if not har_rv.get("all_observed_builds_replay_verified", False):
+        reasons.append(str(har_rv.get("reason") or "HAR_RV_HISTORY_NOT_VERIFIED"))
 
     return {
         "report_version": REPORT_VERSION,
@@ -2124,6 +2142,9 @@ def build_research_preflight_report(
         "historical_option_chain_coverage": option_chain,
         "historical_native_iv30_coverage": native_iv30,
         "historical_institutional_regime_coverage": institutional_regime,
+        "historical_spot_features_coverage": spot_features,
+        "historical_multi_timeframe_coverage": multi_timeframe,
+        "historical_har_rv_coverage": har_rv,
         "gold_family_build_observations": _gold_observations(
             conn,
             underlying=underlying,
