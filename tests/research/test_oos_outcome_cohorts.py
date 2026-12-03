@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -60,7 +61,6 @@ def test_oos_folds_use_governed_calendar_and_keep_train_before_test() -> None:
     assert summary["folds"][0]["train_trade_count"] == 1
 
 
-
 def test_oos_fold_feasibility_counts_only_complete_segments() -> None:
     first = [date(2026, 1, 1) + timedelta(days=index) for index in range(500)]
     second = [date(2027, 7, 1) + timedelta(days=index) for index in range(422)]
@@ -91,7 +91,7 @@ def test_oos_fold_feasibility_requires_explicit_train_and_test_geometry() -> Non
     assert result["reason"] == "test_sessions_must_be_positive_integer"
 
 
-def test_cost_schedule_audit_verifies_effective_rates_against_saved_leg_fills(tmp_path) -> None:
+def test_cost_schedule_audit_verifies_effective_rates_against_saved_leg_fills(tmp_path: Path) -> None:
     artifact_dir = tmp_path / "run-1"
     artifact_dir.mkdir()
     trades_path = artifact_dir / "trades.csv"
@@ -132,7 +132,7 @@ def test_cost_schedule_audit_verifies_effective_rates_against_saved_leg_fills(tm
     assert result["actual_net_pnl_available"] is False
 
 
-def test_cost_schedule_audit_keeps_missing_rates_unavailable(tmp_path) -> None:
+def test_cost_schedule_audit_keeps_missing_rates_unavailable(tmp_path: Path) -> None:
     artifact_dir = tmp_path / "run-1"
     artifact_dir.mkdir()
     trades_path = artifact_dir / "trades.csv"
