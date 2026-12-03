@@ -522,7 +522,27 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
         or set(evidence["evaluations"]) != set(FAMILY_DEFINITIONS)
     ):
         raise EvidenceRegistryRejected("EVIDENCE_CONTEXT_POLICY_REFERENCE_INVALID")
-    initialize(conn)
+    # Verification is part of context read/replay and must never initialize
+    # or mutate the registry. Check the existing schema through catalog reads.
+    expected_columns = {
+        "evidence_policy_snapshots": (
+            "snapshot_id", "strategy_id", "strategy_version_id", "policy_id",
+            "policy_version", "payload", "payload_sha256", "created_at",
+        ),
+        "evidence_evaluations": (
+            "evaluation_id", "symbol", "evidence_family", "source_build_id",
+            "source_payload_sha256", "policy_snapshot_id", "role", "payload",
+            "payload_sha256", "created_at",
+        ),
+    }
+    for table, expected in expected_columns.items():
+        actual = tuple(
+            str(row[1])
+            for row in conn.execute(f"PRAGMA table_info('gold.{table}')").fetchall()
+        )
+        if actual != expected:
+            raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
+
     stored_snapshot = conn.execute(
         'SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 '
         'FROM "gold"."evidence_policy_snapshots" WHERE snapshot_id=?',
