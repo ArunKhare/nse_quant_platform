@@ -404,7 +404,6 @@ def _option_chain_coverage(
         ("bronze", "event_variants"),
         ("bronze", "ingest_batches"),
         ("bronze", "input_artifacts"),
-        ("medallion_audit", "capture_session_receipts"),
         ("medallion_audit", "jobs"),
         ("medallion_audit", "job_events"),
     }
@@ -945,10 +944,6 @@ def _native_iv30_coverage(
             "last_sequence", "job_id", "committed_at",
         },
         ("bronze", "input_artifacts"): {"artifact_hash", "artifact_bytes", "first_job_id", "recorded_at"},
-        ("medallion_audit", "capture_session_receipts"): {
-            "capture_session_id", "ingestion_job_id", "manifest_sha256",
-            "segment_count", "record_count", "ingested_at",
-        },
         ("medallion_audit", "jobs"): {
             "job_id", "parent_job_id", "command_name", "actor_id", "scope_ref",
             "code_revision", "config_hash", "created_at",
@@ -1063,6 +1058,8 @@ def _native_iv30_coverage(
                 raise ValueError("NATIVE_IV30_SURFACE_BODY_INVALID")
             raw = bytes(body_value)
             document = json.loads(raw)
+            if not isinstance(document, dict):
+                raise ValueError("NATIVE_IV30_SURFACE_DOCUMENT_INVALID")
             bundle_document = document.get("bundle")
             if not isinstance(bundle_document, dict):
                 raise ValueError("NATIVE_IV30_SURFACE_BUNDLE_INVALID")
@@ -1164,6 +1161,15 @@ def _native_iv30_coverage(
                         "target_first_job_id", "migration_job_id", "status", "migrated_at",
                     } <= migration_columns:
                         raise ValueError("NATIVE_IV30_BRONZE_MIGRATION_RECEIPT_SCHEMA_MISMATCH")
+                else:
+                    if not _table_exists(conn, "medallion_audit", "capture_session_receipts"):
+                        raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPTS_MISSING")
+                    capture_columns = _columns(conn, "medallion_audit", "capture_session_receipts")
+                    if not {
+                        "capture_session_id", "ingestion_job_id", "manifest_sha256",
+                        "segment_count", "record_count", "ingested_at",
+                    } <= capture_columns:
+                        raise ValueError("NATIVE_IV30_CAPTURE_SESSION_RECEIPT_SCHEMA_MISMATCH")
                 fingerprint, payload = read_recording_owner(
                     conn,
                     source_label=str(pin["source_label"]),
