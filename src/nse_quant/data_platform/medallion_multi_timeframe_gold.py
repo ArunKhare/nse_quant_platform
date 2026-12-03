@@ -196,7 +196,8 @@ def publish_multi_timeframe_gold(
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOVERNED_CALENDAR_REQUIRED")
     if not actor_id.strip() or not code_revision.strip():
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_AUDIT_IDENTITY_REQUIRED")
-    initialize_multi_timeframe_gold(conn)
+    if _persist:
+        initialize_multi_timeframe_gold(conn)
 
     first_day = cutoff.astimezone(IST).date() - timedelta(days=LOOKBACK_CALENDAR_DAYS)
     rows = conn.execute(
