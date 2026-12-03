@@ -169,6 +169,8 @@ def test_cost_schedule_audit_keeps_missing_rates_unavailable(tmp_path) -> None:
     assert result["assessment"] == "partial"
     assert result["trade_cost_count_verified"] == 0
     assert result["trade_cost_count_unavailable"] == 1
+    assert result["effective_dated_schedule_verified"] is False
+    assert result["instrument_applicability_verified"] is False
     assert result["trade_assessments"][0]["assessment"] == "unavailable"
     assert result["actual_net_pnl_available"] is False
 
