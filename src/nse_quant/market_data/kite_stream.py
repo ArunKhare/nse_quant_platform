@@ -466,35 +466,6 @@ def _market_state_payload(
     }
 
 
-def _option_stream_capture_rows(
-    *, store: Any, run_id: str, underlying: str, source_ts: datetime
-) -> list[tuple[date, list[dict[str, Any]]]]:
-    """Read exact persisted option_stream rows grouped by expiry."""
-    cursor = store.conn.execute(
-        """
-        SELECT ts, underlying, expiry, strike, option_type, tradingsymbol,
-               instrument_token, lot_size, spot, ltp, bid, ask, volume, oi,
-               iv, delta, gamma, vega, theta, quote_status,
-               CAST(payload_json AS VARCHAR) AS payload_json
-        FROM option_stream
-        WHERE run_id = ? AND underlying = ? AND ts = ?
-        ORDER BY expiry, instrument_token
-        """,
-        [run_id, underlying, source_ts],
-    )
-    names = [item[0] for item in cursor.description]
-    groups: dict[date, list[dict[str, Any]]] = {}
-    for raw in cursor.fetchall():
-        row = dict(zip(names, raw, strict=True))
-        expiry = row.get("expiry")
-        if isinstance(expiry, datetime):
-            expiry = expiry.date()
-        if not isinstance(expiry, date):
-            raise ValueError("LIVE_OPTION_STREAM_EXPIRY_REQUIRED")
-        groups.setdefault(expiry, []).append(row)
-    return sorted(groups.items(), key=lambda item: item[0])
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=int, default=120)
