@@ -34,6 +34,13 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _canonical(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"),
+        allow_nan=False, ensure_ascii=False,
+    ).encode("utf-8")
+
+
 def _columns(conn: Any, table: str) -> set[str]:
     return {
         str(row[0])
@@ -110,8 +117,28 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or not isinstance(digest, str) or _sha(canonical) != digest
                     or canonical != raw
                     or not isinstance(decoded, dict)
+                    or decoded.get("version") != "medallion-decision-context@1"
                     or decoded.get("symbol") != symbol
                     or decoded.get("decision_eligibility_asserted") is not False
+                    or not isinstance(decoded.get("instrument_token"), int)
+                    or decoded.get("instrument_token", 0) <= 0
+                    or not all(
+                        isinstance(decoded.get(key), str) and decoded[key]
+                        for key in (
+                            "market_as_of", "knowledge_cutoff", "feature_set_version",
+                            "member_manifest_sha256",
+                        )
+                    )
+                    or _sha(_canonical([
+                        decoded.get("version"),
+                        symbol,
+                        decoded.get("instrument_token"),
+                        decoded.get("market_as_of"),
+                        decoded.get("knowledge_cutoff"),
+                        decoded.get("feature_set_version"),
+                        decoded.get("member_manifest_sha256"),
+                        digest,
+                    ])) != bundle_id
                     or received_at is None
                     or not isinstance(receiver, str) or not receiver
                     or eligible is not False
