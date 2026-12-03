@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from nse_quant.analytics import constant_maturity_inputs as cm
+from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import native_option_chain_snapshot as codec
 from nse_quant.data_platform import native_option_chain_snapshot_bronze as bronze_api
@@ -34,6 +35,7 @@ from nse_quant.data_platform.native_surface_reference_normalizers import (
     MatchedForwardNormalizer,
     RiskFreeRateNormalizer,
 )
+from nse_quant.research.medallion_research_readiness import _native_iv30_coverage
 from nse_quant.data_platform.native_surface_reference_resolver import (
     SilverAssessmentPin,
     resolve_native_surface_reference_artifacts,
@@ -856,6 +858,20 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
     assert unified_result["iv30"]["iv"] == pytest.approx(0.25)
     assert unified_result["iv90"]["iv"] == pytest.approx(0.25)
     assert unified_result["decision_eligibility_asserted"] is False
+
+    with duckdb.connect(str(medallion_path), read_only=True) as reader:
+        coverage = _native_iv30_coverage(
+            reader,
+            underlying="NIFTY",
+            sessions=NSETradingCalendar().sessions_between(AS_OF.date(), AS_OF.date()),
+            as_of=AS_OF + timedelta(seconds=10),
+        )
+    assert coverage["observed_surface_count"] == 1
+    assert coverage["verified_surface_count"] == 1
+    assert coverage["failed_surface_count"] == 0
+    assert coverage["all_observed_surfaces_replay_verified"] is True
+    assert coverage["rbi_proxy_surface_count"] == 0
+    assert coverage["surface_completeness_asserted"] is False
 
     provider = NativeSurfaceIV30Provider(
         medallion_reader=lambda: duckdb.connect(str(medallion_path), read_only=True),
