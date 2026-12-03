@@ -9,9 +9,18 @@ from pathlib import Path
 from typing import Any
 
 DECISION_TABLES = {
-    "decisions": {"decision_id", "ts", "run_id", "decision_type", "proposal_id", "strategy", "underlying", "expiry", "payload"},
-    "gate_results": {"gate_result_id", "ts", "run_id", "proposal_id", "strategy", "gate", "passed", "reason", "details"},
-    "risk_decisions": {"risk_decision_id", "ts", "run_id", "proposal_id", "strategy", "approved", "reasons", "checks"},
+    "decisions": {
+        "decision_id", "ts", "run_id", "decision_type", "proposal_id",
+        "strategy", "underlying", "expiry", "payload",
+    },
+    "gate_results": {
+        "gate_result_id", "ts", "run_id", "proposal_id", "strategy",
+        "gate", "passed", "reason", "details",
+    },
+    "risk_decisions": {
+        "risk_decision_id", "ts", "run_id", "proposal_id", "strategy",
+        "approved", "reasons", "checks",
+    },
     "decision_evidence": {"evidence_id", "run_id", "ts", "symbol", "plugin", "available", "payload_json"},
     "evidence_snapshots": {"run_id", "ts", "symbol", "plugin_name", "payload_json"},
     "decision_context_inbox": {
@@ -108,7 +117,7 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or eligible is not False
                 ):
                     raise ValueError("receipt_contract_invalid")
-            except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            except (TypeError, ValueError, UnicodeDecodeError):
                 invalid.append(str(bundle_id))
         receipt_audit = {
             "verified_receipt_count": len(rows) - len(invalid),
