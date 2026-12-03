@@ -28,6 +28,7 @@ class BacktestOutcome:
     gross_realized_pnl: float | None
     target_triggered_at_exit: bool
     stop_triggered_at_exit: bool
+    exit_mark_current: bool
     cost_model_status: str = "ENTRY_SLIPPAGE_ONLY_FEES_AND_EXIT_SLIPPAGE_NOT_MODELED"
 
 
@@ -44,9 +45,17 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
         else str(exit_reason_value) if exit_reason_value is not None else None
     )
     pnl_value = getattr(trade, "realized_pnl", None)
+    mark_time = getattr(trade, "last_marked_at", None)
+    mark_current = (
+        isinstance(mark_time, type(closed_at))
+        and mark_time is not None
+        and closed_at is not None
+        and mark_time == closed_at
+    )
     pnl = (
         float(pnl_value)
-        if isinstance(pnl_value, (int, float))
+        if mark_current
+        and isinstance(pnl_value, (int, float))
         and not isinstance(pnl_value, bool)
         and math.isfinite(float(pnl_value))
         else None
@@ -54,7 +63,7 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
 
     target_triggered = False
     stop_triggered = False
-    if proposal is not None and pnl is not None and closed_at is not None:
+    if proposal is not None and mark_current and closed_at is not None:
         entry_credit = float(getattr(trade, "entry_credit", 0.0))
         exit_value = float(getattr(trade, "exit_debit", 0.0))
         target = getattr(proposal, "target_price", None)
@@ -68,15 +77,15 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
                 target_triggered = target is not None and current_pnl >= float(target)
                 stop_triggered = stop is not None and current_pnl <= -float(stop)
 
-    if closed_at is None or exit_reason is None or pnl is None:
+    if closed_at is None or exit_reason is None:
         label = "UNRESOLVED"
     elif target_triggered and stop_triggered:
         # A malformed/overlapping target-stop contract cannot be assigned an
         # ordered outcome from a single observed exit mark.
         label = "AMBIGUOUS"
-    elif exit_reason == ExitReason.TARGET_PROFIT.value and target_triggered:
+    elif exit_reason == ExitReason.TARGET_PROFIT.value and target_triggered and mark_current:
         label = "TARGET_FIRST"
-    elif exit_reason == ExitReason.STOP_LOSS.value and stop_triggered:
+    elif exit_reason == ExitReason.STOP_LOSS.value and stop_triggered and mark_current:
         label = "STOP_FIRST"
     elif exit_reason in {
         ExitReason.EXPIRY_FORCE_CLOSE.value,
@@ -98,6 +107,7 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
         gross_realized_pnl=pnl,
         target_triggered_at_exit=bool(target_triggered),
         stop_triggered_at_exit=bool(stop_triggered),
+        exit_mark_current=bool(mark_current),
     )
 
 
