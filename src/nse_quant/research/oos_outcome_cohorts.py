@@ -8,11 +8,13 @@ the current backtest exit observations are marks, not broker fills.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import math
 from collections import defaultdict
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -308,6 +310,272 @@ def build_oos_cohort(
         "lineage": {key: next(iter(values)) for key, values in lineage_values.items()},
     }
     return assignments, summary
+
+
+
+def assess_oos_fold_feasibility(
+    session_segments: list[list[date]],
+    *,
+    minimum_train_sessions: object,
+    test_sessions: object,
+    step_sessions: object | None = None,
+) -> dict[str, Any]:
+    """Assess expanding-window fold geometry without running a backtest.
+
+    Each supplied segment must already represent consecutive, complete
+    governed sessions. Segments are never joined across missing sessions.
+    Fold sizes come only from the immutable experiment definition.
+    """
+    def positive_integer(value: object, field: str) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise CohortInputError(f"{field}_must_be_positive_integer")
+        return value
+
+    try:
+        train_count = positive_integer(minimum_train_sessions, "minimum_train_sessions")
+        test_count = positive_integer(test_sessions, "test_sessions")
+        step_count = test_count if step_sessions is None else positive_integer(
+            step_sessions, "step_sessions"
+        )
+    except CohortInputError as exc:
+        return {
+            "assessment": "not_assessed",
+            "fold_geometry_assessed": False,
+            "reason": str(exc),
+            "minimum_history_or_sample_threshold_inferred": False,
+            "backtest_executed": False,
+        }
+    if step_count != test_count:
+        return {
+            "assessment": "not_assessed",
+            "fold_geometry_assessed": False,
+            "reason": "fold_configuration_invalid_non_overlapping_step_required",
+            "minimum_history_or_sample_threshold_inferred": False,
+            "backtest_executed": False,
+        }
+
+    segment_results: list[dict[str, Any]] = []
+    total_folds = 0
+    for index, sessions in enumerate(session_segments):
+        if not sessions or sessions != sorted(set(sessions)):
+            return {
+                "assessment": "not_assessed",
+                "fold_geometry_assessed": False,
+                "reason": f"complete_session_segment_{index}_invalid",
+                "minimum_history_or_sample_threshold_inferred": False,
+                "backtest_executed": False,
+            }
+        fold_count = (
+            0
+            if len(sessions) < train_count + test_count
+            else 1 + (len(sessions) - train_count - test_count) // step_count
+        )
+        total_folds += fold_count
+        segment_results.append(
+            {
+                "first_session": sessions[0].isoformat(),
+                "last_session": sessions[-1].isoformat(),
+                "complete_session_count": len(sessions),
+                "required_first_fold_sessions": train_count + test_count,
+                "supported_fold_count": fold_count,
+            }
+        )
+
+    supported = total_folds > 0
+    return {
+        "assessment": "assessed",
+        "fold_geometry_assessed": True,
+        "fold_method": "EXPANDING_WINDOW_CHRONOLOGICAL_WALK_FORWARD",
+        "method_version": "backtest-oos-cohort@1",
+        "minimum_train_sessions": train_count,
+        "test_sessions": test_count,
+        "step_sessions": step_count,
+        "required_first_fold_sessions": train_count + test_count,
+        "complete_canonical_sessions_observed": sum(
+            len(segment) for segment in session_segments
+        ),
+        "complete_session_segments": segment_results,
+        "supported_fold_count": total_folds,
+        "fold_geometry_supported": supported,
+        "reason": None if supported else "INSUFFICIENT_COMPLETE_CANONICAL_SESSIONS_FOR_CONFIGURED_FOLD",
+        "minimum_history_or_sample_threshold_inferred": False,
+        "backtest_executed": False,
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }
+
+
+def audit_backtest_cost_schedule(
+    artifact_dir: Path | None,
+    rate_schedule_path: Path | None,
+) -> dict[str, Any]:
+    """Verify effective-dated rates against saved simulated leg observations.
+
+    This is read-only. Exit marks remain estimates, and the audit never
+    computes or labels actual net P&L.
+    """
+    if rate_schedule_path is None:
+        return {
+            "assessment": "not_supplied",
+            "effective_dated_schedule_verified": False,
+            "instrument_applicability_verified": False,
+            "reason": "COST_SCHEDULE_NOT_SUPPLIED",
+            "actual_net_pnl_available": False,
+        }
+    if artifact_dir is None:
+        return {
+            "assessment": "not_assessed",
+            "effective_dated_schedule_verified": False,
+            "instrument_applicability_verified": False,
+            "reason": "BACKTEST_ARTIFACT_DIRECTORY_REQUIRED_FOR_COST_SCHEDULE_AUDIT",
+            "actual_net_pnl_available": False,
+        }
+
+    root = artifact_dir.expanduser()
+    schedule_path = rate_schedule_path.expanduser()
+    if root.is_symlink() or not root.is_dir():
+        return {
+            "assessment": "failed",
+            "reason": "BACKTEST_ARTIFACT_DIRECTORY_MUST_BE_EXISTING_NON_SYMLINK_DIRECTORY",
+            "actual_net_pnl_available": False,
+        }
+    if schedule_path.is_symlink() or not schedule_path.is_file():
+        return {
+            "assessment": "failed",
+            "reason": "COST_SCHEDULE_MUST_BE_EXISTING_NON_SYMLINK_FILE",
+            "actual_net_pnl_available": False,
+        }
+
+    trades_path = root / "trades.csv"
+    fills_path = root / "trade_leg_fills.csv"
+    if any(item.is_symlink() or not item.is_file() for item in (trades_path, fills_path)):
+        return {
+            "assessment": "failed",
+            "reason": "BACKTEST_TRADE_OR_LEG_FILL_ARTIFACT_MISSING_OR_UNSAFE",
+            "actual_net_pnl_available": False,
+        }
+
+    try:
+        with schedule_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            missing = sorted(set(RATE_COLUMNS) - set(reader.fieldnames or ()))
+            if missing:
+                raise CohortInputError(f"cost_schedule_columns_missing:{','.join(missing)}")
+            rates = list(reader)
+        with trades_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            required = {
+                "proposal_id", "opened_at", "closed_at", "last_marked_at",
+                "exit_mark_current",
+            }
+            missing = sorted(required - set(reader.fieldnames or ()))
+            if missing:
+                raise CohortInputError(f"backtest_trade_columns_missing:{','.join(missing)}")
+            trades = list(reader)
+        with fills_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            missing = sorted(set(FILL_COLUMNS) - set(reader.fieldnames or ()))
+            if missing:
+                raise CohortInputError(f"backtest_leg_fill_columns_missing:{','.join(missing)}")
+            fills = list(reader)
+
+        trade_ids = [row.get("proposal_id", "").strip() for row in trades]
+        if not trade_ids or any(not item for item in trade_ids) or len(trade_ids) != len(set(trade_ids)):
+            raise CohortInputError("backtest_trade_proposal_ids_missing_or_duplicate")
+        fills_by_trade: dict[str, list[dict[str, str]]] = defaultdict(list)
+        for fill in fills:
+            fills_by_trade[fill.get("proposal_id", "").strip()].append(fill)
+        if set(fills_by_trade) - set(trade_ids):
+            raise CohortInputError("leg_fills_contain_unknown_backtest_trade")
+
+        assessed: list[dict[str, Any]] = []
+        versions: set[str] = set()
+        sources: set[tuple[str, str, str]] = set()
+        complete_count = 0
+        for trade in trades:
+            trade_id = trade["proposal_id"].strip()
+            trade_fills = fills_by_trade.get(trade_id, [])
+            reason: str | None = None
+            if trade.get("exit_mark_current", "").strip().lower() != "true":
+                reason = "trade_exit_mark_not_current"
+            else:
+                opened = _aware(trade.get("opened_at"), "opened_at")
+                closed = _aware(trade.get("closed_at"), "closed_at")
+                marked = _aware(trade.get("last_marked_at"), "last_marked_at")
+                if marked != closed:
+                    reason = "trade_exit_mark_timestamp_not_equal_close"
+                else:
+                    entry_times = {
+                        _aware(row.get("fill_at"), "entry_fill_at")
+                        for row in trade_fills if row.get("fill_phase") == "ENTRY"
+                    }
+                    exit_times = {
+                        _aware(row.get("fill_at"), "exit_fill_at")
+                        for row in trade_fills if row.get("fill_phase") == "EXIT"
+                    }
+                    if entry_times != {opened} or exit_times != {closed}:
+                        reason = "leg_fill_timestamps_do_not_match_trade_lifecycle"
+            if reason is None:
+                try:
+                    result = calculate_modeled_trade_costs(trade_fills, rates)
+                    cost = result.get(trade_id)
+                    if cost is None:
+                        reason = "leg_fill_cost_result_missing"
+                    else:
+                        complete_count += 1
+                        versions.update(cost["schedule_versions"])
+                        sources.update(
+                            (item["source_name"], item["source_url"], item["source_published_at"])
+                            for item in cost["rate_sources"]
+                        )
+                        assessed.append(
+                            {
+                                "proposal_id": trade_id,
+                                "assessment": "verified",
+                                "modeled_cost_total": cost["modeled_cost_total"],
+                                "modeled_exit_slippage": cost["modeled_exit_slippage"],
+                            }
+                        )
+                except CohortInputError as exc:
+                    reason = str(exc)
+            if reason is not None:
+                assessed.append(
+                    {
+                        "proposal_id": trade_id,
+                        "assessment": "unavailable",
+                        "reason": reason,
+                    }
+                )
+
+        return {
+            "assessment": "verified" if complete_count == len(trades) else "partial",
+            "schedule_sha256": hashlib.sha256(schedule_path.read_bytes()).hexdigest(),
+            "schedule_row_count": len(rates),
+            "trade_count": len(trades),
+            "trade_cost_count_verified": complete_count,
+            "trade_cost_count_unavailable": len(trades) - complete_count,
+            "effective_dated_schedule_verified": complete_count > 0,
+            "instrument_applicability_verified": complete_count > 0,
+            "schedule_versions": sorted(versions),
+            "rate_sources": [
+                {"source_name": name, "source_url": url, "source_published_at": published}
+                for name, url, published in sorted(sources)
+            ],
+            "trade_assessments": assessed,
+            "exit_slippage_basis": "effective-dated estimate applied to exit marks, not broker fills",
+            "actual_net_pnl_available": False,
+            "decision_eligibility_asserted": False,
+            "execution_authorized": False,
+            "reason": None if complete_count == len(trades) else "ONE_OR_MORE_TRADE_COSTS_UNAVAILABLE",
+        }
+    except (OSError, csv.Error, CohortInputError, TypeError, ValueError) as exc:
+        return {
+            "assessment": "failed",
+            "reason": f"{type(exc).__name__}:{str(exc)[:240]}",
+            "effective_dated_schedule_verified": False,
+            "instrument_applicability_verified": False,
+            "actual_net_pnl_available": False,
+        }
 
 
 def _rate_for(
