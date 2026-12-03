@@ -2943,7 +2943,10 @@ class MedallionCaptureConsumer:
         if not warmup.enabled:
             return []
         instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
-        symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
+        # Decision-context publication is governed by the explicit Medallion warmup
+        # instrument registry. Native-surface capture is an independent producer
+        # capability and must not suppress publication from already available Gold pins.
+        symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
         freshness_settings = self.decision_context_freshness_settings
         freshness_enabled = freshness_settings is not None and freshness_settings.enabled
@@ -3313,7 +3316,10 @@ class MedallionCaptureConsumer:
         if not warmup.enabled:
             return []
         instruments = {str(item.symbol): int(item.instrument_token) for item in warmup.instruments}
-        symbols = sorted(set(instruments).intersection(self.native_surface_underlyings))
+        # Decision-context publication is governed by the explicit Medallion warmup
+        # instrument registry. Native-surface capture is an independent producer
+        # capability and must not suppress publication from already available Gold pins.
+        symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
         success_states = {"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"}
         for symbol in symbols:
