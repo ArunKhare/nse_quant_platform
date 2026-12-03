@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 
 from nse_quant.core.constants import IST
@@ -29,6 +30,7 @@ from nse_quant.data_platform.medallion_native_option_chain_silver import (
     PREVIOUS_VERSION as NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records, replay_snapshot
+from nse_quant.research.decision_evidence_audit import audit_backtest_artifacts, audit_decision_store
 from nse_quant.research.institutional_regime_v5 import DailyValue
 
 REPORT_VERSION = "medallion-research-preflight@6"
@@ -2119,6 +2121,8 @@ def _research_gate_audit(
     strategy_profile: dict[str, Any],
     experiment_definition: dict[str, Any],
     candle_coverage: dict[str, Any],
+    decision_store: dict[str, Any],
+    backtest_artifacts: dict[str, Any],
 ) -> dict[str, Any]:
     """Describe research gates not established by historical source replay.
 
@@ -2214,24 +2218,15 @@ def _research_gate_audit(
             ),
         },
         "decision_file_evidence": {
-            "assessment": "export_contract_audit_only",
-            "decision_store_inspected": False,
-            "decision_export_artifacts_inspected": False,
-            "known_export_contract": {
-                "writer": "BacktestEngine.save",
-                "filename": "decisions.csv",
-                "columns": [
-                    "ts", "spot", "quote_count", "has_proposal", "proposal_id",
-                    "gate_count", "all_gates_passed", "failed_gates", "failed_gate_count",
-                ],
-                "row_level_run_id_present": False,
-                "row_level_strategy_or_experiment_version_present": False,
-                "raw_proposal_and_gate_payload_preserved": False,
-            },
-            "reason": (
-                "DECISIONS_CSV_IS_A_SUMMARY_PROJECTION; "
-                "SEPARATE_DECISIONS_STORE_AND_EXPORTED_RUN_ARTIFACTS_REMAIN_UNINSPECTED"
+            "assessment": (
+                "verified"
+                if decision_store.get("assessment") == "verified"
+                and backtest_artifacts.get("assessment") == "verified"
+                else "partial_or_failed"
             ),
+            "decision_store": decision_store,
+            "backtest_artifacts": backtest_artifacts,
+            "decision_store_and_artifacts_are_separately_scoped": True,
         },
         "research_execution_permitted": False,
         "backtest_execution_attempted": False,
@@ -2249,6 +2244,8 @@ def build_research_preflight_report(
     end_date: date,
     instrument_token: int | None = None,
     as_of: datetime | None = None,
+    decision_conn: Any | None = None,
+    backtest_artifact_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Inspect source/configuration state with SELECT-only queries."""
     if not isinstance(strategy_id, str) or not strategy_id or strategy_id != strategy_id.strip():
@@ -2347,19 +2344,27 @@ def build_research_preflight_report(
             "IT_DOES_NOT_ESTABLISH_AN_APPROVED_IMMUTABLE_EXPERIMENT_DEFINITION"
         ),
     }
+    decision_store_audit = audit_decision_store(decision_conn)
+    backtest_artifact_audit = audit_backtest_artifacts(backtest_artifact_dir)
     gate_audit = _research_gate_audit(
         strategy_profile=profile_report,
         experiment_definition=experiment_definition,
         candle_coverage=candles,
+        decision_store=decision_store_audit,
+        backtest_artifacts=backtest_artifact_audit,
     )
     reasons = [
         "IMMUTABLE_STRATEGY_APPROVAL_NOT_VERIFIED",
         "IMMUTABLE_EXPERIMENT_DEFINITION_NOT_VERIFIED",
         "OOS_FEASIBILITY_NOT_ASSESSED",
         "TRANSACTION_COST_MODEL_NOT_ASSESSED",
-        "DECISION_FILE_EVIDENCE_NOT_ASSESSED",
+        "DECISION_FILE_EVIDENCE_NOT_VERIFIED",
         "GOLD_BUILD_COUNTS_ARE_OBSERVATIONS_NOT_HISTORICAL_COMPLETENESS_PROOF",
     ]
+    if decision_store_audit.get("assessment") != "verified":
+        reasons.append("DECISIONS_STORE_RECEIPT_OR_SCHEMA_AUDIT_NOT_VERIFIED")
+    if backtest_artifact_audit.get("assessment") != "verified":
+        reasons.append("BACKTEST_RUN_ARTIFACT_AUDIT_NOT_VERIFIED")
     if not profile_report.get("profile_found"):
         reasons.append("CONFIGURED_STRATEGY_PROFILE_NOT_FOUND_OR_INVALID")
     elif not profile_report.get("enabled"):
@@ -2414,6 +2419,8 @@ def build_research_preflight_report(
         "strategy_profile": profile_report,
         "experiment_definition": experiment_definition,
         "research_gate_audit": gate_audit,
+        "decision_store_audit": decision_store_audit,
+        "backtest_artifact_audit": backtest_artifact_audit,
 
         "research_execution_permitted": False,
         "backtest_execution_attempted": False,
