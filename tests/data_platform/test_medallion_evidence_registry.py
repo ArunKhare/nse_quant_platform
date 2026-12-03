@@ -570,6 +570,16 @@ def test_experiment_definition_is_pinned_to_registered_strategy_version() -> Non
             strategy_id="iron_condor_monitor",
             strategy_config={"strategy_type": "iron_condor"},
         )
+        strategy_approval = registry.record_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=strategy["strategy_version_id"],
+            decision="APPROVED",
+            approver="platform-owner",
+            rationale="Parent strategy approved for research.",
+            decided_at=datetime(2026, 12, 3, 11, 0, tzinfo=UTC),
+        )
+        assert strategy_approval["decision"] == "APPROVED"
         experiment = registry.persist_experiment_definition(
             conn,
             experiment_id="walk-forward-v1",
