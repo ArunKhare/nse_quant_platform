@@ -96,13 +96,13 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
     }
     if inbox["present"] and inbox["schema_compatible"]:
         rows = conn.execute(
-            "SELECT bundle_id,symbol,publication_seq,payload_sha256,payload_json,"
+            "SELECT event_id,bundle_id,symbol,publication_seq,payload_sha256,payload_json,"
             "received_at,receiver_id,decision_eligibility_asserted "
             "FROM main.decision_context_inbox ORDER BY publication_seq,bundle_id"
         ).fetchall()
         invalid: list[str] = []
         for row in rows:
-            bundle_id, symbol, sequence, digest, payload, received_at, receiver, eligible = row
+            event_id, bundle_id, symbol, sequence, digest, payload, received_at, receiver, eligible = row
             try:
                 raw = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
                 decoded = json.loads(raw)
@@ -119,6 +119,8 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or not isinstance(decoded, dict)
                     or decoded.get("version") != "medallion-decision-context@1"
                     or decoded.get("symbol") != symbol
+                    or decoded.get("instrument") != f"NSE:{symbol}"
+                    or decoded.get("publication_asserted") is not True
                     or decoded.get("decision_eligibility_asserted") is not False
                     or type(decoded.get("instrument_token")) is not int
                     or decoded.get("instrument_token", 0) <= 0
@@ -126,8 +128,20 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                         isinstance(decoded.get(key), str) and decoded[key]
                         for key in (
                             "market_as_of", "knowledge_cutoff", "feature_set_version",
-                            "member_manifest_sha256",
                         )
+                    )
+                    or not isinstance(decoded.get("member_manifest_sha256"), str)
+                    or len(decoded["member_manifest_sha256"]) != 64
+                    or not isinstance(decoded.get("members"), dict)
+                    or set(decoded["members"]) != {
+                        "spot_features", "multi_timeframe", "har_rv", "vrp",
+                        "institutional_regime", "option_chain",
+                    }
+                    or any(
+                        not isinstance(member, dict)
+                        or not isinstance(member.get("build_id"), str)
+                        or len(member["build_id"]) != 64
+                        for member in decoded["members"].values()
                     )
                     or _sha(_canonical([
                         decoded.get("version"),
@@ -140,6 +154,8 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                         digest,
                     ])) != bundle_id
                     or received_at is None
+                    or getattr(received_at, "tzinfo", None) is None
+                    or received_at.utcoffset() is None
                     or not isinstance(receiver, str) or not receiver
                     or eligible is not False
                 ):
