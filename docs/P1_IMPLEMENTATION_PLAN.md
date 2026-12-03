@@ -1890,7 +1890,7 @@ For each observed `gold.institutional_regime_builds` record in the requested und
 
 The query is bounded to 5,000 regime Gold builds. Missing build sessions are reported diagnostically; this extension does not assert a universal build cadence or historical completeness. A replay-verified build proves the integrity of that build's exact inputs and result, not adequate history, continuous source capture, sample sufficiency, regime quality, or research readiness. All research/backtest/decision/execution authority flags remain FALSE. The preflight remains SELECT-only and does not call schema initializers, publish Gold, or alter source data.
 
-Focused tests cover explicit source absence/no schema mutation and a positive source-replay fixture that compares all four pins plus the 40-session RR25, 121-session India VIX and 268-session candle inputs. Target Windows QA for this extension remains pending; the previously completed native IV30 extension was user-confirmed QA/test green on 2026-12-03.
+Focused tests cover explicit source absence/no schema mutation and a positive source-replay fixture that compares all four pins plus the 40-session RR25, 121-session India VIX and 268-session candle inputs. Target Windows QA and repository tests for this extension were user-confirmed passed on 2026-12-03.
 
 
 ### 3.15 MD-03 — exact-replay spot, multi-timeframe and HAR-RV historical coverage (preflight v5)
@@ -1909,4 +1909,21 @@ For each observed build in the requested underlying, regular-session date window
 
 The existing family replay functions now skip schema initialization when invoked with `_persist=False`; this avoids DDL on the read-only research connection. The preflight is operator-invoked only and is not wired into the Medallion owner cycle, paper_loop, or live decision path, so this diagnostic work adds no synchronous computation or I/O to live capture, paper decisions, or live execution. It remains SELECT-only, creates no audit records, publishes no Gold, and leaves research/backtest/decision/execution authority flags FALSE.
 
-Focused source-absence/no-schema-mutation, replay-without-schema-initialization, positive multi-family audit/replay, and fail-closed Gold/Silver lineage fixtures have been added. Target Windows QA for this extension is pending.
+Focused source-absence/no-schema-mutation, replay-without-schema-initialization, positive multi-family audit/replay, and fail-closed Gold/Silver lineage fixtures have been added. The user confirmed target Windows QA and repository tests passed for the MD-03 tranche on 2026-12-03.
+
+
+### 3.16 MD-03 — explicit research-readiness gate audit (preflight v6)
+
+The existing read-only preflight now includes `research_gate_audit`. This is an explicit diagnostic of what historical source replay does not establish; it does not create a second readiness system or authorize research.
+
+- Strategy governance preserves the distinction between a validated/enabled settings profile and an immutable approved strategy version. The current configured profile is not treated as approval.
+- Experiment governance preserves the existing completed-run registry as a run index, not an immutable approved experiment definition.
+- OOS diagnostics report only the ordered segments of complete canonical 1-minute sessions already measured by the candle preflight. They do not claim OOS feasibility, derive fold geometry, execute a backtest, or infer a minimum history/sample threshold. Fold geometry remains unassessed until an immutable experiment definition and its fold configuration can be verified.
+- Transaction-cost assessment is explicitly `not_assessed` because the Medallion preflight does not receive a governed effective-dated cost artifact. It does not infer instrument applicability or replace missing costs with zero.
+- Decision-file evidence is explicitly `not_assessed` because the preflight receives only the Medallion connection; it does not inspect the separate decisions store or exported run artifacts.
+- The report adds explicit blockers for the unassessed OOS, transaction-cost and decision-file gates. Strategy approval, experiment approval, research execution, backtest execution, decision eligibility and execution authorization remain false.
+- The helper is pure report assembly over already retrieved diagnostic data. It performs no additional database queries, writes, scheduling, Gold publication or live/paper decision-path work.
+
+Focused tests verify complete-session segment boundaries, explicit unassessed states, no zero-cost substitution, and unchanged authority flags. The new v6 gate-audit extension still requires target-Windows Ruff, mypy, focused tests, full pytest and diff-check acceptance before it can be marked QA-complete.
+
+Remaining implementation is deliberately not claimed complete: governed transaction-cost artifact discovery/replay and separate decisions-store/export-artifact provenance require inspection of their authoritative contracts before adding any readers. No assumptions or replacement schemas are introduced in this tranche.
