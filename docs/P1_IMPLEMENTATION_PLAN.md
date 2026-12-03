@@ -2079,3 +2079,9 @@ This quarantines only these two compatibility entry points. It does not
 migrate or retire the `kite_stream` writer, other direct legacy-store
 consumers, replay readers, dashboards or reports. Global legacy-store
 retirement remains unauthorized pending the migration and operational gates.
+
+**QA acceptance — 2026-12-04:** The user confirmed target-Windows QA and
+repository tests passed for this quarantine tranche. This is user-reported
+validation from the original Windows working tree; no independent CI run is
+claimed. The two entry points remain quarantined. The active `kite_stream`
+writer and other legacy-store consumers are not retired by this result.
