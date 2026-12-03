@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -180,7 +181,7 @@ def test_unavailable_costs_preserve_outcome_and_leave_net_pnl_null() -> None:
         "gross_realized_pnl": "",
         "outcome_label": "UNRESOLVED",
     }
-    unavailable = {
+    unavailable: dict[str, Any] = {
         "cost_model_status": "UNAVAILABLE",
         "cost_model_reason": "trade_exit_mark_not_current",
         "modeled_cost_total": None,
