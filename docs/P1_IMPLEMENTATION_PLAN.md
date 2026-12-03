@@ -1936,3 +1936,46 @@ The existing read-only preflight includes `research_gate_audit`. This is a diagn
 Tests cover valid and invalid decision-context receipts, the existing decisions-role schema, complete and inconsistent backtest artifact lineage, artifact count/hash generation, absent inputs, and the no-authority boundary. QA for v7 is pending user execution on the target Windows environment; no independent CI result is asserted.
 
 Still not claimed complete: immutable strategy approval, immutable experiment-definition governance, actual fold feasibility, and effective-dated instrument-applicable cost schedule verification. Those require inspection and replay of their authoritative contracts before implementation. No duplicate registry, invented threshold, or replacement schema is introduced.
+
+
+### 3.17 MD-03 — immutable research artifact and approval records
+
+The existing `medallion_evidence_registry` now owns the minimal research
+governance extension inside `medallion.duckdb` / `gold`. It uses one
+append-only `gold.research_governance_records` table; it adds no database,
+parallel registry, approval service, policy role or runtime dependency.
+
+The extension keeps three artifacts distinct:
+
+- A strategy version is the exact strategy configuration, identified using
+  the same content-addressed `strategy_version_id` already used by evidence
+  policy snapshots.
+- An experiment definition is a separate immutable definition whose identity
+  pins its experiment ID, exact definition hash and parent strategy version.
+  It cannot be persisted unless that strategy version is already registered.
+- An approval is an explicit append-only research-governance event against the
+  exact artifact ID and hash. It records the decision, approver, rationale,
+  timezone-aware decision time and the prior approval it supersedes.
+
+A later approval must explicitly supersede the current latest approval and
+must have a strictly later decision timestamp. The read-only verifier checks
+artifact and approval payload hashes, exact artifact pins, chronology and the
+unbroken supersession chain. Missing schema, missing artifacts, invalid hashes,
+forked history or unsupported decisions fail closed.
+
+The preflight now resolves strategy approval against the exact configured
+strategy-version hash. An optional `--experiment-definition-json` input lets
+the operator supply the exact experiment artifact identity/definition for
+read-only approval verification. The preflight never writes governance records.
+
+This is research approval only. Every artifact and approval explicitly retains
+`research_execution_permitted=false`, `decision_eligibility_asserted=false`
+and `execution_authorized=false`. Approval does not execute a backtest, certify
+data sufficiency/OOS feasibility, promote evidence policy roles, or authorize
+paper/live trading. No records are bootstrapped: an empty store remains
+unapproved until an operator explicitly persists and approves real definitions.
+
+Focused acceptance:
+`uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/research/test_medallion_research_readiness.py -q`
+plus Ruff, mypy for the changed research/data-platform modules, full repository
+`pytest -q` and `git diff --check`. Target-Windows QA is pending.
