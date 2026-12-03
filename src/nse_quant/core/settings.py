@@ -782,11 +782,12 @@ class MedallionWarmupPolicySettings(BaseModel):
 
 
 class MedallionWarmupSettings(BaseModel):
-    """Governed warmup registry and explicit instrument scope; execution is opt-in."""
+    """Versioned warmup policies applied to the dynamic admitted-instrument scope."""
 
     enabled: bool = False
     evaluation_interval_seconds: int = Field(default=60, ge=1, strict=True)
     max_instruments_per_cycle: int = Field(default=5, ge=1, strict=True)
+    # Legacy compatibility only: runtime scope is discovered from Medallion Silver.
     instruments: list[MedallionWarmupInstrumentSettings] = Field(default_factory=list)
     policies: list[MedallionWarmupPolicySettings] = Field(default_factory=list)
 
@@ -804,8 +805,8 @@ class MedallionWarmupSettings(BaseModel):
             raise ValueError("medallion.warmup policy_id values must be unique")
         if len(policy_scopes) != len(set(policy_scopes)):
             raise ValueError("medallion.warmup family/timeframe policy scopes must be unique")
-        if self.enabled and (not self.instruments or not self.policies):
-            raise ValueError("enabled medallion.warmup requires explicit instruments and policies")
+        if self.enabled and not self.policies:
+            raise ValueError("enabled medallion.warmup requires a non-empty versioned policy registry")
         return self
 
 

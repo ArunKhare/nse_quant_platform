@@ -38,6 +38,23 @@ def _connection() -> duckdb.DuckDBPyConnection:
     conn.execute("CREATE SCHEMA medallion_audit")
     conn.execute(
         """
+        CREATE TABLE medallion_audit.instrument_processing_registry (
+            symbol VARCHAR, instrument_token BIGINT, source VARCHAR, origin_kind VARCHAR,
+            last_seen_session_date DATE, last_seen_candle_ts TIMESTAMPTZ,
+            last_seen_recorded_at TIMESTAMPTZ, active BOOLEAN,
+            first_seen_at TIMESTAMPTZ, updated_at TIMESTAMPTZ,
+            PRIMARY KEY(symbol,instrument_token)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.instrument_processing_registry VALUES (?,?,?,?,?,?,?,?,?,?)",
+        ["NIFTY",256265,"kite_rest_historical","historical_import",
+         datetime.now(UTC).date(),datetime.now(UTC),datetime.now(UTC),True,
+         datetime.now(UTC),datetime.now(UTC)],
+    )
+    conn.execute(
+        """
         CREATE TABLE medallion_audit.native_iv30_surface_schedule (
             underlying VARCHAR PRIMARY KEY, observation_id VARCHAR,
             surface_sha256 VARCHAR, market_as_of TIMESTAMPTZ, recorded_at TIMESTAMPTZ

@@ -26,6 +26,7 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
             policies=[SimpleNamespace(analytics_family="multi_timeframe_trend", timeframe="15m")],
         ),
         trading_calendar=cast(Any, object()),
+        decision_context_underlyings=("NIFTY",),
         native_surface_underlyings=("NIFTY",),
         # Coverage tests exercise Gold membership, not live native-surface capture.
         # Supply a sentinel provider to satisfy the owner's enabled-surface contract.
@@ -58,6 +59,24 @@ def _connection() -> duckdb.DuckDBPyConnection:
     )
     for statement in definitions:
         conn.execute(statement)
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.instrument_processing_registry (
+            symbol VARCHAR, instrument_token BIGINT, source VARCHAR, origin_kind VARCHAR,
+            last_seen_session_date DATE, last_seen_candle_ts TIMESTAMPTZ,
+            last_seen_recorded_at TIMESTAMPTZ, active BOOLEAN,
+            first_seen_at TIMESTAMPTZ, updated_at TIMESTAMPTZ,
+            PRIMARY KEY(symbol,instrument_token)
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO medallion_audit.instrument_processing_registry VALUES (?,?,?,?,?,?,?,?,?,?)",
+        ["NIFTY",256265,"kite_rest_historical","historical_import",
+         datetime(2026,12,2).date(),datetime(2026,12,2,4,15,tzinfo=UTC),
+         datetime(2026,12,2,10,0,tzinfo=UTC),True,
+         datetime(2026,12,2,10,0,tzinfo=UTC),datetime(2026,12,2,10,0,tzinfo=UTC)],
+    )
     rows = (
         (
             "INSERT INTO medallion_audit.spot_features_gold_schedule VALUES (?,?,?,?)",

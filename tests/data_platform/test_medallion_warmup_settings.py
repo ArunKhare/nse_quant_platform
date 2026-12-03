@@ -47,20 +47,16 @@ def test_warmup_configuration_is_disabled_and_empty_by_default() -> None:
     assert settings.policies == []
 
 
-def test_enabled_warmup_requires_explicit_instrument_scope_and_policies() -> None:
-    with pytest.raises(ValidationError, match="requires explicit instruments and policies"):
+def test_enabled_warmup_requires_versioned_policies_not_a_manual_instrument_list() -> None:
+    with pytest.raises(ValidationError, match="requires a non-empty versioned policy registry"):
         MedallionWarmupSettings(enabled=True)
 
 
-def test_explicit_warmup_scope_and_versioned_policies_are_accepted() -> None:
-    settings = MedallionWarmupSettings(
-        enabled=True,
-        instruments=[{"symbol": "NIFTY", "instrument_token": 256265}],
-        policies=[_rv_policy(), _mtf_policy()],
-    )
+def test_dynamic_warmup_scope_accepts_versioned_policies_without_instrument_list() -> None:
+    settings = MedallionWarmupSettings(enabled=True, policies=[_rv_policy(), _mtf_policy()])
 
     assert settings.enabled is True
-    assert settings.instruments[0].symbol == "NIFTY"
+    assert settings.instruments == []
     assert {policy.timeframe for policy in settings.policies} == {"1d", "60m"}
 
 
@@ -129,7 +125,6 @@ def test_enabled_warmup_requires_medallion_bronze_and_silver() -> None:
             bronze={"enabled": False},
             warmup={
                 "enabled": True,
-                "instruments": [{"symbol": "NIFTY", "instrument_token": 256265}],
                 "policies": [_rv_policy()],
             },
         )
