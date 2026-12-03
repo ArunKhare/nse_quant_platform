@@ -299,7 +299,9 @@ def _fold_report(
 
     session_index = {row.session: index for index, row in enumerate(all_observations)}
     forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
-    forward_return_unavailable: dict[str, int] = {str(horizon): 0 for horizon in (1, 5, 10, 21)}
+    forward_return_unavailable: dict[str, int] = {
+        str(horizon): 0 for horizon in (1, 5, 10, 21)
+    }
     for observation in test:
         start_index = session_index[observation.session]
         start_close = observation.nifty_close
@@ -309,7 +311,10 @@ def _fold_report(
             if (
                 start_close is None
                 or end_index >= len(all_observations)
-                or any(item.nifty_close is None for item in all_observations[start_index : end_index + 1])
+                or any(
+                    item.nifty_close is None
+                    for item in all_observations[start_index : end_index + 1]
+                )
             ):
                 forward_return_unavailable[key] += 1
                 continue
@@ -333,7 +338,9 @@ def _fold_report(
             "unavailable_observations": forward_return_unavailable[horizon],
             "mean_return": sum(values) / count if count else None,
             "median_return": median,
-            "positive_return_fraction": sum(value > 0 for value in values) / count if count else None,
+            "positive_return_fraction": (
+                sum(value > 0 for value in values) / count if count else None
+            ),
             "return_unit": "decimal_fraction",
             "benchmark": "NIFTY",
             "label_only": True,
