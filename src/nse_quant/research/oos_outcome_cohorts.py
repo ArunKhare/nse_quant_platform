@@ -101,16 +101,21 @@ def build_oos_cohort(
     minimum_train_sessions: int = 360,
     test_sessions: int = 63,
     step_sessions: int = 63,
+    session_calendar: list[date] | None = None,
     timezone: ZoneInfo = IST,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Assign completed trades to non-overlapping chronological OOS test windows.
 
-    Each fold trains only on sessions strictly preceding its test window. Windows
-    use unique observed trading dates; callers must provide the governed session
-    calendar separately if sessions without trades must count toward fold length.
+    Each fold trains only on sessions strictly preceding its test window.
+    The governed NSE session calendar is mandatory; trade dates are never used
+    to compress gaps or infer missing sessions.
     """
     if minimum_train_sessions < 1 or test_sessions < 1 or step_sessions != test_sessions:
         raise CohortInputError("fold_configuration_invalid_non_overlapping_step_required")
+    if not session_calendar:
+        raise CohortInputError("governed_session_calendar_required")
+    if session_calendar != sorted(set(session_calendar)):
+        raise CohortInputError("governed_session_calendar_not_unique_and_chronological")
     if not trades:
         raise CohortInputError("trades_empty")
 
@@ -131,13 +136,17 @@ def build_oos_cohort(
             if not value:
                 raise CohortInputError(f"{key}_missing_row_{index}")
             lineage_values[key].add(value)
-        parsed.append((row, opened.astimezone(timezone).date()))
+        opened_session = opened.astimezone(timezone).date()
+        closed_session = closed.astimezone(timezone).date()
+        if opened_session not in session_calendar or closed_session not in session_calendar:
+            raise CohortInputError(f"trade_date_not_in_governed_session_calendar_row_{index}")
+        parsed.append((row, opened_session))
 
     for key, values in lineage_values.items():
         if len(values) != 1:
             raise CohortInputError(f"{key}_mixed_within_backtest_run")
 
-    sessions = sorted({session for _, session in parsed})
+    sessions = session_calendar
     if len(sessions) < minimum_train_sessions + test_sessions:
         raise CohortInputError("insufficient_unique_sessions_for_first_oos_fold")
 
@@ -174,8 +183,18 @@ def build_oos_cohort(
             raise CohortInputError("temporal_leakage_detected")
         folds.append(fold)
         test_set = set(test)
+        next_test_start = (
+            sessions[test_start_index + test_sessions]
+            if test_start_index + test_sessions < len(sessions)
+            else None
+        )
         for row, session in parsed:
             if session in test_set:
+                closed_session = _aware(row["closed_at"], "closed_at").astimezone(timezone).date()
+                if closed_session > test[-1]:
+                    continue
+                if next_test_start is not None and closed_session >= next_test_start:
+                    continue
                 assignments.append(
                     {
                         **row,
@@ -203,7 +222,7 @@ def build_oos_cohort(
         "minimum_train_sessions": minimum_train_sessions,
         "test_sessions": test_sessions,
         "step_sessions": step_sessions,
-        "session_basis": "unique IST dates observed in completed trades; not a substitute for a governed NSE calendar",
+        "session_basis": "caller-supplied governed NSE session calendar",
         "fold_count": len(folds),
         "input_trade_count": len(trades),
         "oos_trade_count": len(assignments),
@@ -273,7 +292,8 @@ def calculate_modeled_trade_costs(
             raise CohortInputError(f"order_id_missing_row_{row_number}")
 
     for row_number, row in enumerate(rates, start=2):
-        missing = [key for key in RATE_COLUMNS if not row.get(key, "").strip()]
+        optional = {"effective_to", "taxable_base_codes"}
+        missing = [key for key in RATE_COLUMNS if key not in optional and not row.get(key, "").strip()]
         if missing:
             raise CohortInputError(f"rate_columns_missing_row_{row_number}:{','.join(missing)}")
         try:
