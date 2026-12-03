@@ -134,8 +134,8 @@ def test_nifty_forward_returns_fail_closed_for_missing_future_close() -> None:
     report = build_institutional_regime_calibration_report(rows)
     one_day = report["folds"][0]["nifty_forward_returns"]["1"]
 
-    assert one_day["observations"] == 62
-    assert one_day["unavailable_observations"] == 1
+    assert one_day["observations"] == 61
+    assert one_day["unavailable_observations"] == 2
     assert one_day["mean_return"] is not None
 
 
