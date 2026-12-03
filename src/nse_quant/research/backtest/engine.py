@@ -239,6 +239,8 @@ class BacktestEngine:
                     "strategy_version_id": self.config.strategy_version_id or "",
                     "experiment_family_id": self.config.experiment_family_id or "",
                     "experiment_version_id": self.config.experiment_version_id or "",
+                    "backtest_start_date": self.config.start_date.isoformat(),
+                    "backtest_end_date": self.config.end_date.isoformat(),
                     "opened_at": trade.opened_at.astimezone(IST),
                     "closed_at": trade.closed_at.astimezone(IST) if trade.closed_at else None,
                     "last_marked_at": trade.last_marked_at.astimezone(IST) if trade.last_marked_at else None,
