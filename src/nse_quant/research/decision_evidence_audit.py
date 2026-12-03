@@ -192,6 +192,14 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
     }
 
 
+def _sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
     """Verify an existing BacktestEngine.save output directory without modifying it."""
     if path is None:
@@ -218,8 +226,11 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         if item.is_symlink() or not item.is_file():
             files[name] = {"present": False, "reason": "MISSING_OR_SYMLINK"}
         else:
-            raw = item.read_bytes()
-            files[name] = {"present": True, "sha256": _sha(raw), "bytes": len(raw)}
+            files[name] = {
+                "present": True,
+                "sha256": _sha_file(item),
+                "bytes": item.stat().st_size,
+            }
 
     missing = [name for name, item in files.items() if not item["present"]]
     if missing:
@@ -247,62 +258,85 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         for key in ("strategy_version_id", "experiment_family_id", "experiment_version_id"):
             if not isinstance(expected[key], str) or not expected[key].strip():
                 raise ValueError(f"{key}_missing")
-
-        csv_data: dict[str, list[dict[str, str]]] = {}
-        csv_columns: dict[str, set[str]] = {}
-        for name in required_files[1:]:
-            with (root / name).open("r", encoding="utf-8-sig", newline="") as handle:
-                reader = csv.DictReader(handle)
-                if not reader.fieldnames:
-                    raise ValueError(f"{name}_header_missing")
-                csv_columns[name] = set(reader.fieldnames)
-                csv_data[name] = list(reader)
-
-        decisions = csv_data["decisions.csv"]
-        trades = csv_data["trades.csv"]
-        fills = csv_data["trade_leg_fills.csv"]
-        required_columns = {
-            "decisions.csv": {"ts", "proposal_id"},
-            "equity_curve.csv": {"ts", "equity"},
-            "trades.csv": {
-                "proposal_id", "backtest_run_id", "strategy_version_id",
-                "experiment_family_id", "experiment_version_id",
-            },
-            "trade_leg_fills.csv": {"proposal_id", "fill_kind"},
-        }
-        for name, required in required_columns.items():
-            if not required.issubset(csv_columns[name]):
-                raise ValueError(f"{name}_required_columns_missing")
         if root.name != expected["run_id"]:
             raise ValueError("artifact_directory_name_does_not_match_run_id")
-        if len(decisions) != int(summary.get("snapshot_count", -1)):
-            raise ValueError("decision_snapshot_count_mismatch")
-        if len(trades) != int(summary.get("closed_trade_count", -1)):
-            raise ValueError("closed_trade_count_mismatch")
-        if len(fills) != int(summary.get("trade_leg_fill_observation_count", -1)):
-            raise ValueError("trade_leg_fill_count_mismatch")
-        proposal_ids = {row.get("proposal_id", "") for row in trades}
-        decision_proposal_ids = {
-            row.get("proposal_id", "") for row in decisions if row.get("proposal_id", "")
-        }
-        if not proposal_ids.issubset(decision_proposal_ids):
+
+        trade_proposal_ids: set[str] = set()
+        trade_count = 0
+        with (root / "trades.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            required = {
+                "proposal_id", "backtest_run_id", "strategy_version_id",
+                "experiment_family_id", "experiment_version_id",
+            }
+            if not reader.fieldnames or not required.issubset(reader.fieldnames):
+                raise ValueError("trades.csv_required_columns_missing")
+            for row in reader:
+                proposal_id = row.get("proposal_id", "")
+                if not proposal_id or proposal_id in trade_proposal_ids:
+                    raise ValueError("trade_proposal_id_missing_or_duplicate")
+                trade_proposal_ids.add(proposal_id)
+                trade_count += 1
+                if (
+                    row.get("backtest_run_id") != expected["run_id"]
+                    or any(
+                        row.get(key) != expected[key]
+                        for key in (
+                            "strategy_version_id", "experiment_family_id",
+                            "experiment_version_id",
+                        )
+                    )
+                ):
+                    raise ValueError("trade_lineage_conflicts_with_summary")
+
+        decision_count = 0
+        decision_trade_proposal_ids: set[str] = set()
+        with (root / "decisions.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not reader.fieldnames or not {"ts", "proposal_id"}.issubset(reader.fieldnames):
+                raise ValueError("decisions.csv_required_columns_missing")
+            for row in reader:
+                if not row.get("ts"):
+                    raise ValueError("decision_timestamp_missing")
+                proposal_id = row.get("proposal_id", "")
+                if proposal_id in trade_proposal_ids:
+                    decision_trade_proposal_ids.add(proposal_id)
+                decision_count += 1
+        if trade_proposal_ids != decision_trade_proposal_ids:
             raise ValueError("closed_trade_proposal_missing_from_decisions")
-        if any(
-            row.get("backtest_run_id") != expected["run_id"]
-            or any(row.get(key) != expected[key] for key in (
-                "strategy_version_id", "experiment_family_id", "experiment_version_id"
-            ))
-            for row in trades
-        ):
-            raise ValueError("trade_lineage_conflicts_with_summary")
-        if any(row.get("proposal_id", "") not in proposal_ids for row in fills):
-            raise ValueError("fill_proposal_without_closed_trade")
-        if any(not row.get("ts") for row in decisions):
-            raise ValueError("decision_timestamp_missing")
-        if any(row.get("fill_kind") == "EXIT_MARK_ESTIMATE" for row in fills):
-            fill_semantics = "simulated_entries_and_exit_mark_estimates_not_broker_fills"
-        else:
-            fill_semantics = "simulated_backtest_fill_observations"
+
+        equity_count = 0
+        with (root / "equity_curve.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not reader.fieldnames or not {"ts", "equity"}.issubset(reader.fieldnames):
+                raise ValueError("equity_curve.csv_required_columns_missing")
+            for row in reader:
+                if not row.get("ts") or not row.get("equity"):
+                    raise ValueError("equity_curve_observation_invalid")
+                equity_count += 1
+
+        fill_count = 0
+        exit_mark_estimate_count = 0
+        with (root / "trade_leg_fills.csv").open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not reader.fieldnames or not {"proposal_id", "fill_kind"}.issubset(reader.fieldnames):
+                raise ValueError("trade_leg_fills.csv_required_columns_missing")
+            for row in reader:
+                if row.get("proposal_id", "") not in trade_proposal_ids:
+                    raise ValueError("fill_proposal_without_closed_trade")
+                if row.get("fill_kind") == "EXIT_MARK_ESTIMATE":
+                    exit_mark_estimate_count += 1
+                fill_count += 1
+
+        if decision_count != int(summary.get("snapshot_count", -1)):
+            raise ValueError("decision_snapshot_count_mismatch")
+        if equity_count != decision_count:
+            raise ValueError("equity_curve_snapshot_count_mismatch")
+        if trade_count != int(summary.get("closed_trade_count", -1)):
+            raise ValueError("closed_trade_count_mismatch")
+        if fill_count != int(summary.get("trade_leg_fill_observation_count", -1)):
+            raise ValueError("trade_leg_fill_count_mismatch")
+
         return {
             "assessment": "verified",
             "artifacts_inspected": True,
@@ -313,14 +347,19 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
                 "underlying": summary.get("underlying"),
                 "start_date": summary.get("start_date"),
                 "end_date": summary.get("end_date"),
-                "snapshot_count": len(decisions),
-                "closed_trade_count": len(trades),
-                "trade_leg_fill_observation_count": len(fills),
+                "snapshot_count": decision_count,
+                "closed_trade_count": trade_count,
+                "trade_leg_fill_observation_count": fill_count,
             },
             "lineage_consistent": True,
             "decision_rows_carry_run_lineage": False,
             "run_lineage_bound_by_summary_metadata": True,
-            "fill_semantics": fill_semantics,
+            "fill_semantics": (
+                "simulated_entries_and_exit_mark_estimates_not_broker_fills"
+                if exit_mark_estimate_count
+                else "simulated_backtest_fill_observations"
+            ),
+            "exit_mark_estimate_count": exit_mark_estimate_count,
             "artifact_manifest_sha256": _sha(
                 json.dumps(files, sort_keys=True, separators=(",", ":")).encode("utf-8")
             ),
