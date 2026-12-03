@@ -314,6 +314,23 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
     running = AS_OF - timedelta(minutes=53)
 
     conn.execute("CREATE SCHEMA gold")
+    for column, sql_type in (
+        ("payload_hash", "VARCHAR"),
+        ("capture_event_id", "VARCHAR"),
+        ("envelope_hash", "VARCHAR"),
+        ("capture_session_id", "VARCHAR"),
+        ("source_record_id", "VARCHAR"),
+        ("received_at", "TIMESTAMPTZ"),
+        ("source_payload", "BLOB"),
+        ("open", "DOUBLE"),
+        ("high", "DOUBLE"),
+        ("low", "DOUBLE"),
+        ("close", "DOUBLE"),
+        ("volume", "BIGINT"),
+    ):
+        conn.execute(
+            f"ALTER TABLE silver.market_candles_1m ADD COLUMN {column} {sql_type}"
+        )
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN actor_id VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN scope_ref VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN code_revision VARCHAR")
@@ -382,7 +399,12 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
             "payload_sha256": item["payload_sha"],
             "decision_eligibility_asserted": False,
             "market_as_of": market, "as_of": as_of, "evaluated_at": evaluated,
-            "knowledge_cutoff": knowledge,
+            "knowledge_cutoff": knowledge, "source_row_count": 1,
+            "source_pins": [[
+                "1" * 64, "2" * 64, "3" * 64, "4" * 64, "5" * 64,
+                "capture-session", "source-record", market.isoformat(),
+                AS_OF.isoformat(), AS_OF.isoformat(), "normalize-1",
+            ]],
         }
         conn.execute(
             """
