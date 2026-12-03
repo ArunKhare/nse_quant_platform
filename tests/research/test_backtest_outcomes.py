@@ -23,6 +23,7 @@ def _trade(
         proposal=SimpleNamespace(target_price=target, stop_loss_price=stop),
         opened_at=datetime(2026, 1, 1, tzinfo=UTC),
         closed_at=datetime(2026, 1, 1, 10, tzinfo=UTC),
+        last_marked_at=datetime(2026, 1, 1, 10, tzinfo=UTC),
         entry_credit=entry_credit,
         exit_debit=exit_debit,
         realized_pnl=entry_credit-exit_debit,
@@ -89,3 +90,15 @@ def test_summary_discloses_incomplete_cost_model() -> None:
     assert summary["label_counts"]["STOP_FIRST"] == 1
     assert summary["net_pnl_available"] is False
     assert summary["decision_eligibility_asserted"] is False
+
+
+
+def test_stale_exit_mark_cannot_become_target_stop_label_or_pnl() -> None:
+    trade = _trade(exit_reason=ExitReason.TARGET_PROFIT, exit_debit=50.0)
+    trade.last_marked_at = datetime(2026, 1, 1, 9, 59, tzinfo=UTC)
+
+    result = classify_backtest_trade(trade)
+
+    assert result.label == "UNRESOLVED"
+    assert result.exit_mark_current is False
+    assert result.gross_realized_pnl is None
