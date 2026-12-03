@@ -298,11 +298,13 @@ def _fold_report(
             }
         )
 
-    benchmark = benchmark_closes or [
-        (row.session, row.nifty_close)
-        for row in all_observations
-        if row.nifty_close is not None
-    ]
+    # Preserve missing closes as explicit session slots. Dropping them would
+    # compress the benchmark calendar and incorrectly bridge a missing session.
+    benchmark: list[tuple[date, float | None]] = (
+        benchmark_closes
+        if benchmark_closes is not None
+        else [(row.session, row.nifty_close) for row in all_observations]
+    )
     benchmark_index = {session: index for index, (session, _close) in enumerate(benchmark)}
     forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
     forward_return_unavailable: dict[str, int] = {
@@ -317,10 +319,20 @@ def _fold_report(
                 continue
             start_close = benchmark[start_index][1]
             end_close = benchmark[start_index + horizon][1]
+            if (
+                start_close is None
+                or end_close is None
+                or not _finite(start_close)
+                or not _finite(end_close)
+                or start_close <= 0
+                or end_close <= 0
+            ):
+                forward_return_unavailable[key] += 1
+                continue
             forward_return_rows[key].append(end_close / start_close - 1.0)
 
     nifty_forward_returns: dict[str, Any] = {}
-    for horizon, values in forward_return_rows.items():
+    for horizon_key, values in forward_return_rows.items():
         ordered = sorted(values)
         count = len(ordered)
         median = (
@@ -328,8 +340,8 @@ def _fold_report(
             if count % 2
             else (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0
         ) if count else None
-        nifty_forward_returns[horizon] = {
-            "horizon_sessions": int(horizon),
+        nifty_forward_returns[horizon_key] = {
+            "horizon_sessions": int(horizon_key),
             "available": count > 0,
             "observations": count,
             "unavailable_observations": forward_return_unavailable[horizon],
