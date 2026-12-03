@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--input", required=True, type=Path, help="Prepared daily calibration CSV.")
     parser.add_argument("--output", required=True, type=Path, help="Markdown report output path.")
-    parser.add_argument("--source-manifest", type=Path, help="Optional JSON describing upstream data sources.")
+    parser.add_argument("--source-manifest", type=Path, help="Optional JSON describing upstream data sources.")\n    parser.add_argument("--benchmark-closes", type=Path, help="Optional full NSE-session CSV with session,nifty_close.")
     parser.add_argument("--training-sessions", type=int, default=360)
     parser.add_argument("--test-sessions", type=int, default=63)
     parser.add_argument("--step-sessions", type=int, default=63)
@@ -67,6 +67,22 @@ def _load_rows(path: Path) -> list[CalibrationObservation]:
                 ))
             except (TypeError, ValueError, KeyError) as exc:
                 raise ValueError(f"invalid_calibration_csv_row:{line_number}") from exc
+    return rows
+
+
+def _load_benchmark_closes(path: Path) -> list[tuple[date, float]]:
+    rows: list[tuple[date, float]] = []
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if not {"session", "nifty_close"}.issubset(set(reader.fieldnames or ())):
+            raise ValueError("benchmark_csv_requires_session_and_nifty_close")
+        for line_number, row in enumerate(reader, start=2):
+            try:
+                session = date.fromisoformat(str(row["session"]))
+                close = float(row["nifty_close"])
+            except (TypeError, ValueError, KeyError) as exc:
+                raise ValueError(f"invalid_benchmark_csv_row:{line_number}") from exc
+            rows.append((session, close))
     return rows
 
 
