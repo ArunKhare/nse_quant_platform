@@ -67,7 +67,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--india-vix-csv", required=True, type=Path)
     parser.add_argument("--medallion-db", type=Path)
     parser.add_argument("--output", type=Path, default=Path("data/research/nifty_regime_calibration.csv"))
-    parser.add_argument("--manifest", type=Path, default=Path("data/research/nifty_regime_sources.json"))
+    parser.add_argument("--manifest", type=Path, default=Path("data/research/nifty_regime_sources.json"))\n    parser.add_argument("--benchmark-output", type=Path, default=Path("data/research/nifty_benchmark_closes.csv"))
     parser.add_argument("--as-of", type=datetime.fromisoformat)
     parser.add_argument("--iv-lookback-sessions", type=int, default=252)
     parser.add_argument("--iv-min-observations", type=int, default=30)
@@ -313,7 +313,7 @@ def export(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         "first_session":output[0]["session"] if output else None,
         "last_session":output[-1]["session"] if output else None,
         "missing_feature_session_counts":dict(sorted(missing.items())),
-        "output_csv":{"path":str(args.output),"sha256":_file_sha(args.output),"rows":len(output)},
+        "output_csv":{"path":str(args.output),"sha256":_file_sha(args.output),"rows":len(output)},\n        "benchmark_closes_csv":{"path":str(args.benchmark_output),"sha256":_file_sha(args.benchmark_output),"rows":len(closes)},
         "sources":{
             "medallion_db":{"path":str(db_path),"read_only":True,"sha256":_file_sha(db_path)},
             "silver_candles":candle_manifest,
@@ -347,7 +347,7 @@ def main() -> int:
     print(f"complete_sessions={manifest['complete_sessions_exported']}")
     print(f"minimum_required_sessions={manifest['minimum_complete_sessions']}")
     print(f"csv={args.output}")
-    print(f"manifest={args.manifest}")
+    print(f"manifest={args.manifest}")\n    print(f"benchmark_closes={args.benchmark_output}")
     return status
 
 
