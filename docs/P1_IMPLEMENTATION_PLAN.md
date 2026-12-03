@@ -1983,6 +1983,7 @@ Focused acceptance:
 `uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/research/test_medallion_research_readiness.py -q`
 plus Ruff, mypy for the changed research/data-platform modules, full repository
 `pytest -q` and `git diff --check`. Target-Windows QA is pending.
+
 ### 3.18 MD-03 — OOS fold feasibility and effective-dated cost audit (preflight v9)
 
 The existing OOS cohort builder and cost calculator are now connected to the
@@ -2018,6 +2019,9 @@ path.
 - Optional `--cost-schedule-csv` supplies the effective-dated,
   source-attributed rate schedule to inspect against the existing
   `trade_leg_fills.csv` and `trades.csv` in `--backtest-artifact-dir`.
+  For the native BacktestEngine trade schema, mark-current status is derived
+  from `last_marked_at == closed_at`; an explicit outcome-label flag, when
+  present, is also honored.
 - The audit reuses `oos_outcome_cohorts.calculate_modeled_trade_costs` and
   requires the existing charge contract: brokerage, STT, exchange
   transaction charges, stamp duty, SEBI, GST and exit slippage.
