@@ -190,6 +190,7 @@ def _build_decision_context_audit(
         "strategy_projection_status": strategy_projection_status,
         "strategy_context_projection": strategy_projection,
         "decision_eligibility_asserted": False,
+        "execution_authorized": False,
         "legacy_analytics_read": legacy_analytics_read,
     }
 
