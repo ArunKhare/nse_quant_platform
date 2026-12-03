@@ -100,7 +100,7 @@ def _fill(phase: str) -> dict[str, str]:
 def _rates() -> list[dict[str, str]]:
     rows = []
     specs = {
-        "BROKERAGE": ("FLAT_PER_ORDER", "20", ""),
+        "BROKERAGE": ("TURNOVER_PERCENT_CAPPED", "0.03", ""),
         "STT": ("TURNOVER_PERCENT", "0.1", ""),
         "EXCHANGE_TRANSACTION": ("TURNOVER_PERCENT", "0.03", ""),
         "STAMP_DUTY": ("TURNOVER_PERCENT", "0.003", ""),
@@ -127,6 +127,7 @@ def _rates() -> list[dict[str, str]]:
                     "order_side": side,
                     "calculation_basis": basis,
                     "rate": side_rate,
+                    "cap_amount": "20" if code == "BROKERAGE" else "",
                     "taxable_base_codes": taxable,
                     "schedule_version": "nse-options-costs-v1",
                     "source_name": "test-source",
