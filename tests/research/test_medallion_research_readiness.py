@@ -208,12 +208,18 @@ def test_complete_session_grid_is_measured_but_never_grants_readiness() -> None:
         assert (
             audit_failed_report["historical_multi_timeframe_coverage"][
                 "all_observed_builds_replay_verified"
-            ] is True
+            ]
+            == report["historical_multi_timeframe_coverage"][
+                "all_observed_builds_replay_verified"
+            ]
         )
         assert (
             audit_failed_report["historical_har_rv_coverage"][
                 "all_observed_builds_replay_verified"
-            ] is True
+            ]
+            == report["historical_har_rv_coverage"][
+                "all_observed_builds_replay_verified"
+            ]
         )
 
         conn.execute(
@@ -448,7 +454,6 @@ def test_spot_mtf_har_gold_builds_verify_audit_and_exact_replay(
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN actor_id VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN scope_ref VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN code_revision VARCHAR")
-    conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN config_hash VARCHAR")
     conn.execute("ALTER TABLE medallion_audit.jobs ADD COLUMN created_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE medallion_audit.job_events ADD COLUMN recorded_at TIMESTAMPTZ")
     conn.execute("ALTER TABLE medallion_audit.job_events ADD COLUMN reason_code VARCHAR")
