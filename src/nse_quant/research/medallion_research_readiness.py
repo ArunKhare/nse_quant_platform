@@ -14,6 +14,8 @@ from nse_quant.data_platform.medallion_instrument_registry import INGEST_COMMAND
 from nse_quant.data_platform.medallion_native_option_chain_bronze import read_recording_owner
 from nse_quant.data_platform.medallion_native_option_chain_silver import (
     COMMAND as NATIVE_OPTION_CHAIN_NORMALIZE_COMMAND,
+)
+from nse_quant.data_platform.medallion_native_option_chain_silver import (
     PREVIOUS_VERSION as NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import derive_records
@@ -381,7 +383,6 @@ def _candle_coverage(
     }
 
 
-
 def _option_chain_coverage(
     conn: Any,
     *,
@@ -406,9 +407,7 @@ def _option_chain_coverage(
         ("medallion_audit", "job_events"),
     }
     missing_tables = sorted(
-        f"{schema}.{table}"
-        for schema, table in required_tables
-        if not _table_exists(conn, schema, table)
+        f"{schema}.{table}" for schema, table in required_tables if not _table_exists(conn, schema, table)
     )
     if missing_tables:
         return {
@@ -425,20 +424,45 @@ def _option_chain_coverage(
     receipt_columns = _columns(conn, "silver", "native_option_chain_session_receipts")
     quote_columns = _columns(conn, "silver", "native_option_quotes")
     required_snapshot_columns = {
-        "capture_event_id", "source_observation_id", "revision_id", "envelope_hash",
-        "payload_hash", "recording_fingerprint", "capture_session_id", "snapshot_id",
-        "source_label", "snapshot_ts", "underlying", "expiry", "source_payload",
-        "recorded_at", "job_id", "publication_asserted", "decision_eligibility_asserted",
+        "capture_event_id",
+        "source_observation_id",
+        "revision_id",
+        "envelope_hash",
+        "payload_hash",
+        "recording_fingerprint",
+        "capture_session_id",
+        "snapshot_id",
+        "source_label",
+        "snapshot_ts",
+        "underlying",
+        "expiry",
+        "source_payload",
+        "recorded_at",
+        "job_id",
+        "publication_asserted",
+        "decision_eligibility_asserted",
     }
     required_receipt_columns = {
-        "capture_session_id", "parent_job_id", "job_id", "lineage_sha256",
-        "source_snapshots", "source_observations", "publication_asserted",
+        "capture_session_id",
+        "parent_job_id",
+        "job_id",
+        "lineage_sha256",
+        "source_snapshots",
+        "source_observations",
+        "publication_asserted",
         "decision_eligibility_asserted",
     }
     required_quote_columns = {
-        "source_observation_id", "revision_id", "capture_event_id", "underlying",
-        "expiry", "snapshot_ts", "recorded_at", "job_id",
-        "publication_asserted", "decision_eligibility_asserted",
+        "source_observation_id",
+        "revision_id",
+        "capture_event_id",
+        "underlying",
+        "expiry",
+        "snapshot_ts",
+        "recorded_at",
+        "job_id",
+        "publication_asserted",
+        "decision_eligibility_asserted",
     }
     if (
         not required_snapshot_columns <= snapshot_columns
@@ -461,24 +485,53 @@ def _option_chain_coverage(
     audit_job_columns = _columns(conn, "medallion_audit", "jobs")
     audit_event_columns = _columns(conn, "medallion_audit", "job_events")
     required_bronze_event_columns = {
-        "capture_event_id", "envelope_hash", "ingest_sequence", "source",
-        "capture_session_id", "source_record_id", "received_at", "recorded_at",
-        "exchange_ts", "payload", "payload_hash", "payload_format", "origin_kind",
-        "envelope_json", "first_batch_key", "first_job_id",
+        "capture_event_id",
+        "envelope_hash",
+        "ingest_sequence",
+        "source",
+        "capture_session_id",
+        "source_record_id",
+        "received_at",
+        "recorded_at",
+        "exchange_ts",
+        "payload",
+        "payload_hash",
+        "payload_format",
+        "origin_kind",
+        "envelope_json",
+        "first_batch_key",
+        "first_job_id",
     }
     required_bronze_batch_columns = {
-        "batch_key", "batch_fingerprint", "input_file_hash", "input_events",
-        "inserted_variants", "exact_retries", "conflict_variants", "last_sequence",
-        "job_id", "committed_at",
+        "batch_key",
+        "batch_fingerprint",
+        "input_file_hash",
+        "input_events",
+        "inserted_variants",
+        "exact_retries",
+        "conflict_variants",
+        "last_sequence",
+        "job_id",
+        "committed_at",
     }
     required_bronze_artifact_columns = {"artifact_hash", "artifact_bytes", "first_job_id", "recorded_at"}
     required_capture_receipt_columns = {
-        "capture_session_id", "ingestion_job_id", "manifest_sha256",
-        "segment_count", "record_count", "ingested_at",
+        "capture_session_id",
+        "ingestion_job_id",
+        "manifest_sha256",
+        "segment_count",
+        "record_count",
+        "ingested_at",
     }
     required_audit_job_columns = {
-        "job_id", "parent_job_id", "command_name", "actor_id",
-        "scope_ref", "code_revision", "config_hash", "created_at",
+        "job_id",
+        "parent_job_id",
+        "command_name",
+        "actor_id",
+        "scope_ref",
+        "code_revision",
+        "config_hash",
+        "created_at",
     }
     required_audit_event_columns = {"job_id", "event_index", "state", "recorded_at", "reason_code"}
     incompatible = []
@@ -503,8 +556,9 @@ def _option_chain_coverage(
             "sessions": [],
         }
 
-    migrated_artifacts = conn.execute(
-        """
+    migrated_artifacts = (
+        conn.execute(
+            """
         SELECT 1
         FROM bronze.event_variants event
         WHERE event.source='native_option_chain_snapshot_artifact'
@@ -514,8 +568,10 @@ def _option_chain_coverage(
           )
         LIMIT 1
         """,
-        [underlying, as_of.astimezone(UTC)],
-    ).fetchone() is not None
+            [underlying, as_of.astimezone(UTC)],
+        ).fetchone()
+        is not None
+    )
     if migrated_artifacts:
         migration_table = "native_iv30_bronze_migrations"
         if not _table_exists(conn, "medallion_audit", migration_table):
@@ -530,9 +586,16 @@ def _option_chain_coverage(
             }
         migration_columns = _columns(conn, "medallion_audit", migration_table)
         required_migration_columns = {
-            "source_capture_event_id", "source_envelope_hash", "source_database_sha256",
-            "source_recording_fingerprint", "source_batch_fingerprint", "target_batch_key",
-            "target_batch_fingerprint", "target_first_job_id", "migration_job_id", "status",
+            "source_capture_event_id",
+            "source_envelope_hash",
+            "source_database_sha256",
+            "source_recording_fingerprint",
+            "source_batch_fingerprint",
+            "target_batch_key",
+            "target_batch_fingerprint",
+            "target_first_job_id",
+            "migration_job_id",
+            "status",
         }
         if not required_migration_columns <= migration_columns:
             return {
@@ -575,11 +638,17 @@ def _option_chain_coverage(
 
     expected_days = {session.session_date for session in sessions}
     by_day: dict[date, dict[str, Any]] = {
-        day: {"snapshot_count": 0, "quote_count": 0, "verified_snapshot_count": 0,
-              "failed_snapshot_count": 0, "capture_session_ids": set(), "reasons": []}
+        day: {
+            "snapshot_count": 0,
+            "quote_count": 0,
+            "verified_snapshot_count": 0,
+            "failed_snapshot_count": 0,
+            "capture_session_ids": set(),
+            "reasons": [],
+        }
         for day in expected_days
     }
-    by_session: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
+    _by_session: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
     quote_rows = conn.execute(
         """
         SELECT capture_event_id, source_observation_id, revision_id, job_id
@@ -609,8 +678,7 @@ def _option_chain_coverage(
         quotes_by_event[str(quote[0])].append(quote)
     snapshot_event_ids = {str(row[0]) for row in rows}
     unmatched_quote_count = sum(
-        len(items) for event_id, items in quotes_by_event.items()
-        if event_id not in snapshot_event_ids
+        len(items) for event_id, items in quotes_by_event.items() if event_id not in snapshot_event_ids
     )
 
     verified_snapshots = 0
@@ -618,10 +686,23 @@ def _option_chain_coverage(
     verified_quotes = 0
     for row in rows:
         (
-            event_id, source_observation_id, revision_id, envelope_hash, payload_hash,
-            recording_fingerprint, capture_session_id, snapshot_id, source_label,
-            snapshot_ts, row_underlying, _expiry, source_payload, _recorded_at,
-            job_id, publication_asserted, eligibility,
+            event_id,
+            source_observation_id,
+            revision_id,
+            envelope_hash,
+            payload_hash,
+            recording_fingerprint,
+            capture_session_id,
+            snapshot_id,
+            source_label,
+            snapshot_ts,
+            row_underlying,
+            _expiry,
+            source_payload,
+            _recorded_at,
+            job_id,
+            publication_asserted,
+            eligibility,
         ) = row
         if not isinstance(snapshot_ts, datetime) or snapshot_ts.tzinfo is None:
             raise ValueError("OPTION_CHAIN_SNAPSHOT_TIMESTAMP_MUST_BE_AWARE")
@@ -640,10 +721,10 @@ def _option_chain_coverage(
                 or not isinstance(source_payload, (bytes, bytearray))
                 or hashlib.sha256(bytes(source_payload)).hexdigest() != payload_hash
                 or snapshot_id != payload_hash
-                or source_observation_id != hashlib.sha256(
-                    _canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id])
-                ).hexdigest()
-                or revision_id != hashlib.sha256(
+                or source_observation_id
+                != hashlib.sha256(_canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id])).hexdigest()
+                or revision_id
+                != hashlib.sha256(
                     _canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id, envelope_hash, payload_hash])
                 ).hexdigest()
             ):
@@ -673,19 +754,21 @@ def _option_chain_coverage(
                             _canonical([NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id, ordinal])
                         ).hexdigest(),
                         hashlib.sha256(
-                            _canonical([
-                                NATIVE_OPTION_CHAIN_PREVIOUS_VERSION, event_id,
-                                envelope_hash, payload_hash, ordinal,
-                            ])
+                            _canonical(
+                                [
+                                    NATIVE_OPTION_CHAIN_PREVIOUS_VERSION,
+                                    event_id,
+                                    envelope_hash,
+                                    payload_hash,
+                                    ordinal,
+                                ]
+                            )
                         ).hexdigest(),
                     )
                 )
             actual_quotes = quotes_by_event.get(str(event_id), [])
             actual_quote_ids = {(str(item[1]), str(item[2])) for item in actual_quotes}
-            if (
-                actual_quote_ids != expected_quote_ids
-                or any(str(item[3]) != str(job_id) for item in actual_quotes)
-            ):
+            if actual_quote_ids != expected_quote_ids or any(str(item[3]) != str(job_id) for item in actual_quotes):
                 raise ValueError("OPTION_CHAIN_SILVER_QUOTE_REVISION_SET_MISMATCH")
             receipt = conn.execute(
                 """
@@ -747,7 +830,7 @@ def _option_chain_coverage(
             report["failed_snapshot_count"] += 1
             report["reasons"].append(str(exc)[:160])
 
-    for day, report in by_day.items():
+    for _day, report in by_day.items():
         report["capture_session_ids"] = sorted(report["capture_session_ids"])
         report["reasons"] = sorted(set(report["reasons"]))
         report["all_observed_snapshots_verified"] = (
@@ -773,8 +856,7 @@ def _option_chain_coverage(
         "verified_quote_count": verified_quotes,
         "failed_snapshot_count": failed_snapshots,
         "all_observed_snapshots_replay_verified": (
-            bool(rows) and failed_snapshots == 0 and verified_snapshots == len(rows)
-            and unmatched_quote_count == 0
+            bool(rows) and failed_snapshots == 0 and verified_snapshots == len(rows) and unmatched_quote_count == 0
         ),
         "capture_completeness_asserted": False,
         "missing_sessions_are_diagnostic_only": True,
@@ -787,8 +869,10 @@ def _option_chain_coverage(
             "decision_eligibility_asserted": False,
         },
         "reason": (
-            None if rows and failed_snapshots == 0 and unmatched_quote_count == 0
-            else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS" if not rows and total_quotes == 0
+            None
+            if rows and failed_snapshots == 0 and unmatched_quote_count == 0
+            else "NO_NATIVE_OPTION_CHAIN_OBSERVATIONS"
+            if not rows and total_quotes == 0
             else "NATIVE_OPTION_QUOTES_WITHOUT_MATCHING_SILVER_SNAPSHOT"
             if unmatched_quote_count
             else "ONE_OR_MORE_NATIVE_OPTION_CHAIN_SNAPSHOTS_FAILED_REPLAY_OR_LINEAGE"
@@ -807,6 +891,7 @@ def _option_chain_coverage(
             for day, item in sorted(by_day.items())
         ],
     }
+
 
 def build_research_preflight_report(
     conn: Any,
