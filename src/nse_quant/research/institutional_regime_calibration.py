@@ -176,6 +176,7 @@ def _fold_report(
     *,
     fold_id: int,
     all_observations: list[CalibrationObservation],
+    benchmark_closes: list[tuple[date, float]] | None,
 ) -> dict[str, Any]:
     train_ivp = [row.ivp for row in train]
     train_term = [row.iv30_minus_iv90 for row in train]
@@ -398,6 +399,7 @@ def build_institutional_regime_calibration_report(
     training_sessions: int = DEFAULT_TRAINING_SESSIONS,
     test_sessions: int = DEFAULT_TEST_SESSIONS,
     step_sessions: int = DEFAULT_STEP_SESSIONS,
+    benchmark_closes: list[tuple[date, float]] | None = None,
 ) -> dict[str, Any]:
     """Build a chronological rolling-window report; thresholds remain unchanged."""
     report: dict[str, Any] = {
@@ -432,6 +434,13 @@ def build_institutional_regime_calibration_report(
         invalid = "calibration_underlying_must_be_NIFTY"
     if training_sessions < max(HAR_TRAINING_WINDOW + 22, 324) or test_sessions < 21 or step_sessions < test_sessions:
         invalid = "invalid_fold_configuration"
+    if benchmark_closes is not None:
+        benchmark_sessions = [item[0] for item in benchmark_closes]
+        if (
+            benchmark_sessions != sorted(set(benchmark_sessions))
+            or any(not _finite(close) or close <= 0 for _session, close in benchmark_closes)
+        ):
+            invalid = "invalid_nifty_benchmark_session_series"
     if invalid:
         report["status"] = "INSUFFICIENT_OR_INVALID_EVIDENCE"
         report["reason"] = invalid
@@ -449,6 +458,7 @@ def build_institutional_regime_calibration_report(
                 observations[test_start:test_end],
                 fold_id=len(folds),
                 all_observations=observations,
+                benchmark_closes=benchmark_closes,
             )
         )
         start += step_sessions
