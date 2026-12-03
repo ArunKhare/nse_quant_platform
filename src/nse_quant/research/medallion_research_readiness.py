@@ -1638,6 +1638,7 @@ def _institutional_regime_coverage(
 
 
 MAX_HISTORICAL_FEATURE_GOLD_BUILDS = 5_000
+MAX_HISTORICAL_FEATURE_GOLD_SOURCE_ROWS = 2_000_000
 READ_ONLY_REPLAY_ACTOR = "medallion-research-preflight"
 READ_ONLY_REPLAY_REVISION = "read-only-exact-replay"
 
@@ -1694,6 +1695,57 @@ def _verify_feature_gold_audit(
         for clock in clocks
     ) or clocks != sorted(clocks):
         raise ValueError("FEATURE_GOLD_AUDIT_CLOCK_INVALID")
+
+
+
+
+def _verify_feature_candle_source_lineage(conn: Any, source_pins: object) -> int:
+    """Verify every pinned Silver normalization job has successful ingest lineage."""
+    if not isinstance(source_pins, list):
+        raise ValueError("FEATURE_GOLD_SOURCE_PINS_INVALID")
+    job_ids: set[str] = set()
+    for pin in source_pins:
+        if (
+            not isinstance(pin, list) or len(pin) != 11
+            or any(not isinstance(value, str) for value in pin)
+        ):
+            raise ValueError("FEATURE_GOLD_SOURCE_PIN_ROW_INVALID")
+        job_ids.add(pin[10])
+    if not job_ids:
+        raise ValueError("FEATURE_GOLD_SOURCE_PINS_EMPTY")
+    ordered = sorted(job_ids)
+    verified: set[str] = set()
+    for offset in range(0, len(ordered), 500):
+        batch = ordered[offset:offset + 500]
+        placeholders = ",".join("?" for _ in batch)
+        rows = conn.execute(
+            f"""
+            SELECT normalization.job_id
+            FROM medallion_audit.jobs normalization
+            WHERE normalization.job_id IN ({placeholders})
+              AND normalization.command_name=?
+              AND (
+                SELECT event.state FROM medallion_audit.job_events event
+                WHERE event.job_id=normalization.job_id
+                ORDER BY event.event_index DESC LIMIT 1
+              )='SUCCEEDED'
+              AND EXISTS (
+                SELECT 1 FROM medallion_audit.jobs ingestion
+                WHERE ingestion.job_id=normalization.parent_job_id
+                  AND ingestion.command_name=?
+                  AND (
+                    SELECT event.state FROM medallion_audit.job_events event
+                    WHERE event.job_id=ingestion.job_id
+                    ORDER BY event.event_index DESC LIMIT 1
+                  )='SUCCEEDED'
+              )
+            """,
+            [*batch, NORMALIZE_COMMAND, INGEST_COMMAND],
+        ).fetchall()
+        verified.update(str(row[0]) for row in rows)
+    if verified != job_ids:
+        raise ValueError("FEATURE_GOLD_SOURCE_INGEST_NORMALIZATION_LINEAGE_INVALID")
+    return len(verified)
 
 
 def _historical_feature_gold_coverage(
@@ -1760,6 +1812,28 @@ def _historical_feature_gold_coverage(
             "source_completeness_asserted": False,
             "reason": "FEATURE_GOLD_TABLE_SCHEMA_MISMATCH", "sessions": [],
         }
+    if not _table_exists(conn, "silver", "market_candles_1m"):
+        return {
+            "source_available": False, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "SILVER_MARKET_CANDLES_1M_NOT_PRESENT",
+            "missing_tables": ["silver.market_candles_1m"], "sessions": [],
+        }
+    required_silver = {
+        "source_observation_id", "revision_id", "payload_hash", "capture_event_id",
+        "envelope_hash", "capture_session_id", "source_record_id", "candle_ts",
+        "received_at", "recorded_at", "job_id", "source_payload", "symbol",
+        "instrument_token", "interval", "source", "origin_kind", "publication_asserted",
+        "decision_eligibility_asserted", "open", "high", "low", "close", "volume",
+    }
+    if not required_silver <= _columns(conn, "silver", "market_candles_1m"):
+        return {
+            "source_available": True, "schema_compatible": False,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "SILVER_MARKET_CANDLES_1M_SCHEMA_MISMATCH", "sessions": [],
+        }
     if not (
         _table_exists(conn, "medallion_audit", "jobs")
         and _table_exists(conn, "medallion_audit", "job_events")
@@ -1798,9 +1872,22 @@ def _historical_feature_gold_coverage(
         base_where += " AND instrument_token=?"
         base_params.append(selected_token)
     count_row = conn.execute(
-        f'SELECT count(*) FROM "gold"."{table}" WHERE {base_where}', base_params
+        f'SELECT count(*),coalesce(sum(source_row_count),0) '
+        f'FROM "gold"."{table}" WHERE {base_where}',
+        base_params,
     ).fetchone()
     candidate_count = int(count_row[0]) if count_row else 0
+    candidate_source_rows = int(count_row[1]) if count_row else 0
+    if candidate_source_rows > MAX_HISTORICAL_FEATURE_GOLD_SOURCE_ROWS:
+        return {
+            "source_available": True, "schema_compatible": True,
+            "build_query_bounded": False, "candidate_build_count": candidate_count,
+            "candidate_source_row_count": candidate_source_rows,
+            "max_source_row_count": MAX_HISTORICAL_FEATURE_GOLD_SOURCE_ROWS,
+            "all_observed_builds_replay_verified": False,
+            "source_completeness_asserted": False,
+            "reason": "FEATURE_GOLD_SOURCE_ROW_BUDGET_EXCEEDED", "sessions": [],
+        }
     if candidate_count > MAX_HISTORICAL_FEATURE_GOLD_BUILDS:
         return {
             "source_available": True, "schema_compatible": True,
@@ -1902,6 +1989,9 @@ def _historical_feature_gold_coverage(
                 raise ValueError("FEATURE_GOLD_IMMUTABLE_RECORD_MISMATCH")
             if family != "spot_features" and stored.get("knowledge_cutoff") != knowledge:
                 raise ValueError("FEATURE_GOLD_KNOWLEDGE_CUTOFF_RECORD_MISMATCH")
+            if len(stored.get("source_pins", [])) != stored.get("source_row_count"):
+                raise ValueError("FEATURE_GOLD_SOURCE_PIN_COUNT_MISMATCH")
+            _verify_feature_candle_source_lineage(conn, stored.get("source_pins"))
             if family == "multi_timeframe":
                 if not isinstance(timeframe_key, str) or not timeframe_key:
                     raise ValueError("MULTI_TIMEFRAME_BUILD_SCOPE_INVALID")
@@ -1946,6 +2036,7 @@ def _historical_feature_gold_coverage(
     return {
         "source_available": True, "schema_compatible": True,
         "build_query_bounded": True, "candidate_build_count": candidate_count,
+        "candidate_source_row_count": candidate_source_rows,
         "observed_build_count": observed, "verified_build_count": verified,
         "failed_build_count": failed,
         "out_of_scope_build_count": out_of_scope,
