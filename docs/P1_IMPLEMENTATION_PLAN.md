@@ -1445,3 +1445,30 @@ schedule row into Python dictionaries on each owner cycle. The decision-context
 cache is bounded to 1,000 records, evicts expired records and uses LRU
 replacement; relay polling, receipt writes and cache refresh remain in the
 background worker.
+
+### MD-03 research validation — NIFTY forward-return benchmark
+
+The institutional-regime walk-forward report accepts an optional
+`nifty_close` value on each completed-session calibration observation. When
+present, it reports 1-, 5-, 10- and 21-session forward NIFTY close-to-close
+returns for each out-of-sample test fold. These values are outcome labels only:
+they are not available to the contemporaneous feature set, threshold selection,
+or paper-loop decision path.
+
+Each horizon reports available and unavailable label counts, mean and median
+return, and positive-return fraction. A return is omitted when either endpoint
+close is missing or the requested future observation is outside the available
+history. The CSV runner accepts the optional `nifty_close` column; existing
+CSV inputs without it remain compatible and produce unavailable benchmark
+labels.
+
+This is a report-level calculation, not yet proof of governed source
+provenance. The input close series must be populated from complete, point-in-time
+NIFTY sessions in canonical Medallion Silver, with the source revision and
+candle manifest pinned in the upstream source manifest. The legacy
+`spot_candles` / `option_stream` exporter is not accepted as the source for
+this benchmark. Source-loader integration, strategy target/stop outcome
+classification, P&L validation, evidence-family correlation/ablation, and
+operational acceptance remain open. No eligibility, threshold, or execution
+authority is changed.
+
