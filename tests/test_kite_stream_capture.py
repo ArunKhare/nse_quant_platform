@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 from nse_quant.core.trading_calendar import NSETradingCalendar, SpecialSession
 from nse_quant.market_data.kite_stream import (
-    _provider_candle_poll_window,
     _provider_candle_empty_response_status,
+    _provider_candle_poll_window,
     _stamp_snapshot_batch,
 )
 
