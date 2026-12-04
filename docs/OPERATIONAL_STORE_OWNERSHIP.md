@@ -497,7 +497,7 @@ not synthesize daily candles or claim spot-feature/market-state publication.
 
 ### 3.9.1 Provider 1m polling session guard
 
-The capture-only provider 1m polling loop now uses the configured
+The Kite provider 1m polling loop now uses the configured
 `trading_calendar` (including configured holidays and special sessions).
 It requests only completed candles whose polling window is bounded by the
 active NSE session. A short close grace equal to the configured polling
