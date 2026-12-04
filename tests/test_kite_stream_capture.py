@@ -116,19 +116,29 @@ def test_provider_candle_poll_window_allows_only_bounded_close_grace() -> None:
     calendar = NSETradingCalendar()
     tz = ZoneInfo("Asia/Kolkata")
     assert _provider_candle_poll_window(
-        datetime(2026, 12, 4, 15, 31, tzinfo=tz), calendar, close_grace_seconds=60
+        datetime(2026, 12, 4, 15, 31, 30, tzinfo=tz),
+        calendar,
+        close_grace_seconds=60,
     ) == (
         datetime(2026, 12, 4, 15, 24, tzinfo=tz),
         datetime(2026, 12, 4, 15, 29, tzinfo=tz),
     )
     assert _provider_candle_poll_window(
-        datetime(2026, 12, 4, 15, 32, tzinfo=tz), calendar, close_grace_seconds=60
+        datetime(2026, 12, 4, 15, 32, tzinfo=tz),
+        calendar,
+        close_grace_seconds=60,
     ) is None
 
 
 def test_provider_candle_response_status_distinguishes_empty_and_unusable_rows() -> None:
-    assert _provider_candle_response_status(provider_rows_returned=0, unseen_count=0) == "EMPTY_PROVIDER_RESPONSE"
-    assert _provider_candle_response_status(provider_rows_returned=3, unseen_count=0) == "NO_COMPLETED_CANDLES"
+    assert (
+        _provider_candle_response_status(provider_rows_returned=0, unseen_count=0)
+        == "EMPTY_PROVIDER_RESPONSE"
+    )
+    assert (
+        _provider_candle_response_status(provider_rows_returned=3, unseen_count=0)
+        == "NO_COMPLETED_CANDLES"
+    )
     assert _provider_candle_response_status(provider_rows_returned=3, unseen_count=2) == "RUNNING"
 
 
@@ -137,3 +147,11 @@ def test_provider_candle_response_status_rejects_inconsistent_counts() -> None:
 
     with pytest.raises(ValueError, match="response_counts_invalid"):
         _provider_candle_response_status(provider_rows_returned=1, unseen_count=2)
+
+
+
+def test_provider_candle_poll_window_rejects_naive_clock() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="timezone_aware"):
+        _provider_candle_poll_window(datetime(2026, 12, 4, 10, 0), NSETradingCalendar())
