@@ -805,7 +805,8 @@ def main() -> int:
                     else:
                         print(
                             f"Capture-only warm-up {provider.underlying} {interval}: "
-                            f"journaled={historical_candle_capture.submitted_count if historical_candle_capture is not None else 0}"
+                            "journaled="
+                            f"{historical_candle_capture.submitted_count if historical_candle_capture is not None else 0}"
                         )
             if store is not None:
                 store.refresh_latest_spot_feature(
