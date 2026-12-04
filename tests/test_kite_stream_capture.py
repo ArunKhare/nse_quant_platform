@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from types import SimpleNamespace
 
-from nse_quant.market_data.kite_stream import _stamp_snapshot_batch
+from nse_quant.core.trading_calendar import NSETradingCalendar, SpecialSession
+from nse_quant.market_data.kite_stream import (
+    _provider_candle_poll_window,
+    _provider_candle_response_status,
+    _stamp_snapshot_batch,
+)
 
 
 def test_snapshot_batch_uses_one_timestamp_for_all_expiries() -> None:
@@ -51,3 +56,84 @@ def test_legacy_operational_store_remains_explicit_opt_in(monkeypatch) -> None:
 
     assert kite_stream._open_operational_store(capture_only=False) is expected
     assert calls == [True]
+
+
+def test_provider_candle_poll_window_is_bounded_to_regular_nse_session() -> None:
+    from zoneinfo import ZoneInfo
+
+    calendar = NSETradingCalendar()
+    tz = ZoneInfo("Asia/Kolkata")
+    window = _provider_candle_poll_window(datetime(2026, 12, 4, 10, 0, tzinfo=tz), calendar)
+    assert window == (
+        datetime(2026, 12, 4, 9, 54, tzinfo=tz),
+        datetime(2026, 12, 4, 9, 59, tzinfo=tz),
+    )
+
+
+def test_provider_candle_poll_window_skips_before_open_and_waits_for_completed_bar() -> None:
+    from zoneinfo import ZoneInfo
+
+    calendar = NSETradingCalendar()
+    tz = ZoneInfo("Asia/Kolkata")
+    assert _provider_candle_poll_window(datetime(2026, 12, 4, 9, 15, tzinfo=tz), calendar) is None
+    assert _provider_candle_poll_window(datetime(2026, 12, 4, 9, 16, tzinfo=tz), calendar) is None
+    assert _provider_candle_poll_window(datetime(2026, 12, 4, 8, 59, tzinfo=tz), calendar) is None
+
+
+def test_provider_candle_poll_window_skips_weekends_and_configured_holidays() -> None:
+    from zoneinfo import ZoneInfo
+
+    calendar = NSETradingCalendar(closed_dates={date(2026, 12, 4)})
+    tz = ZoneInfo("Asia/Kolkata")
+    assert _provider_candle_poll_window(datetime(2026, 12, 4, 10, 0, tzinfo=tz), calendar) is None
+    assert _provider_candle_poll_window(datetime(2026, 12, 5, 10, 0, tzinfo=tz), calendar) is None
+
+
+def test_provider_candle_poll_window_honors_configured_special_session() -> None:
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Asia/Kolkata")
+    calendar = NSETradingCalendar(
+        special_sessions=[
+            SpecialSession(
+                session_date=date(2026, 12, 6),
+                open_time=time(9, 0),
+                close_time=time(10, 0),
+                session_type="SPECIAL",
+            )
+        ]
+    )
+    window = _provider_candle_poll_window(datetime(2026, 12, 6, 9, 10, tzinfo=tz), calendar)
+    assert window == (
+        datetime(2026, 12, 6, 9, 4, tzinfo=tz),
+        datetime(2026, 12, 6, 9, 9, tzinfo=tz),
+    )
+
+
+def test_provider_candle_poll_window_allows_only_bounded_close_grace() -> None:
+    from zoneinfo import ZoneInfo
+
+    calendar = NSETradingCalendar()
+    tz = ZoneInfo("Asia/Kolkata")
+    assert _provider_candle_poll_window(
+        datetime(2026, 12, 4, 15, 31, tzinfo=tz), calendar, close_grace_seconds=60
+    ) == (
+        datetime(2026, 12, 4, 15, 24, tzinfo=tz),
+        datetime(2026, 12, 4, 15, 29, tzinfo=tz),
+    )
+    assert _provider_candle_poll_window(
+        datetime(2026, 12, 4, 15, 32, tzinfo=tz), calendar, close_grace_seconds=60
+    ) is None
+
+
+def test_provider_candle_response_status_distinguishes_empty_and_unusable_rows() -> None:
+    assert _provider_candle_response_status(provider_rows_returned=0, unseen_count=0) == "EMPTY_PROVIDER_RESPONSE"
+    assert _provider_candle_response_status(provider_rows_returned=3, unseen_count=0) == "NO_COMPLETED_CANDLES"
+    assert _provider_candle_response_status(provider_rows_returned=3, unseen_count=2) == "RUNNING"
+
+
+def test_provider_candle_response_status_rejects_inconsistent_counts() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="response_counts_invalid"):
+        _provider_candle_response_status(provider_rows_returned=1, unseen_count=2)
