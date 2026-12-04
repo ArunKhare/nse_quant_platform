@@ -318,12 +318,10 @@ def _provider_candle_poll_window(
     return poll_start, poll_end
 
 
-def _provider_candle_response_status(*, provider_rows_returned: int, unseen_count: int) -> str:
+def _provider_candle_empty_response_status(*, provider_rows_returned: int) -> str:
     """Distinguish an empty provider response from returned but unusable rows."""
-    if provider_rows_returned < 0 or unseen_count < 0 or unseen_count > provider_rows_returned:
-        raise ValueError("provider_candle_response_counts_invalid")
-    if unseen_count:
-        return "RUNNING"
+    if provider_rows_returned < 0:
+        raise ValueError("provider_candle_response_count_invalid")
     return "EMPTY_PROVIDER_RESPONSE" if provider_rows_returned == 0 else "NO_COMPLETED_CANDLES"
 
 
@@ -1026,10 +1024,7 @@ def main() -> int:
                                     print(f"Journaled provider 1m candles: {submitted}")
                                 else:
                                     historical_candle_capture_status = {
-                                        "status": _provider_candle_response_status(
-                                            provider_rows_returned=len(fetched),
-                                            unseen_count=len(unseen),
-                                        ),
+                                        "status": _provider_candle_empty_response_status(provider_rows_returned=len(fetched)),
                                         "interval": "1m",
                                         "requested_from": poll_start.isoformat(),
                                         "requested_to": poll_end.isoformat(),
