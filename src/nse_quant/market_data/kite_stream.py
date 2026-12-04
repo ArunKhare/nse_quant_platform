@@ -1024,7 +1024,9 @@ def main() -> int:
                                     print(f"Journaled provider 1m candles: {submitted}")
                                 else:
                                     historical_candle_capture_status = {
-                                        "status": _provider_candle_empty_response_status(provider_rows_returned=len(fetched)),
+                                        "status": _provider_candle_empty_response_status(
+                                            provider_rows_returned=len(fetched)
+                                        ),
                                         "interval": "1m",
                                         "requested_from": poll_start.isoformat(),
                                         "requested_to": poll_end.isoformat(),
