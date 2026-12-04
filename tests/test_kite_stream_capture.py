@@ -116,7 +116,7 @@ def test_provider_candle_poll_window_allows_only_bounded_close_grace() -> None:
     calendar = NSETradingCalendar()
     tz = ZoneInfo("Asia/Kolkata")
     assert _provider_candle_poll_window(
-        datetime(2026, 12, 4, 15, 31, 30, tzinfo=tz),
+        datetime(2026, 12, 4, 15, 30, 30, tzinfo=tz),
         calendar,
         close_grace_seconds=60,
     ) == (
