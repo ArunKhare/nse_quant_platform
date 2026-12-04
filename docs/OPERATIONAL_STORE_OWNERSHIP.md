@@ -498,19 +498,19 @@ not synthesize daily candles or claim spot-feature/market-state publication.
 ### 3.9.1 Provider 1m polling session guard
 
 The capture-only provider 1m polling loop now uses the configured
-\`trading_calendar\` (including configured holidays and special sessions).
+`trading_calendar` (including configured holidays and special sessions).
 It requests only completed candles whose polling window is bounded by the
 active NSE session. A short close grace equal to the configured polling
 cadence allows collection of the final completed session candle without
 continuing to poll outside the session.
 
-Status distinguishes \`IDLE_OUTSIDE_SESSION\`,
-\`IDLE_WAITING_FOR_COMPLETED_CANDLE\`, \`EMPTY_PROVIDER_RESPONSE\`, and
-\`NO_COMPLETED_CANDLES\`; provider errors remain \`DEGRADED\`, and journal
-submission errors remain \`FAILED\`. Empty provider responses are therefore
-observable rather than being reported as an apparently healthy \`RUNNING\`
+Status distinguishes `IDLE_OUTSIDE_SESSION`,
+`IDLE_WAITING_FOR_COMPLETED_CANDLE`, `EMPTY_PROVIDER_RESPONSE`, and
+`NO_COMPLETED_CANDLES`; provider errors remain `DEGRADED`, and journal
+submission errors remain `FAILED`. Empty provider responses are therefore
+observable rather than being reported as an apparently healthy `RUNNING`
 capture. No candles are synthesized, and the path remains observational with
-\`decision_eligibility_asserted=false\`.
+`decision_eligibility_asserted=false`.
 
 Regression coverage exercises regular-session bounds, pre-open behavior,
 weekends, configured holidays, special sessions, close grace, and empty
