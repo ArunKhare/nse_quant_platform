@@ -306,7 +306,10 @@ def _provider_candle_poll_window(
     ):
         return None
 
-    poll_end = local_now.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    poll_end = min(
+        local_now.replace(second=0, microsecond=0) - timedelta(minutes=1),
+        session.closes_at - timedelta(minutes=1),
+    )
     if poll_end < session.opens_at:
         return None
     poll_start = max(session.opens_at, poll_end - timedelta(minutes=5))
