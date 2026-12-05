@@ -1,6 +1,6 @@
 # Medallion MTF 4h policy and review
 
-**Status:** 4h implementation and structural review complete; empirical Silver coverage review pending.  
+**Status:** 4h implementation and structural review complete; read-only coverage evaluator/CLI implemented; empirical Silver coverage run against the configured store pending.  
 **Policy activation:** disabled.  
 **Decision eligibility:** always false.
 
@@ -57,6 +57,31 @@ This repository review cannot establish whether the user's local `data/medallion
 6. READY / INSUFFICIENT / STALE / SOURCE_QUALITY_FAILED outcomes, with reasons.
 
 The review must not write warmup checkpoints, initialize or publish Gold tables, update runtime schedules, or change policy activation. It must use the same governed calendar and point-in-time source-selection semantics as the production evaluator.
+
+## Read-only review implementation and operator run
+
+The review implementation is:
+
+- `src/nse_quant/data_platform/medallion_mtf_policy_review.py`
+- `scripts/inspect/review_medallion_mtf_policy.py`
+
+It discovers instruments only from the existing active processing registry and delegates every timeframe to the production Silver-backed MTF warmup evaluator. It does not initialize schemas, persist checkpoints, publish Gold, alter schedules or change `medallion.warmup.enabled`. An empty active registry is reported as `BLOCKED / NO_ACTIVE_INSTRUMENTS`, not as a successful zero-row review.
+
+Run from the repository root after focused QA:
+
+```powershell
+poetry run python scripts/inspect/review_medallion_mtf_policy.py --medallion-db data/medallion/medallion.duckdb --as-of 2026-12-04T15:30:00+05:30 --output output/mtf-policy-review.json
+```
+
+Use an actual pinned timestamp appropriate to the data in the local store; the timestamp above is an example only. The database is opened read-only. Keep the JSON report outside the Medallion database. Inspect each active instrument's four timeframe outcomes, source pins, policy hashes, completed-bucket counts and session-quality counters. Do not enable warmup based solely on a synthetic test or a code-level `READY` fixture.
+
+Focused test:
+
+```powershell
+poetry run pytest tests/data_platform/test_medallion_mtf_policy_review.py tests/data_platform/test_medallion_multi_timeframe_warmup.py -q
+```
+
+Then run repository Ruff, mypy, pytest and `git diff --check`. The committed tests use synthetic Silver fixtures to validate report structure, four-timeframe readiness, source-quality failure, empty-scope blocking and absence of database mutation. They do not substitute for the operator run against the actual local unified Silver store.
 
 ## Activation gate
 
