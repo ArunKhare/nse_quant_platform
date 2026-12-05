@@ -1,7 +1,8 @@
 # Market-Data and Native Analytics Migration to Medallion
 
-**Status (2026-12-04):** Migration contract remains authoritative. The supported non-replay paper-loop context-only cutover is implemented and its prior focused QA was user-confirmed passed. Additional final-acceptance regression tests and explicit execution-authority audit projection have now been added; target-Windows QA for these changes is pending. Source migration, full operational acceptance, production cutover authorization and legacy-store retirement remain separate open gates.  
-**Branch baseline:** `feat/md3-decision-context-cutover`  
+**Status (2026-12-05):** On `feat/md03-evidence-calibration`, the supported non-replay paper-loop path uses the receipt-confirmed context cache and `DecisionLoop(context_only_mode=True)`. Focused Windows QA for the context-only consumer, relay and cache was user-confirmed passed on 2026-12-04. The current branch still has no `DecisionEventServer` wired into `scripts/run_paper_loop.py`; the Kite publisher is therefore not a live decision-runtime ingress. Production analytics warmup remains disabled with an empty versioned policy registry. Source-sidecar reconciliation, sustained operational acceptance, strategy eligibility, execution authorization and legacy-store retirement remain separate open gates.  
+**Working branch:** `feat/md03-evidence-calibration`  
+**PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
 **Scope:** Retire the transitional `market_data.duckdb` path and consolidate live/historical market observations and analytical artifacts into the target Medallion store.
 
@@ -29,6 +30,10 @@ The migration preserves the P0 ownership guarantees already implemented:
 The target adds one Medallion store-owner process/service that serializes all writes to `medallion.duckdb`. `kite_stream` must not open that file as a competing writer.
 
 This document is a migration contract. It does not authorize live acquisition, historical backfill, user-data migration, publication eligibility, operational cutover, production trading or live broker execution.
+
+The low-latency event channel is currently a publisher-side transport foundation only. `kite_stream` can publish normalized sequenced ticks when `decision_event_transport.enabled` is configured, but the supported paper runner does not start the authenticated receiver or apply those events to incremental decision hot state. The one-second receipt/cache worker is a context-delivery mechanism, not a tick-to-decision fast path. Do not describe event-driven decision evaluation as implemented until receiver ownership, bounded hot-state application, resynchronization, decision wake-up and fail-closed gap handling are integrated and tested.
+
+The owner-managed analytics warmup evaluator, audited checkpoint store and family adapters are implemented. Production warmup remains intentionally disabled (`medallion.warmup.enabled: false`, `policies: []`) until a reviewed, versioned policy registry and explicit active scope are approved. Do not enable warmup by changing the boolean alone.
 
 ## 2. Locked migration decisions
 
