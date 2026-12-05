@@ -67,13 +67,22 @@ The review implementation is:
 
 It discovers instruments only from the existing active processing registry and delegates every timeframe to the production Silver-backed MTF warmup evaluator. It does not initialize schemas, persist checkpoints, publish Gold, alter schedules or change `medallion.warmup.enabled`. An empty active registry is reported as `BLOCKED / NO_ACTIVE_INSTRUMENTS`, not as a successful zero-row review.
 
-Run from the repository root after focused QA:
+The review reads the active processing registry. If the registry table is absent, do not change the review CLI to create it. Initialize and refresh it through the single-writer owner using the dedicated registry-only operation:
+
+```powershell
+$revision = git rev-parse HEAD
+poetry run python scripts/run_medallion_store_owner.py --code-revision $revision --refresh-instrument-registry-only --disable-native-surface
+```
+
+This operation uses the configured owner database path, takes the owner process lock, initializes the required owner schemas and refreshes the active instrument registry. It does not consume capture sessions, run warmup, publish Gold, acquire native surfaces or build decision context. Review the returned `medallion_db` path; it must be the same file passed to the read-only review. If the refresh returns `BLOCKED`, investigate its reason before continuing. A `RECONCILED` result with zero active instruments is not evidence of MTF coverage; the review will report `BLOCKED / NO_ACTIVE_INSTRUMENTS`.
+
+Run from the repository root after the owner refresh:
 
 ```powershell
 poetry run python scripts/inspect/review_medallion_mtf_policy.py --medallion-db data/medallion/medallion.duckdb --as-of 2026-12-04T15:30:00+05:30 --output output/mtf-policy-review.json
 ```
 
-Use an actual pinned timestamp appropriate to the data in the local store; the timestamp above is an example only. The database is opened read-only. Keep the JSON report outside the Medallion database. Inspect each active instrument's four timeframe outcomes, source pins, policy hashes, completed-bucket counts and session-quality counters. Do not enable warmup based solely on a synthetic test or a code-level `READY` fixture.
+The review CLI now rejects a database path that differs from the path derived from the same loaded settings used by the owner. Use an actual pinned timestamp appropriate to the data in the local store; the timestamp above is an example only. The database is opened read-only. Keep the JSON report outside the Medallion database. Inspect each active instrument's four timeframe outcomes, source pins, policy hashes, completed-bucket counts and session-quality counters. Do not enable warmup based solely on a synthetic test or a code-level `READY` fixture.
 
 Focused test:
 
