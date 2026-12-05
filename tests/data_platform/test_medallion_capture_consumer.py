@@ -13,8 +13,8 @@ import duckdb
 import pytest
 
 from nse_quant.core.constants import IST
-from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.core.settings import MedallionWarmupPolicySettings, MedallionWarmupSettings
+from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
@@ -1246,7 +1246,7 @@ def test_owner_bootstraps_registry_schema_when_calendar_is_unavailable(tmp_path)
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA medallion_audit")
     try:
-        initialize_instrument_processing_registry(conn)
+        consumer_module.initialize_instrument_processing_registry(conn)
         conn.execute(
             """
             INSERT INTO medallion_audit.instrument_processing_registry
