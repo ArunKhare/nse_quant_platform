@@ -1246,6 +1246,19 @@ def test_owner_bootstraps_registry_schema_when_calendar_is_unavailable(tmp_path)
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA medallion_audit")
     try:
+        initialize_instrument_processing_registry(conn)
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.instrument_processing_registry
+                (symbol,instrument_token,source,origin_kind,last_seen_session_date,
+                 last_seen_candle_ts,last_seen_recorded_at,active,first_seen_at,updated_at)
+            VALUES ('NIFTY',256265,'kite_rest_historical','historical_import',
+                    DATE '2026-12-04',TIMESTAMPTZ '2026-12-04 04:30:00+00',
+                    TIMESTAMPTZ '2026-12-04 10:00:00+00',TRUE,
+                    TIMESTAMPTZ '2026-12-04 10:00:00+00',
+                    TIMESTAMPTZ '2026-12-04 10:00:00+00')
+            """
+        )
         outcome = consumer._refresh_instrument_processing_registry(
             conn,
             now=datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
@@ -1253,6 +1266,9 @@ def test_owner_bootstraps_registry_schema_when_calendar_is_unavailable(tmp_path)
         assert outcome["status"] == "BLOCKED"
         assert outcome["reason"] == "GOVERNED_CALENDAR_UNAVAILABLE"
         assert outcome["active_count"] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.instrument_processing_registry WHERE active=TRUE"
+        ).fetchone() == (0,)
         assert conn.execute(
             """
             SELECT version,definition
