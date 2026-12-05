@@ -789,6 +789,25 @@ def test_context_only_decision_loop_audits_live_event_batch_without_granting_eli
         )
         assert rejected["status"] == "decision_event_batch_rejected"
         assert rejected["market_event_batch"]["reason"] == "event_batch_stale_or_future"
+
+        option_only_event = MarketEventEnvelope.build(
+            session_id="option-only-session",
+            sequence=1,
+            instrument_token=123456,
+            received_at=decision_time - timedelta(milliseconds=5),
+            normalized_tick={
+                "ltp": 100.0,
+                "event_kind": "option",
+                "underlying": "NIFTY",
+            },
+        )
+        blocked = loop.run_once(
+            as_of=decision_time,
+            market_events=[option_only_event],
+            market_event_state={123456: option_only_event},
+        )
+        assert blocked["status"] == "decision_event_spot_state_unavailable"
+        assert blocked["market_event_batch"]["reason"] == "live_spot_hot_state_unavailable"
     finally:
         decisions_store.close()
         paper_orders_store.close()
