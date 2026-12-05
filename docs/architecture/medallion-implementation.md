@@ -829,9 +829,10 @@ filesystem observer wakes its background worker on create/move notifications
 instead of waiting for the next poll interval. The constructor flag
 `event_wakeup_enabled` defaults to false, so existing runtime behavior remains
 poll-based until Point 2 acceptance authorizes activation. The watcher is an
-optional runtime capability; install it with
-`uv pip install "watchdog>=6.0.0"` before enabling the flag. If it is absent,
-the worker records the watcher startup error and continues with bounded polling.
+optional runtime capability declared in the project dependencies. Regenerate
+`uv.lock` with `uv lock`, then install the locked environment with `uv sync`
+before enabling the flag. If the package is unavailable at runtime, the worker
+records the watcher startup error and continues with bounded polling.
 
 The receiver retains a bounded poll after every wake and when no notification
 arrives. This is a recovery path for missed notifications, observer startup
