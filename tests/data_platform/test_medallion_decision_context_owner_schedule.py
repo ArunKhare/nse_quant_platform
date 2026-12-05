@@ -273,8 +273,89 @@ def test_context_owner_blocks_incomplete_member_set_without_partial_publish(tmp_
         conn.close()
 
 
-def test_option_chain_schedule_marks_same_time_distinct_revisions_ambiguous(
-    tmp_path: Path,
+def _insert_option_feature(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    revision: str,
+    silver_revision: str,
+    market: datetime,
+    expiry: str,
+    quality: str = "VALID",
+) -> None:
+    document = {
+        "feature": {
+            "underlying": "NIFTY",
+            "ts": market.isoformat(),
+            "expiry": expiry,
+            "quality_status": quality,
+        }
+    }
+    conn.execute(
+        "INSERT INTO gold.option_chain_feature_sets VALUES (?,?,?,?)",
+        [revision, silver_revision, json.dumps(document).encode(), market + timedelta(seconds=1)],
+    )
+
+
+def test_option_chain_schedule_assembles_multiple_expiries_at_same_market_time(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    owner = _owner(tmp_path)
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA gold")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE gold.option_chain_feature_sets (
+            feature_revision_id VARCHAR, silver_revision_id VARCHAR,
+            feature_context BLOB, recorded_at TIMESTAMPTZ
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.option_chain_gold_schedule (
+            underlying VARCHAR PRIMARY KEY, feature_revision_id VARCHAR,
+            market_as_of TIMESTAMPTZ, recorded_at TIMESTAMPTZ,
+            last_status VARCHAR, last_error VARCHAR
+        )
+        """
+    )
+    market = datetime.now(UTC) - timedelta(seconds=3)
+    _insert_option_feature(conn, revision="1" * 64, silver_revision="a" * 64, market=market, expiry="2026-12-01")
+    _insert_option_feature(conn, revision="2" * 64, silver_revision="b" * 64, market=market, expiry="2026-12-08")
+    calls: list[dict[str, Any]] = []
+
+    def cohort(_conn: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        return {"build_id": "c" * 64, "published_at": market + timedelta(seconds=2)}
+
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "build_option_chain_cohort_member",
+        cohort,
+    )
+    try:
+        result = owner._record_option_chain_feature_schedule(
+            conn,
+            silver_revision_ids=["a" * 64, "b" * 64],
+        )
+        assert result[0]["status"] == "PUBLISHED"
+        assert result[0]["cohort_id"] == "c" * 64
+        assert result[0]["expiry_count"] == 2
+        assert calls == [{
+            "symbol": "NIFTY",
+            "market_as_of": market,
+            "knowledge_cutoff": calls[0]["knowledge_cutoff"],
+        }]
+        assert conn.execute(
+            "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule"
+        ).fetchone() == ("c" * 64, "PUBLISHED")
+    finally:
+        conn.close()
+
+
+def test_option_chain_schedule_marks_duplicate_revisions_within_expiry_ambiguous(
+    tmp_path: Path, monkeypatch: Any
 ) -> None:
     owner = _owner(tmp_path)
     conn = duckdb.connect(":memory:")
@@ -298,25 +379,20 @@ def test_option_chain_schedule_marks_same_time_distinct_revisions_ambiguous(
         """
     )
     market = datetime.now(UTC) - timedelta(seconds=2)
-    recorded = datetime.now(UTC)
-    for index in (1, 2):
-        document = {
-            "feature": {
-                "underlying": "NIFTY",
-                "ts": market.isoformat(),
-                "quality_status": "VALID",
-            }
-        }
-        conn.execute(
-            "INSERT INTO gold.option_chain_feature_sets VALUES (?,?,?,?)",
-            [str(index) * 64, f"{index}" * 64, json.dumps(document).encode(), recorded],
-        )
+    _insert_option_feature(conn, revision="1" * 64, silver_revision="a" * 64, market=market, expiry="2026-12-08")
+    _insert_option_feature(conn, revision="2" * 64, silver_revision="b" * 64, market=market, expiry="2026-12-08")
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "build_option_chain_cohort_member",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("ambiguous expiry must not assemble")),
+    )
     try:
         result = owner._record_option_chain_feature_schedule(
             conn,
-            silver_revision_ids=["1" * 64, "2" * 64],
+            silver_revision_ids=["a" * 64, "b" * 64],
         )
         assert result[0]["status"] == "AMBIGUOUS"
+        assert "WITHIN_EXPIRY" in result[0]["reason"]
         assert conn.execute(
             "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule"
         ).fetchone() == (None, "AMBIGUOUS")

@@ -2814,7 +2814,7 @@ class MedallionCaptureConsumer:
         *,
         silver_revision_ids: list[str],
     ) -> list[dict[str, object]]:
-        """Persist exact live option-chain feature revisions as owner schedule pins."""
+        """Schedule one immutable multi-expiry cohort per underlying/market timestamp."""
         if not silver_revision_ids:
             return []
         placeholders = ",".join("?" for _ in silver_revision_ids)
@@ -2827,24 +2827,34 @@ class MedallionCaptureConsumer:
             """,
             silver_revision_ids,
         ).fetchall()
-        by_symbol: dict[str, list[tuple[str, datetime, datetime, bool, str]]] = {}
+        by_symbol: dict[str, list[tuple[str, datetime, datetime, str, str]]] = {}
         for feature_revision_id, raw_context, recorded_at in rows:
             if not isinstance(feature_revision_id, str) or len(feature_revision_id) != 64:
                 continue
-            document = json.loads(bytes(raw_context))
-            feature = document.get("feature")
-            if not isinstance(feature, dict):
-                continue
-            symbol = feature.get("underlying")
-            event_value = feature.get("ts")
-            if not isinstance(symbol, str) or not symbol or symbol != symbol.strip() or symbol != symbol.upper():
-                continue
-            if not isinstance(event_value, str):
-                continue
-            event_at = datetime.fromisoformat(event_value)
-            if event_at.tzinfo is None or event_at.utcoffset() is None:
-                continue
-            if not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None:
+            try:
+                document = json.loads(bytes(raw_context))
+                feature = document.get("feature")
+                if not isinstance(feature, dict):
+                    continue
+                symbol = feature.get("underlying")
+                event_value = feature.get("ts")
+                expiry_value = feature.get("expiry")
+                if (
+                    not isinstance(symbol, str)
+                    or not symbol
+                    or symbol != symbol.strip()
+                    or symbol != symbol.upper()
+                    or not isinstance(event_value, str)
+                    or not isinstance(expiry_value, str)
+                    or not isinstance(recorded_at, datetime)
+                    or recorded_at.tzinfo is None
+                ):
+                    continue
+                event_at = datetime.fromisoformat(event_value)
+                if event_at.tzinfo is None or event_at.utcoffset() is None:
+                    continue
+                expiry = date.fromisoformat(expiry_value).isoformat()
+            except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
                 continue
             quality_status = str(feature.get("quality_status", "MISSING"))
             by_symbol.setdefault(symbol, []).append(
@@ -2852,7 +2862,7 @@ class MedallionCaptureConsumer:
                     feature_revision_id,
                     event_at.astimezone(UTC),
                     recorded_at.astimezone(UTC),
-                    quality_status == "VALID",
+                    expiry,
                     quality_status,
                 )
             )
@@ -2861,22 +2871,50 @@ class MedallionCaptureConsumer:
         for symbol, candidates in sorted(by_symbol.items()):
             newest_market = max(item[1] for item in candidates)
             newest = [item for item in candidates if item[1] == newest_market]
-            unique_ids = {item[0] for item in newest}
-            if len(unique_ids) != 1:
+            by_expiry: dict[str, list[tuple[str, datetime, datetime, str, str]]] = {}
+            for item in newest:
+                by_expiry.setdefault(item[3], []).append(item)
+            duplicate_expiries = sorted(
+                expiry for expiry, revisions in by_expiry.items()
+                if len({item[0] for item in revisions}) > 1
+            )
+            recorded_at = max(item[2] for item in newest)
+            cohort_id: str | None = None
+            if duplicate_expiries:
                 status = "AMBIGUOUS"
-                revision_id = None
-                recorded_at = max(item[2] for item in newest)
-                error = "MULTIPLE_OPTION_CHAIN_REVISIONS_AT_IDENTICAL_MARKET_TIME"
-            elif not newest[0][3]:
-                status = "BLOCKED"
-                revision_id = None
-                recorded_at = newest[0][2]
-                error = f"OPTION_CHAIN_FEATURE_QUALITY_NOT_VALID:{newest[0][4]}"
+                error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY:" + ",".join(duplicate_expiries)
             else:
-                revision_id = next(iter(unique_ids))
-                recorded_at = max(item[2] for item in newest)
-                status = "PUBLISHED"
-                error = None
+                invalid = sorted(
+                    (expiry, revisions[0][4])
+                    for expiry, revisions in by_expiry.items()
+                    if revisions[0][4] != "VALID"
+                )
+                if invalid:
+                    status = "BLOCKED"
+                    error = "OPTION_CHAIN_FEATURE_QUALITY_NOT_VALID:" + ",".join(
+                        f"{expiry}:{quality}" for expiry, quality in invalid
+                    )
+                else:
+                    try:
+                        cohort = medallion_decision_context.build_option_chain_cohort_member(
+                            conn,
+                            symbol=symbol,
+                            market_as_of=newest_market,
+                            knowledge_cutoff=datetime.now(UTC),
+                        )
+                        cohort_id = str(cohort["build_id"])
+                        recorded_at = max(recorded_at, cohort["published_at"])
+                        status = "PUBLISHED"
+                        error = None
+                    except Exception as exc:
+                        reason = str(exc)
+                        if "DUPLICATE_EXPIRY" in reason:
+                            status = "AMBIGUOUS"
+                            error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY"
+                        else:
+                            status = "BLOCKED"
+                            error = f"OPTION_CHAIN_COHORT_REJECTED:{type(exc).__name__}:{reason[:180]}"
+
             previous = conn.execute(
                 """
                 SELECT feature_revision_id, market_as_of
@@ -2892,15 +2930,17 @@ class MedallionCaptureConsumer:
                             "family": "option_chain",
                             "symbol": symbol,
                             "status": "OLDER_REVISION_IGNORED",
+                            "cohort_id": previous[0],
                             "feature_revision_id": previous[0],
                             "decision_eligibility_asserted": False,
                         }
                     )
                     continue
-                if previous[1] == newest_market and previous[0] != revision_id:
+                if previous[1] == newest_market and previous[0] != cohort_id:
                     status = "AMBIGUOUS"
-                    revision_id = None
+                    cohort_id = None
                     error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
+
             conn.execute(
                 """
                 INSERT INTO medallion_audit.option_chain_gold_schedule
@@ -2913,15 +2953,17 @@ class MedallionCaptureConsumer:
                     last_status=excluded.last_status,
                     last_error=excluded.last_error
                 """,
-                [symbol, revision_id, newest_market, recorded_at, status, error],
+                [symbol, cohort_id, newest_market, recorded_at, status, error],
             )
             outcomes.append(
                 {
                     "family": "option_chain",
                     "symbol": symbol,
                     "status": status,
-                    "feature_revision_id": revision_id,
+                    "cohort_id": cohort_id,
+                    "feature_revision_id": cohort_id,
                     "market_as_of": newest_market.isoformat(),
+                    "expiry_count": len(by_expiry),
                     "reason": error,
                     "decision_eligibility_asserted": False,
                 }

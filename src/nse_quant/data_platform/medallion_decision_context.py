@@ -14,6 +14,10 @@ from typing import Any
 from nse_quant.data_platform import medallion_evidence_registry, medallion_regime_gold, medallion_vrp_gold
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
+from nse_quant.data_platform.medallion_option_chain_cohort import (
+    OptionChainCohortRejected,
+    assemble_option_chain_cohort,
+)
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     COMMAND as MULTI_TIMEFRAME_COMMAND,
 )
@@ -264,7 +268,7 @@ def _verify_job(
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_AUDIT_INVALID")
 
 
-def _option_chain_member(
+def _option_chain_feature_member(
     conn: Any,
     *,
     feature_revision_id: str,
@@ -272,6 +276,7 @@ def _option_chain_member(
     market_as_of: datetime,
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
+    """Verify one exact per-expiry option-chain Gold revision and its lineage."""
     if not _pin(feature_revision_id):
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_BUILD_ID_INVALID")
     rows = conn.execute(
@@ -390,6 +395,127 @@ def _option_chain_member(
         "decision_eligibility_asserted": False,
     }
 
+
+def build_option_chain_cohort_member(
+    conn: Any,
+    *,
+    symbol: str,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> dict[str, Any]:
+    """Build a point-in-time cohort from every exact expiry revision at one market time."""
+    market = _clock(market_as_of, "OPTION_CHAIN_COHORT_MARKET_AS_OF")
+    knowledge = _clock(knowledge_cutoff, "OPTION_CHAIN_COHORT_KNOWLEDGE_CUTOFF")
+    rows = conn.execute(
+        """
+        SELECT feature_revision_id, feature_context
+        FROM gold.option_chain_feature_sets
+        WHERE recorded_at <= ?
+        ORDER BY recorded_at, feature_revision_id
+        """,
+        [knowledge],
+    ).fetchall()
+    revisions: list[dict[str, Any]] = []
+    members: list[dict[str, Any]] = []
+    for feature_revision_id, raw_context in rows:
+        try:
+            document = json.loads(bytes(raw_context))
+            feature = document.get("feature")
+            if not isinstance(feature, dict) or feature.get("underlying") != symbol:
+                continue
+            event_clock = _clock(feature.get("ts"), "OPTION_CHAIN_COHORT_SOURCE_TS")
+        except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if event_clock != market:
+            continue
+        member = _option_chain_feature_member(
+            conn,
+            feature_revision_id=str(feature_revision_id),
+            symbol=symbol,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+        )
+        members.append(member)
+        payload = member["payload"]
+        revisions.append(
+            {
+                "build_id": member["build_id"],
+                "version": member["version"],
+                "payload_sha256": member["payload_sha256"],
+                "source_manifest_sha256": member["source_manifest_sha256"],
+                "job_id": member["job_id"],
+                "market_as_of": member["market_as_of"],
+                "knowledge_cutoff": member["knowledge_cutoff"],
+                "payload": payload,
+                "decision_eligibility_asserted": False,
+            }
+        )
+    if not revisions:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_EMPTY")
+    try:
+        cohort = assemble_option_chain_cohort(
+            revisions,
+            underlying=symbol,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+        )
+    except OptionChainCohortRejected as exc:
+        raise DecisionContextRejected(str(exc)) from exc
+    payload = cohort["payload"]
+    source_pins = {
+        "cohort_id": cohort["cohort_id"],
+        "source_feature_revision_ids": sorted(member["build_id"] for member in members),
+        "expiries": payload["expiries"],
+    }
+    published_at = max(member["published_at"] for member in members)
+    return {
+        "build_id": cohort["cohort_id"],
+        "version": payload["version"],
+        "payload_sha256": cohort["payload_sha256"],
+        "source_manifest_sha256": _sha(_canonical(source_pins)),
+        "source_pins": source_pins,
+        "payload": payload,
+        "job_id": "option-chain-cohort:" + cohort["cohort_id"],
+        "market_as_of": market,
+        "knowledge_cutoff": published_at,
+        "published_at": published_at,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def _option_chain_member(
+    conn: Any,
+    *,
+    feature_revision_id: str,
+    symbol: str,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> dict[str, Any]:
+    """Verify a scheduled cohort, retaining a compatibility path for exact legacy pins."""
+    schedule = conn.execute(
+        """
+        SELECT market_as_of FROM medallion_audit.option_chain_gold_schedule
+        WHERE underlying=? AND feature_revision_id=? AND last_status='PUBLISHED'
+        LIMIT 2
+        """,
+        [symbol, feature_revision_id],
+    ).fetchall()
+    if len(schedule) == 1 and isinstance(schedule[0][0], datetime):
+        return build_option_chain_cohort_member(
+            conn,
+            symbol=symbol,
+            market_as_of=schedule[0][0],
+            knowledge_cutoff=knowledge_cutoff,
+        )
+    if schedule:
+        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_SCHEDULE_INVALID")
+    return _option_chain_feature_member(
+        conn,
+        feature_revision_id=feature_revision_id,
+        symbol=symbol,
+        market_as_of=market_as_of,
+        knowledge_cutoff=knowledge_cutoff,
+    )
 
 def _gold_member(
     conn: Any,
