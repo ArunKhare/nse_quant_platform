@@ -1266,3 +1266,38 @@ def test_owner_bootstraps_registry_schema_when_calendar_is_unavailable(tmp_path)
         ).fetchone() == (1,)
     finally:
         conn.close()
+
+
+def test_run_once_continues_gold_context_and_outbox_after_family_failure(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    conn = duckdb.connect(":memory:")
+    calls: list[str] = []
+
+    monkeypatch.setattr(consumer, "_open_store", lambda: (conn, cast(Any, object()), cast(Any, object())))
+    monkeypatch.setattr(consumer, "_consume_ready_sessions", lambda *_args: [])
+    monkeypatch.setattr(consumer, "_refresh_instrument_processing_registry", lambda *_args: {"status": "READY"})
+    monkeypatch.setattr(consumer, "_run_india_vix_history_import_cycle", lambda *_args: None)
+    monkeypatch.setattr(consumer, "_run_warmup_cycle", lambda *_args: [])
+    monkeypatch.setattr(
+        consumer,
+        "_run_spot_features_gold_cycle",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("spot source unavailable")),
+    )
+    monkeypatch.setattr(consumer, "_run_multi_timeframe_gold_cycle", lambda *_args: calls.append("mtf") or [])
+    monkeypatch.setattr(consumer, "_run_har_rv_gold_cycle", lambda *_args: calls.append("har_rv") or [])
+    monkeypatch.setattr(consumer, "_run_institutional_regime_gold_cycle", lambda *_args: calls.append("regime") or [])
+    monkeypatch.setattr(consumer, "_run_vrp_gold_cycle", lambda *_args: calls.append("vrp") or [])
+    monkeypatch.setattr(consumer, "_run_decision_context_cycle", lambda *_args: calls.append("context") or [])
+    monkeypatch.setattr(consumer, "_run_gold_coverage_cycle", lambda *_args: calls.append("coverage") or [])
+    monkeypatch.setattr(consumer, "_run_decision_context_outbox_cycle", lambda *_args: calls.append("outbox") or [])
+
+    try:
+        outcomes = consumer.run_once()
+    finally:
+        conn.close()
+
+    assert outcomes[0]["status"] == "SPOT_FEATURES_FAILED"
+    assert outcomes[0]["reason"] == "spot source unavailable"
+    assert calls == ["mtf", "har_rv", "regime", "vrp", "context", "coverage", "outbox"]
