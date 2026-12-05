@@ -857,3 +857,50 @@ uv run pytest -q tests/data_platform/test_medallion_decision_context_worker.py
 uv run ruff check src/nse_quant/data_platform/medallion_decision_context_worker.py tests/data_platform/test_medallion_decision_context_worker.py
 uv run mypy src/nse_quant/data_platform/medallion_decision_context_worker.py
 ```
+
+
+## 13. Read-only six-family decision-context acceptance verifier
+
+`scripts/inspect/verify_medallion_decision_context.py` is the operator-side
+acceptance check for a real published context. It opens the Medallion and
+decisions databases read-only and does not initialize schemas, invoke builders,
+consume relay events, repair receipts or mutate the outbox.
+
+For the requested symbol, the verifier:
+- Resolves the exact published decision-context head and calls the canonical
+  context reader, which rechecks immutable bundle identity, all six exact
+  member pins, member payload hashes, source manifests, audit jobs, cutoffs
+  and publication safety.
+- Requires every family to retain
+  `decision_eligibility_asserted=false`.
+- Requires the matching Medallion outbox row to be `DELIVERED`.
+- Reads the immutable relay event and receipt and verifies the receipt digest,
+  sequence and timestamp against the outbox.
+- Requires the exact matching `decisions.duckdb` inbox row, canonical payload,
+  receiver identity and receipt timestamp.
+
+Run after a controlled NSE-session replay and after the paper-loop receiver has
+consumed the event and the owner has reconciled its receipt:
+
+```powershell
+uv run python scripts/inspect/verify_medallion_decision_context.py \\
+  --medallion-db "D:\\path\\to\\medallion.duckdb" \\
+  --decisions-db "D:\\path\\to\\decisions.duckdb" \\
+  --relay-root "D:\\path\\to\\decision_context_relay" \\
+  --symbol NIFTY
+```
+
+Exit code 0 with `status=ACCEPTED` is the transport-and-context acceptance
+result for that symbol and current head. Exit code 2 with `status=BLOCKED`
+identifies a missing or inconsistent gate. This verifier does not manufacture
+source history or prove that a controlled replay has been run; its success must
+be paired with the capture/normalization/Gold build logs and target-environment
+restart/recovery evidence. It does not grant decision or execution eligibility.
+
+Focused tests:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_decision_context_acceptance.py
+uv run ruff check scripts/inspect/verify_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_acceptance.py
+uv run mypy scripts/inspect/verify_medallion_decision_context.py
+```
