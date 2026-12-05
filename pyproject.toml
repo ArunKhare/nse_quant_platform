@@ -47,6 +47,7 @@ quack = ["duckdb-extension-quack>=2.0.0,<3.0.0"]
 
 [dependency-groups]
 dev = [
+    "harlequin>=2.0.0",
     "mypy>=1.13.0",
     "orjson>=3.10.0",
     "pre-commit>=4.0.0",
