@@ -4396,38 +4396,63 @@ class MedallionCaptureConsumer:
         ]
 
     def run_once(self) -> list[dict[str, object]]:
-        """Run one bounded discovery/import pass; useful for operations and tests."""
+        """Run one bounded owner pass, isolating family failures and always reconciling outputs."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
+            outcomes: list[dict[str, object]] = []
+
+            def run_cycle(label: str, operation: Any) -> None:
+                try:
+                    result = operation()
+                    if isinstance(result, list):
+                        outcomes.extend(result)
+                    elif isinstance(result, dict):
+                        outcomes.append(result)
+                except Exception as exc:
+                    outcomes.append(
+                        {
+                            "family": label,
+                            "status": f"{label.upper()}_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+
             try:
                 manifests = ManifestStore(self.manifest_root)
-                outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
-                outcomes.append(self._refresh_instrument_processing_registry(conn))
+                run_cycle(
+                    "capture_ingestion",
+                    lambda: self._consume_ready_sessions(conn, store, ledger, manifests),
+                )
+                run_cycle("instrument_registry", lambda: self._refresh_instrument_processing_registry(conn))
                 self._instrument_registry_initialized = True
-                vix_outcome = self._run_india_vix_history_import_cycle(conn)
-                if vix_outcome is not None:
-                    outcomes.append(vix_outcome)
-                outcomes.extend(self._run_warmup_cycle(conn))
-                outcomes.extend(self._run_spot_features_gold_cycle(conn))
-                outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
-                outcomes.extend(self._run_har_rv_gold_cycle(conn))
-                outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
-                outcomes.extend(self._run_vrp_gold_cycle(conn))
+                run_cycle("india_vix_history", lambda: self._run_india_vix_history_import_cycle(conn))
+                run_cycle("analytics_warmup", lambda: self._run_warmup_cycle(conn))
+                run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
+                run_cycle("multi_timeframe", lambda: self._run_multi_timeframe_gold_cycle(conn))
+                run_cycle("har_rv", lambda: self._run_har_rv_gold_cycle(conn))
+                run_cycle("institutional_regime", lambda: self._run_institutional_regime_gold_cycle(conn))
+                run_cycle("vrp", lambda: self._run_vrp_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
-                    option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
-                        conn,
-                        bronze_path=self.option_stream_bronze_db,
-                    )
-                    if (
-                        option_stream_outcome["bronze_migrated"]
-                        or option_stream_outcome["bronze_conflicted"]
-                        or option_stream_outcome["silver_built"]
-                        or option_stream_outcome["gold_built"]
-                    ):
-                        outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
-                outcomes.extend(self._run_decision_context_cycle(conn))
-                outcomes.extend(self._run_gold_coverage_cycle(conn))
-                outcomes.extend(self._run_decision_context_outbox_cycle(conn))
+                    def process_option_stream() -> dict[str, object] | None:
+                        result = self._process_live_option_stream_bronze_on_connection(
+                            conn,
+                            bronze_path=self.option_stream_bronze_db,
+                        )
+                        if (
+                            result["bronze_migrated"]
+                            or result["bronze_conflicted"]
+                            or result["silver_built"]
+                            or result["gold_built"]
+                        ):
+                            return {"status": "OPTION_STREAM_PROCESSED", **result}
+                        return None
+
+                    run_cycle("option_stream", process_option_stream)
+                run_cycle("decision_context", lambda: self._run_decision_context_cycle(conn))
+                run_cycle("gold_coverage", lambda: self._run_gold_coverage_cycle(conn))
+                run_cycle("decision_context_outbox", lambda: self._run_decision_context_outbox_cycle(conn))
                 return outcomes
             finally:
                 conn.close()
