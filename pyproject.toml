@@ -30,6 +30,7 @@ dependencies = [
   "requests>=2.32.0",
   "pyarrow>=26.0.0",
   "cryptography>=46.0.0",
+  "watchdog>=6.0.0",
 ]
 
 [project.optional-dependencies]
