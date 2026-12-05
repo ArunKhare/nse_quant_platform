@@ -530,11 +530,23 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
         underlying="NIFTY",
         expiry=date(2026, 12, 10),
     )
+    second_position = SimpleNamespace(
+        strategy_position_id="position-2",
+        underlying="NIFTY",
+        expiry=date(2026, 12, 17),
+    )
     leg = SimpleNamespace(
         instrument=SimpleNamespace(
             option_type=SimpleNamespace(value="CE"),
             strike=24100.0,
             expiry=date(2026, 12, 10),
+        )
+    )
+    second_leg = SimpleNamespace(
+        instrument=SimpleNamespace(
+            option_type=SimpleNamespace(value="CE"),
+            strike=24100.0,
+            expiry=date(2026, 12, 17),
         )
     )
     quote = SimpleNamespace(
@@ -548,12 +560,19 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
         expiry=date(2026, 12, 10),
         quotes=[quote],
     )
+    second_snapshot = SimpleNamespace(
+        ts=datetime(2026, 12, 2, 8, 0, tzinfo=UTC),
+        expiry=date(2026, 12, 17),
+        quotes=[quote],
+    )
     loop: Any = DecisionLoop.__new__(DecisionLoop)
     loop.settings = SimpleNamespace(market_data=SimpleNamespace(default_symbol="NIFTY"))
     loop.kill_switch = SimpleNamespace(is_active=lambda: False)
     loop.positions = SimpleNamespace(
-        get_open_strategy_positions=lambda: [position],
-        get_leg_positions=lambda _position_id: [leg],
+        get_open_strategy_positions=lambda: [position, second_position],
+        get_leg_positions=lambda position_id: (
+            [leg] if position_id == "position-1" else [second_leg]
+        ),
     )
     loop.decision_context_provider = lambda _symbol, _as_of: {
         "bundle_id": "a" * 64,
@@ -570,15 +589,18 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
     )
     loop.run_id = "test-run"
     loop.context_only_mode = True
-    monkeypatch.setattr(
-        loop,
-        "_monitor_open_positions",
-        lambda **_kwargs: ([{"status": "open"}], 0),
-    )
+    monitor_calls: list[dict[str, Any]] = []
+
+    def monitor(**kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+        monitor_calls.append(kwargs)
+        grouped = kwargs["strategy_positions"]
+        return ([{"status": "open", "position": grouped[0].strategy_position_id}], 0)
+
+    monkeypatch.setattr(loop, "_monitor_open_positions", monitor)
     monkeypatch.setattr(
         decision_loop_module,
         "build_chain_snapshots_from_medallion_context",
-        lambda _document: [snapshot],
+        lambda _document: [snapshot, second_snapshot],
     )
     monkeypatch.setattr(
         decision_loop_module,
@@ -590,7 +612,14 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
 
     assert result["status"] == "monitoring_open_positions_gold_context"
     assert result["legacy_analytics_read"] is False
-    assert result["position_outcomes"] == [{"status": "open"}]
+    assert result["position_outcomes"] == [
+        {"status": "open", "position": "position-1"},
+        {"status": "open", "position": "position-2"},
+    ]
+    assert [
+        [position.strategy_position_id for position in call["strategy_positions"]]
+        for call in monitor_calls
+    ] == [["position-1"], ["position-2"]]
     assert events[0]["event_type"] == "decision_context_position_monitoring"
 
 
