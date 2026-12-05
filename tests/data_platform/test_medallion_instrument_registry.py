@@ -5,8 +5,10 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 import pytest
 
+from nse_quant.core.settings import get_settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_instrument_registry as registry
+from nse_quant.data_platform.medallion_mtf_policy_review import build_mtf_policy_review
 
 
 def _store() -> duckdb.DuckDBPyConnection:
@@ -239,5 +241,31 @@ def test_registry_initialization_creates_versioned_tables_idempotently() -> None
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.instrument_processing_registry"
         ).fetchone() == (0,)
+    finally:
+        conn.close()
+
+
+
+def test_initialized_registry_unblocks_read_only_mtf_review_without_active_pairs() -> None:
+    conn = _store()
+    calendar = NSETradingCalendar()
+    as_of = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    try:
+        registry.initialize_instrument_processing_registry(conn)
+
+        report = build_mtf_policy_review(
+            conn,
+            settings=get_settings(),
+            calendar=calendar,
+            as_of=as_of,
+        )
+
+        assert report["review_status"] == "BLOCKED"
+        assert report["review_reason"] == "NO_ACTIVE_INSTRUMENTS"
+        assert report["active_instrument_count"] == 0
+        assert conn.execute(
+            "SELECT version,definition "
+            "FROM medallion_audit.instrument_processing_registry_schema_versions"
+        ).fetchall() == [(1, registry.VERSION)]
     finally:
         conn.close()
