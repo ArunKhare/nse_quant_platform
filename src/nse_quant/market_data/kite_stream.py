@@ -844,7 +844,12 @@ def main() -> int:
                     normalized_quote = quote.model_dump(mode="json")
                     state[token] = normalized_quote
                     if decision_event_publisher is not None:
-                        decision_events.append((token, normalized_quote))
+                        decision_event_payload = {
+                            **normalized_quote,
+                            "event_kind": "spot" if token == spot_token else "option",
+                            "underlying": provider.underlying,
+                        }
+                        decision_events.append((token, decision_event_payload))
                     if token == spot_token:
                         completed_spot_candles.extend(
                             aggregator.update(
