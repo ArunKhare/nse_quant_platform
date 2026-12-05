@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -99,12 +100,22 @@ def test_relay_worker_retains_poll_fallback_when_watcher_unavailable(
     )
     worker.start()
     try:
-        deadline = threading.Event()
-        deadline.wait(timeout=0.08)
-        assert worker.is_alive
+        # Worker startup includes opening DuckDB before attempting the watcher.
+        # Wait for the diagnostic state instead of assuming the thread is ready
+        # after a fixed sleep (which is flaky on slower Windows runners).
+        deadline = time.monotonic() + 3.0
         diagnostics = worker.diagnostics()
+        while diagnostics["watcher_error"] is None and time.monotonic() < deadline:
+            threading.Event().wait(0.01)
+            diagnostics = worker.diagnostics()
+        assert worker.is_alive
         assert diagnostics["event_watcher_active"] is False
         assert diagnostics["watcher_error"] is not None
+
+        deadline = time.monotonic() + 3.0
+        while diagnostics["fallback_poll_count"] < 1 and time.monotonic() < deadline:
+            threading.Event().wait(0.01)
+            diagnostics = worker.diagnostics()
         assert diagnostics["fallback_poll_count"] >= 1
         assert diagnostics["decision_eligibility_granted"] is False
     finally:
