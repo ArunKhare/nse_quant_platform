@@ -8,35 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from watchdog.events import FileSystemEvent, FileSystemEventHandler
-from watchdog.observers import Observer
 
 from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.data_platform.medallion_decision_context_cache import MedallionDecisionContextCache
-
-
-class _RelayEventHandler(FileSystemEventHandler):
-    """Wake the receiver when an immutable relay event is atomically published."""
-
-    def __init__(self, wake: threading.Event, record_wakeup: Any) -> None:
-        super().__init__()
-        self._wake = wake
-        self._record_wakeup = record_wakeup
-
-    def on_created(self, event: FileSystemEvent) -> None:
-        self._handle(event)
-
-    def on_moved(self, event: FileSystemEvent) -> None:
-        self._handle(event)
-
-    def _handle(self, event: FileSystemEvent) -> None:
-        if event.is_directory:
-            return
-        destination = getattr(event, "dest_path", None)
-        path = destination or event.src_path
-        if str(path).lower().endswith(".json"):
-            self._record_wakeup("filesystem_event")
-            self._wake.set()
 
 
 class MedallionDecisionContextRelayWorker:
@@ -72,7 +46,7 @@ class MedallionDecisionContextRelayWorker:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
-        self._observer: Observer | None = None
+        self._observer: Any | None = None
         self._last_outcome_count = 0
         self._last_wakeup_source = "startup"
         self._event_watcher_active = False
@@ -105,12 +79,32 @@ class MedallionDecisionContextRelayWorker:
         events_dir.mkdir(parents=True, exist_ok=True)
         if events_dir.is_symlink():
             raise RuntimeError("DECISION_CONTEXT_RELAY_EVENTS_MUST_NOT_BE_SYMLINK")
+        from watchdog.events import FileSystemEventHandler
+        from watchdog.observers import Observer
+
+        wake = self._wake
+        record_wakeup = self._record_wakeup
+
+        class RelayEventHandler(FileSystemEventHandler):
+            """Wake the receiver when an immutable event file is atomically published."""
+
+            def on_created(self, event: Any) -> None:
+                self._handle(event)
+
+            def on_moved(self, event: Any) -> None:
+                self._handle(event)
+
+            def _handle(self, event: Any) -> None:
+                if event.is_directory:
+                    return
+                destination = getattr(event, "dest_path", None)
+                path = destination or event.src_path
+                if str(path).lower().endswith(".json"):
+                    record_wakeup("filesystem_event")
+                    wake.set()
+
         observer = Observer()
-        observer.schedule(
-            _RelayEventHandler(self._wake, self._record_wakeup),
-            str(events_dir),
-            recursive=False,
-        )
+        observer.schedule(RelayEventHandler(), str(events_dir), recursive=False)
         observer.start()
         self._observer = observer
         self._event_watcher_active = True
