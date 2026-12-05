@@ -906,30 +906,34 @@ uv run ruff check scripts/inspect/verify_medallion_decision_context.py src/nse_q
 uv run mypy scripts/inspect/verify_medallion_decision_context.py
 ```
 
-## 14. Read-only source inventory before controlled replay
+## 14. Discovered Medallion database inventory before controlled replay
 
-`scripts/inspect/inspect_medallion_decision_context_sources.py` provides a
-read-only inventory of the known Silver source tables and six-family Gold
-publication tables for one canonical underlying. It reports table presence,
-row counts, scoped counts where the schema has a symbol/underlying key, latest
-source/publication timestamp where defined, and rows that assert decision
-eligibility.
+`scripts/inspect/inspect_medallion_decision_context_sources.py` now discovers
+the actual user tables and views in the unified Medallion database. It does not
+assume that an inventory table already exists. The generated report includes
+all discovered schemas/objects, object type, columns, exact row count,
+symbol/underlying-scoped count where available, latest available timestamp,
+decision-eligibility assertion counts, and the expected six-family source/Gold
+datasets that are absent.
 
-Run it against a closed or otherwise safe-to-read Medallion database snapshot:
+Create and persist a JSON inventory report outside the database:
 
 ```powershell
 uv run python scripts/inspect/inspect_medallion_decision_context_sources.py \
-  --medallion-db "D:\path\to\medallion.duckdb" \
-  --symbol NIFTY
+  --medallion-db "D:\\path\\to\\medallion.duckdb" \
+  --symbol NIFTY \
+  --output "reports\\medallion-source-inventory.json"
 ```
 
-The report is explicitly `INVENTORY_ONLY`: a present/non-empty table does
-not prove complete session grids, sufficient history, valid source lineage,
-freshness, or successful family publication. The inventory does not open the
-separate reference Silver database, run builders, initialize schemas, or mutate
-the owner store. In particular, it must be paired with the governed warmup and
-source-lineage checks and the acceptance verifier; it cannot accept Point 2.
-All reported safety fields remain non-authorizing.
+If the database has no user tables, the command still creates an inventory
+report with an empty `objects` list and an explicit
+`missing_expected_datasets` list. This is a real inventory of the current
+database state, not synthetic data and not a database schema migration. The
+database is opened read-only; the command does not initialize schemas, create
+inventory tables, run ingestion/builders, or change source records. The report
+is diagnostic only: row presence does not prove complete session grids,
+sufficient history, valid audit lineage, freshness, or successful family
+publication. It cannot accept Point 2 or grant decision/execution eligibility.
 
 Focused validation:
 
