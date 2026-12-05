@@ -9,6 +9,7 @@ import pytest
 from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.data_platform.medallion_decision_context_cache import MedallionDecisionContextCache
 
+
 def _record(
     *,
     sequence: int = 1,
@@ -33,7 +34,8 @@ def _record(
             "publication_asserted": True,
             "decision_eligibility_asserted": False,
             "members": {
-                family: {} for family in (
+                family: {}
+                for family in (
                     "spot_features",
                     "multi_timeframe",
                     "har_rv",
@@ -45,6 +47,7 @@ def _record(
         },
     }
 
+
 def _cache(monkeypatch: pytest.MonkeyPatch, records: list[dict[str, Any]]) -> MedallionDecisionContextCache:
     monkeypatch.setattr(
         medallion_decision_context_relay,
@@ -55,6 +58,7 @@ def _cache(monkeypatch: pytest.MonkeyPatch, records: list[dict[str, Any]]) -> Me
         relay_root=Path("unused"),
         max_age_seconds=60,
     )
+
 
 def test_cache_refreshes_latest_sequence_and_serves_fresh_context(
     monkeypatch: pytest.MonkeyPatch,
@@ -78,6 +82,7 @@ def test_cache_refreshes_latest_sequence_and_serves_fresh_context(
     assert cache.diagnostics()["read_mode"] == "in_memory"
     assert cache.diagnostics()["decision_eligibility_granted"] is False
 
+
 def test_cache_rejects_stale_future_and_naive_context_clocks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -92,6 +97,7 @@ def test_cache_rejects_stale_future_and_naive_context_clocks(
 
     assert cache.get("NIFTY", now) is None
 
+
 def test_cache_rejects_context_that_claims_decision_eligibility(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -102,12 +108,14 @@ def test_cache_rejects_context_that_claims_decision_eligibility(
     assert cache.refresh() == 0
     assert cache.get("NIFTY", datetime(2026, 12, 2, 8, 0, tzinfo=UTC)) is None
 
+
 def test_cache_requires_timezone_aware_decision_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     cache = _cache(monkeypatch, [])
     with pytest.raises(ValueError, match="timezone_aware"):
         cache.get("NIFTY", datetime(2026, 12, 2, 8, 0))
+
 
 def test_cache_rejects_receipt_created_after_decision_clock(
     monkeypatch: pytest.MonkeyPatch,
@@ -120,6 +128,7 @@ def test_cache_rejects_receipt_created_after_decision_clock(
     cache.refresh()
 
     assert cache.get("NIFTY", now) is None
+
 
 def test_context_cache_evicts_oldest_symbol_at_capacity(
     monkeypatch: pytest.MonkeyPatch,
@@ -144,6 +153,7 @@ def test_context_cache_evicts_oldest_symbol_at_capacity(
     assert cache.diagnostics()["cache_evictions"] == 1
     assert cache.get("NIFTY", now) is None
     assert cache.get("BANKNIFTY", now) is not None
+
 
 def test_context_cache_evicts_oldest_receipt_when_capacity_is_reached(
     monkeypatch: pytest.MonkeyPatch,
@@ -173,6 +183,7 @@ def test_context_cache_evicts_oldest_receipt_when_capacity_is_reached(
     assert cache.get("NIFTY", now) is None
     assert cache.get("BANKNIFTY", now) is not None
     assert cache.diagnostics()["cache_evictions"] == 1
+
 
 def test_relay_worker_consumes_and_refreshes_outside_caller_thread(
     tmp_path: Path,
@@ -219,6 +230,7 @@ def test_relay_worker_consumes_and_refreshes_outside_caller_thread(
     assert refreshed_after_receipt.wait(2)
     worker.stop()
     assert worker.is_alive is False
+
 
 def test_cache_evicts_stale_context_during_lookup(
     monkeypatch: pytest.MonkeyPatch,

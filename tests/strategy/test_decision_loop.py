@@ -1,3 +1,5 @@
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,6 +17,7 @@ from nse_quant.execution.broker import PaperBroker
 from nse_quant.market_data.replay_provider import (
     ReplayMarketDataProvider,
 )
+from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.persistence.store_factory import (
     open_decisions_store,
@@ -470,3 +473,341 @@ def test_split_store_mode_rejects_same_decisions_and_paper_orders_path() -> None
             run_id="aliased-operational-paths",
             settings=get_settings(),
         )
+
+def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy_features(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from nse_quant.data_platform import (
+        medallion_decision_context,
+        medallion_decision_context_relay,
+    )
+    from nse_quant.data_platform.medallion_decision_context_cache import (
+        MedallionDecisionContextCache,
+    )
+
+    now = datetime.now(UTC)
+    members = {
+        family: {
+            "build_id": (str(index + 1) * 64),
+            "market_as_of": now.isoformat(),
+            "knowledge_cutoff": now.isoformat(),
+            "version": f"{family}-v1",
+            "payload_sha256": (str(index + 1) * 64),
+            "source_manifest_sha256": (str(index + 1) * 64),
+            "job_id": f"{family}-job",
+            "source_pins": [{"source_id": f"{family}-source"}],
+        }
+        for index, family in enumerate(medallion_decision_context.MEMBER_KEYS)
+    }
+    evaluations = {
+        family: {
+            "evaluation_id": f"{family}-evaluation",
+            "evaluation_sha256": (str(index + 1) * 64),
+            "source_build_id": members[family]["build_id"],
+            "source_payload_sha256": members[family]["payload_sha256"],
+            "role": "observation",
+        }
+        for index, family in enumerate(medallion_decision_context.MEMBER_KEYS)
+    }
+    payload = {
+        "version": medallion_decision_context.VERSION,
+        "symbol": "NIFTY",
+        "instrument": "NSE:NIFTY",
+        "instrument_token": 256265,
+        "market_as_of": now.isoformat(),
+        "knowledge_cutoff": now.isoformat(),
+        "feature_set_version": "decision-context-v1",
+        "member_manifest_sha256": "c" * 64,
+        "members": members,
+        "publication_asserted": True,
+        "decision_eligibility_asserted": False,
+        "evidence": {
+            "registry_version": "evidence-registry-v1",
+            "policy_snapshot_id": "policy-snapshot-1",
+            "policy_snapshot_sha256": "d" * 64,
+            "policy_snapshot": {
+                "strategy_id": "iron_condor_monitor",
+                "strategy_version_id": "strategy-version-1",
+                "policy_id": "iron-condor-policy",
+                "policy_version": "1.0.0",
+            },
+            "evaluations": evaluations,
+        },
+    }
+    payload_bytes = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+        ensure_ascii=False,
+    ).encode("utf-8")
+    payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+    bundle_id = "e" * 64
+    event = {
+        "event_id": bundle_id,
+        "bundle_id": bundle_id,
+        "symbol": "NIFTY",
+        "publication_seq": 7,
+        "payload_sha256": payload_sha256,
+        "created_at": now,
+    }
+    monkeypatch.setattr(
+        medallion_decision_context,
+        "pending_outbox",
+        lambda _conn, limit=100: [event][:limit],
+    )
+    monkeypatch.setattr(
+        medallion_decision_context,
+        "read",
+        lambda _conn, bundle_id: {
+            "bundle_id": bundle_id,
+            "payload": payload,
+            "payload_sha256": payload_sha256,
+        },
+    )
+
+    decisions_store = open_decisions_store(base_path=tmp_path / "decisions.duckdb")
+    paper_orders_store = open_paper_orders_store(base_path=tmp_path / "paper_orders.duckdb")
+    relay_root = tmp_path / "relay"
+    exported = medallion_decision_context_relay.publish_pending(
+        object(),
+        relay_root=relay_root,
+    )
+    assert exported[0]["status"] == "EXPORTED"
+    received = medallion_decision_context_relay.consume_pending(
+        decisions_store.conn,
+        relay_root=relay_root,
+    )
+    assert received[0]["receipt_status"] == "WRITTEN"
+
+    decision_time = datetime.now(UTC) + timedelta(seconds=1)
+    cache = MedallionDecisionContextCache(
+        relay_root=relay_root,
+        max_age_seconds=120,
+    )
+    assert cache.refresh(as_of=decision_time) == 1
+
+    def legacy_reader_must_not_be_constructed(*_args, **_kwargs):
+        pytest.fail("context-only paper consumer constructed a legacy feature reader")
+
+    monkeypatch.setattr(decision_loop_module, "FeatureStore", legacy_reader_must_not_be_constructed)
+    monkeypatch.setattr(decision_loop_module, "SpotFeatureService", legacy_reader_must_not_be_constructed)
+    monkeypatch.setattr(
+        decision_loop_module,
+        "FeatureAvailabilityChecker",
+        legacy_reader_must_not_be_constructed,
+    )
+
+    broker = PaperBroker()
+    submit = Mock()
+    monkeypatch.setattr(broker, "submit", submit)
+    settings = get_settings()
+    settings.safety.trading_enabled = False
+    loop = DecisionLoop(
+        store=None,
+        provider=None,
+        broker=broker,
+        run_id="context-only-acceptance",
+        settings=settings,
+        decisions_store=decisions_store,
+        paper_orders_store=paper_orders_store,
+        decision_context_provider=lambda symbol, as_of: cache.get(symbol, as_of),
+        context_only_mode=True,
+        kill_switch=KillSwitch(tmp_path / "kill_switch.json"),
+    )
+
+    try:
+        assert loop.feature_store is None
+        assert loop.feature_service is None
+        assert loop.availability_checker is None
+        assert isinstance(loop.broker, PaperBroker)
+        assert settings.safety.trading_enabled is False
+        result = loop.run_once(as_of=decision_time)
+
+        assert result["status"] == "decision_context_not_eligible"
+        assert result["legacy_analytics_read"] is False
+        submit.assert_not_called()
+        assert paper_orders_store.conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+
+        audit_row = decisions_store.conn.execute(
+            """
+            SELECT payload
+            FROM decisions
+            WHERE run_id = ? AND decision_type = 'decision_context_entry_gate'
+            """,
+            ["context-only-acceptance"],
+        ).fetchone()
+        assert audit_row is not None
+        audit = json.loads(audit_row[0])
+        assert audit["bundle_id"] == bundle_id
+        assert audit["payload_sha256"] == payload_sha256
+        assert audit["publication_seq"] == 7
+        assert audit["decision_eligibility_asserted"] is False
+        assert audit["execution_authorized"] is False
+        assert audit["legacy_analytics_read"] is False
+        assert audit["policy_snapshot_id"] == "policy-snapshot-1"
+        assert set(audit["member_pins"]) == set(members)
+        assert set(audit["evaluation_pins"]) == set(members)
+        assert audit["evaluation_pins"]["option_chain"]["evaluation_id"] == (
+            "option_chain-evaluation"
+        )
+    finally:
+        decisions_store.close()
+        paper_orders_store.close()
+
+def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    decisions_store = open_decisions_store(base_path=tmp_path / "decisions.duckdb")
+    paper_orders_store = open_paper_orders_store(base_path=tmp_path / "paper_orders.duckdb")
+    broker = PaperBroker()
+    submit = Mock()
+    monkeypatch.setattr(broker, "submit", submit)
+    settings = get_settings()
+    loop = DecisionLoop(
+        store=None,
+        provider=None,
+        broker=broker,
+        run_id="context-only-position-block",
+        settings=settings,
+        decisions_store=decisions_store,
+        paper_orders_store=paper_orders_store,
+        decision_context_provider=lambda _symbol, _as_of: None,
+        context_only_mode=True,
+        kill_switch=KillSwitch(tmp_path / "kill_switch.json"),
+    )
+    monkeypatch.setattr(
+        loop.positions,
+        "get_open_strategy_positions",
+        lambda: [SimpleNamespace(strategy_position_id="open-position", underlying="NIFTY")],
+    )
+
+    try:
+        result = loop.run_once(as_of=datetime.now(UTC))
+        assert result["status"] == "decision_context_unavailable"
+        assert result["reason"] == "receipt_confirmed_fresh_context_unavailable"
+        assert result["legacy_analytics_read"] is False
+        submit.assert_not_called()
+        event = decisions_store.conn.execute(
+            """
+            SELECT payload
+            FROM decisions
+            WHERE run_id = ? AND decision_type = 'decision_context_position_monitoring_blocked'
+            """,
+            ["context-only-position-block"],
+        ).fetchone()
+        assert event is not None
+        audit = json.loads(event[0])
+        assert audit["legacy_analytics_read"] is False
+        assert audit["decision_eligibility_asserted"] is False
+        assert audit["execution_authorized"] is False
+    finally:
+        decisions_store.close()
+        paper_orders_store.close()
+
+
+
+
+def test_context_only_decision_loop_audits_live_event_batch_without_granting_eligibility(
+    tmp_path,
+) -> None:
+    from nse_quant.market_data.decision_event_transport import MarketEventEnvelope
+
+    decisions_store = open_decisions_store(base_path=tmp_path / "decisions.duckdb")
+    paper_orders_store = open_paper_orders_store(base_path=tmp_path / "paper_orders.duckdb")
+    settings = get_settings()
+    loop = DecisionLoop(
+        store=None,
+        provider=None,
+        broker=PaperBroker(),
+        run_id="event-driven-context-only",
+        settings=settings,
+        decisions_store=decisions_store,
+        paper_orders_store=paper_orders_store,
+        decision_context_provider=lambda _symbol, _as_of: None,
+        context_only_mode=True,
+        kill_switch=KillSwitch(tmp_path / "kill_switch.json"),
+    )
+    decision_time = datetime.now(UTC)
+    first = MarketEventEnvelope.build(
+        session_id="paper-event-session",
+        sequence=1,
+        instrument_token=256265,
+        received_at=decision_time - timedelta(milliseconds=20),
+        normalized_tick={"ltp": 25000.0, "event_kind": "spot", "underlying": "NIFTY"},
+    )
+    second = MarketEventEnvelope.build(
+        session_id="paper-event-session",
+        sequence=2,
+        instrument_token=256265,
+        received_at=decision_time - timedelta(milliseconds=10),
+        normalized_tick={"ltp": 25001.0, "event_kind": "spot", "underlying": "NIFTY"},
+    )
+
+    try:
+        result = loop.run_once(
+            as_of=decision_time,
+            market_events=[first, second],
+            market_event_state={256265: second},
+        )
+        assert result["status"] == "decision_context_unavailable"
+        assert result["market_event_batch"]["status"] == "APPLIED_TO_HOT_STATE"
+        assert result["market_event_batch"]["event_count"] == 2
+        assert result["market_event_batch"]["first_sequence"] == 1
+        assert result["market_event_batch"]["last_sequence"] == 2
+        assert result["market_event_batch"]["hot_state_instrument_count"] == 1
+        assert result["legacy_analytics_read"] is False
+        audit_row = decisions_store.conn.execute(
+            """
+            SELECT payload
+            FROM decisions
+            WHERE run_id = ? AND decision_type = 'decision_market_event_batch'
+            """,
+            ["event-driven-context-only"],
+        ).fetchone()
+        assert audit_row is not None
+        audit = json.loads(audit_row[0])
+        assert audit["decision_trigger"] == "live_market_event"
+        assert audit["decision_eligibility_asserted"] is False
+        assert audit["execution_authorized"] is False
+        assert audit["legacy_analytics_read"] is False
+        assert paper_orders_store.conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+
+        future_event = MarketEventEnvelope.build(
+            session_id="future-event-session",
+            sequence=1,
+            instrument_token=256265,
+            received_at=decision_time + timedelta(seconds=1),
+            normalized_tick={"ltp": 25002.0, "event_kind": "spot", "underlying": "NIFTY"},
+        )
+        rejected = loop.run_once(
+            as_of=decision_time,
+            market_events=[future_event],
+            market_event_state={256265: future_event},
+        )
+        assert rejected["status"] == "decision_event_batch_rejected"
+        assert rejected["market_event_batch"]["reason"] == "event_batch_stale_or_future"
+
+        option_only_event = MarketEventEnvelope.build(
+            session_id="option-only-session",
+            sequence=1,
+            instrument_token=123456,
+            received_at=decision_time - timedelta(milliseconds=5),
+            normalized_tick={
+                "ltp": 100.0,
+                "event_kind": "option",
+                "underlying": "NIFTY",
+            },
+        )
+        blocked = loop.run_once(
+            as_of=decision_time,
+            market_events=[option_only_event],
+            market_event_state={123456: option_only_event},
+        )
+        assert blocked["status"] == "decision_event_spot_state_unavailable"
+        assert blocked["market_event_batch"]["reason"] == "live_spot_hot_state_unavailable"
+    finally:
+        decisions_store.close()
+        paper_orders_store.close()

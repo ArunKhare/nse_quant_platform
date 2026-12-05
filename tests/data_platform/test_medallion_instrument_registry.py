@@ -8,6 +8,7 @@ import pytest
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_instrument_registry as registry
 
+
 def _store() -> duckdb.DuckDBPyConnection:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA medallion_audit")
@@ -32,16 +33,18 @@ def _store() -> duckdb.DuckDBPyConnection:
     )
     return conn
 
+
 def _job(conn: duckdb.DuckDBPyConnection, job_id: str, parent_id: str | None, command: str, state: str) -> None:
     conn.execute(
         "INSERT INTO medallion_audit.jobs VALUES (?,?,?,?,?,?,?,?)",
-        [job_id,parent_id,command,"test","scope","revision","config",datetime.now(UTC)],
+        [job_id, parent_id, command, "test", "scope", "revision", "config", datetime.now(UTC)],
     )
-    for index, value in enumerate(("PLANNED","RUNNING",state), start=1):
+    for index, value in enumerate(("PLANNED", "RUNNING", state), start=1):
         conn.execute(
             "INSERT INTO medallion_audit.job_events VALUES (?,?,?,?,?)",
-            [job_id,index,value,datetime.now(UTC),None],
+            [job_id, index, value, datetime.now(UTC), None],
         )
+
 
 def _admit(
     conn: duckdb.DuckDBPyConnection,
@@ -55,57 +58,73 @@ def _admit(
 ) -> None:
     parent = f"parent-{symbol}-{token}"
     child = f"child-{symbol}-{token}"
-    _job(conn,parent,None,"medallion.ingest_kite_session@1",parent_state)
-    _job(conn,child,parent,"medallion.normalize_historical_candles_1m@1",child_state)
+    _job(conn, parent, None, "medallion.ingest_kite_session@1", parent_state)
+    _job(conn, child, parent, "medallion.normalize_historical_candles_1m@1", child_state)
     conn.execute(
         "INSERT INTO silver.market_candles_1m VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [symbol,token,"1m",source,"historical_import",candle_ts,candle_ts + timedelta(minutes=1),child,False,False],
+        [
+            symbol,
+            token,
+            "1m",
+            source,
+            "historical_import",
+            candle_ts,
+            candle_ts + timedelta(minutes=1),
+            child,
+            False,
+            False,
+        ],
     )
 
+
 def test_registry_only_admits_successful_latest_session_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry,"initialize_market_candles_silver",lambda _conn: None)
+    monkeypatch.setattr(registry, "initialize_market_candles_silver", lambda _conn: None)
     conn = _store()
     calendar = NSETradingCalendar()
-    as_of = datetime(2026,12,3,10,0,tzinfo=UTC)
+    as_of = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
     session = calendar.session_for_date(as_of.date())
-    previous = calendar.session_for_date(datetime(2026,12,2).date())
+    previous = calendar.session_for_date(datetime(2026, 12, 2).date())
     assert session is not None and previous is not None
     current_candle = session.opens_at.astimezone(UTC) + timedelta(minutes=5)
     old_candle = previous.opens_at.astimezone(UTC) + timedelta(minutes=5)
     try:
-        _admit(conn,symbol="NIFTY",token=256265,candle_ts=current_candle)
-        _admit(conn,symbol="RELIANCE",token=738561,candle_ts=old_candle)
-        _admit(conn,symbol="BANKNIFTY",token=260105,candle_ts=current_candle,child_state="FAILED")
-        _admit(conn,symbol="SBIN",token=779521,candle_ts=current_candle,parent_state="FAILED")
-        _admit(conn,symbol="INFY",token=408065,candle_ts=current_candle,source="manual_import")
-        result = registry.refresh_active_instrument_registry(conn,calendar=calendar,as_of=as_of)
+        _admit(conn, symbol="NIFTY", token=256265, candle_ts=current_candle)
+        _admit(conn, symbol="RELIANCE", token=738561, candle_ts=old_candle)
+        _admit(conn, symbol="BANKNIFTY", token=260105, candle_ts=current_candle, child_state="FAILED")
+        _admit(conn, symbol="SBIN", token=779521, candle_ts=current_candle, parent_state="FAILED")
+        _admit(conn, symbol="INFY", token=408065, candle_ts=current_candle, source="manual_import")
+        result = registry.refresh_active_instrument_registry(conn, calendar=calendar, as_of=as_of)
         assert result["status"] == "RECONCILED"
         assert result["active_count"] == 1
         active = registry.read_active_instruments(conn)
-        assert [(item.symbol,item.instrument_token) for item in active] == [("NIFTY",256265)]
+        assert [(item.symbol, item.instrument_token) for item in active] == [("NIFTY", 256265)]
     finally:
         conn.close()
 
+
 def test_registry_deactivates_pairs_absent_from_latest_completed_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(registry,"initialize_market_candles_silver",lambda _conn: None)
+    monkeypatch.setattr(registry, "initialize_market_candles_silver", lambda _conn: None)
     conn = _store()
     calendar = NSETradingCalendar()
-    as_of = datetime(2026,12,3,10,0,tzinfo=UTC)
+    as_of = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
     session = calendar.session_for_date(as_of.date())
     assert session is not None
     _admit(
-        conn,symbol="NIFTY",token=256265,
-        candle_ts=session.opens_at.astimezone(UTC)+timedelta(minutes=5),
+        conn,
+        symbol="NIFTY",
+        token=256265,
+        candle_ts=session.opens_at.astimezone(UTC) + timedelta(minutes=5),
     )
     try:
-        registry.refresh_active_instrument_registry(conn,calendar=calendar,as_of=as_of)
+        registry.refresh_active_instrument_registry(conn, calendar=calendar, as_of=as_of)
         assert len(registry.read_active_instruments(conn)) == 1
-        next_session = datetime(2026,12,4,10,0,tzinfo=UTC)
-        result = registry.refresh_active_instrument_registry(conn,calendar=calendar,as_of=next_session)
+        next_session = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
+        result = registry.refresh_active_instrument_registry(conn, calendar=calendar, as_of=next_session)
         assert result["active_count"] == 0
         assert registry.read_active_instruments(conn) == []
     finally:
         conn.close()
+
 
 def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
     conn = _store()
@@ -116,9 +135,16 @@ def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
         conn.execute(
             "INSERT INTO medallion_audit.instrument_processing_registry VALUES (?,?,?,?,?,?,?,?,?,?)",
             [
-                symbol, token, "kite_rest_historical", "historical_import",
-                datetime(2026, 12, 2).date(), now - timedelta(days=1),
-                now - timedelta(days=1), True, now - timedelta(days=1), now - timedelta(days=1),
+                symbol,
+                token,
+                "kite_rest_historical",
+                "historical_import",
+                datetime(2026, 12, 2).date(),
+                now - timedelta(days=1),
+                now - timedelta(days=1),
+                True,
+                now - timedelta(days=1),
+                now - timedelta(days=1),
             ],
         )
     conn.execute(
@@ -141,6 +167,7 @@ def test_sql_due_selection_is_bounded_and_excludes_not_due_pairs() -> None:
         assert [(item.symbol, item.instrument_token) for item in due] == [("BANKNIFTY", 260105)]
     finally:
         conn.close()
+
 
 def test_registry_blocks_symbol_token_remap_until_identity_review(
     monkeypatch: pytest.MonkeyPatch,

@@ -23,6 +23,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Skip optional Kite-backed native surface acquisition for this owner run",
     )
+    parser.add_argument(
+        "--refresh-instrument-registry-only",
+        action="store_true",
+        help=(
+            "Initialize and refresh only the active instrument registry; "
+            "skip capture ingestion, warmup, Gold and decision-context cycles"
+        ),
+    )
     args = parser.parse_args(argv)
     if args.poll_seconds <= 0:
         parser.error("--poll-seconds must be positive")
@@ -32,6 +40,18 @@ def main(argv: list[str] | None = None) -> int:
         poll_seconds=args.poll_seconds,
         enable_native_surface=not args.disable_native_surface,
     )
+    if args.refresh_instrument_registry_only:
+        outcome = consumer.refresh_instrument_registry_once()
+        print(
+            json.dumps(
+                {
+                    "medallion_db": str(consumer.medallion_db),
+                    "outcome": outcome,
+                },
+                indent=2,
+            )
+        )
+        return 0 if outcome.get("status") == "RECONCILED" else 1
     if args.once:
         outcomes = consumer.run_once()
         print(json.dumps({"status": "COMPLETE", "outcomes": outcomes}, indent=2))

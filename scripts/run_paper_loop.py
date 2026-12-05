@@ -38,6 +38,10 @@ from nse_quant.data_platform.native_surface_quack import (
 )
 from nse_quant.execution.broker import PaperBroker
 from nse_quant.features.feature_gates import SpotFeatureGate
+from nse_quant.market_data.decision_event_transport import (
+    DecisionEventInbox,
+    DecisionEventServer,
+)
 from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
 from nse_quant.market_data.quack_snapshot_boundary import (
     QuackSnapshotSession,
@@ -301,6 +305,8 @@ def main() -> int:
     paper_orders_store: Any | None = None
     decision_context_cache: MedallionDecisionContextCache | None = None
     decision_context_relay_worker: MedallionDecisionContextRelayWorker | None = None
+    decision_event_inbox: DecisionEventInbox | None = None
+    decision_event_server: DecisionEventServer | None = None
 
     try:
         if replay_mode:
@@ -416,6 +422,33 @@ def main() -> int:
                 poll_seconds=float(args.context_poll_seconds),
             )
             decision_context_relay_worker.start()
+            if settings.decision_event_transport.enabled:
+                decision_event_inbox = DecisionEventInbox(
+                    maxsize=settings.decision_event_transport.max_queue_size,
+                )
+                decision_event_server = DecisionEventServer(
+                    host=settings.decision_event_transport.host,
+                    port=settings.decision_event_transport.port,
+                    token=str(settings.decision_event_transport.token),
+                    on_event=decision_event_inbox.enqueue,
+                    on_fault=decision_event_inbox.latch_fault,
+                )
+                decision_event_server.start()
+                print(
+                    "Authenticated live decision-event receiver:",
+                    {
+                        "host": settings.decision_event_transport.host,
+                        "port": decision_event_server.port,
+                        "queue_capacity": settings.decision_event_transport.max_queue_size,
+                        "recovery_contract": (
+                            "stop_both_processes_restart_paper_loop_then_kite_stream; "
+                            "new_session_sequence_1_and_fresh_spot_event_required"
+                        ),
+                        "initial_hot_state_ready": False,
+                        "strategy_eligibility_granted": False,
+                    },
+                    flush=True,
+                )
             warmup_started = time.perf_counter()
             warm_context = warmup_decision_context(
                 cache=decision_context_cache,
@@ -542,6 +575,11 @@ def main() -> int:
         )
 
     except BaseException:
+        if decision_event_server is not None:
+            try:
+                decision_event_server.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         if decision_context_relay_worker is not None:
             try:
                 decision_context_relay_worker.stop()
@@ -642,6 +680,13 @@ def main() -> int:
                 notifier.send("NSE Quant: kill switch active; loop stopped.")
                 break
 
+            if decision_event_inbox is not None:
+                transport_fault = decision_event_inbox.fault or (
+                    decision_event_server.fault if decision_event_server is not None else None
+                )
+                if transport_fault is not None:
+                    raise RuntimeError(f"DECISION_EVENT_RUNTIME_FAIL_CLOSED:{transport_fault}")
+
             if not is_market_open_now() and not settings.runtime.allow_out_of_hours_testing:
                 print("NSE Market is closed. Waiting...")
                 time.sleep(settings.runtime.market_closed_wait_seconds)
@@ -672,13 +717,40 @@ def main() -> int:
                         snapshot_id = str(current_context.get("bundle_id") or "")
 
                 context_key = snapshot_id if not replay_mode else None
-                if not replay_mode and context_key == last_decision_snapshot_id:
-                    time.sleep(args.context_poll_seconds)
+                market_event_batch = (
+                    decision_event_inbox.wait_and_drain(
+                        max_events=256,
+                        timeout_seconds=float(args.context_poll_seconds),
+                    )
+                    if decision_event_inbox is not None
+                    else []
+                )
+                if decision_event_inbox is not None:
+                    transport_fault = decision_event_inbox.fault or (
+                        decision_event_server.fault if decision_event_server is not None else None
+                    )
+                    if transport_fault is not None:
+                        raise RuntimeError(f"DECISION_EVENT_RUNTIME_FAIL_CLOSED:{transport_fault}")
+                context_changed = not replay_mode and context_key != last_decision_snapshot_id
+                if not replay_mode and not context_changed and not market_event_batch:
+                    if decision_event_inbox is None:
+                        time.sleep(args.context_poll_seconds)
                     continue
                 with db_lock:
-                    result = loop.run_once()
-                if not replay_mode:
+                    if market_event_batch:
+                        result = loop.run_once(
+                            market_events=market_event_batch,
+                            market_event_state=decision_event_inbox.latest_state()
+                            if decision_event_inbox is not None
+                            else None,
+                        )
+                    else:
+                        result = loop.run_once()
+                if not replay_mode and context_changed:
                     last_decision_snapshot_id = context_key
+                if market_event_batch:
+                    result["decision_trigger"] = "live_market_event"
+                    result["event_runtime"] = decision_event_inbox.diagnostics() if decision_event_inbox else {}
                 print(result)
 
             except ReplayExhaustedError:
@@ -763,11 +835,10 @@ def main() -> int:
                 reasons = ", ".join(result.get("reasons", []))
                 notifier.send(f"NSE Quant: {result.get('status')} {reasons}".strip())
 
-            time.sleep(
-                args.context_poll_seconds
-                if not replay_mode
-                else settings.runtime.loop_interval_seconds
-            )
+            if replay_mode:
+                time.sleep(settings.runtime.loop_interval_seconds)
+            elif decision_event_inbox is None:
+                time.sleep(args.context_poll_seconds)
 
     except KeyboardInterrupt:
         print("Paper loop interrupted.")
@@ -788,6 +859,11 @@ def main() -> int:
         )
 
     finally:
+        if decision_event_server is not None:
+            try:
+                decision_event_server.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
         if decision_context_relay_worker is not None:
             try:
                 decision_context_relay_worker.stop()

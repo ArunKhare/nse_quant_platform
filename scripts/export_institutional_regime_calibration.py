@@ -106,6 +106,7 @@ def _load_india_vix(
     lookback_sessions: int,
     minimum_observations: int,
     end_date: date,
+    valid_sessions: set[date] | None = None,
 ) -> tuple[dict[date, float], dict[str, Any]]:
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -134,6 +135,8 @@ def _load_india_vix(
             if session in parsed:
                 raise ValueError(f"duplicate_india_vix_session:{session.isoformat()}")
             if session <= end_date:
+                if valid_sessions is not None and session not in valid_sessions:
+                    raise ValueError(f"india_vix_date_not_in_governed_nse_calendar:{session.isoformat()}")
                 parsed[session] = close
 
     ordered = sorted(parsed.items())

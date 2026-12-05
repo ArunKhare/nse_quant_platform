@@ -18,6 +18,15 @@ runtime:
   enforce_market_hours: true
   allow_out_of_hours_testing: false
 
+# Optional authenticated loopback tick-to-paper-runtime event transport.
+# Keep disabled until the same 43-character URL-safe token is configured in
+# both kite_stream and run_paper_loop via DECISION_EVENT_TRANSPORT__TOKEN.
+decision_event_transport:
+  enabled: false
+  host: 127.0.0.1
+  port: 8767
+  max_queue_size: 8192
+
 storage:
   # Legacy monolithic compatibility path; not an operational-store target.
   db_path: data/nse_quant.duckdb
@@ -365,6 +374,7 @@ medallion:
       1m: 180
       15m: 1200
       60m: 3900
+      4h: 259200
     max_age_sessions:
       har_rv: 1
       institutional_regime: 1
@@ -381,10 +391,47 @@ medallion:
     interval_seconds: 3600
 
   # Warmup is opt-in. Active instruments are discovered from the audited Silver registry.
-  # The legacy instruments list is ignored; approve versioned policies before enabling.
+  # The legacy instruments list is ignored. These are candidate policy thresholds
+  # for coverage review only; do not enable warmup until replay and freshness review pass.
   warmup:
     enabled: false
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     instruments: []
-    policies: []
+    policies:
+      - policy_id: mtf-1m
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 1m
+        minimum_observations: 60
+        minimum_window_seconds: 3600
+        maximum_age_seconds: 1800
+        maximum_gap_seconds: 0
+        required_dependencies: []
+      - policy_id: mtf-15m
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 15m
+        minimum_observations: 16
+        minimum_window_seconds: 3600
+        maximum_age_seconds: 7200
+        maximum_gap_seconds: 0
+        required_dependencies: []
+      - policy_id: mtf-60m
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 60m
+        minimum_observations: 61
+        minimum_window_seconds: 3600
+        maximum_age_seconds: 7200
+        maximum_gap_seconds: 0
+        required_dependencies: []
+      - policy_id: mtf-4h
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 4h
+        minimum_observations: 16
+        minimum_window_seconds: 1296000
+        maximum_age_seconds: 259200
+        maximum_gap_seconds: 0
+        required_dependencies: []

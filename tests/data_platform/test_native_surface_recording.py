@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -45,6 +46,7 @@ from nse_quant.market_data.provider_registry import (
     ProviderPayload,
 )
 from nse_quant.market_data.reference_data_ingestion import ingest_reference_data
+from nse_quant.research.medallion_research_readiness import _native_iv30_coverage
 
 REVISION = "a" * 40
 IST = ZoneInfo("Asia/Kolkata")
@@ -681,8 +683,8 @@ def _unified_surface_case(tmp_path: Path):
         poll_seconds=0.01,
     )
     outcomes = consumer.run_once()
-    assert len(outcomes) == 4
-    assert all(item["status"] == "INGESTED" for item in outcomes)
+    ingested = [item for item in outcomes if item.get("status") == "INGESTED"]
+    assert len(ingested) == 4
 
     unified_pins: list[dict[str, str]] = []
     with duckdb.connect(str(medallion_path), read_only=True) as reader:
@@ -856,6 +858,20 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
     assert unified_result["iv30"]["iv"] == pytest.approx(0.25)
     assert unified_result["iv90"]["iv"] == pytest.approx(0.25)
     assert unified_result["decision_eligibility_asserted"] is False
+
+    with duckdb.connect(str(medallion_path), read_only=True) as reader:
+        coverage = _native_iv30_coverage(
+            reader,
+            underlying="NIFTY",
+            sessions=[SimpleNamespace(session_date=AS_OF.date())],
+            as_of=AS_OF + timedelta(seconds=10),
+        )
+    assert coverage["observed_surface_count"] == 1
+    assert coverage["verified_surface_count"] == 1
+    assert coverage["failed_surface_count"] == 0
+    assert coverage["all_observed_surfaces_replay_verified"] is True
+    assert coverage["rbi_proxy_surface_count"] == 0
+    assert coverage["surface_completeness_asserted"] is False
 
     provider = NativeSurfaceIV30Provider(
         medallion_reader=lambda: duckdb.connect(str(medallion_path), read_only=True),

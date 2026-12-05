@@ -130,6 +130,36 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
     )
 
 
+def test_targeted_registry_refresh_initializes_registry_without_running_other_cycles(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.trading_calendar = NSETradingCalendar()
+
+    outcome = consumer.refresh_instrument_registry_once(
+        now=datetime(2026, 12, 4, 11, 0, tzinfo=UTC)
+    )
+
+    assert outcome["family"] == "instrument_processing_registry"
+    assert outcome["status"] == "RECONCILED"
+    assert outcome["active_count"] == 0
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    conn = duckdb.connect(str(db_path), read_only=True)
+    try:
+        assert conn.execute(
+            """
+            SELECT count(*) FROM information_schema.tables
+            WHERE table_schema='medallion_audit'
+              AND table_name='instrument_processing_registry'
+            """
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.jobs"
+        ).fetchone() == (0,)
+    finally:
+        conn.close()
+
+
 def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path):
     journal_root = tmp_path / "bronze" / "journals"
     journal_root.mkdir(parents=True)

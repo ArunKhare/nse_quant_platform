@@ -85,10 +85,15 @@ def _seed(conn: duckdb.DuckDBPyConnection, *, gap_session: int | None = None) ->
     return sessions[-1].closes_at + timedelta(seconds=2)
 
 
-def _build(conn: duckdb.DuckDBPyConnection, as_of: datetime) -> dict[str, object]:
+def _build(
+    conn: duckdb.DuckDBPyConnection,
+    as_of: datetime,
+    *,
+    timeframes: tuple[str, ...] = ("1m", "15m", "60m"),
+) -> dict[str, object]:
     return publish_multi_timeframe_gold(
         conn, symbol="RELIANCE", instrument_token=738561,
-        timeframes=("1m", "15m", "60m"), as_of=as_of,
+        timeframes=timeframes, as_of=as_of,
         evaluated_at=as_of + timedelta(seconds=1),
         calendar=NSETradingCalendar(), actor_id="test", code_revision="test-revision",
     )
@@ -164,5 +169,27 @@ def test_multi_timeframe_gold_reader_rejects_payload_tampering() -> None:
         )
         with pytest.raises(MultiTimeframeGoldRejected, match="INTEGRITY_FAILURE"):
             read_multi_timeframe_gold(conn, build_id=build_id)
+    finally:
+        conn.close()
+
+
+def test_multi_timeframe_gold_resamples_four_hour_bars(monkeypatch) -> None:
+    from nse_quant.data_platform import medallion_multi_timeframe_gold as gold
+
+    monkeypatch.setattr(gold, "TIMEFRAME_REQUIREMENTS", {"4h": 10})
+    conn = duckdb.connect(":memory:")
+    try:
+        AuditLedger(conn).initialize()
+        as_of = _seed(conn)
+        result = _build(conn, as_of, timeframes=("4h",))
+        assert result["status"] == "PUBLISHED"
+        stored = read_multi_timeframe_gold(conn, build_id=str(result["build_id"]))
+        payload = stored["payload"]
+        assert isinstance(payload, dict)
+        four_hour = payload["timeframes_features"]["4h"]
+        assert four_hour["interval_minutes"] == 240
+        assert four_hour["required_buckets"] == 10
+        assert four_hour["completed_buckets"] == 10
+        assert stored["decision_eligibility_asserted"] is False
     finally:
         conn.close()

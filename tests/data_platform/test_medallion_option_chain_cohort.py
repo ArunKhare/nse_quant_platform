@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -11,7 +12,7 @@ from nse_quant.data_platform.medallion_option_chain_cohort import (
 )
 
 
-def _revision(expiry: str, *, build: str, token_start: int) -> dict[str, object]:
+def _revision(expiry: str, *, build: str, token_start: int) -> dict[str, Any]:
     ts = "2026-12-02T08:00:00+00:00"
     marks = []
     for offset, (strike, side) in enumerate(((24000, "CE"), (24000, "PE"))):
@@ -82,7 +83,7 @@ def _revision(expiry: str, *, build: str, token_start: int) -> dict[str, object]
     }
 
 
-def _assemble(revisions: list[dict[str, object]]) -> dict[str, object]:
+def _assemble(revisions: list[dict[str, Any]]) -> dict[str, Any]:
     return assemble_option_chain_cohort(
         revisions,
         underlying="NIFTY",
