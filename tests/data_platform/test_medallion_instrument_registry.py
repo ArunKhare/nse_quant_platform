@@ -203,3 +203,41 @@ def test_registry_blocks_symbol_token_remap_until_identity_review(
         assert registry.read_active_instruments(conn) == []
     finally:
         conn.close()
+
+
+
+def test_registry_initialization_creates_versioned_tables_idempotently() -> None:
+    conn = _store()
+    try:
+        assert conn.execute(
+            """
+            SELECT count(*) FROM information_schema.tables
+            WHERE table_schema='medallion_audit'
+              AND table_name IN (
+                  'instrument_processing_registry',
+                  'instrument_processing_registry_schema_versions'
+              )
+            """
+        ).fetchone() == (0,)
+
+        registry.initialize_instrument_processing_registry(conn)
+        registry.initialize_instrument_processing_registry(conn)
+
+        assert conn.execute(
+            """
+            SELECT version,definition
+            FROM medallion_audit.instrument_processing_registry_schema_versions
+            """
+        ).fetchall() == [(1, registry.VERSION)]
+        assert conn.execute(
+            """
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema='medallion_audit'
+              AND table_name='instrument_processing_registry'
+            """
+        ).fetchone() == (10,)
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.instrument_processing_registry"
+        ).fetchone() == (0,)
+    finally:
+        conn.close()
