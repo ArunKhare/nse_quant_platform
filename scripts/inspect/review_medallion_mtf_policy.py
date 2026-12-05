@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         temporary = output.with_suffix(output.suffix + ".tmp")
         if temporary.is_symlink():
             raise ValueError("MTF policy review temporary output must not be a symlink")
-        temporary.write_text(rendered + "\\n", encoding="utf-8")
+        temporary.write_text(rendered + "\n", encoding="utf-8")
         temporary.replace(output)
         print(json.dumps({"report_path": str(output), "report_sha256": report["report_sha256"]}))
     return 0
