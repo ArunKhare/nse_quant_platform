@@ -57,6 +57,7 @@ def test_relay_worker_wakes_on_cross_process_event_file(tmp_path: Path, monkeypa
         cache=cache,  # type: ignore[arg-type]
         poll_seconds=10.0,
         batch_limit=10,
+        event_wakeup_enabled=True,
     )
     worker.start()
     try:
