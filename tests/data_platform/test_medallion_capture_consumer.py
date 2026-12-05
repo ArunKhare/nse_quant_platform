@@ -1470,3 +1470,50 @@ def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_sessi
     finally:
         owner_conn.close()
         silver.close()
+
+
+def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.native_surface_underlyings = ("NIFTY",)
+
+    class Session:
+        def contains(self, _value):
+            return True
+
+    class Calendar:
+        def session_for_date(self, _day, include_special=True):
+            return Session()
+
+    consumer.trading_calendar = cast(Any, Calendar())
+    silver = duckdb.connect(":memory:")
+    owner_conn = duckdb.connect(":memory:")
+    monkeypatch.setattr(consumer, "_open_reference_silver", lambda: silver)
+    monkeypatch.setattr(
+        consumer,
+        "_run_rbi_reference_data_cycle",
+        lambda *_args, **_kwargs: {"status": "FAILED", "decision_eligibility_asserted": False},
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_native_surface_reference_cycle",
+        lambda *_args, **_kwargs: {
+            "status": "SESSION_RATE_REPLAYED",
+            "decision_eligibility_asserted": False,
+        },
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_native_surface_recording_cycle",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("surface recording must be gated")),
+    )
+    try:
+        outcomes = consumer._run_native_surface_inputs_once(
+            owner_conn,
+            now=datetime(2026, 12, 4, 5, 0, tzinfo=UTC),
+        )
+        assert [item["status"] for item in outcomes] == ["FAILED", "SESSION_RATE_REPLAYED"]
+    finally:
+        owner_conn.close()
+        silver.close()
