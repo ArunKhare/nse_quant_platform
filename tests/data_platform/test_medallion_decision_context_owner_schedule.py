@@ -342,11 +342,10 @@ def test_option_chain_schedule_assembles_multiple_expiries_at_same_market_time(
         assert result[0]["status"] == "PUBLISHED"
         assert result[0]["cohort_id"] == "c" * 64
         assert result[0]["expiry_count"] == 2
-        assert calls == [{
-            "symbol": "NIFTY",
-            "market_as_of": market,
-            "knowledge_cutoff": calls[0]["knowledge_cutoff"],
-        }]
+        assert len(calls) == 1
+        assert calls[0]["symbol"] == "NIFTY"
+        assert calls[0]["market_as_of"] == market
+        assert isinstance(calls[0]["knowledge_cutoff"], datetime)
         assert conn.execute(
             "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule"
         ).fetchone() == ("c" * 64, "PUBLISHED")
@@ -425,7 +424,6 @@ def test_option_chain_schedule_blocks_newer_nonvalid_feature_revision(
         """
     )
     market = datetime.now(UTC) - timedelta(seconds=2)
-    recorded = datetime.now(UTC)
     _insert_option_feature(
         conn,
         revision="7" * 64,

@@ -492,8 +492,16 @@ def _option_chain_member(
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
     """Verify a scheduled cohort, retaining a compatibility path for exact legacy pins."""
-    try:
-        schedule = conn.execute(
+    schedule_table = conn.execute(
+        """
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema='medallion_audit'
+          AND table_name='option_chain_gold_schedule'
+        LIMIT 1
+        """
+    ).fetchone()
+    schedule = (
+        conn.execute(
             """
             SELECT market_as_of FROM medallion_audit.option_chain_gold_schedule
             WHERE underlying=? AND feature_revision_id=? AND last_status='PUBLISHED'
@@ -501,8 +509,9 @@ def _option_chain_member(
             """,
             [symbol, feature_revision_id],
         ).fetchall()
-    except Exception:
-        schedule = []
+        if schedule_table is not None
+        else []
+    )
     if len(schedule) == 1 and isinstance(schedule[0][0], datetime):
         member = build_option_chain_cohort_member(
             conn,
