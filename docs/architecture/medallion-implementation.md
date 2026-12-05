@@ -817,3 +817,37 @@ acceptance run. Production acceptance still requires a controlled NSE-session
 replay with complete, independently verified source histories and native
 option-surface captures, followed by Windows restart/recovery and relay-receipt
 verification. No live execution authorization is implied.
+
+
+## 12. Decision-context relay event wake-up (Point 3 foundation)
+
+The paper-loop relay receiver now supports cross-process filesystem notifications
+for immutable event files in the relay `events/` directory. The Medallion owner
+continues to publish the event by atomically replacing a temporary file with the
+final `.json` event; the receiver's filesystem observer wakes its background
+worker on create/move notifications instead of waiting for the next poll
+interval.
+
+The receiver retains a bounded poll after every wake and when no notification
+arrives. This is a recovery path for missed notifications, observer startup
+failure, process downtime and platform/filesystem notification loss. A watcher
+failure is recorded in diagnostics and does not disable the durable receiver.
+The bounded receive batch, decisions-store transaction, inbox idempotency,
+payload digest validation, receipt-after-commit ordering and receipt-gated cache
+refresh are unchanged. Diagnostics expose watcher state, last wake source,
+fallback poll count and watcher startup errors.
+
+This is only the Point 3 transport foundation. It does not change decision
+context publication, does not grant decision eligibility, and does not enable
+live execution. Runtime activation/integration remains gated on Point 2's
+successful real-source six-family acceptance, including restart/recovery and
+receipt reconciliation. The receiver must continue to run outside the
+decision-critical thread.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_decision_context_worker.py
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context_worker.py tests/data_platform/test_medallion_decision_context_worker.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context_worker.py
+```
