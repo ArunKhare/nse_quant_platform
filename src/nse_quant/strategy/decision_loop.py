@@ -480,6 +480,63 @@ class DecisionLoop:
                     "market_event_batch": market_event_audit,
                     "legacy_analytics_read": False,
                 }
+            if self.context_only_mode:
+                spot_events = [
+                    event
+                    for event in (market_event_state or {}).values()
+                    if event.payload().get("event_kind") == "spot"
+                    and event.payload().get("underlying") == symbol
+                ]
+                if not spot_events:
+                    market_event_audit["status"] = "BLOCKED"
+                    market_event_audit["reason"] = "live_spot_hot_state_unavailable"
+                    self.decisions.save_system_event(
+                        run_id=self.run_id,
+                        event_type="decision_market_event_state_rejected",
+                        payload=market_event_audit,
+                    )
+                    return {
+                        "status": "decision_event_spot_state_unavailable",
+                        "symbol": symbol,
+                        "market_event_batch": market_event_audit,
+                        "legacy_analytics_read": False,
+                    }
+                latest_spot_event = max(spot_events, key=lambda event: event.received_at)
+                spot_payload = latest_spot_event.payload()
+                spot_age_seconds = (
+                    decision_ts - latest_spot_event.received_at.astimezone(UTC)
+                ).total_seconds()
+                spot_ltp = spot_payload.get("ltp")
+                try:
+                    spot_price = float(spot_ltp)
+                except (TypeError, ValueError):
+                    spot_price = 0.0
+                spot_state_valid = (
+                    math.isfinite(spot_price)
+                    and spot_price > 0
+                    and 0 <= spot_age_seconds <= float(self.settings.runtime.stale_seconds)
+                )
+                market_event_audit["spot_state"] = {
+                    "instrument_token": latest_spot_event.instrument_token,
+                    "ltp": spot_price if math.isfinite(spot_price) else None,
+                    "received_at": latest_spot_event.received_at.astimezone(UTC).isoformat(),
+                    "age_seconds": spot_age_seconds,
+                    "fresh_and_valid": spot_state_valid,
+                }
+                if not spot_state_valid:
+                    market_event_audit["status"] = "BLOCKED"
+                    market_event_audit["reason"] = "live_spot_hot_state_stale_or_invalid"
+                    self.decisions.save_system_event(
+                        run_id=self.run_id,
+                        event_type="decision_market_event_state_rejected",
+                        payload=market_event_audit,
+                    )
+                    return {
+                        "status": "decision_event_spot_state_invalid",
+                        "symbol": symbol,
+                        "market_event_batch": market_event_audit,
+                        "legacy_analytics_read": False,
+                    }
             market_event_audit["status"] = "APPLIED_TO_HOT_STATE"
             self.decisions.save_system_event(
                 run_id=self.run_id,
