@@ -324,11 +324,19 @@ def test_option_chain_schedule_assembles_multiple_expiries_at_same_market_time(
     market = datetime.now(UTC) - timedelta(seconds=3)
     _insert_option_feature(conn, revision="1" * 64, silver_revision="a" * 64, market=market, expiry="2026-12-01")
     _insert_option_feature(conn, revision="2" * 64, silver_revision="b" * 64, market=market, expiry="2026-12-08")
+    conn.execute(
+        "INSERT INTO medallion_audit.option_chain_gold_schedule VALUES (?,?,?,?,?,?)",
+        ["NIFTY", "1" * 64, market, market + timedelta(seconds=1), "PUBLISHED", None],
+    )
     calls: list[dict[str, Any]] = []
 
     def cohort(_conn: Any, **kwargs: Any) -> dict[str, Any]:
         calls.append(kwargs)
-        return {"build_id": "c" * 64, "published_at": market + timedelta(seconds=2)}
+        return {
+            "build_id": "c" * 64,
+            "published_at": market + timedelta(seconds=2),
+            "source_pins": {"source_feature_revision_ids": ["1" * 64, "2" * 64]},
+        }
 
     monkeypatch.setattr(
         consumer_module.medallion_decision_context,

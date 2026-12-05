@@ -2880,6 +2880,7 @@ class MedallionCaptureConsumer:
             )
             recorded_at = max(item[2] for item in newest)
             cohort_id: str | None = None
+            cohort_source_ids: set[str] = set()
             if duplicate_expiries:
                 status = "AMBIGUOUS"
                 error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY:" + ",".join(duplicate_expiries)
@@ -2903,6 +2904,13 @@ class MedallionCaptureConsumer:
                             knowledge_cutoff=datetime.now(UTC),
                         )
                         cohort_id = str(cohort["build_id"])
+                        source_pins = cohort.get("source_pins")
+                        if isinstance(source_pins, dict):
+                            raw_source_ids = source_pins.get("source_feature_revision_ids")
+                            if isinstance(raw_source_ids, list):
+                                cohort_source_ids = {
+                                    value for value in raw_source_ids if isinstance(value, str)
+                                }
                         recorded_at = max(recorded_at, cohort["published_at"])
                         status = "PUBLISHED"
                         error = None
@@ -2936,7 +2944,12 @@ class MedallionCaptureConsumer:
                         }
                     )
                     continue
-                if cohort_id is not None and previous[1] == newest_market and previous[0] != cohort_id:
+                if (
+                    cohort_id is not None
+                    and previous[1] == newest_market
+                    and previous[0] != cohort_id
+                    and previous[0] not in cohort_source_ids
+                ):
                     status = "AMBIGUOUS"
                     cohort_id = None
                     error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
