@@ -97,7 +97,8 @@ def test_relay_worker_retains_poll_fallback_when_watcher_unavailable(
     worker.start()
     try:
         deadline = threading.Event()
-        assert deadline.wait(timeout=0.08)
+        deadline.wait(timeout=0.08)
+        assert worker.is_alive
         diagnostics = worker.diagnostics()
         assert diagnostics["event_watcher_active"] is False
         assert diagnostics["watcher_error"] is not None
