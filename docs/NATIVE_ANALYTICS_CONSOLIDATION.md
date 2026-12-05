@@ -1,7 +1,8 @@
 # Native Analytics Storage Reconciliation
 
-**Status (2026-12-03):** MD-02 implementation and focused local Windows QA are user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified by this document. MD-03 includes owner-managed source resolution and scheduled Black-76 Gold publication, native spot-feature Gold and native multi-timeframe Gold (QA passed), plus calibrated HAR-RV Gold v2 and exact-pinned native VRP Gold (implementation committed; QA status remains separately tracked below). The receipt-confirmed paper-loop context-only consumer, option-chain Gold v2 quote marks and conditional Gold-backed position monitoring have focused Windows QA user-confirmed passed on 2026-12-03. The broader MD-03/Item 11 acceptance remains open, new-entry eligibility remains false, and no sidecar retirement or writer cutover is authorized.  
-**Branch:** `feat/md3-decision-context-cutover`  
+**Status (2026-12-05):** MD-02 implementation and focused local Windows QA remain user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified here. MD-03 includes owner-managed source resolution, scheduled Black-76 Gold publication, spot-feature and multi-timeframe Gold, HAR-RV Gold v2, exact-pinned native VRP Gold and the receipt-confirmed context-only paper consumer. The context-only consumer, relay and cache focused Windows QA was user-confirmed passed on 2026-12-04. New-entry eligibility remains false. The current context-only `DecisionLoop` blocks existing-position monitoring when complete fresh Gold leg coverage is unavailable; it does not fall back to legacy snapshot-history analytics. No sidecar retirement or writer cutover is authorized.  
+**Working branch:** `feat/md03-evidence-calibration`  
+**PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
 ## 1. Decision
@@ -548,13 +549,7 @@ open leg is covered and the full quote cohort passes freshness checks. It does
 not fabricate missing marks or grant entry/exit authority; normal exit policy
 still decides whether a covered position should close.
 
-This is a staged consumer migration, **not completion of Item 11/12**. Gold
-monitoring is conditional and the legacy monitoring fallback remains active
-for uncovered or unavailable cohorts. New-entry strategy evaluation is still
-blocked by the false eligibility contract. The remaining cutover must remove
-that fallback only after all-position coverage, point-in-time replay, mark
-parity, freshness, restart, rollback and all-consumer acceptance gates pass.
-No legacy database or sidecar is deleted by this step.
+This is a staged consumer migration, **not completion of Item 11/12**. In the current context-only `DecisionLoop`, complete and fresh Gold quote coverage is required for existing-position monitoring. If context or coverage is unavailable, the loop records an explicit monitoring-blocked outcome and does not use legacy snapshot-history analytics as a fallback. New-entry strategy evaluation remains blocked by the false eligibility contract. Remaining acceptance includes all-position coverage, point-in-time replay, mark parity, freshness, restart/recovery, rollback and all-consumer operational acceptance. No legacy database or sidecar is deleted by this step.
 
 
 ## Multi-expiry option-chain cohort contract (2026-12-02)
