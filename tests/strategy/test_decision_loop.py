@@ -736,14 +736,14 @@ def test_context_only_decision_loop_audits_live_event_batch_without_granting_eli
         sequence=1,
         instrument_token=256265,
         received_at=decision_time - timedelta(milliseconds=20),
-        normalized_tick={"last_price": 25000.0},
+        normalized_tick={"ltp": 25000.0, "event_kind": "spot", "underlying": "NIFTY"},
     )
     second = MarketEventEnvelope.build(
         session_id="paper-event-session",
         sequence=2,
         instrument_token=256265,
         received_at=decision_time - timedelta(milliseconds=10),
-        normalized_tick={"last_price": 25001.0},
+        normalized_tick={"ltp": 25001.0, "event_kind": "spot", "underlying": "NIFTY"},
     )
 
     try:
@@ -780,7 +780,7 @@ def test_context_only_decision_loop_audits_live_event_batch_without_granting_eli
             sequence=1,
             instrument_token=256265,
             received_at=decision_time + timedelta(seconds=1),
-            normalized_tick={"last_price": 25002.0},
+            normalized_tick={"ltp": 25002.0, "event_kind": "spot", "underlying": "NIFTY"},
         )
         rejected = loop.run_once(
             as_of=decision_time,
