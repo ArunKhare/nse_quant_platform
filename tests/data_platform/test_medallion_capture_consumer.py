@@ -1439,9 +1439,10 @@ def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_sessi
     monkeypatch.setattr(consumer, "_run_native_surface_reference_cycle", reference)
     monkeypatch.setattr(consumer, "_run_native_surface_recording_cycle", recording)
 
+    owner_conn = duckdb.connect(":memory:")
     try:
         outcomes = consumer._run_native_surface_inputs_once(
-            duckdb.connect(":memory:"),
+            owner_conn,
             now=datetime(2026, 12, 4, 5, 0, tzinfo=UTC),
         )
         assert calls == ["rbi", "reference", "recording"]
@@ -1451,4 +1452,5 @@ def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_sessi
             "SURFACE_RECORDED",
         ]
     finally:
+        owner_conn.close()
         silver.close()
