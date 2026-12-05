@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 from nse_quant.market_data.decision_event_transport import (
+    DecisionEventInbox,
     DecisionEventPublisher,
     DecisionEventServer,
     MarketEventEnvelope,
@@ -95,3 +96,77 @@ def test_server_rejects_initial_sequence_gap() -> None:
     finally:
         client.close()
         server.close()
+
+
+
+def test_decision_event_inbox_applies_bounded_batches_to_incremental_hot_state() -> None:
+    inbox = DecisionEventInbox(maxsize=4, max_instruments=2)
+    now = datetime.now(UTC)
+    first = MarketEventEnvelope.build(
+        session_id="paper-session",
+        sequence=1,
+        instrument_token=101,
+        received_at=now,
+        normalized_tick={"ltp": 100.0},
+    )
+    second = MarketEventEnvelope.build(
+        session_id="paper-session",
+        sequence=2,
+        instrument_token=101,
+        received_at=now,
+        normalized_tick={"ltp": 101.0},
+    )
+    third = MarketEventEnvelope.build(
+        session_id="paper-session",
+        sequence=3,
+        instrument_token=202,
+        received_at=now,
+        normalized_tick={"ltp": 200.0},
+    )
+    inbox.enqueue(first)
+    inbox.enqueue(second)
+    inbox.enqueue(third)
+
+    batch = inbox.wait_and_drain(max_events=8, timeout_seconds=0.1)
+
+    assert [event.sequence for event in batch] == [1, 2, 3]
+    state = inbox.latest_state()
+    assert set(state) == {101, 202}
+    assert state[101].sequence == 2
+    assert state[101].payload()["ltp"] == 101.0
+    assert state[202].payload()["ltp"] == 200.0
+    assert inbox.diagnostics() == {
+        "received_events": 3,
+        "applied_events": 3,
+        "queue_depth": 0,
+        "instrument_count": 2,
+        "last_sequence": 3,
+        "fault": None,
+    }
+
+
+def test_decision_event_inbox_latches_overflow_instead_of_dropping_events() -> None:
+    from nse_quant.market_data.decision_event_transport import DecisionEventTransportError
+
+    inbox = DecisionEventInbox(maxsize=1)
+    now = datetime.now(UTC)
+    inbox.enqueue(
+        MarketEventEnvelope.build(
+            session_id="overflow-session",
+            sequence=1,
+            instrument_token=101,
+            received_at=now,
+            normalized_tick={"ltp": 100.0},
+        )
+    )
+    with pytest.raises(DecisionEventTransportError, match="INBOX_OVERFLOW"):
+        inbox.enqueue(
+            MarketEventEnvelope.build(
+                session_id="overflow-session",
+                sequence=2,
+                instrument_token=101,
+                received_at=now,
+                normalized_tick={"ltp": 101.0},
+            )
+        )
+    assert inbox.fault == "DECISION_EVENT_INBOX_OVERFLOW"
