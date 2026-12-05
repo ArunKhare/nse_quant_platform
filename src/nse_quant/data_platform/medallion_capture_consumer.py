@@ -4535,6 +4535,7 @@ class MedallionCaptureConsumer:
                 run_cycle("multi_timeframe", lambda: self._run_multi_timeframe_gold_cycle(conn))
                 run_cycle("har_rv", lambda: self._run_har_rv_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
+
                     def process_option_stream() -> dict[str, object] | None:
                         result = self._process_live_option_stream_bronze_on_connection(
                             conn,
