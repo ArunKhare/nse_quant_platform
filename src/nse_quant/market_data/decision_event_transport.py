@@ -227,16 +227,11 @@ class DecisionEventInbox:
         with self._lock:
             if self._fault is not None:
                 raise DecisionEventTransportError(self._fault)
-        try:
-            self._queue.put_nowait(event)
-        except Exception as exc:
-            import queue
-
-            if isinstance(exc, queue.Full):
-                self.latch_fault("DECISION_EVENT_INBOX_OVERFLOW")
-                raise DecisionEventTransportError("DECISION_EVENT_INBOX_OVERFLOW") from exc
-            raise
-        with self._lock:
+            try:
+                self._queue.put_nowait(event)
+            except queue.Full as exc:
+                self._fault = "DECISION_EVENT_INBOX_OVERFLOW"
+                raise DecisionEventTransportError(self._fault) from exc
             self._received += 1
 
     def latch_fault(self, reason: str) -> None:
@@ -248,8 +243,6 @@ class DecisionEventInbox:
         self, *, max_events: int = 256, timeout_seconds: float = 1.0,
     ) -> list[MarketEventEnvelope]:
         """Wait for one event, then drain a bounded ordered batch."""
-        import queue
-
         if max_events < 1 or timeout_seconds < 0:
             raise ValueError("decision_event_drain_bounds_invalid")
         with self._lock:
@@ -265,16 +258,18 @@ class DecisionEventInbox:
                 batch.append(self._queue.get_nowait())
             except queue.Empty:
                 break
-        with self._lock:
-            for event in batch:
-                self._latest_by_token[event.instrument_token] = event
-                if len(self._latest_by_token) > self._max_instruments:
-                    self._fault = "DECISION_EVENT_HOT_STATE_CAPACITY_EXCEEDED"
-                    raise DecisionEventTransportError(self._fault)
-                self._last_sequence = event.sequence
-                self._applied += 1
-        for _event in batch:
-            self._queue.task_done()
+        try:
+            with self._lock:
+                for event in batch:
+                    self._latest_by_token[event.instrument_token] = event
+                    if len(self._latest_by_token) > self._max_instruments:
+                        self._fault = "DECISION_EVENT_HOT_STATE_CAPACITY_EXCEEDED"
+                        raise DecisionEventTransportError(self._fault)
+                    self._last_sequence = event.sequence
+                    self._applied += 1
+        finally:
+            for _event in batch:
+                self._queue.task_done()
         return batch
 
     def latest_state(self) -> dict[int, MarketEventEnvelope]:
