@@ -362,6 +362,82 @@ def test_option_chain_schedule_assembles_multiple_expiries_at_same_market_time(
         conn.close()
 
 
+
+def test_option_chain_schedule_accepts_later_expiry_as_cohort_expansion(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    owner = _owner(tmp_path)
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA gold")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE gold.option_chain_feature_sets (
+            feature_revision_id VARCHAR, silver_revision_id VARCHAR,
+            feature_context BLOB, recorded_at TIMESTAMPTZ
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.option_chain_gold_schedule (
+            underlying VARCHAR PRIMARY KEY, feature_revision_id VARCHAR,
+            market_as_of TIMESTAMPTZ, recorded_at TIMESTAMPTZ,
+            last_status VARCHAR, last_error VARCHAR
+        )
+        """
+    )
+    market = datetime.now(UTC) - timedelta(seconds=4)
+    _insert_option_feature(conn, revision="1" * 64, silver_revision="a" * 64, market=market, expiry="2026-12-01")
+    calls = 0
+
+    def cohort(_conn: Any, **_kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return {
+                "build_id": "c" * 64,
+                "published_at": market + timedelta(seconds=2),
+                "source_pins": {"source_feature_revision_ids": ["1" * 64]},
+            }
+        return {
+            "build_id": "d" * 64,
+            "published_at": market + timedelta(seconds=3),
+            "source_pins": {"source_feature_revision_ids": ["1" * 64, "2" * 64]},
+        }
+
+    monkeypatch.setattr(
+        consumer_module.medallion_decision_context,
+        "build_option_chain_cohort_member",
+        cohort,
+    )
+    try:
+        first = owner._record_option_chain_feature_schedule(
+            conn,
+            silver_revision_ids=["a" * 64],
+        )
+        assert first[0]["status"] == "PUBLISHED"
+        _insert_option_feature(
+            conn,
+            revision="2" * 64,
+            silver_revision="b" * 64,
+            market=market,
+            expiry="2026-12-08",
+        )
+        second = owner._record_option_chain_feature_schedule(
+            conn,
+            silver_revision_ids=["b" * 64],
+        )
+        assert second[0]["status"] == "PUBLISHED"
+        assert second[0]["cohort_id"] == "d" * 64
+        assert conn.execute(
+            "SELECT feature_revision_id,last_status,source_feature_revision_ids "
+            "FROM medallion_audit.option_chain_gold_schedule"
+        ).fetchone() == ("d" * 64, "PUBLISHED", '["1' + "1" * 63 + '","2' + "2" * 63 + '"]')
+    finally:
+        conn.close()
+
+
 def test_option_chain_schedule_marks_duplicate_revisions_within_expiry_ambiguous(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
