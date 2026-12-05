@@ -874,7 +874,8 @@ For the requested symbol, the verifier:
 - Requires every family to retain
   `decision_eligibility_asserted=false`.
 - Requires the matching Medallion outbox row to be `DELIVERED`.
-- Reads the immutable relay event and receipt and verifies the receipt digest,
+- Resolves the relay event and receipt directly by exact bundle ID (without
+  scanning or imposing a history-size limit) and verifies the receipt digest,
   sequence and timestamp against the outbox.
 - Requires the exact matching `decisions.duckdb` inbox row, canonical payload,
   receiver identity and receipt timestamp.
@@ -900,7 +901,7 @@ restart/recovery evidence. It does not grant decision or execution eligibility.
 Focused tests:
 
 ```powershell
-uv run pytest -q tests/data_platform/test_medallion_decision_context_acceptance.py
-uv run ruff check scripts/inspect/verify_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_acceptance.py
+uv run pytest -q tests/data_platform/test_medallion_decision_context_acceptance.py tests/data_platform/test_medallion_decision_context_relay.py
+uv run ruff check scripts/inspect/verify_medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py tests/data_platform/test_medallion_decision_context_acceptance.py tests/data_platform/test_medallion_decision_context_relay.py
 uv run mypy scripts/inspect/verify_medallion_decision_context.py
 ```
