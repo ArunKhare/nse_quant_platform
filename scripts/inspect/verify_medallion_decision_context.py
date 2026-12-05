@@ -135,18 +135,12 @@ def verify(
     finally:
         medallion_conn.close()
 
-    records = medallion_decision_context_relay.read_received_contexts(
+    relay_record = medallion_decision_context_relay.read_received_context(
         relay_root=relay_root,
-        limit=1000,
+        bundle_id=str(head["bundle_id"]),
     )
-    matches = [
-        item
-        for item in records
-        if item.get("bundle_id") == head["bundle_id"] and item.get("symbol") == symbol
-    ]
-    if len(matches) != 1:
+    if relay_record is None or relay_record.get("symbol") != symbol:
         raise ValueError("ACCEPTANCE_MATCHING_DURABLE_RELAY_RECEIPT_MISSING_OR_AMBIGUOUS")
-    relay_record = matches[0]
     if (
         relay_record.get("payload_sha256") != head["payload_sha256"]
         or relay_record.get("publication_seq") != head["publication_seq"]
