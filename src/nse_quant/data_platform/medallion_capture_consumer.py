@@ -4451,7 +4451,7 @@ class MedallionCaptureConsumer:
                 if reference_outcome.get("status") not in {
                     "SESSION_RATE_FROZEN",
                     "SESSION_RATE_REPLAYED",
-                }:
+                } or not isinstance(rbi_outcome.get("assessment_pin"), dict):
                     continue
                 try:
                     surface_outcome = self._run_native_surface_recording_cycle(
