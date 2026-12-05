@@ -24,7 +24,7 @@ from nse_quant.market_data.session_candle_resampler import (
 
 VERSION = "medallion-multi-timeframe-gold@1"
 COMMAND = "medallion.publish_multi_timeframe_gold@1"
-TIMEFRAME_REQUIREMENTS: dict[str, int] = {"1m": 60, "15m": 16, "60m": 61}
+TIMEFRAME_REQUIREMENTS: dict[str, int] = {"1m": 60, "15m": 16, "60m": 61, "4h": 16}
 LOOKBACK_CALENDAR_DAYS = 90
 SOURCE_ROW_LIMIT = 150_000
 
@@ -293,7 +293,7 @@ def publish_multi_timeframe_gold(
     results: dict[str, object] = {}
     selected_days: set[str] = set()
     for timeframe in timeframes:
-        interval = 1 if timeframe == "1m" else int(timeframe[:-1])
+        interval = {"1m": 1, "15m": 15, "60m": 60, "4h": 240}[timeframe]
         required = TIMEFRAME_REQUIREMENTS[timeframe]
         history = latest_completed_session_candles(
             candles, interval_minutes=interval, limit=required, as_of=cutoff, calendar=calendar
