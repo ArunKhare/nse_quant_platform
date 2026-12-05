@@ -471,6 +471,8 @@ def read_received_context(
             raise DecisionContextRelayRejected("RELAY_DIRECTORY_INVALID")
     event_path = events_dir / f"{bundle_id}.json"
     receipt_path = receipts_dir / f"{bundle_id}.json"
+    if event_path.is_symlink() or receipt_path.is_symlink():
+        raise DecisionContextRelayRejected("RELAY_EVENT_OR_RECEIPT_MUST_NOT_BE_SYMLINK")
     if not event_path.exists() or not receipt_path.exists():
         return None
     event = _read_event(event_path)
