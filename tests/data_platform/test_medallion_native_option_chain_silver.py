@@ -6,10 +6,12 @@ from pathlib import Path
 
 import duckdb
 
+from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.data_platform.native_option_chain_snapshot import VERSION, make_snapshot
+from nse_quant.research.medallion_research_readiness import _option_chain_coverage
 
 AT = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
 REVISION = "d" * 40
@@ -196,14 +198,27 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
             "WHERE command_name='medallion.normalize_native_option_chain@2'"
         ).fetchone() == (1,)
 
-    # A fresh owner process replays the committed session and must not duplicate
-    # the immutable Silver source observations.
+    # A fresh owner process recognizes the durable Silver session receipt and
+    # skips the already-normalized session without emitting a new ingest outcome.
     replay = _consumer(tmp_path, journal_root).run_once()
-    replayed = next(item for item in replay if item["status"] == "SILVER_REPLAYED")
-    assert replayed["native_option_chain_silver"]["status"] == "NORMALIZED"
-    assert replayed["native_option_chain_silver"]["inserted_observations"] == 0
-    assert replayed["native_option_chain_silver"]["exact_retries"] == 2
-    assert replayed["native_option_chain_silver"]["exact_snapshot_retries"] == 1
+    # The independent instrument-registry cycle can report a governed-calendar
+    # block; this replay assertion is specifically about duplicate ingestion.
+    assert not any(item.get("status") == "INGESTED" for item in replay)
+    assert not any(item.get("family") == "native_option_chain_silver" for item in replay)
     with duckdb.connect(str(db_path), read_only=True) as conn:
         assert conn.execute("SELECT count(*) FROM silver.native_option_quotes").fetchone() == (2,)
         assert conn.execute("SELECT count(*) FROM silver.native_option_chain_snapshots").fetchone() == (1,)
+        coverage = _option_chain_coverage(
+            conn,
+            underlying="NIFTY",
+            sessions=NSETradingCalendar().sessions_between(
+                datetime(2026, 11, 30).date(), datetime(2026, 11, 30).date()
+            ),
+            as_of=datetime.now(UTC),
+        )
+        assert coverage["snapshot_count"] == 1
+        assert coverage["quote_count"] == 2
+        assert coverage["verified_snapshot_count"] == 1
+        assert coverage["verified_quote_count"] == 2
+        assert coverage["all_observed_snapshots_replay_verified"] is True
+        assert coverage["capture_completeness_asserted"] is False

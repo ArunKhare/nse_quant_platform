@@ -200,6 +200,7 @@ class BacktestEngine:
 
         decisions = []
         trades = []
+        trade_leg_fills = []
 
         for decision in result.decisions:
             failed_gates = [gate["gate"] for gate in decision["gates"] if not gate["passed"]]
@@ -234,8 +235,15 @@ class BacktestEngine:
                 {
                     "strategy_position_id": trade.strategy_position_id,
                     "proposal_id": trade.proposal_id,
+                    "backtest_run_id": self.config.run_id,
+                    "strategy_version_id": self.config.strategy_version_id or "",
+                    "experiment_family_id": self.config.experiment_family_id or "",
+                    "experiment_version_id": self.config.experiment_version_id or "",
+                    "backtest_start_date": self.config.start_date.isoformat(),
+                    "backtest_end_date": self.config.end_date.isoformat(),
                     "opened_at": trade.opened_at.astimezone(IST),
                     "closed_at": trade.closed_at.astimezone(IST) if trade.closed_at else None,
+                    "last_marked_at": trade.last_marked_at.astimezone(IST) if trade.last_marked_at else None,
                     "entry_credit": trade.entry_credit,
                     "exit_debit": trade.exit_debit,
                     "realized_pnl": trade.realized_pnl,
@@ -251,13 +259,57 @@ class BacktestEngine:
                     ),
                 }
             )
+            for leg_index, leg in enumerate(trade.legs):
+                instrument = leg.instrument
+                leg_id = f"{trade.proposal_id}:{leg_index}"
+                common = {
+                    "proposal_id": trade.proposal_id,
+                    "leg_id": leg_id,
+                    "instrument_id": instrument.tradingsymbol,
+                    "exchange": instrument.exchange or "",
+                    "segment": instrument.segment or "",
+                    "instrument_type": instrument.instrument_type or "",
+                    "quantity": leg.quantity,
+                }
+                if leg.entry_price is not None:
+                    trade_leg_fills.append(
+                        {
+                            **common,
+                            "fill_phase": "ENTRY",
+                            "fill_at": trade.opened_at.astimezone(IST).isoformat(),
+                            "order_side": leg.side.value,
+                            "price": leg.entry_price,
+                            "order_id": f"SIM:{trade.proposal_id}:{leg_index}:ENTRY",
+                            "fill_kind": "SIMULATED_ENTRY_FILL",
+                        }
+                    )
+                exit_mark = trade.exit_leg_marks.get(instrument.instrument_token)
+                if exit_mark is not None and trade.last_marked_at is not None:
+                    trade_leg_fills.append(
+                        {
+                            **common,
+                            "fill_phase": "EXIT",
+                            "fill_at": trade.last_marked_at.astimezone(IST).isoformat(),
+                            "order_side": "SELL" if leg.side.value == "BUY" else "BUY",
+                            "price": exit_mark,
+                            "order_id": f"SIM:{trade.proposal_id}:{leg_index}:EXIT_MARK",
+                            "fill_kind": "EXIT_MARK_ESTIMATE",
+                        }
+                    )
 
         pd.DataFrame(trades).to_csv(
             output_dir / "trades.csv",
             index=False,
         )
+        pd.DataFrame(trade_leg_fills).to_csv(
+            output_dir / "trade_leg_fills.csv",
+            index=False,
+        )
         summary = {
             "run_id": self.config.run_id,
+            "strategy_version_id": self.config.strategy_version_id,
+            "experiment_family_id": self.config.experiment_family_id,
+            "experiment_version_id": self.config.experiment_version_id,
             "underlying": self.config.underlying,
             "start_date": self.config.start_date.isoformat(),
             "end_date": self.config.end_date.isoformat(),
@@ -265,6 +317,7 @@ class BacktestEngine:
             "proposal_count": result.proposal_count,
             "open_position_count": len(self.portfolio.open_positions),
             "closed_trade_count": len(self.portfolio.closed_trades),
+            "trade_leg_fill_observation_count": len(trade_leg_fills),
             "initial_capital": self.config.initial_capital,
         }
 

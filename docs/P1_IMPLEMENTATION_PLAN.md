@@ -1,8 +1,9 @@
 # P1 Architecture Implementation Plan
 
 **Status:** In progress  
-**Last reconciled:** 2026-12-03  
-**Branch baseline:** `feat/md3-decision-context-cutover`  
+**Last reconciled:** 2026-12-05  
+**Working branch:** `feat/md03-evidence-calibration`  
+**PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, approved P1 priority matrix, and migration contracts  
 **Prerequisite:** OP-01–03 and QK-01–03 code-level P0 implementation QA confirmed by user on 2026-11-29. P0 operational acceptance and data migration remain separate gates.
 
@@ -265,6 +266,14 @@ Focused acceptance:
 uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_runtime_settings.py -q
 plus Ruff, mypy and full repository gates.
 
+**Read/replay isolation correction:** `verify_bundle_evidence` now validates the
+already-initialized registry schema through catalog reads and performs only
+SELECT/metadata reads. It no longer calls the registry initializer from
+context verification, so reading or replaying a bundle cannot create schemas
+or tables. A read-only DuckDB regression test verifies both successful
+verification against an initialized store and fail-closed behavior when the
+registry schema is absent. Target-Windows QA for this correction is pending.
+
 ### 3.7 MD-03 — receipt-confirmed dashboard freshness and evidence provenance
 
 The read-only Dash decision-context panel renders the freshness assessment and
@@ -347,6 +356,237 @@ Focused acceptance:
 `uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/data_platform/test_medallion_decision_context.py tests/ui/test_dashboard_regime_vocabulary.py -q`
 plus Ruff, mypy, full repository pytest and `git diff --check`. Target-Windows
 QA is pending for this tranche.
+
+### 3.11 MD-03 — research-readiness preflight audit (2026-12-03)
+
+The current implementation was inspected against the requirement to establish
+research readiness before any empirical backtest or strategy evaluation.
+There is currently insufficient historical data and the strategy definitions
+are not ready; no backtest, parameter experiment, OOS cohort or performance
+claim is authorized by this audit.
+
+**Existing mechanisms and their actual scope**
+
+- `medallion_instrument_registry.py` maintains the active processing scope
+  from successfully audited historical 1-minute candles in the latest
+  completed regular NSE session. It is an operational scheduling projection,
+  not a historical research-coverage registry.
+- `medallion_freshness.py` assesses the six exact published context families
+  against a versioned policy using market age, knowledge age, publication lag,
+  session age and configured MTF limits. This is point-in-time freshness, not
+  historical continuity or sufficient sample depth.
+- The six-family Gold coverage verifier checks exact scheduled build/revision
+  identities, integrity and audit lineage. A valid current build does not
+  establish a continuous historical window for research.
+- `medallion_decision_context.py` atomically publishes and retrieves the
+  exact six-family point-in-time bundle. It is a coherent publication/read
+  boundary, not a historical dataset-readiness assessment.
+- `medallion_evidence_registry.py` pins the configured strategy profile by
+  content hash, snapshots the six-family evidence policy and persists
+  immutable per-family/build evaluations. It does not provide a governed
+  strategy-library lifecycle, strategy approval state, experiment-family
+  lifecycle or experiment-version approval.
+- `BacktestConfig` and `scripts/run_backtest.py` accept strategy-version,
+  experiment-family and experiment-version identifiers, but the identifiers
+  are optional at the backtest entry point. Their presence alone is not proof
+  that a strategy or experiment has passed a readiness review.
+- The legacy `research.backtest_readiness` implementation scans Parquet
+  warehouse globs and counts distinct dates with option, IV and regime rows.
+  It does not verify a governed NSE session calendar, complete per-session
+  observations, continuous history, exact Silver/Gold revisions, the six
+  feature-family dependencies, or strategy/experiment completeness. Its
+  `ready` result is therefore not an authoritative MD-03 readiness decision.
+  The legacy walk-forward runner also exposes an explicit unready diagnostic
+  override; that path is not to be used to bypass the current research hold.
+
+**Audit findings**
+
+| Readiness dimension | Existing capability | Finding |
+|---|---|---|
+| Current instrument scope | Audited latest-session 1m admission | Operational scope only; not research history coverage |
+| Current Gold context | Exact six-family build verification and atomic context | Point-in-time integrity is implemented; historical continuity remains unproven |
+| Freshness | Versioned six-family policy and measured clocks | Current-context quality only; does not prove a long historical sample |
+| Strategy identity | Content-addressed configured strategy profile | Identity is available; strategy-library approval/completeness is not established |
+| Evidence policy | Immutable six-family role snapshot and evaluations | Policy provenance exists; unsupported role semantics remain unresolved by design |
+| Experiment identity | IDs captured in backtest configuration/run lineage | IDs are not a substitute for an approved experiment definition |
+| Historical readiness | Legacy Parquet date-count utility | Insufficient for current Medallion research-readiness decisions |
+| OOS feasibility | Governed session-calendar and actual-decision coverage checks in the OOS exporter | Applies only after a completed backtest; it is not a pre-backtest readiness check |
+| Cost schedule | Source-attributed, effective-dated fail-closed cost model | Cost methodology is implemented; instrument/rate applicability is unproven until real fills exist |
+
+**Implementation direction — no new readiness vocabulary or parallel registry**
+
+The next code tranche must remain within the existing MD-03 contracts and
+must not create a second evidence, instrument or experiment registry. Before
+any research run can be considered, a read-only preflight should report:
+
+1. Historical source coverage by admitted instrument, required dataset and
+   timeframe, using governed NSE sessions and exact source/revision lineage.
+   It must distinguish missing sessions, incomplete sessions, invalid
+   observations, unavailable source families and failed ingestion.
+2. Strategy-definition completeness from the actual versioned strategy
+   artifact: immutable identity, explicit entry/exit logic, risk constraints,
+   applicable instruments/timeframes, required evidence dependencies and
+   governance/approval state. A configured profile or hash alone is not
+   approval.
+3. Experiment-definition completeness: exact strategy version, experiment
+   family/version identity, declared data dependencies, evaluation window,
+   timeframe scope and risk/evaluation configuration.
+4. Feasibility of the requested research window from actual historical
+   session coverage—not calendar date span or trade-row counts.
+5. Cost-input availability and applicability as a separate diagnostic;
+   missing source rates or instrument classification must remain unavailable,
+   never assumed to be zero.
+
+The preflight must reuse existing Medallion audit, source-pin, session-calendar,
+Gold-coverage, evidence-policy and strategy configuration contracts wherever
+they apply. Any new query must be read-only, bounded, deterministic and
+diagnostic-only. It must not create a backtest, synthesize observations,
+promote evidence, alter policy roles, change decision eligibility or grant
+paper/live execution authority.
+
+No new status enum or numeric threshold is introduced by this audit. The
+existing contract vocabulary and configured requirements must be inspected
+before defining any additional state or acceptance threshold. Research
+execution and OOS validation remain blocked until real historical coverage and
+a governed strategy/experiment definition independently pass their respective
+preflight checks.
+
+### 3.12 MD-03 — read-only Medallion research preflight
+
+Added `src/nse_quant/research/medallion_research_readiness.py` and the
+operator-invoked `scripts/inspect/medallion_research_preflight.py` CLI.
+The CLI opens the existing unified Medallion database in DuckDB read-only mode;
+the report builder issues SELECT-only queries and does not initialize schemas,
+write audit rows, publish Gold, launch a backtest or alter configuration.
+
+**Historical canonical 1m coverage**
+
+- Uses the configured NSE calendar and the same regular-session-only scope as
+  the current canonical spot/HAR builders; special sessions are excluded.
+- Inspects only provider-captured historical Silver 1m candles with the
+  existing `kite_rest_historical` / `historical_import` source contract,
+  both publication and decision-eligibility assertions FALSE.
+- Requires the existing successful ingestion-job → successful
+  normalization-job relationship from `medallion_audit.jobs` and
+  `job_events`. It selects the latest recorded revision per source
+  observation at the report's knowledge cutoff.
+- Compares observed timestamps with the exact expected minute grid for every
+  governed session in the requested date range. It reports expected/observed
+  counts, missing timestamps, duplicate timestamps, first/last observations,
+  and sessions that are incomplete. It does not infer readiness from date
+  counts or from the latest active-instrument registry.
+- If a symbol maps to multiple instrument tokens in the requested window, the
+  CLI requires an explicit token rather than guessing. The query is bounded
+  to 1,000 sessions and 2,000,000 selected candle rows.
+
+This is a bounded session-grid and job-lineage assessment, not a replacement
+for exact source-payload replay. The report explicitly records that OHLCV
+payload hash/replay and semantic candle-value validation are not repeated by
+this preflight. Existing Silver normalization remains responsible for those
+source-integrity checks.
+
+**Gold family observations and governance**
+
+- Reports the presence and requested-window build counts for the existing
+  spot-feature, multi-timeframe, HAR-RV, VRP, institutional-regime and
+  option-chain Gold tables.
+- Scope-filters build tables where their schema carries the requested
+  underlying. The option-chain feature-set table has no underlying key in its
+  serving projection, so its count is explicitly marked unscoped.
+- Build counts are diagnostic observations only; they are not interpreted as
+  per-session family completeness or source-revision replay.
+- Includes the latest existing six-family point-in-time Gold coverage audit
+  when available, while explicitly marking it as non-historical evidence.
+
+**Strategy and experiment readiness**
+
+- Loads the selected strategy through the existing validated Settings model.
+  Reports profile type, enabled state, underlying applicability, required
+  timing-filter intervals, explicit versus defaulted profile fields, and a
+  deterministic profile fingerprint.
+- The fingerprint is not represented as strategy approval. The existing
+  evidence-policy snapshot/content-addressed strategy identity does not itself
+  prove an approved immutable strategy-library lifecycle.
+- The existing experiment registry records completed walk-forward run results;
+  it is not an approved immutable experiment-definition lifecycle. The report
+  therefore leaves experiment-definition verification false.
+- Research execution, backtest execution, decision eligibility and execution
+  authorization are hard-coded FALSE in every report. No new readiness enum,
+  minimum sample threshold, evidence role or promotion rule is introduced.
+
+**Native IV30 historical coverage (preflight v3)**
+
+The report now includes `historical_native_iv30_coverage`, using the existing
+`silver.s2_surface_variants` owner-recording contract. It does not read a
+legacy feature table or substitute India VIX/ATM IV for the native surface.
+
+- Inspects audited Silver S2 surface records within the requested underlying,
+  governed regular-session dates and report knowledge cutoff.
+- Verifies each exact surface body digest and successful persistence audit,
+  then recomputes the complete surface from its pinned unified Bronze option
+  snapshots. Each snapshot's source recording fingerprint and native payload
+  are checked through the existing owner-only Bronze reader.
+- The existing Bronze reader validates the native sidecar migration receipt
+  when a source event was migrated from the former native-IV30 sidecar. The
+  preflight checks the exact surface migration receipt when one exists;
+  owner-created unified surfaces do not require a sidecar receipt.
+- For surfaces whose rate artifact uses the RBI 91-day primary-auction proxy,
+  independently replays `silver.rbi_session_rate_freezes` and compares the
+  freeze identity, immutable record digest, rate-artifact hash, methodology,
+  quality status, freeze clock and RBI source record/release pins with the
+  surface's embedded provenance. Missing or inconsistent freezes fail
+  provenance verification.
+- Reports sessions without a surface as diagnostic observations only. No
+  universal surface-capture cadence or per-session completeness assertion is
+  inferred. The query is bounded to 20,000 surface records.
+- Remains read-only: it creates no freeze, persists no surface, publishes no
+  Gold artifact and changes no decision or execution authority.
+
+A replay-verified surface proves that its own pinned inputs reproduce its
+result. It does not prove adequate quote depth, expiry coverage, sample size,
+continuous daily capture or research readiness.
+
+**Operator command (PowerShell)**
+
+Use the actual unified Medallion database path and exact requested research
+window. The strategy ID must be present in the active settings file.
+
+```powershell
+uv run python scripts/inspect/medallion_research_preflight.py `
+  --medallion-db "<existing unified Medallion database path>" `
+  --strategy-id iron_condor_monitor `
+  --underlying NIFTY `
+  --start-date 2026-01-01 `
+  --end-date 2026-12-02 `
+  --output data/research/medallion_research_preflight.json
+```
+
+Omit `--output` to print the complete JSON report. Supply
+`--instrument-token` when the requested symbol has multiple tokens in the
+selected period. The CLI returns a diagnostic report even when blockers are
+present; a successful process exit means the report was produced, not that
+research is ready.
+
+**Focused tests added**
+
+`tests/research/test_medallion_research_readiness.py` covers complete and
+incomplete session grids, ambiguous token mappings, explicit-token mismatch,
+failed normalization lineage, native IV30 source absence and Bronze/audit
+schema mismatch, exact unified native-surface replay through the existing
+capture fixture, read-only behavior, and the invariant that a complete candle
+grid does not grant strategy/experiment approval or execution authority.
+
+**Acceptance still pending**
+
+The implementation and tests are committed, but target-Windows execution of
+the focused tests, Ruff, mypy, full `pytest -q` and `git diff --check` has
+not yet been performed for the current extension. No independent CI result
+is available. The preflight measures canonical 1m history, exact native
+option-chain Bronze/Silver replay, and exact native IV30 surface/RBI freeze
+provenance, and reports Gold family build observations. Institutional-regime
+input coverage and full strategy dependency/experiment approval remain
+explicit follow-on gaps. This report
+must not be used to authorize a backtest or strategy optimization.
 
 ## 4. Sequential implementation order
 
@@ -1445,3 +1685,404 @@ schedule row into Python dictionaries on each owner cycle. The decision-context
 cache is bounded to 1,000 records, evicts expired records and uses LRU
 replacement; relay polling, receipt writes and cache refresh remain in the
 background worker.
+
+### MD-03 research validation — NIFTY forward-return benchmark
+
+The institutional-regime walk-forward report accepts an optional
+`nifty_close` value on each completed-session calibration observation. When
+present, it reports 1-, 5-, 10- and 21-session forward NIFTY close-to-close
+returns for each out-of-sample test fold. These values are outcome labels only:
+they are not available to the contemporaneous feature set, threshold selection,
+or paper-loop decision path.
+
+Each horizon reports available and unavailable label counts, mean and median
+return, and positive-return fraction. A return is omitted when either endpoint
+close is missing or the requested future observation is outside the available
+history. The CSV runner accepts the optional `nifty_close` column; existing
+CSV inputs without it remain compatible and produce unavailable benchmark
+labels.
+
+This is a report-level calculation, not yet proof of governed source
+provenance. The input close series must be populated from complete, point-in-time
+NIFTY sessions in canonical Medallion Silver, with the source revision and
+candle manifest pinned in the upstream source manifest. The legacy
+`spot_candles` / `option_stream` exporter is not accepted as the source for
+this benchmark. Source-loader integration, strategy target/stop outcome
+classification, P&L validation, evidence-family correlation/ablation, and
+operational acceptance remain open. No eligibility, threshold, or execution
+authority is changed.
+
+
+
+## MD-03 research validation tranche — governed calibration and strategy outcomes
+
+**Implementation status: code committed; user-confirmed QA/test pass (2026-12-03); empirical data-coverage acceptance pending.**
+
+- Added `scripts/export_institutional_regime_calibration_medallion.py` as a separate governed exporter. It reads NIFTY 1-minute candle revisions from unified `medallion.duckdb`, reads option IV/delta observations from the configured reference Silver database, and reads India VIX only from the explicitly supplied, hashed NSE CSV.
+- The candle path uses the configured `NSETradingCalendar`, exact latest-as-of Silver revisions, a complete 375-minute regular-session grid, and per-session revision manifests. It requires 688 consecutive complete sessions to produce the 423-session minimum after price-feature initialization. It does not fall back to `spot_candles` or other legacy monolithic tables.
+- The option path selects the latest timestamp per IST session from `silver.silver.option_stream_observations`, requires one exact Bronze snapshot identity at that timestamp, preserves Silver revision IDs, uses valid rows only, and does not fall back to an older snapshot or extrapolate constant-maturity IV/skew.
+- The exporter writes the feature CSV and a separate full NSE-session NIFTY close CSV. The latter preserves forward-return horizons across sessions where another evidence family is missing. The calibration runner accepts this file through `--benchmark-closes`; old prepared CSV inputs remain supported.
+- NIFTY forward returns are now indexed against the complete supplied session series (1/5/10/21 sessions), not the subset of sessions with complete calibration features. Invalid/duplicate benchmark sessions fail closed.
+- Added `research/backtest_outcomes.py` and `scripts/export_backtest_outcome_labels.py` to label/export completed backtest trades from the actual sequential portfolio exit lifecycle. The backtest now records the last complete option-mark timestamp and will not trigger target/stop exits on a stale/incomplete spread mark: `TARGET_FIRST`, `STOP_FIRST`, `TIME_EXIT`, `AMBIGUOUS`, or `UNRESOLVED`. It does not infer option-spread exits from NIFTY OHLC. It marks overlapping target/stop contracts ambiguous, labels only the first qualifying exit condition at the BacktestEngine snapshot evaluation cadence (no intrabar path reconstruction), and does not mislabel IV-collapse/expected-move exits.
+- The outcome exporter consumes the existing `BacktestEngine` `trades.csv` output (including the exit-mark timestamp) and writes an independently hashed label CSV/manifest. A target/stop label and gross P&L are emitted only when the final option mark is current at the recorded close; otherwise the label/P&L remains unresolved/unavailable. It does not generate trades or alter backtest execution.\n- The current backtest P&L is not a complete net-cost result: entry slippage is modeled, but fees/taxes and exit slippage are not. The outcome summary explicitly reports gross P&L and `net_pnl_available=false`; no net-P&L claim is made.
+- These artifacts are diagnostic only. They do not alter policy roles, thresholds, decision eligibility, paper execution, or live trading.
+
+**Remaining MD-03 research acceptance:** empirical real-data source coverage and calendar continuity; execution of the OOS/cost pipeline against actual completed backtests, the governed NSE calendar and source-backed effective-dated rate schedule; reconciliation of partial fills and any missing instrument applicability; evidence-family correlation and ablation from actual pinned decision-context member payloads; and review of the resulting OOS evidence. The user confirmed that QA and tests passed in the original Windows working tree on 2026-12-03; this confirmation is user-reported and was not independently reproduced in this session. No threshold promotion or policy activation is included.
+
+### 3.10 MD-03 — chronological strategy outcome OOS cohorts and modeled transaction costs
+
+The research-only exporter `scripts/export_backtest_oos_cohort.py` builds
+expanding-window chronological OOS cohorts from completed backtest outcome
+rows. It requires a caller-supplied governed NSE session calendar; it does not
+compress missing sessions by counting only dates on which trades happened.
+The default fold geometry is 360 prior sessions followed by 63 test sessions,
+then a further non-overlapping 63-session test window. Every exported row is
+attributed to exactly one test fold. Trades outside complete test windows and
+trades whose exit is not observed by the end of their entry fold are excluded
+from OOS attribution. Strategy-version, experiment-family, experiment-version
+and backtest-run lineage must be present and consistent within the run.
+The three strategy/experiment identifiers are pinned in `BacktestConfig`
+before replay; the engine carries them, the run ID and the exact configured
+backtest date range into each trade row and outcome-label export. The lineage
+JSON is a verification manifest, not a post-hoc mechanism for assigning
+missing identities. The supplied NSE calendar is clipped to that exact run
+date range before fold construction. The OOS exporter also consumes the exact
+BacktestEngine `decisions.csv` and requires at least one observed decision
+snapshot on every governed session in the clipped run range. The default
+minimum is 100 snapshots per session, matching `BacktestConfig.min_snapshots`;
+`--minimum-snapshots-per-session` must be aligned if a run used a non-default
+minimum. Missing, below-minimum or out-of-calendar decision sessions fail
+closed; they cannot silently count toward the 360/63 fold geometry.
+Per-session snapshot counts and the decisions CSV hash are recorded in the
+cohort manifest. The single-run `scripts/run_backtest.py`
+CLI exposes `--strategy-version-id`, `--experiment-family-id` and
+`--experiment-version-id`; the OOS exporter intentionally rejects runs that
+were not launched with all three immutable identifiers.
+
+The modeled cost engine consumes leg/order-level fill observations and a
+separate effective-dated charge schedule. The schedule must provide explicit
+source name, URL, timezone-aware publication timestamp, schedule version,
+applicability (exchange, segment, instrument type and side), effective dates,
+calculation basis and rate for each required charge code: brokerage, STT,
+exchange transaction charges, stamp duty, SEBI fees, GST and exit slippage.
+Supported bases are `TURNOVER_PERCENT`, `TURNOVER_PERCENT_CAPPED`, `TURNOVER_BPS`,
+`TURNOVER_PER_CRORE`, `FLAT_PER_ORDER` and `TAXABLE_BASE_PERCENT`.
+Capped percentage rows require an explicit positive `cap_amount`.
+Each source publication timestamp must be no later than the fill timestamp,
+preventing retrospective rate publication from leaking into historical costs.
+STT and stamp duty require side-specific rows, including an explicit zero
+where a charge is not applicable. A zero rate is accepted only when explicitly
+supplied with source provenance. Missing or overlapping applicable rates
+make that trade's modeled cost unavailable; no rate is assumed to be zero.
+Outcome labels remain in the OOS cohort even when cost coverage is incomplete. GST taxable-base codes are explicit
+schedule inputs. Entry slippage is already embedded in the existing backtest
+entry prices and is not double-counted.
+
+The BacktestEngine now writes `trade_leg_fills.csv` alongside
+`trades.csv`: entry rows preserve the slippage-adjusted simulated leg prices,
+and exit rows preserve the exact per-leg marks at the current exit-mark
+timestamp. The current backtest does not persist broker-executed exit fills.
+Accordingly, EXIT observations are explicitly marked `EXIT_MARK_ESTIMATE`;
+the schedule-derived exit slippage and resulting `modeled_net_pnl` are
+estimates, not actual realized net P&L. Instrument exchange, segment and
+instrument type are carried from the source option-stream rows when present;
+if any are absent, the cost engine rejects the missing applicability inputs
+rather than inferring NSE/NFO or index/stock classification. The OOS exporter
+requires each exit-mark timestamp to equal the closed timestamp. Order IDs in this export are synthetic per-leg/per-phase identifiers, not
+broker order IDs; flat or capped brokerage is therefore modeled per leg order.
+Partial fills are not yet reconciled: one row per leg/order/phase is required
+and duplicate partial-fill rows fail closed. The output always sets
+`actual_net_pnl_available=false`, `decision_eligibility_asserted=false`
+and `execution_authorized=false`.
+
+The exporter requires six input files:
+- completed outcome-label CSV produced by `scripts/export_backtest_outcome_labels.py`;
+- per-leg fill observations CSV produced by `BacktestEngine.save()` as `trade_leg_fills.csv`;
+- `decisions.csv` produced by `BacktestEngine.save()`, used to verify that every governed NSE session in the backtest range has actual observations;
+- effective-dated charge schedule CSV with the fields implemented in
+  `oos_outcome_cohorts.py`;
+- governed NSE sessions CSV with a `session` ISO-date column; and
+- lineage JSON containing exact `strategy_version_id`,
+  `experiment_family_id`, `experiment_version_id` and `backtest_run_id`.
+  All four values are cross-checked against the identities captured by the
+  backtest run; missing IDs cannot be filled in after the replay.
+
+Example:
+`uv run python scripts/export_backtest_oos_cohort.py --trades <outcome_labels.csv> --fills <trade_leg_fills.csv> --decisions <decisions.csv> --rates <cost_rates.csv> --sessions <nse_sessions.csv> --lineage <run_lineage.json> --output <oos_cohort.csv> --manifest <oos_cohort.manifest.json>`
+
+The uploaded market-data sample archive contains capture/Medallion evidence,
+not a prebuilt backtest outcome export or leg-fill file. It therefore does not
+by itself establish OOS trade results or permit a real-data cost calculation.
+The new exporter and tests are committed to PR #10. User confirmed that target-Windows QA and tests passed in the original working tree on 2026-12-03; the exact command output was not supplied and no independent CI result is asserted. Empirical OOS/cost execution against actual completed backtest outputs and source-attributed rate inputs remains pending.
+This is diagnostic research only; it does not promote evidence, change policy
+roles, decision eligibility, paper execution or live execution authority.
+
+
+### 3.13 MD-03 — exact-replay native option-chain research coverage
+
+Extended the existing read-only research preflight to
+`medallion-research-preflight@2` with
+`historical_option_chain_coverage`. This is source-specific coverage reporting,
+not a new registry, capture scheduler, readiness enum or publication path.
+
+**Source and lineage checks**
+
+- Inspects the existing unified Silver tables
+  `silver.native_option_chain_snapshots`,
+  `silver.native_option_quotes` and
+  `silver.native_option_chain_session_receipts`, scoped to the requested
+  underlying, requested regular-session date range and report knowledge cutoff.
+- Requires the existing Bronze event/batch tables and Medallion audit job
+  tables. Missing source/audit tables and incompatible Silver schemas are
+  reported explicitly; the preflight does not initialize or repair them.
+- Replays each observed snapshot through the existing read-only
+  `read_recording_owner` boundary. It verifies the exact Bronze capture event,
+  envelope, payload bytes, recording fingerprint and retained ingestion
+  lineage against the Silver snapshot pins.
+- Re-derives the quote observation identity/revision set from the exact Bronze
+  snapshot using the existing native snapshot codec. The derived quote IDs and
+  revisions must match the Silver quote rows for that capture event, and quote
+  rows must reference the same normalization job as the snapshot.
+- Requires the existing Silver capture-session receipt and a successful
+  `medallion.normalize_native_option_chain@2` audit job with the recorded
+  parent capture job. Orphan Silver quote rows are reported and prevent the
+  observed snapshot/quote replay check from passing.
+- Reports snapshot and quote counts, verified/failed snapshot counts, sessions
+  with and without observations, capture-session identities and bounded-query
+  outcomes.
+
+**Interpretation and safety**
+
+- The stream does not have a universal per-session capture cadence in its
+  current contract. Sessions without observations are therefore reported as
+  missing observations, not asserted to be failed or incomplete captures.
+- A verified Bronze/Silver observation proves exact source/revision lineage
+  for that observation; it does not prove that the requested research window
+  has sufficient option-chain sampling, expiry coverage, quote quality or
+  usable Gold features.
+- Gold option-chain serving counts remain diagnostic only. The serving
+  projection does not provide a reliable underlying-scoped historical
+  completeness proof.
+- All report fields remain diagnostic. Research execution, backtest execution,
+  decision eligibility and execution authorization remain FALSE.
+
+**Tests added**
+
+- The existing native option-chain integration test now exercises the
+  preflight against a real committed capture → Bronze → Silver session and
+  asserts exact snapshot replay, quote revision-set agreement and
+  non-assertion of capture completeness.
+- The research-preflight test verifies that missing native option-chain source
+  tables are reported explicitly without treating missing schema as a valid
+  empty history.
+
+**Validation pending**
+
+The latest branch head has no GitHub status checks or workflow runs. Target
+Windows focused tests, Ruff, mypy, full `pytest -q` and
+`git diff --check` have not yet been verified for this extension. This
+section records implementation scope, not QA acceptance.
+
+
+### 3.14 MD-03 — exact-replay institutional-regime historical coverage (preflight v4)
+
+The existing read-only preflight now reports `historical_institutional_regime_coverage`. It does not add a regime registry, rebuild/publish Gold, or infer a daily publication cadence.
+
+For each observed `gold.institutional_regime_builds` record in the requested underlying/session window and report knowledge cutoff, the preflight:
+
+- Uses the existing `medallion_regime_gold.read` boundary to verify immutable Gold payload bytes, source-manifest identity and successful publication audit lineage, then calls the existing exact classifier replay.
+- Reconstructs the four source pins from the existing regime assembler: `native_surface_recording`, `india_vix_history_file`, `daily_candle_manifest` and `rr25_history_manifest`.
+- Replays the current native S2 surface and the exact RR25 history through the existing native-surface Bronze/Silver owner boundary.
+- Recomputes the daily 1-minute candle manifest using the configured NSE calendar and the same 268-session assembler contract.
+- Verifies the India VIX source-file bytes against the pinned SHA-256 artifact, parses that exact file, checks each selected Silver row against its exact Bronze payload/event identity, and checks successful capture/normalization audit jobs and false decision-eligibility flags.
+- Reconstructs the persisted classifier inputs from those source histories and compares the canonical input document and all four source pins with the immutable Gold record.
+
+The query is bounded to 5,000 regime Gold builds. Missing build sessions are reported diagnostically; this extension does not assert a universal build cadence or historical completeness. A replay-verified build proves the integrity of that build's exact inputs and result, not adequate history, continuous source capture, sample sufficiency, regime quality, or research readiness. All research/backtest/decision/execution authority flags remain FALSE. The preflight remains SELECT-only and does not call schema initializers, publish Gold, or alter source data.
+
+Focused tests cover explicit source absence/no schema mutation and a positive source-replay fixture that compares all four pins plus the 40-session RR25, 121-session India VIX and 268-session candle inputs. Target Windows QA and repository tests for this extension were user-confirmed passed on 2026-12-03.
+
+
+### 3.15 MD-03 — exact-replay spot, multi-timeframe and HAR-RV historical coverage (preflight v5)
+
+The existing read-only preflight now reports `historical_spot_features_coverage`, `historical_multi_timeframe_coverage` and `historical_har_rv_coverage`. This extends the existing family builders and does not add a source registry, Gold writer, schedule, freshness threshold or historical completeness rule.
+
+For each observed build in the requested underlying, regular-session date window and report knowledge cutoff, the preflight:
+
+- Checks the exact Gold family schema, immutable build reader, source-manifest/payload integrity and publication job/event lineage.
+- Calls each family's existing exact replay boundary to recompute the build from its original point-in-time Silver 1-minute candle view. The existing builders revalidate the selected source observation/revision pins, raw source-payload hashes, provider payload projections, OHLCV semantics and session-anchored calculations.
+- Verifies that every source pin's normalization job and its parent historical-ingestion job have successful audit outcomes.
+- Replays MTF with the exact timeframe set stored in that immutable build; it does not infer, add or substitute timeframes from current strategy configuration.
+- Preserves the native family contracts: 50 complete sessions for Spot Features, the exact stored requested intervals and their existing bucket requirements for MTF, and the existing governed session/daily-observation and HAR calibration contract for HAR-RV.
+- Resolves instrument-token ambiguity explicitly. Each family query is bounded to 5,000 builds and 2,000,000 aggregate pinned source rows.
+- Reports missing build sessions diagnostically. A verified build establishes the integrity of that build's exact source and result; it does not prove continuous capture, a universal build cadence, sufficient history, freshness for a live decision, or research readiness.
+
+The existing family replay functions now skip schema initialization when invoked with `_persist=False`; this avoids DDL on the read-only research connection. The preflight is operator-invoked only and is not wired into the Medallion owner cycle, paper_loop, or live decision path, so this diagnostic work adds no synchronous computation or I/O to live capture, paper decisions, or live execution. It remains SELECT-only, creates no audit records, publishes no Gold, and leaves research/backtest/decision/execution authority flags FALSE.
+
+Focused source-absence/no-schema-mutation, replay-without-schema-initialization, positive multi-family audit/replay, and fail-closed Gold/Silver lineage fixtures have been added. The user confirmed target Windows QA and repository tests passed for the MD-03 tranche on 2026-12-03.
+
+
+### 3.16 MD-03 — explicit research-readiness gate audit (preflight v7)
+
+The existing read-only preflight includes `research_gate_audit`. This is a diagnostic of what historical source replay does not establish; it does not create a second readiness system or authorize research.
+
+- Strategy governance preserves the distinction between a validated/enabled settings profile and an immutable approved strategy version. The current configured profile is not treated as approval.
+- Experiment governance preserves the existing completed-run registry as a run index, not an immutable approved experiment definition.
+- OOS diagnostics report only ordered segments of complete canonical 1-minute sessions already measured by candle preflight. They do not claim OOS feasibility, derive fold geometry, execute a backtest, or infer a minimum history/sample threshold.
+- Transaction-cost assessment still identifies static backtest assumptions and missing effective-dated cost governance. Missing costs are not replaced with zero.
+- The new `decision_evidence_audit` inspects the existing `operational_schema.DECISIONS_DDL` contract read-only: decisions, gate_results, risk_decisions, decision_evidence, evidence_snapshots and decision_context_inbox. It validates received decision-context receipt payload canonicalization, SHA-256, recomputed bundle identity, symbol identity, receiver identity, publication sequence and the false decision-eligibility flag. Legacy plugin evidence tables are reported as distinct from atomic decision-context bundle receipts. Missing inputs, absent receipts, schema drift or invalid hashes fail closed.
+- The same audit can inspect an existing `BacktestEngine.save` run directory. It verifies the five existing files (summary.json, decisions.csv, equity_curve.csv, trades.csv, trade_leg_fills.csv), hashes files incrementally, streams CSV rows, checks required columns and summary row counts, and reconciles trade run/strategy/experiment lineage. It explicitly records that decisions.csv rows do not carry run lineage and that the summary metadata is the run-level binding. Exit marks remain estimates, not broker fills.
+- CLI inputs are optional and explicit: `--decisions-db` and `--backtest-artifact-dir`. The operational DB is opened read-only. The Medallion connection remains read-only. The audit does not initialize schemas, mutate source artifacts, publish Gold, schedule work, execute backtests, or add work to paper/live decision paths.
+- The report adds blockers when either audit input is absent or its contract cannot be verified. All authority flags remain false.
+
+Tests cover valid and invalid decision-context receipts, the existing decisions-role schema, complete and inconsistent backtest artifact lineage, artifact count/hash generation, absent inputs, and the no-authority boundary. QA for v7 is pending user execution on the target Windows environment; no independent CI result is asserted.
+
+Still not claimed complete: immutable strategy approval, immutable experiment-definition governance, actual fold feasibility, and effective-dated instrument-applicable cost schedule verification. Those require inspection and replay of their authoritative contracts before implementation. No duplicate registry, invented threshold, or replacement schema is introduced.
+
+
+### 3.17 MD-03 — immutable research artifact and approval records
+
+The existing `medallion_evidence_registry` now owns the minimal research
+governance extension inside `medallion.duckdb` / `gold`. It uses one
+append-only `gold.research_governance_records` table; it adds no database,
+parallel registry, approval service, policy role or runtime dependency.
+
+The extension keeps three artifacts distinct:
+
+- A strategy version is the exact strategy configuration, identified using
+  the same content-addressed `strategy_version_id` already used by evidence
+  policy snapshots. The existing Medallion evidence-bundle publisher
+  idempotently persists this artifact whenever the full strategy config is
+  present; it does not synthesize a payload for hash-only legacy snapshots.
+- An experiment definition is a separate immutable definition whose identity
+  pins its experiment ID, exact definition hash and parent strategy version.
+  It cannot be persisted unless that strategy version is already registered.
+- An approval is an explicit append-only research-governance event against the
+  exact artifact ID and hash. It records the decision, approver, rationale,
+  timezone-aware decision time and the prior approval it supersedes. The
+approver value is explicit caller-supplied attribution; this implementation
+does not claim to authenticate that identity or provide an IAM/signature layer.
+
+A later approval must explicitly supersede the current latest approval and
+must have a strictly later decision timestamp. The read-only verifier checks
+artifact and approval payload hashes, exact artifact pins, chronology and the
+unbroken supersession chain. Missing schema, missing artifacts, invalid hashes,
+forked history or unsupported decisions fail closed.
+
+The preflight now resolves strategy approval against the exact configured
+strategy-version hash. An optional `--experiment-definition-json` input lets
+the operator supply the exact experiment artifact identity/definition for
+read-only approval verification. The preflight never writes governance records.
+
+This is research approval only. Every artifact and approval explicitly retains
+`research_execution_permitted=false`, `decision_eligibility_asserted=false`
+and `execution_authorized=false`. Approval does not execute a backtest, certify
+data sufficiency/OOS feasibility, promote evidence policy roles, or authorize
+paper/live trading. No records are bootstrapped: an empty store remains
+unapproved until an operator explicitly persists and approves real definitions.
+
+Focused acceptance:
+`uv run pytest tests/data_platform/test_medallion_evidence_registry.py tests/research/test_medallion_research_readiness.py -q`
+plus Ruff, mypy for the changed research/data-platform modules, full repository
+`pytest -q` and `git diff --check`. Target-Windows QA is pending.
+
+### 3.18 MD-03 — OOS fold feasibility and effective-dated cost audit (preflight v9)
+
+The existing OOS cohort builder and cost calculator are now connected to the
+read-only research preflight. This closes the diagnostic gap without adding a
+second walk-forward engine, cost registry, database or research execution
+path.
+
+**OOS fold feasibility**
+
+- The preflight reads fold geometry only from the exact experiment definition
+  supplied through `--experiment-definition-json` and whose identity is
+  recomputed against the configured strategy version.
+- Supported definition fields are `folds: "expanding"` and either
+  `fold_configuration` or top-level `train_sessions` /
+  `minimum_train_sessions`, `test_sessions` and optional `step_sessions`.
+  Missing train/test geometry or an unsupported method remains
+  `not_assessed`; no defaults or minimum sample thresholds are inferred.
+- Session geometry is computed only from complete canonical 1-minute NSE
+  sessions already verified by the historical candle preflight. An
+  incomplete session splits the history into separate segments; segments
+  are never joined to manufacture a fold.
+- The fold-count calculation follows the existing
+  `backtest-oos-cohort@1` expanding-window, non-overlapping test-window
+  contract. It reports supportable fold geometry only; it does not assign
+  trades, select parameters, execute a backtest or claim OOS performance.
+- Geometry assessment is separate from immutable experiment approval. A
+  correctly identified but unapproved definition may be assessed
+  diagnostically; approval remains independently required and no research
+  execution is authorized.
+
+**Effective-dated cost schedule audit**
+
+- Optional `--cost-schedule-csv` supplies the effective-dated,
+  source-attributed rate schedule to inspect against the existing
+  `trade_leg_fills.csv` and `trades.csv` in `--backtest-artifact-dir`.
+  For the native BacktestEngine trade schema, mark-current status is derived
+  from `last_marked_at == closed_at`; an explicit outcome-label flag, when
+  present, is also honored.
+- The audit reuses `oos_outcome_cohorts.calculate_modeled_trade_costs` and
+  requires the existing charge contract: brokerage, STT, exchange
+  transaction charges, stamp duty, SEBI, GST and exit slippage.
+- Each matched rate must cover the fill's effective date and exchange,
+  segment, instrument type and order side; source attribution and
+  publication time must be present and no later than the fill time.
+  Missing or ambiguous rates leave that trade's cost unavailable. They are
+  never treated as zero.
+- Entry slippage remains embedded in the saved simulated entry price and is
+  not charged twice. Exit slippage is an estimate applied to exit marks,
+  not an executed broker fill. The audit never reports actual net P&L.
+- The audit is read-only and writes no schedule, cost, OOS or evidence
+  records. A partial trade-cost audit does not count as schedule verification.
+
+**Acceptance**
+
+Focused tests cover fold counts across separated complete-session segments,
+missing fold parameters, source/effective-time/instrument matching, missing
+rate fail-closed behavior and the non-authority boundary. Run:
+
+```powershell
+uv run pytest tests/research/test_oos_outcome_cohorts.py tests/research/test_medallion_research_readiness.py -q
+uv run ruff check src/nse_quant/research/oos_outcome_cohorts.py src/nse_quant/research/medallion_research_readiness.py scripts/inspect/medallion_research_preflight.py tests/research/test_oos_outcome_cohorts.py tests/research/test_medallion_research_readiness.py
+uv run mypy src/nse_quant/research/oos_outcome_cohorts.py src/nse_quant/research/medallion_research_readiness.py scripts/inspect/medallion_research_preflight.py tests/research/test_oos_outcome_cohorts.py tests/research/test_medallion_research_readiness.py
+uv run pytest -q
+git diff --check
+```
+
+Target-Windows QA remains pending. The preflight remains diagnostic only:
+`research_execution_permitted`, `backtest_execution_attempted`,
+`decision_eligibility_asserted` and `execution_authorized` remain FALSE.
+
+
+### 3.19 Compatibility runner quarantine — 2026-12-04
+
+The two identified monolithic compatibility entry points,
+`src/nse_quant/core/loop.py` and `scripts/run_platform.py`, are now
+fail-closed quarantine stubs. They no longer open `DuckDBStore()`, create a
+legacy `DecisionLoop`, authenticate to Kite or start a combined dashboard
+thread. They direct operators to the supported split-process paper-loop and
+dashboard commands. A focused regression test asserts both entry points
+reject invocation and expose no `DuckDBStore` constructor.
+
+Run:
+
+```powershell
+uv run pytest tests/scripts/test_legacy_compatibility_entrypoints.py -q
+uv run ruff check src/nse_quant/core/loop.py scripts/run_platform.py tests/scripts/test_legacy_compatibility_entrypoints.py
+uv run mypy src/nse_quant/core/loop.py scripts/run_platform.py tests/scripts/test_legacy_compatibility_entrypoints.py
+uv run pytest -q
+git diff --check
+```
+
+This quarantines only these two compatibility entry points. It does not
+migrate or retire the `kite_stream` writer, other direct legacy-store
+consumers, replay readers, dashboards or reports. Global legacy-store
+retirement remains unauthorized pending the migration and operational gates.
+
+**QA acceptance — 2026-12-04:** The user confirmed target-Windows QA and
+repository tests passed for this quarantine tranche. This is user-reported
+validation from the original Windows working tree; no independent CI run is
+claimed. The two entry points remain quarantined. The active `kite_stream`
+writer and other legacy-store consumers are not retired by this result.

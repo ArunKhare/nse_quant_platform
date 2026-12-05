@@ -19,6 +19,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--end-date", required=True)
     parser.add_argument("--initial-capital", type=float, default=1_000_000.0)
     parser.add_argument("--run-id", type=str, default=None, help="Unique run identifier")
+    parser.add_argument("--strategy-version-id", type=str, default=None)
+    parser.add_argument("--experiment-family-id", type=str, default=None)
+    parser.add_argument("--experiment-version-id", type=str, default=None)
     return parser.parse_args()
 
 
@@ -33,6 +36,9 @@ def main() -> None:
         end_date=date.fromisoformat(args.end_date),
         initial_capital=args.initial_capital,
         **({"run_id": args.run_id} if args.run_id else {}),
+        strategy_version_id=args.strategy_version_id,
+        experiment_family_id=args.experiment_family_id,
+        experiment_version_id=args.experiment_version_id,
     )
     engine = BacktestEngine(config)
     result = engine.run()

@@ -1,0 +1,63 @@
+# Medallion MTF 4h policy and review
+
+**Status:** 4h implementation and structural review complete; empirical Silver coverage review pending.  
+**Policy activation:** disabled.  
+**Decision eligibility:** always false.
+
+## Scope
+
+The native Medallion multi-timeframe path now recognizes four explicit scopes:
+
+| Timeframe | Resampling interval | Minimum completed buckets |
+|---|---:|---:|
+| 1m | 1 minute | 60 |
+| 15m | 15 minutes | 16 |
+| 60m | 60 minutes | 61 |
+| 4h | 240 minutes | 16 |
+
+The 4h bars are resampled from canonical 1m Silver revisions using the governed NSE session calendar. A 375-minute regular session yields one complete 240-minute bucket anchored at the session open; the remaining 135 minutes are not emitted as a truncated bucket. Sixteen completed 4h buckets therefore require sixteen eligible sessions.
+
+Warmup and Gold retain exact as-of source revisions, source pins, complete-session quality checks, immutable build identity and `decision_eligibility_asserted=false`. No 4h data is fetched from a separate provider and no 4h candle is synthesized.
+
+## Candidate versioned policy
+
+The `config/settings.yaml` entries use stable IDs and version `1.0.0`. They are candidate thresholds for review, not empirically approved production limits.
+
+| Policy | Minimum observations | Minimum window | Maximum age | Maximum within-session gap |
+|---|---:|---:|---:|---:|
+| `mtf-1m` | 60 | 1 hour | 30 minutes | 0 |
+| `mtf-15m` | 16 | 1 hour | 2 hours | 0 |
+| `mtf-60m` | 61 | 1 hour | 2 hours | 0 |
+| `mtf-4h` | 16 | 15 calendar days | 72 hours | 0 |
+
+The 4h 72-hour age limit is intended to span an ordinary Friday-to-Monday interval. It can still mark a prior 4h bar stale across a longer exchange closure. The current policy model measures age in elapsed seconds, not completed NSE sessions. Do not silently increase this limit to make a review pass; a session-aware freshness contract would be a separate reviewed change.
+
+For 4h, the zero-gap setting is effectively vacuous within a regular session because only one complete 240-minute bucket is emitted per session. Overnight, weekend and holiday intervals are not treated as intraday gaps. Source quality is stricter: each selected session must pass the existing complete-session 1m source-grid validation.
+
+## Structural review
+
+- **Resampling:** supported by the shared session resampler at 240 minutes.
+- **Warmup:** supported by the Medallion Silver-backed evaluator; explicit timeframe mapping now includes 4h.
+- **Gold:** native MTF Gold accepts and publishes 4h in the exact requested timeframe set.
+- **Freshness:** decision-context freshness policy has an explicit 4h limit of 259,200 seconds.
+- **Policy validation:** the settings model accepts 4h only with at least 16 observations.
+- **Fail-closed behavior:** incomplete/missing source minutes, insufficient completed buckets, stale evidence or missing pins do not become READY.
+- **Eligibility:** warmup and Gold do not grant decision eligibility.
+- **Activation:** `medallion.warmup.enabled` remains `false`; adding policy records does not start warmup, Gold publication or decision-context construction.
+
+## Empirical review still required
+
+This repository review cannot establish whether the user's local `data/medallion/medallion.duckdb` contains sufficient clean Silver coverage. Before enabling warmup, run a read-only review against the actual unified Silver store and report, per active instrument and timeframe:
+
+1. Completed 1m/15m/60m/4h bucket counts as of a pinned timestamp.
+2. Number of sessions inspected and complete/incomplete session counts.
+3. Missing, duplicate, conflicting and out-of-session source-minute counts.
+4. First and latest completed bucket timestamps, observed history window and elapsed age.
+5. Exact Silver revision/source pins and policy SHA256.
+6. READY / INSUFFICIENT / STALE / SOURCE_QUALITY_FAILED outcomes, with reasons.
+
+The review must not write warmup checkpoints, initialize or publish Gold tables, update runtime schedules, or change policy activation. It must use the same governed calendar and point-in-time source-selection semantics as the production evaluator.
+
+## Activation gate
+
+Keep warmup disabled until empirical review has been inspected and the thresholds explicitly approved. Then validate in a bounded paper environment, inspect immutable checkpoint hashes/source pins and MTF Gold coverage, and only then consider enabling the owner workflow. QA passing is code verification, not policy calibration or operational acceptance.

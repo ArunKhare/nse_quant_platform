@@ -1,9 +1,9 @@
-"""Immutable evidence-family registry, strategy policy snapshots and evaluations.
+"""Immutable Medallion evidence, policy, and research-governance records.
 
-This layer records immutable evidence evaluations and computes a bounded
-policy-impact projection from approved, source-published hard-gate semantics.
-It does not calculate scores, size positions or grant decision/execution
-eligibility.
+This layer records immutable evidence evaluations, strategy/experiment
+artifacts and research approval events. It computes bounded policy-impact
+projections but does not calculate scores, size positions or grant
+decision/execution eligibility.
 """
 from __future__ import annotations
 
@@ -154,6 +154,20 @@ def initialize(conn: Any) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS "gold"."research_governance_records" (
+            record_id VARCHAR PRIMARY KEY,
+            record_type VARCHAR NOT NULL,
+            artifact_id VARCHAR NOT NULL,
+            artifact_sha256 VARCHAR NOT NULL,
+            payload BLOB NOT NULL,
+            payload_sha256 VARCHAR NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL
+        )
+        """
+    )
+
     expected_policy_columns = (
         "snapshot_id", "strategy_id", "strategy_version_id", "policy_id",
         "policy_version", "payload", "payload_sha256", "created_at",
@@ -173,7 +187,16 @@ def initialize(conn: Any) -> None:
             "PRAGMA table_info('gold.evidence_evaluations')"
         ).fetchall()
     )
-    if policy_columns != expected_policy_columns or evaluation_columns != expected_evaluation_columns:
+    governance_columns = tuple(
+        str(row[1]) for row in conn.execute(
+            "PRAGMA table_info('gold.research_governance_records')"
+        ).fetchall()
+    )
+    if (
+        policy_columns != expected_policy_columns
+        or evaluation_columns != expected_evaluation_columns
+        or governance_columns != GOVERNANCE_RECORD_COLUMNS
+    ):
         raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
 
 
@@ -398,6 +421,20 @@ def persist_bundle_evidence(
     """Persist immutable policy/evaluation records and return context references."""
     snapshot = normalize_policy_snapshot(policy)
     initialize(conn)
+    strategy_config = policy.get("strategy_config")
+    if isinstance(strategy_config, dict):
+        strategy_artifact = normalize_strategy_version(
+            snapshot["strategy_id"], strategy_config
+        )
+        strategy_raw = _canonical(strategy_artifact)
+        strategy_sha = _sha(strategy_raw)
+        _persist_governance_record(
+            conn,
+            record_type="STRATEGY_VERSION",
+            artifact_id=strategy_artifact["strategy_version_id"],
+            artifact_sha256=strategy_sha,
+            payload=strategy_artifact,
+        )
     snapshot_raw = _canonical(snapshot)
     old_snapshot = conn.execute(
         'SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 '
@@ -508,6 +545,20 @@ def persist_bundle_evidence(
     return result
 
 
+def _catalog_table_columns(conn: Any, *, schema: str, table: str) -> tuple[str, ...]:
+    """Read table columns without PRAGMA errors for absent schemas or tables."""
+    rows = conn.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema=? AND table_name=?
+        ORDER BY ordinal_position
+        """,
+        [schema, table],
+    ).fetchall()
+    return tuple(str(row[0]) for row in rows)
+
+
 def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members: dict[str, Any]) -> None:
     """Verify all persisted policy/evaluation references embedded in a context."""
     if not isinstance(evidence, dict) or evidence.get("registry_version") != REGISTRY_VERSION:
@@ -522,7 +573,24 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
         or set(evidence["evaluations"]) != set(FAMILY_DEFINITIONS)
     ):
         raise EvidenceRegistryRejected("EVIDENCE_CONTEXT_POLICY_REFERENCE_INVALID")
-    initialize(conn)
+    # Verification is part of context read/replay and must never initialize
+    # or mutate the registry. Check the existing schema through catalog reads.
+    expected_columns = {
+        "evidence_policy_snapshots": (
+            "snapshot_id", "strategy_id", "strategy_version_id", "policy_id",
+            "policy_version", "payload", "payload_sha256", "created_at",
+        ),
+        "evidence_evaluations": (
+            "evaluation_id", "symbol", "evidence_family", "source_build_id",
+            "source_payload_sha256", "policy_snapshot_id", "role", "payload",
+            "payload_sha256", "created_at",
+        ),
+    }
+    for table, expected in expected_columns.items():
+        actual = _catalog_table_columns(conn, schema="gold", table=table)
+        if actual != expected:
+            raise EvidenceRegistryRejected("EVIDENCE_REGISTRY_SCHEMA_UNSUPPORTED")
+
     stored_snapshot = conn.execute(
         'SELECT strategy_id,strategy_version_id,policy_id,policy_version,payload,payload_sha256 '
         'FROM "gold"."evidence_policy_snapshots" WHERE snapshot_id=?',
@@ -597,3 +665,529 @@ def verify_bundle_evidence(conn: Any, evidence: object, *, symbol: str, members:
         )
         if _canonical(policy_impact) != _canonical(expected_impact):
             raise EvidenceRegistryRejected("EVIDENCE_POLICY_IMPACT_REFERENCE_MISMATCH")
+
+
+# Research governance records extend this Medallion-owned registry. They are
+# immutable research artifacts and approval events, not evidence-policy
+# snapshots and never decision/execution authorization.
+STRATEGY_VERSION_ARTIFACT_VERSION = "medallion-strategy-version@1"
+EXPERIMENT_DEFINITION_VERSION = "medallion-experiment-definition@1"
+RESEARCH_APPROVAL_VERSION = "medallion-research-approval@1"
+GOVERNANCE_RECORD_TYPES = {
+    "STRATEGY_VERSION",
+    "EXPERIMENT_DEFINITION",
+    "APPROVAL",
+}
+GOVERNANCE_RECORD_COLUMNS = (
+    "record_id",
+    "record_type",
+    "artifact_id",
+    "artifact_sha256",
+    "payload",
+    "payload_sha256",
+    "created_at",
+)
+
+
+def _governance_schema(conn: Any) -> None:
+    columns = _catalog_table_columns(
+        conn, schema="gold", table="research_governance_records"
+    )
+    if columns != GOVERNANCE_RECORD_COLUMNS:
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_SCHEMA_UNSUPPORTED")
+
+
+def _identity(value: object, code: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise EvidenceRegistryRejected(code)
+    return value
+
+
+def normalize_strategy_version(
+    strategy_id: str,
+    strategy_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Build the immutable strategy artifact using the existing strategy hash."""
+    _identity(strategy_id, "RESEARCH_STRATEGY_ID_INVALID")
+    if not isinstance(strategy_config, dict):
+        raise EvidenceRegistryRejected("RESEARCH_STRATEGY_CONFIG_INVALID")
+    config_sha = _sha(_canonical(strategy_config))
+    strategy_version_id = _sha(_canonical([strategy_id, config_sha]))
+    return {
+        "version": STRATEGY_VERSION_ARTIFACT_VERSION,
+        "strategy_id": strategy_id,
+        "strategy_version_id": strategy_version_id,
+        "strategy_config_sha256": config_sha,
+        "strategy_config": strategy_config,
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }
+
+
+def normalize_experiment_definition(
+    experiment_id: str,
+    *,
+    strategy_version_id: str,
+    definition: dict[str, Any],
+) -> dict[str, Any]:
+    """Build an immutable experiment definition pinned to one strategy version."""
+    _identity(experiment_id, "RESEARCH_EXPERIMENT_ID_INVALID")
+    if not _pin(strategy_version_id):
+        raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_PIN_INVALID")
+    if not isinstance(definition, dict):
+        raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_DEFINITION_INVALID")
+    definition_sha = _sha(_canonical(definition))
+    experiment_version_id = _sha(
+        _canonical([
+            EXPERIMENT_DEFINITION_VERSION,
+            experiment_id,
+            strategy_version_id,
+            definition_sha,
+        ])
+    )
+    return {
+        "version": EXPERIMENT_DEFINITION_VERSION,
+        "experiment_id": experiment_id,
+        "experiment_version_id": experiment_version_id,
+        "strategy_version_id": strategy_version_id,
+        "definition_sha256": definition_sha,
+        "definition": definition,
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }
+
+
+def _validate_research_artifact(
+    record_type: str,
+    artifact_id: str,
+    artifact_sha256: str,
+    payload: dict[str, Any],
+) -> None:
+    if record_type == "STRATEGY_VERSION":
+        strategy_id = payload.get("strategy_id")
+        strategy_config = payload.get("strategy_config")
+        config_sha = (
+            _sha(_canonical(strategy_config))
+            if isinstance(strategy_config, dict)
+            else None
+        )
+        if (
+            payload.get("version") != STRATEGY_VERSION_ARTIFACT_VERSION
+            or not isinstance(strategy_id, str)
+            or not isinstance(strategy_config, dict)
+            or payload.get("strategy_config_sha256") != config_sha
+            or payload.get("strategy_version_id") != _sha(_canonical([strategy_id, config_sha]))
+            or artifact_id != payload.get("strategy_version_id")
+            or payload.get("decision_eligibility_asserted") is not False
+            or payload.get("execution_authorized") is not False
+        ):
+            raise EvidenceRegistryRejected("RESEARCH_STRATEGY_ARTIFACT_INTEGRITY_FAILED")
+    elif record_type == "EXPERIMENT_DEFINITION":
+        experiment_id = payload.get("experiment_id")
+        strategy_version_id = payload.get("strategy_version_id")
+        definition = payload.get("definition")
+        definition_sha = (
+            _sha(_canonical(definition))
+            if isinstance(definition, dict)
+            else None
+        )
+        expected_id = _sha(
+            _canonical([
+                EXPERIMENT_DEFINITION_VERSION,
+                experiment_id,
+                strategy_version_id,
+                definition_sha,
+            ])
+        )
+        if (
+            payload.get("version") != EXPERIMENT_DEFINITION_VERSION
+            or not isinstance(experiment_id, str)
+            or not experiment_id
+            or not _pin(strategy_version_id)
+            or not isinstance(definition, dict)
+            or payload.get("definition_sha256") != definition_sha
+            or payload.get("experiment_version_id") != expected_id
+            or artifact_id != expected_id
+            or payload.get("decision_eligibility_asserted") is not False
+            or payload.get("execution_authorized") is not False
+        ):
+            raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_ARTIFACT_INTEGRITY_FAILED")
+    else:
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_ARTIFACT_TYPE_INVALID")
+    if not _pin(artifact_sha256) or artifact_sha256 != _sha(_canonical(payload)):
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_ARTIFACT_HASH_MISMATCH")
+
+
+def _persist_governance_record(
+    conn: Any,
+    *,
+    record_type: str,
+    artifact_id: str,
+    artifact_sha256: str,
+    payload: dict[str, Any],
+) -> str:
+    if record_type not in GOVERNANCE_RECORD_TYPES:
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_RECORD_TYPE_INVALID")
+    raw = _canonical(payload)
+    payload_sha = _sha(raw)
+    record_id = _sha(_canonical([REGISTRY_VERSION, record_type, artifact_id, payload_sha]))
+    old = conn.execute(
+        """
+        SELECT record_type,artifact_id,artifact_sha256,payload,payload_sha256
+        FROM gold.research_governance_records WHERE record_id=?
+        """,
+        [record_id],
+    ).fetchone()
+    if old is None:
+        conn.execute(
+            "INSERT INTO gold.research_governance_records VALUES (?,?,?,?,?,?,?)",
+            [
+                record_id,
+                record_type,
+                artifact_id,
+                artifact_sha256,
+                raw,
+                payload_sha,
+                datetime.now(UTC),
+            ],
+        )
+    elif (
+        old[0] != record_type
+        or old[1] != artifact_id
+        or old[2] != artifact_sha256
+        or bytes(old[3]) != raw
+        or old[4] != payload_sha
+    ):
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_RECORD_IMMUTABLE_CONFLICT")
+    return record_id
+
+
+def _read_governance_record(conn: Any, record_id: str) -> tuple[str, str, str, dict[str, Any]] | None:
+    row = conn.execute(
+        """
+        SELECT record_type,artifact_id,artifact_sha256,payload,payload_sha256
+        FROM gold.research_governance_records WHERE record_id=?
+        """,
+        [record_id],
+    ).fetchone()
+    if row is None:
+        return None
+    raw = bytes(row[3])
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_PAYLOAD_INVALID") from exc
+    if (
+        not isinstance(payload, dict)
+        or _sha(raw) != row[4]
+        or _canonical(payload) != raw
+        or record_id != _sha(_canonical([REGISTRY_VERSION, row[0], row[1], row[4]]))
+    ):
+        raise EvidenceRegistryRejected("RESEARCH_GOVERNANCE_RECORD_INTEGRITY_FAILED")
+    return str(row[0]), str(row[1]), str(row[2]), payload
+
+
+def persist_strategy_version(
+    conn: Any,
+    *,
+    strategy_id: str,
+    strategy_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist an immutable strategy definition; never approve it implicitly."""
+    artifact = normalize_strategy_version(strategy_id, strategy_config)
+    initialize(conn)
+    _governance_schema(conn)
+    raw = _canonical(artifact)
+    artifact_sha = _sha(raw)
+    record_id = _persist_governance_record(
+        conn,
+        record_type="STRATEGY_VERSION",
+        artifact_id=artifact["strategy_version_id"],
+        artifact_sha256=artifact_sha,
+        payload=artifact,
+    )
+    return {**artifact, "artifact_sha256": artifact_sha, "record_id": record_id}
+
+
+def persist_experiment_definition(
+    conn: Any,
+    *,
+    experiment_id: str,
+    strategy_version_id: str,
+    definition: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist an immutable experiment definition against an existing strategy version."""
+    artifact = normalize_experiment_definition(
+        experiment_id,
+        strategy_version_id=strategy_version_id,
+        definition=definition,
+    )
+    initialize(conn)
+    _governance_schema(conn)
+    strategy_row = conn.execute(
+        """
+        SELECT record_id FROM gold.research_governance_records
+        WHERE record_type='STRATEGY_VERSION' AND artifact_id=?
+        """,
+        [strategy_version_id],
+    ).fetchall()
+    if len(strategy_row) != 1:
+        raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_NOT_REGISTERED")
+    strategy_record = _read_governance_record(conn, str(strategy_row[0][0]))
+    if (
+        strategy_record is None
+        or strategy_record[0] != "STRATEGY_VERSION"
+        or strategy_record[1] != strategy_version_id
+    ):
+        raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_INVALID")
+    _validate_research_artifact(
+        strategy_record[0],
+        strategy_record[1],
+        strategy_record[2],
+        strategy_record[3],
+    )
+    raw = _canonical(artifact)
+    artifact_sha = _sha(raw)
+    record_id = _persist_governance_record(
+        conn,
+        record_type="EXPERIMENT_DEFINITION",
+        artifact_id=artifact["experiment_version_id"],
+        artifact_sha256=artifact_sha,
+        payload=artifact,
+    )
+    return {**artifact, "artifact_sha256": artifact_sha, "record_id": record_id}
+
+
+def record_research_approval(
+    conn: Any,
+    *,
+    artifact_type: str,
+    artifact_id: str,
+    decision: str,
+    approver: str,
+    rationale: str,
+    decided_at: datetime,
+    supersedes_approval_id: str | None = None,
+) -> dict[str, Any]:
+    """Append an explicit research-only approval/rejection for a pinned artifact."""
+    if artifact_type not in {"STRATEGY_VERSION", "EXPERIMENT_DEFINITION"}:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_ARTIFACT_TYPE_INVALID")
+    _identity(artifact_id, "RESEARCH_APPROVAL_ARTIFACT_ID_INVALID")
+    if decision not in {"APPROVED", "REJECTED"}:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_DECISION_INVALID")
+    _identity(approver, "RESEARCH_APPROVER_REQUIRED")
+    _identity(rationale, "RESEARCH_APPROVAL_RATIONALE_REQUIRED")
+    if not isinstance(decided_at, datetime) or decided_at.tzinfo is None or decided_at.utcoffset() is None:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_TIMESTAMP_MUST_BE_AWARE")
+    initialize(conn)
+    _governance_schema(conn)
+    artifact_rows = conn.execute(
+        """
+        SELECT record_id,artifact_sha256 FROM gold.research_governance_records
+        WHERE record_type=? AND artifact_id=?
+        """,
+        [artifact_type, artifact_id],
+    ).fetchall()
+    if len(artifact_rows) != 1:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_ARTIFACT_NOT_REGISTERED")
+    artifact_record = _read_governance_record(conn, str(artifact_rows[0][0]))
+    if artifact_record is None or artifact_record[0] != artifact_type:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_ARTIFACT_INVALID")
+    _validate_research_artifact(
+        artifact_record[0],
+        artifact_record[1],
+        artifact_record[2],
+        artifact_record[3],
+    )
+    if artifact_type == "EXPERIMENT_DEFINITION":
+        parent = verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=str(artifact_record[3]["strategy_version_id"]),
+        )
+        if parent.get("verified") is not True:
+            raise EvidenceRegistryRejected("RESEARCH_EXPERIMENT_STRATEGY_VERSION_NOT_APPROVED")
+    # Validate the existing approval chain before appending a superseding event.
+    verify_research_approval(
+        conn,
+        artifact_type=artifact_type,
+        artifact_id=artifact_id,
+    )
+    prior_rows = conn.execute(
+        """
+        SELECT record_id FROM gold.research_governance_records
+        WHERE record_type='APPROVAL' AND artifact_id=?
+        """,
+        [artifact_id],
+    ).fetchall()
+    prior: list[tuple[datetime, str, dict[str, Any]]] = []
+    for item in prior_rows:
+        approval_id = str(item[0])
+        record = _read_governance_record(conn, approval_id)
+        if record is None or record[0] != "APPROVAL":
+            raise EvidenceRegistryRejected("RESEARCH_APPROVAL_HISTORY_INVALID")
+        stamp = datetime.fromisoformat(str(record[3].get("decided_at", "")))
+        prior.append((stamp, approval_id, record[3]))
+    prior.sort(key=lambda item: item[0])
+    if prior and prior[-1][0] >= decided_at.astimezone(UTC):
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_TIMESTAMP_NOT_MONOTONIC")
+    expected_previous = prior[-1][1] if prior else None
+    if supersedes_approval_id != expected_previous:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_SUPERSESSION_MISMATCH")
+    approval = {
+        "version": RESEARCH_APPROVAL_VERSION,
+        "artifact_type": artifact_type,
+        "artifact_id": artifact_id,
+        "artifact_sha256": str(artifact_rows[0][1]),
+        "decision": decision,
+        "approver": approver,
+        "rationale": rationale,
+        "decided_at": decided_at.astimezone(UTC).isoformat(),
+        "scope": "research_only",
+        "supersedes_approval_id": supersedes_approval_id,
+        "research_execution_permitted": False,
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }
+    raw = _canonical(approval)
+    approval_sha = _sha(raw)
+    approval_id = _persist_governance_record(
+        conn,
+        record_type="APPROVAL",
+        artifact_id=artifact_id,
+        artifact_sha256=str(artifact_rows[0][1]),
+        payload=approval,
+    )
+    return {**approval, "approval_id": approval_id, "approval_sha256": approval_sha}
+
+
+def verify_research_approval(
+    conn: Any,
+    *,
+    artifact_type: str,
+    artifact_id: str,
+) -> dict[str, Any]:
+    """Read-only verification of the latest append-only research approval."""
+    if artifact_type not in {"STRATEGY_VERSION", "EXPERIMENT_DEFINITION"}:
+        raise EvidenceRegistryRejected("RESEARCH_APPROVAL_ARTIFACT_TYPE_INVALID")
+    _identity(artifact_id, "RESEARCH_APPROVAL_ARTIFACT_ID_INVALID")
+    _governance_schema(conn)
+    artifact_rows = conn.execute(
+        """
+        SELECT record_id,artifact_sha256 FROM gold.research_governance_records
+        WHERE record_type=? AND artifact_id=?
+        """,
+        [artifact_type, artifact_id],
+    ).fetchall()
+    if len(artifact_rows) != 1:
+        return {
+            "verified": False,
+            "reason": "RESEARCH_ARTIFACT_NOT_REGISTERED",
+            "artifact_type": artifact_type,
+            "artifact_id": artifact_id,
+        }
+    artifact = _read_governance_record(conn, str(artifact_rows[0][0]))
+    if (
+        artifact is None
+        or artifact[0] != artifact_type
+        or artifact[1] != artifact_id
+        or artifact[2] != str(artifact_rows[0][1])
+    ):
+        raise EvidenceRegistryRejected("RESEARCH_ARTIFACT_INTEGRITY_FAILED")
+    _validate_research_artifact(
+        artifact[0],
+        artifact[1],
+        artifact[2],
+        artifact[3],
+    )
+    if artifact_type == "EXPERIMENT_DEFINITION":
+        parent = verify_research_approval(
+            conn,
+            artifact_type="STRATEGY_VERSION",
+            artifact_id=str(artifact[3]["strategy_version_id"]),
+        )
+        if parent.get("verified") is not True:
+            return {
+                "verified": False,
+                "reason": "RESEARCH_EXPERIMENT_PARENT_STRATEGY_NOT_APPROVED",
+                "artifact_type": artifact_type,
+                "artifact_id": artifact_id,
+                "strategy_version_id": artifact[3]["strategy_version_id"],
+                "research_execution_permitted": False,
+                "decision_eligibility_asserted": False,
+                "execution_authorized": False,
+            }
+    rows = conn.execute(
+        """
+        SELECT record_id FROM gold.research_governance_records
+        WHERE record_type='APPROVAL' AND artifact_id=?
+        """,
+        [artifact_id],
+    ).fetchall()
+    approvals: list[tuple[datetime, str, dict[str, Any]]] = []
+    for row in rows:
+        approval_id = str(row[0])
+        record = _read_governance_record(conn, approval_id)
+        if record is None or record[0] != "APPROVAL":
+            raise EvidenceRegistryRejected("RESEARCH_APPROVAL_HISTORY_INVALID")
+        document = record[3]
+        try:
+            stamp = datetime.fromisoformat(str(document["decided_at"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise EvidenceRegistryRejected("RESEARCH_APPROVAL_TIMESTAMP_INVALID") from exc
+        if (
+            document.get("version") != RESEARCH_APPROVAL_VERSION
+            or document.get("artifact_type") != artifact_type
+            or document.get("artifact_id") != artifact_id
+            or document.get("artifact_sha256") != artifact[2]
+            or record[2] != artifact[2]
+            or document.get("scope") != "research_only"
+            or document.get("research_execution_permitted") is not False
+            or document.get("decision_eligibility_asserted") is not False
+            or document.get("execution_authorized") is not False
+            or document.get("decision") not in {"APPROVED", "REJECTED"}
+            or not isinstance(document.get("approver"), str)
+            or not document["approver"]
+            or not isinstance(document.get("rationale"), str)
+            or not document["rationale"]
+            or stamp.tzinfo is None
+            or stamp.utcoffset() is None
+        ):
+            raise EvidenceRegistryRejected("RESEARCH_APPROVAL_RECORD_INVALID")
+        approvals.append((stamp.astimezone(UTC), approval_id, document))
+    approvals.sort(key=lambda item: item[0])
+    previous: str | None = None
+    prior_stamp: datetime | None = None
+    for stamp, approval_id, document in approvals:
+        if (
+            document.get("supersedes_approval_id") != previous
+            or (prior_stamp is not None and stamp <= prior_stamp)
+        ):
+            raise EvidenceRegistryRejected("RESEARCH_APPROVAL_HISTORY_FORKED_OR_INVALID")
+        previous = approval_id
+        prior_stamp = stamp
+    if not approvals:
+        return {
+            "verified": False,
+            "reason": "RESEARCH_APPROVAL_NOT_RECORDED",
+            "artifact_type": artifact_type,
+            "artifact_id": artifact_id,
+            "artifact_sha256": artifact[2],
+        }
+    latest_stamp, latest_id, latest = approvals[-1]
+    return {
+        "verified": latest["decision"] == "APPROVED",
+        "reason": None if latest["decision"] == "APPROVED" else "LATEST_RESEARCH_APPROVAL_REJECTED",
+        "artifact_type": artifact_type,
+        "artifact_id": artifact_id,
+        "artifact_sha256": artifact[2],
+        "approval_id": latest_id,
+        "decision": latest["decision"],
+        "approver": latest["approver"],
+        "rationale": latest["rationale"],
+        "decided_at": latest_stamp.isoformat(),
+        "scope": "research_only",
+        "research_execution_permitted": False,
+        "decision_eligibility_asserted": False,
+        "execution_authorized": False,
+    }

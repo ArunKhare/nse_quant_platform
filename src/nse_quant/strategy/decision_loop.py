@@ -190,6 +190,7 @@ def _build_decision_context_audit(
         "strategy_projection_status": strategy_projection_status,
         "strategy_context_projection": strategy_projection,
         "decision_eligibility_asserted": False,
+        "execution_authorized": False,
         "legacy_analytics_read": legacy_analytics_read,
     }
 
@@ -410,7 +411,13 @@ class DecisionLoop:
             tuple[float | None, dict[str, Any], dict[str, Any]],
         ] = {}
 
-    def run_once(self, as_of: datetime | None = None) -> dict[str, Any]:
+    def run_once(
+        self,
+        as_of: datetime | None = None,
+        *,
+        market_events: list[Any] | None = None,
+        market_event_state: dict[int, Any] | None = None,
+    ) -> dict[str, Any]:
         decision_ts = as_of or datetime.now(UTC)
         if decision_ts.tzinfo is None or decision_ts.utcoffset() is None:
             raise ValueError("decision_loop_as_of_must_be_timezone_aware")
@@ -419,6 +426,123 @@ class DecisionLoop:
         if self.kill_switch.is_active():
             return self.handle_kill_switch()
         symbol = self.settings.market_data.default_symbol
+        market_event_audit: dict[str, Any] | None = None
+        if market_events:
+            event_session = market_events[0].session_id
+            event_sequences = [int(event.sequence) for event in market_events]
+            event_times = [event.received_at.astimezone(UTC) for event in market_events]
+            event_age_seconds = [(decision_ts - received_at).total_seconds() for received_at in event_times]
+            continuity_ok = all(event.session_id == event_session for event in market_events)
+            continuity_ok = continuity_ok and all(
+                event_sequences[index] == event_sequences[index - 1] + 1
+                for index in range(1, len(event_sequences))
+            )
+            freshness_ok = all(
+                age >= 0 and age <= float(self.settings.runtime.stale_seconds)
+                for age in event_age_seconds
+            )
+            market_event_audit = {
+                "session_id": event_session,
+                "event_count": len(market_events),
+                "first_sequence": event_sequences[0],
+                "last_sequence": event_sequences[-1],
+                "instrument_tokens": sorted({int(event.instrument_token) for event in market_events}),
+                "first_received_at": min(event_times).isoformat(),
+                "last_received_at": max(event_times).isoformat(),
+                "oldest_event_age_seconds": max(event_age_seconds),
+                "hot_state_instrument_count": len(market_event_state or {}),
+                "hot_state_last_sequence": max(
+                    (int(event.sequence) for event in (market_event_state or {}).values()),
+                    default=0,
+                ),
+                "continuity_valid": continuity_ok,
+                "freshness_valid": freshness_ok,
+                "decision_trigger": "live_market_event",
+                "decision_eligibility_asserted": False,
+                "execution_authorized": False,
+                "legacy_analytics_read": False,
+            }
+            if not continuity_ok or not freshness_ok:
+                market_event_audit["status"] = "REJECTED"
+                market_event_audit["reason"] = (
+                    "event_batch_sequence_invalid"
+                    if not continuity_ok
+                    else "event_batch_stale_or_future"
+                )
+                self.decisions.save_system_event(
+                    run_id=self.run_id,
+                    event_type="decision_market_event_batch_rejected",
+                    payload=market_event_audit,
+                )
+                return {
+                    "status": "decision_event_batch_rejected",
+                    "symbol": symbol,
+                    "market_event_batch": market_event_audit,
+                    "legacy_analytics_read": False,
+                }
+            if self.context_only_mode:
+                spot_events = [
+                    event
+                    for event in (market_event_state or {}).values()
+                    if event.payload().get("event_kind") == "spot"
+                    and event.payload().get("underlying") == symbol
+                ]
+                if not spot_events:
+                    market_event_audit["status"] = "BLOCKED"
+                    market_event_audit["reason"] = "live_spot_hot_state_unavailable"
+                    self.decisions.save_system_event(
+                        run_id=self.run_id,
+                        event_type="decision_market_event_state_rejected",
+                        payload=market_event_audit,
+                    )
+                    return {
+                        "status": "decision_event_spot_state_unavailable",
+                        "symbol": symbol,
+                        "market_event_batch": market_event_audit,
+                        "legacy_analytics_read": False,
+                    }
+                latest_spot_event = max(spot_events, key=lambda event: event.received_at)
+                spot_payload = latest_spot_event.payload()
+                spot_age_seconds = (
+                    decision_ts - latest_spot_event.received_at.astimezone(UTC)
+                ).total_seconds()
+                spot_ltp = spot_payload.get("ltp")
+                try:
+                    spot_price = float(spot_ltp)
+                except (TypeError, ValueError):
+                    spot_price = 0.0
+                spot_state_valid = (
+                    math.isfinite(spot_price)
+                    and spot_price > 0
+                    and 0 <= spot_age_seconds <= float(self.settings.runtime.stale_seconds)
+                )
+                market_event_audit["spot_state"] = {
+                    "instrument_token": latest_spot_event.instrument_token,
+                    "ltp": spot_price if math.isfinite(spot_price) else None,
+                    "received_at": latest_spot_event.received_at.astimezone(UTC).isoformat(),
+                    "age_seconds": spot_age_seconds,
+                    "fresh_and_valid": spot_state_valid,
+                }
+                if not spot_state_valid:
+                    market_event_audit["status"] = "BLOCKED"
+                    market_event_audit["reason"] = "live_spot_hot_state_stale_or_invalid"
+                    self.decisions.save_system_event(
+                        run_id=self.run_id,
+                        event_type="decision_market_event_state_rejected",
+                        payload=market_event_audit,
+                    )
+                    return {
+                        "status": "decision_event_spot_state_invalid",
+                        "symbol": symbol,
+                        "market_event_batch": market_event_audit,
+                        "legacy_analytics_read": False,
+                    }
+            market_event_audit["status"] = "APPLIED_TO_HOT_STATE"
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_market_event_batch",
+                payload=market_event_audit,
+            )
 
         # The live context-only consumer must establish the published context
         # before any legacy feature/evidence read. Open positions are monitored
@@ -463,6 +587,7 @@ class DecisionLoop:
                 "status": context_status,
                 "symbol": symbol,
                 "decision_context": context_audit,
+                "market_event_batch": market_event_audit,
                 "legacy_analytics_read": False,
             }
 

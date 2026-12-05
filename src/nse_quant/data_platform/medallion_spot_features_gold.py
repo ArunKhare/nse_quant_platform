@@ -242,7 +242,8 @@ def publish_spot_features_gold(
     if not actor_id.strip() or not code_revision.strip():
         raise SpotFeaturesGoldRejected("SPOT_FEATURE_AUDIT_IDENTITY_REQUIRED")
 
-    initialize_spot_features_gold(conn)
+    if _persist:
+        initialize_spot_features_gold(conn)
     local_day = cutoff.astimezone(IST).date()
     sessions = calendar.sessions_between(
         local_day - timedelta(days=LOOKBACK_CALENDAR_DAYS),

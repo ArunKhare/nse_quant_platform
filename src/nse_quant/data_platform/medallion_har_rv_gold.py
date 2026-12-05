@@ -169,7 +169,8 @@ def publish_har_rv_gold(
     ):
         raise HARRVGoldRejected("HAR_RV_AUDIT_IDENTITY_REQUIRED")
 
-    initialize_har_rv_gold(conn)
+    if _persist:
+        initialize_har_rv_gold(conn)
     local_day = cutoff.astimezone(IST).date()
     candidates = calendar.sessions_between(
         local_day - timedelta(days=LOOKBACK_CALENDAR_DAYS),

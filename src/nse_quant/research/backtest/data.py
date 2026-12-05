@@ -94,6 +94,9 @@ class HistoricalDataLoader:
                 strike=float(str(row.strike)),
                 option_type=OPTION_TYPE_MAP[str(row.option_type).upper()],
                 lot_size=int(str(row.lot_size)),
+                exchange=str(getattr(row, "exchange", "") or "") or None,
+                segment=str(getattr(row, "segment", "") or "") or None,
+                instrument_type=str(getattr(row, "instrument_type", "") or "") or None,
             )
 
             quotes.append(

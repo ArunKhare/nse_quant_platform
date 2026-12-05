@@ -24,14 +24,25 @@ from nse_quant.persistence.store_paths import (
 )
 
 
-def open_market_data_store(*, read_only: bool = False, base_path: Path | None = None) -> DuckDBStore:
-    """Open the market-data store.
+def open_market_data_store(
+    *,
+    read_only: bool = False,
+    require_existing: bool = False,
+    base_path: Path | None = None,
+) -> DuckDBStore:
+    """Open the transitional market-data store.
 
-    kite_stream is the sole writer. paper_loop, dashboard, research, and tests
-    must open this store with read_only=True.
+    `require_existing=True` prevents an owner from silently creating this
+    transitional database when it is absent. It is intended for the Kite
+    compatibility path while capture-only migration is incomplete.
     """
+    path = market_data_store_path(base_path=base_path)
+    if require_existing and not path.is_file():
+        raise FileNotFoundError(
+            f"Transitional market-data store is absent; refusing to create it: {path}"
+        )
     return DuckDBStore(
-        path=market_data_store_path(base_path=base_path),
+        path=path,
         read_only=read_only,
         schema_role=StoreSchemaRole.MARKET_DATA,
     )

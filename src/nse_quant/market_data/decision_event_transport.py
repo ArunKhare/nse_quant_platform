@@ -200,6 +200,117 @@ class DecisionEventTransportError(RuntimeError):
     """Authenticated event-channel continuity failure."""
 
 
+class DecisionEventInbox:
+    """Bounded paper-runtime inbox with incremental per-instrument hot state.
+
+    The socket handler only enqueues immutable events. The paper-loop thread
+    drains batches and applies them to hot state before invoking DecisionLoop.
+    Queue overflow or a transport fault is terminal for this runtime session.
+    """
+
+    def __init__(self, *, maxsize: int = 8192, max_instruments: int = 10_000) -> None:
+        if maxsize < 1 or max_instruments < 1:
+            raise ValueError("decision_event_inbox_bounds_must_be_positive")
+        self._queue: queue.Queue[MarketEventEnvelope] = queue.Queue(maxsize=maxsize)
+        self._max_instruments = max_instruments
+        self._lock = threading.RLock()
+        self._latest_by_token: dict[int, MarketEventEnvelope] = {}
+        self._fault: str | None = None
+        self._received = 0
+        self._applied = 0
+        self._session_id: str | None = None
+        self._last_enqueued_sequence = 0
+        self._last_sequence = 0
+
+    def enqueue(self, event: MarketEventEnvelope) -> None:
+        """Non-blocking socket callback; enforce session continuity before enqueue."""
+        with self._lock:
+            if self._fault is not None:
+                raise DecisionEventTransportError(self._fault)
+            if self._session_id is None:
+                if event.sequence != 1:
+                    self._fault = "DECISION_EVENT_INITIAL_SEQUENCE_INVALID"
+                    raise DecisionEventTransportError(self._fault)
+                self._session_id = event.session_id
+            elif event.session_id != self._session_id:
+                self._fault = "DECISION_EVENT_SESSION_MISMATCH"
+                raise DecisionEventTransportError(self._fault)
+            elif event.sequence <= self._last_enqueued_sequence:
+                self._fault = "DECISION_EVENT_DUPLICATE_OR_OUT_OF_ORDER"
+                raise DecisionEventTransportError(self._fault)
+            elif event.sequence != self._last_enqueued_sequence + 1:
+                self._fault = "DECISION_EVENT_SEQUENCE_GAP"
+                raise DecisionEventTransportError(self._fault)
+            try:
+                self._queue.put_nowait(event)
+            except queue.Full as exc:
+                self._fault = "DECISION_EVENT_INBOX_OVERFLOW"
+                raise DecisionEventTransportError(self._fault) from exc
+            self._last_enqueued_sequence = event.sequence
+            self._received += 1
+
+    def latch_fault(self, reason: str) -> None:
+        with self._lock:
+            if self._fault is None:
+                self._fault = reason
+
+    def wait_and_drain(
+        self, *, max_events: int = 256, timeout_seconds: float = 1.0,
+    ) -> list[MarketEventEnvelope]:
+        """Wait for one event, then drain a bounded ordered batch."""
+        if max_events < 1 or timeout_seconds < 0:
+            raise ValueError("decision_event_drain_bounds_invalid")
+        with self._lock:
+            if self._fault is not None:
+                raise DecisionEventTransportError(self._fault)
+        try:
+            first = self._queue.get(timeout=timeout_seconds)
+        except queue.Empty:
+            return []
+        batch = [first]
+        while len(batch) < max_events:
+            try:
+                batch.append(self._queue.get_nowait())
+            except queue.Empty:
+                break
+        try:
+            with self._lock:
+                for event in batch:
+                    self._latest_by_token[event.instrument_token] = event
+                    if len(self._latest_by_token) > self._max_instruments:
+                        self._fault = "DECISION_EVENT_HOT_STATE_CAPACITY_EXCEEDED"
+                        raise DecisionEventTransportError(self._fault)
+                    self._last_sequence = event.sequence
+                    self._applied += 1
+        finally:
+            for _event in batch:
+                self._queue.task_done()
+        return batch
+
+    def latest_state(self) -> dict[int, MarketEventEnvelope]:
+        """Return an immutable-envelope snapshot of the bounded hot state."""
+        with self._lock:
+            return dict(self._latest_by_token)
+
+    def diagnostics(self) -> dict[str, int | str | None]:
+        with self._lock:
+            return {
+                "received_events": self._received,
+                "applied_events": self._applied,
+                "queue_depth": self._queue.qsize(),
+                "instrument_count": len(self._latest_by_token),
+                "session_id": self._session_id,
+                "last_enqueued_sequence": self._last_enqueued_sequence,
+                "last_sequence": self._last_sequence,
+                "fault": self._fault,
+            }
+
+    @property
+    def fault(self) -> str | None:
+        with self._lock:
+            return self._fault
+
+
 def _event_to_wire(event: MarketEventEnvelope) -> bytes:
     value = {
         "session_id": event.session_id,

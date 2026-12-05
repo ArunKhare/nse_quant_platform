@@ -703,9 +703,11 @@ class MedallionWarmupPolicySettings(BaseModel):
                     "realized_volatility warmup requires timeframe=1d and minimum_observations>=274"
                 )
         elif self.analytics_family == "multi_timeframe_trend":
-            required = {"1m": 60, "15m": 16, "60m": 61}
+            required = {"1m": 60, "15m": 16, "60m": 61, "4h": 16}
             if self.timeframe not in required:
-                raise ValueError("multi_timeframe_trend warmup timeframe must be one of 1m, 15m, or 60m")
+                raise ValueError(
+                    "multi_timeframe_trend warmup timeframe must be one of 1m, 15m, 60m, or 4h"
+                )
             if self.minimum_observations < required[self.timeframe]:
                 raise ValueError(
                     f"multi_timeframe_trend {self.timeframe} warmup requires "
@@ -820,7 +822,7 @@ class MedallionDecisionContextFreshnessSettings(BaseModel):
         }
     )
     max_age_by_timeframe_seconds: dict[str, int] = Field(
-        default_factory=lambda: {"1m": 180, "15m": 1200, "60m": 3900}
+        default_factory=lambda: {"1m": 180, "15m": 1200, "60m": 3900, "4h": 259200}
     )
     max_age_sessions: dict[str, int] = Field(
         default_factory=lambda: {"har_rv": 1, "institutional_regime": 1}

@@ -4476,8 +4476,8 @@ class MedallionCaptureConsumer:
                         )
                         or any(
                             item.get("status") == "INGESTED"
-                            and isinstance(item.get("silver"), dict)
-                            and item["silver"].get("status") == "NORMALIZED"
+                            and isinstance(silver_outcome := item.get("silver"), dict)
+                            and silver_outcome.get("status") == "NORMALIZED"
                             for item in outcomes
                         )
                     ):

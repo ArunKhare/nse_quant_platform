@@ -194,15 +194,18 @@ def evaluate(
                     market.astimezone(IST).date(),
                     include_special=True,
                 )
-                if family in {"spot_features", "multi_timeframe", "vrp", "option_chain"} and (
+                if reasons:
+                    # A malformed or unconfigured evidence scope is a policy
+                    # failure regardless of whether the exchange update
+                    # boundary has been reached.
+                    result.update(status="STALE", reason=",".join(reasons))
+                elif family in {"spot_features", "multi_timeframe", "vrp", "option_chain"} and (
                     session is None or market.astimezone(IST) < session.opens_at
                 ):
                     result.update(
                         status="DEFERRED",
                         reason="EXPECTED_NSE_UPDATE_BOUNDARY_NOT_REACHED",
                     )
-                elif reasons:
-                    result.update(status="STALE", reason=",".join(reasons))
                 else:
                     result.update(status="FRESH", reason=None)
             except (TypeError, ValueError, KeyError) as exc:
