@@ -14,6 +14,7 @@ from nse_quant.data_platform.medallion_multi_timeframe_warmup import (
     TIMEFRAME_REQUIREMENTS,
     evaluate_medallion_multi_timeframe_warmup,
 )
+from nse_quant.market_data.session_candle_resampler import SESSION_RESAMPLER_VERSION
 
 VERSION = "medallion-mtf-policy-review@1"
 MAX_ACTIVE_INSTRUMENTS = 10_000
@@ -206,7 +207,7 @@ def build_mtf_policy_review(
         "report_version": VERSION,
         "as_of": cutoff.isoformat(),
         "calendar": "NSETradingCalendar.from_settings",
-        "resampler_version": evaluated.resampler_version if results else None,
+        "resampler_version": SESSION_RESAMPLER_VERSION,
         "active_instrument_count": len(instruments),
         "timeframes": list(EXPECTED_TIMEFRAMES),
         "policies": policy_documents,
