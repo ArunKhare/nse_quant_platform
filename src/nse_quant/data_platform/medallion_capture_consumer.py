@@ -4395,6 +4395,89 @@ class MedallionCaptureConsumer:
             for item in reconciled + exported + compacted
         ]
 
+    def _run_native_surface_inputs_once(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, object]]:
+        """Acquire this session's governed RBI, native reference and IV30 inputs once."""
+        if not self.native_surface_underlyings:
+            return []
+        calendar = self.trading_calendar
+        if calendar is None:
+            return [
+                {
+                    "family": "native_surface",
+                    "status": "BLOCKED",
+                    "reason": "NATIVE_SURFACE_OWNER_GOVERNED_CALENDAR_UNAVAILABLE",
+                    "decision_eligibility_asserted": False,
+                }
+            ]
+        captured_at = now or datetime.now(IST)
+        if captured_at.tzinfo is None or captured_at.utcoffset() is None:
+            raise ValueError("NATIVE_SURFACE_ONE_SHOT_CLOCK_MUST_BE_AWARE")
+        session_day = captured_at.astimezone(IST).date()
+        session = calendar.session_for_date(session_day, include_special=True)
+        if session is None or not session.contains(captured_at.astimezone(IST)):
+            return []
+        silver = self._open_reference_silver()
+        outcomes: list[dict[str, object]] = []
+        try:
+            rbi_outcome = self._run_rbi_reference_data_cycle(conn, silver, now=captured_at)
+            outcomes.append(rbi_outcome)
+            for underlying in self.native_surface_underlyings:
+                try:
+                    reference_outcome = self._run_native_surface_reference_cycle(
+                        conn,
+                        silver,
+                        underlying=underlying,
+                        session_day=session_day,
+                        rbi_outcome=rbi_outcome,
+                    )
+                except Exception as exc:
+                    outcomes.append(
+                        {
+                            "family": "native_surface_reference",
+                            "underlying": underlying,
+                            "status": "FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
+                outcomes.append(reference_outcome)
+                if reference_outcome.get("status") not in {
+                    "SESSION_RATE_FROZEN",
+                    "SESSION_RATE_REPLAYED",
+                }:
+                    continue
+                try:
+                    surface_outcome = self._run_native_surface_recording_cycle(
+                        conn,
+                        silver,
+                        underlying=underlying,
+                        session_day=session_day,
+                        rbi_outcome=rbi_outcome,
+                        quack_publisher=None,
+                    )
+                    outcomes.append(surface_outcome)
+                except Exception as exc:
+                    outcomes.append(
+                        {
+                            "family": "native_surface_recording",
+                            "underlying": underlying,
+                            "status": "FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+        finally:
+            silver.close()
+        return outcomes
+
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded owner pass, isolating family failures and always reconciling outputs."""
         with self._owner_lock():
@@ -4428,6 +4511,10 @@ class MedallionCaptureConsumer:
                 run_cycle("instrument_registry", lambda: self._refresh_instrument_processing_registry(conn))
                 self._instrument_registry_initialized = True
                 run_cycle("india_vix_history", lambda: self._run_india_vix_history_import_cycle(conn))
+                run_cycle(
+                    "native_surface_inputs",
+                    lambda: self._run_native_surface_inputs_once(conn),
+                )
                 run_cycle("analytics_warmup", lambda: self._run_warmup_cycle(conn))
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
                 run_cycle("multi_timeframe", lambda: self._run_multi_timeframe_gold_cycle(conn))
