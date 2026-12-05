@@ -1396,3 +1396,59 @@ def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_
         ).fetchone() == (1,)
     finally:
         conn.close()
+
+
+def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_session(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.native_surface_underlyings = ("NIFTY",)
+
+    class Session:
+        def contains(self, _value):
+            return True
+
+    class Calendar:
+        def session_for_date(self, _day, include_special=True):
+            assert include_special is True
+            return Session()
+
+    consumer.trading_calendar = cast(Any, Calendar())
+    silver = duckdb.connect(":memory:")
+    monkeypatch.setattr(consumer, "_open_reference_silver", lambda: silver)
+    calls: list[str] = []
+
+    def rbi(_conn, _silver, *, now):
+        calls.append("rbi")
+        return {"status": "NORMALIZED", "assessment_pin": {"revision_id": "a" * 64, "context_sha256": "b" * 64}}
+
+    def reference(_conn, _silver, *, underlying, session_day, rbi_outcome):
+        assert underlying == "NIFTY"
+        assert rbi_outcome["status"] == "NORMALIZED"
+        calls.append("reference")
+        return {"status": "SESSION_RATE_FROZEN", "decision_eligibility_asserted": False}
+
+    def recording(_conn, _silver, *, underlying, session_day, rbi_outcome, quack_publisher):
+        assert underlying == "NIFTY"
+        assert rbi_outcome["assessment_pin"]["revision_id"] == "a" * 64
+        assert quack_publisher is None
+        calls.append("recording")
+        return {"status": "SURFACE_RECORDED", "decision_eligibility_asserted": False}
+
+    monkeypatch.setattr(consumer, "_run_rbi_reference_data_cycle", rbi)
+    monkeypatch.setattr(consumer, "_run_native_surface_reference_cycle", reference)
+    monkeypatch.setattr(consumer, "_run_native_surface_recording_cycle", recording)
+
+    try:
+        outcomes = consumer._run_native_surface_inputs_once(
+            duckdb.connect(":memory:"),
+            now=datetime(2026, 12, 4, 5, 0, tzinfo=UTC),
+        )
+        assert calls == ["rbi", "reference", "recording"]
+        assert [item["status"] for item in outcomes] == [
+            "NORMALIZED",
+            "SESSION_RATE_FROZEN",
+            "SURFACE_RECORDED",
+        ]
+    finally:
+        silver.close()
