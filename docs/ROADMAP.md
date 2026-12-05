@@ -250,19 +250,7 @@ The target design is documented in
   numeric P50/P95/P99 SLOs are set only after representative target-environment
   measurements.
 
-Current implementation gap: the paper runner remains paper-only; KiteBroker
-is a non-executing placeholder; and the native controlled-execution gateway
-returns a placeholder order identity rather than placing an order. A first
-transport tranche now provides bounded normalized event ingress, an
-authenticated IPv4-loopback TCP publisher/receiver, session sequence checks,
-fault latching and paper-loop wake-ups from KiteTicker events. The paper loop
-still evaluates only against a newly published market-state snapshot; direct
-incremental tick-state evaluation, hot-state recovery/resynchronization,
-warmup-gated strategy runtime and latency measurements remain incomplete.
-Transport is disabled by default and requires the same configured token in
-both processes. Durable capture remains independent and continues if the
-decision transport degrades. Existing P4 governance/completion envelopes do
-not prove working broker integration or production acceptance.
+Current implementation gap (verified on `feat/md03-evidence-calibration`, 2026-12-05): the paper runner remains paper-only; KiteBroker is a non-executing placeholder; and the native controlled-execution gateway returns a placeholder order identity rather than placing an order. `kite_stream` can publish bounded, normalized, session-sequenced events through the authenticated IPv4-loopback TCP publisher. The transport module also contains a receiver primitive with sequence-continuity checks and fault latching, but `scripts/run_paper_loop.py` does not instantiate `DecisionEventServer`; there is no receiver-to-hot-state path or tick-triggered decision wake-up in the supported runner. The paper loop currently consumes receipt-confirmed immutable Gold contexts through a background relay/cache worker and runs a context-driven cycle when a new bundle is observed. This is not an event-driven tick-to-decision path. Hot-state recovery/resynchronization, warmup-gated incremental evaluation and latency measurements remain incomplete. Transport is disabled by default and requires the same configured token in both processes. Durable capture remains independent and continues if the decision transport degrades. Production warmup remains disabled until reviewed versioned policies are configured. Existing P4 governance/completion envelopes do not prove working broker integration or operational acceptance.
 
 Delivery order is sequential: complete streaming ingress and recovery
 (including operator resynchronization acceptance); hot-state and immutable
@@ -517,9 +505,7 @@ until all operational gates and explicit session authorization pass.
 - Shadow evaluation and representative paper soak before a separately
   authorized, tightly limited live pilot.
 
-**Current status:** authenticated TCP event transport and snapshot-gated
-paper-loop wake-up are implemented in code; direct incremental event-driven
-evaluation and measured latency remain incomplete. Actual live Kite order API
+**Current status (2026-12-05):** authenticated TCP publisher/receiver primitives and Kite-side event publication are implemented. The paper runner does not wire the receiver, so snapshot-gated paper-loop wake-up from ticks is not implemented. Direct incremental event-driven evaluation and measured latency remain incomplete. Actual live Kite order API
 integration is not implemented. The current KiteBroker and controlled-execution
 gateway are not production broker integration. Governance P4 envelopes are
 not operational proof.
