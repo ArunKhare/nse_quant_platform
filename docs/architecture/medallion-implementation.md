@@ -885,7 +885,7 @@ consumed the event and the owner has reconciled its receipt:
 
 ```powershell
 uv run python scripts/inspect/verify_medallion_decision_context.py \\
-  --medallion-db "D:\\path\\to\\medallion.duckdb" \\
+  --medallion-db "D:\path\to\medallion.duckdb" \\
   --decisions-db "D:\\path\\to\\decisions.duckdb" \\
   --relay-root "D:\\path\\to\\decision_context_relay" \\
   --symbol NIFTY
@@ -919,7 +919,7 @@ Run it against a closed or otherwise safe-to-read Medallion database snapshot:
 
 ```powershell
 uv run python scripts/inspect/inspect_medallion_decision_context_sources.py \
-  --medallion-db "D:\\path\\to\\medallion.duckdb" \
+  --medallion-db "D:\path\to\medallion.duckdb" \
   --symbol NIFTY
 ```
 
