@@ -307,9 +307,10 @@ The initial deterministic contract is implemented in
   compare-and-swap store. Focused QA was user-confirmed passed on 2026-11-30.
 - The multi-timeframe family adapter in
   `src/nse_quant/data_platform/medallion_multi_timeframe_warmup.py` evaluates
-  only explicitly requested 1m/15m/60m scopes from exact as-of Silver revisions
-  using the existing NSE-session-anchored resampler. It enforces 60/16/61
-  completed buckets respectively, validates source-minute quality and
+  only explicitly requested 1m/15m/60m/4h scopes from exact as-of Silver revisions
+  using the existing NSE-session-anchored resampler. It enforces 60/16/61/16
+  completed buckets respectively (4h uses 240-minute session-anchored bars),
+  validates source-minute quality and
   every exchange session spanned by the selected history, pins each validated
   session manifest, and optionally persists one audited checkpoint per
   timeframe. Maximum-gap policy is measured within each NSE session; overnight,
