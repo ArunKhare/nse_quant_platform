@@ -440,6 +440,11 @@ def main() -> int:
                         "host": settings.decision_event_transport.host,
                         "port": decision_event_server.port,
                         "queue_capacity": settings.decision_event_transport.max_queue_size,
+                        "recovery_contract": (
+                            "stop_both_processes_restart_paper_loop_then_kite_stream; "
+                            "new_session_sequence_1_and_fresh_spot_event_required"
+                        ),
+                        "initial_hot_state_ready": False,
                         "strategy_eligibility_granted": False,
                     },
                     flush=True,
