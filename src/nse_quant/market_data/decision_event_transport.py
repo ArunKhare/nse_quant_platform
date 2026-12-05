@@ -218,18 +218,35 @@ class DecisionEventInbox:
         self._fault: str | None = None
         self._received = 0
         self._applied = 0
+        self._session_id: str | None = None
+        self._last_enqueued_sequence = 0
         self._last_sequence = 0
 
     def enqueue(self, event: MarketEventEnvelope) -> None:
-        """Non-blocking socket callback; reject rather than silently drop."""
+        """Non-blocking socket callback; enforce session continuity before enqueue."""
         with self._lock:
             if self._fault is not None:
+                raise DecisionEventTransportError(self._fault)
+            if self._session_id is None:
+                if event.sequence != 1:
+                    self._fault = "DECISION_EVENT_INITIAL_SEQUENCE_INVALID"
+                    raise DecisionEventTransportError(self._fault)
+                self._session_id = event.session_id
+            elif event.session_id != self._session_id:
+                self._fault = "DECISION_EVENT_SESSION_MISMATCH"
+                raise DecisionEventTransportError(self._fault)
+            elif event.sequence <= self._last_enqueued_sequence:
+                self._fault = "DECISION_EVENT_DUPLICATE_OR_OUT_OF_ORDER"
+                raise DecisionEventTransportError(self._fault)
+            elif event.sequence != self._last_enqueued_sequence + 1:
+                self._fault = "DECISION_EVENT_SEQUENCE_GAP"
                 raise DecisionEventTransportError(self._fault)
             try:
                 self._queue.put_nowait(event)
             except queue.Full as exc:
                 self._fault = "DECISION_EVENT_INBOX_OVERFLOW"
                 raise DecisionEventTransportError(self._fault) from exc
+            self._last_enqueued_sequence = event.sequence
             self._received += 1
 
     def latch_fault(self, reason: str) -> None:
@@ -282,6 +299,8 @@ class DecisionEventInbox:
                 "applied_events": self._applied,
                 "queue_depth": self._queue.qsize(),
                 "instrument_count": len(self._latest_by_token),
+                "session_id": self._session_id,
+                "last_enqueued_sequence": self._last_enqueued_sequence,
                 "last_sequence": self._last_sequence,
                 "fault": self._fault,
             }
