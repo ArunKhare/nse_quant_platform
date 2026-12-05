@@ -707,3 +707,88 @@ def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
         decisions_store.close()
         paper_orders_store.close()
 
+
+
+
+def test_context_only_decision_loop_audits_live_event_batch_without_granting_eligibility(
+    tmp_path,
+) -> None:
+    from nse_quant.market_data.decision_event_transport import MarketEventEnvelope
+
+    decisions_store = open_decisions_store(base_path=tmp_path / "decisions.duckdb")
+    paper_orders_store = open_paper_orders_store(base_path=tmp_path / "paper_orders.duckdb")
+    settings = get_settings()
+    loop = DecisionLoop(
+        store=None,
+        provider=None,
+        broker=PaperBroker(),
+        run_id="event-driven-context-only",
+        settings=settings,
+        decisions_store=decisions_store,
+        paper_orders_store=paper_orders_store,
+        decision_context_provider=lambda _symbol, _as_of: None,
+        context_only_mode=True,
+        kill_switch=KillSwitch(tmp_path / "kill_switch.json"),
+    )
+    decision_time = datetime.now(UTC)
+    first = MarketEventEnvelope.build(
+        session_id="paper-event-session",
+        sequence=1,
+        instrument_token=256265,
+        received_at=decision_time - timedelta(milliseconds=20),
+        normalized_tick={"last_price": 25000.0},
+    )
+    second = MarketEventEnvelope.build(
+        session_id="paper-event-session",
+        sequence=2,
+        instrument_token=256265,
+        received_at=decision_time - timedelta(milliseconds=10),
+        normalized_tick={"last_price": 25001.0},
+    )
+
+    try:
+        result = loop.run_once(
+            as_of=decision_time,
+            market_events=[first, second],
+            market_event_state={256265: second},
+        )
+        assert result["status"] == "decision_context_unavailable"
+        assert result["market_event_batch"]["status"] == "APPLIED_TO_HOT_STATE"
+        assert result["market_event_batch"]["event_count"] == 2
+        assert result["market_event_batch"]["first_sequence"] == 1
+        assert result["market_event_batch"]["last_sequence"] == 2
+        assert result["market_event_batch"]["hot_state_instrument_count"] == 1
+        assert result["legacy_analytics_read"] is False
+        audit_row = decisions_store.conn.execute(
+            """
+            SELECT payload
+            FROM decisions
+            WHERE run_id = ? AND decision_type = 'decision_market_event_batch'
+            """,
+            ["event-driven-context-only"],
+        ).fetchone()
+        assert audit_row is not None
+        audit = json.loads(audit_row[0])
+        assert audit["decision_trigger"] == "live_market_event"
+        assert audit["decision_eligibility_asserted"] is False
+        assert audit["execution_authorized"] is False
+        assert audit["legacy_analytics_read"] is False
+        assert paper_orders_store.conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+
+        future_event = MarketEventEnvelope.build(
+            session_id="future-event-session",
+            sequence=1,
+            instrument_token=256265,
+            received_at=decision_time + timedelta(seconds=1),
+            normalized_tick={"last_price": 25002.0},
+        )
+        rejected = loop.run_once(
+            as_of=decision_time,
+            market_events=[future_event],
+            market_event_state={256265: future_event},
+        )
+        assert rejected["status"] == "decision_event_batch_rejected"
+        assert rejected["market_event_batch"]["reason"] == "event_batch_stale_or_future"
+    finally:
+        decisions_store.close()
+        paper_orders_store.close()
