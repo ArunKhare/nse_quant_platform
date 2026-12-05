@@ -411,7 +411,13 @@ class DecisionLoop:
             tuple[float | None, dict[str, Any], dict[str, Any]],
         ] = {}
 
-    def run_once(self, as_of: datetime | None = None) -> dict[str, Any]:
+    def run_once(
+        self,
+        as_of: datetime | None = None,
+        *,
+        market_events: list[Any] | None = None,
+        market_event_state: dict[int, Any] | None = None,
+    ) -> dict[str, Any]:
         decision_ts = as_of or datetime.now(UTC)
         if decision_ts.tzinfo is None or decision_ts.utcoffset() is None:
             raise ValueError("decision_loop_as_of_must_be_timezone_aware")
@@ -420,6 +426,46 @@ class DecisionLoop:
         if self.kill_switch.is_active():
             return self.handle_kill_switch()
         symbol = self.settings.market_data.default_symbol
+        market_event_audit: dict[str, Any] | None = None
+        if market_events:
+            event_session = market_events[0].session_id
+            event_sequences = [int(event.sequence) for event in market_events]
+            event_times = [event.received_at.astimezone(UTC) for event in market_events]
+            event_age_seconds = [(decision_ts - received_at).total_seconds() for received_at in event_times]
+            continuity_ok = all(event.session_id == event_session for event in market_events)
+            continuity_ok = continuity_ok and all(
+                event_sequences[index] == event_sequences[index - 1] + 1
+                for index in range(1, len(event_sequences))
+            )
+            freshness_ok = all(
+                age >= 0 and age <= float(self.settings.runtime.stale_seconds)
+                for age in event_age_seconds
+            )
+            market_event_audit = {
+                "session_id": event_session,
+                "event_count": len(market_events),
+                "first_sequence": event_sequences[0],
+                "last_sequence": event_sequences[-1],
+                "instrument_tokens": sorted({int(event.instrument_token) for event in market_events}),
+                "first_received_at": min(event_times).isoformat(),
+                "last_received_at": max(event_times).isoformat(),
+                "oldest_event_age_seconds": max(event_age_seconds),
+                "hot_state_instrument_count": len(market_event_state or {}),
+                "hot_state_last_sequence": max((int(event.sequence) for event in (market_event_state or {}).values()), default=0),
+                "continuity_valid": continuity_ok,
+                "freshness_valid": freshness_ok,
+                "decision_trigger": "live_market_event",
+                "decision_eligibility_asserted": False,
+                "execution_authorized": False,
+                "legacy_analytics_read": False,
+            }
+            if not continuity_ok or not freshness_ok:
+                market_event_audit["status"] = "REJECTED"
+                market_event_audit["reason"] = "event_batch_sequence_invalid" if not continuity_ok else "event_batch_stale_or_future"
+                self.decisions.save_system_event(run_id=self.run_id, event_type="decision_market_event_batch_rejected", payload=market_event_audit)
+                return {"status": "decision_event_batch_rejected", "symbol": symbol, "market_event_batch": market_event_audit, "legacy_analytics_read": False}
+            market_event_audit["status"] = "APPLIED_TO_HOT_STATE"
+            self.decisions.save_system_event(run_id=self.run_id, event_type="decision_market_event_batch", payload=market_event_audit)
 
         # The live context-only consumer must establish the published context
         # before any legacy feature/evidence read. Open positions are monitored
@@ -464,6 +510,7 @@ class DecisionLoop:
                 "status": context_status,
                 "symbol": symbol,
                 "decision_context": context_audit,
+                "market_event_batch": market_event_audit,
                 "legacy_analytics_read": False,
             }
 
