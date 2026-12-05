@@ -32,7 +32,7 @@ The `config/settings.yaml` entries use stable IDs and version `1.0.0`. They are 
 
 The 4h 72-hour age limit is intended to span an ordinary Friday-to-Monday interval. It can still mark a prior 4h bar stale across a longer exchange closure. The current policy model measures age in elapsed seconds, not completed NSE sessions. Do not silently increase this limit to make a review pass; a session-aware freshness contract would be a separate reviewed change.
 
-The 4h zero-gap rule applies to gaps between completed 4h bars within the same session. Overnight, weekend and holiday intervals are not treated as intraday gaps. Source quality is stricter: the selected sessions must pass the existing complete-session 1m source-grid validation.
+For 4h, the zero-gap setting is effectively vacuous within a regular session because only one complete 240-minute bucket is emitted per session. Overnight, weekend and holiday intervals are not treated as intraday gaps. Source quality is stricter: each selected session must pass the existing complete-session 1m source-grid validation.
 
 ## Structural review
 
