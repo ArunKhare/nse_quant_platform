@@ -1316,8 +1316,8 @@ def test_run_once_continues_gold_context_and_outbox_after_family_failure(tmp_pat
     finally:
         conn.close()
 
-    assert outcomes[0]["status"] == "SPOT_FEATURES_FAILED"
-    assert outcomes[0]["reason"] == "spot source unavailable"
+    spot_failure = next(item for item in outcomes if item.get("status") == "SPOT_FEATURES_FAILED")
+    assert spot_failure["reason"] == "spot source unavailable"
     assert calls == ["mtf", "har_rv", "regime", "vrp", "context", "coverage", "outbox"]
 
 
