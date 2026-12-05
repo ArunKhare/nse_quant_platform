@@ -209,8 +209,6 @@ class DecisionEventInbox:
     """
 
     def __init__(self, *, maxsize: int = 8192, max_instruments: int = 10_000) -> None:
-        import queue
-
         if maxsize < 1 or max_instruments < 1:
             raise ValueError("decision_event_inbox_bounds_must_be_positive")
         self._queue: queue.Queue[MarketEventEnvelope] = queue.Queue(maxsize=maxsize)
