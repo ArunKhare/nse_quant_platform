@@ -4389,6 +4389,21 @@ class MedallionCaptureConsumer:
             for item in reconciled + exported + compacted
         ]
 
+    def refresh_instrument_registry_once(
+        self, *, now: datetime | None = None
+    ) -> dict[str, object]:
+        """Initialize and refresh only the active instrument registry under owner lock.
+
+        This targeted bootstrap deliberately skips capture ingestion, warmup, Gold
+        publication, native-surface acquisition and decision-context processing.
+        """
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                return self._refresh_instrument_processing_registry(conn, now=now)
+            finally:
+                conn.close()
+
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded discovery/import pass; useful for operations and tests."""
         with self._owner_lock():
