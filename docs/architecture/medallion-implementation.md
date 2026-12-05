@@ -821,12 +821,14 @@ verification. No live execution authorization is implied.
 
 ## 12. Decision-context relay event wake-up (Point 3 foundation)
 
-The paper-loop relay receiver now supports cross-process filesystem notifications
-for immutable event files in the relay `events/` directory. The Medallion owner
-continues to publish the event by atomically replacing a temporary file with the
-final `.json` event; the receiver's filesystem observer wakes its background
-worker on create/move notifications instead of waiting for the next poll
-interval.
+The paper-loop relay receiver now has an opt-in cross-process filesystem
+notification path for immutable event files in the relay `events/` directory.
+The Medallion owner continues to publish the event by atomically replacing a
+temporary file with the final `.json` event; when enabled, the receiver's
+filesystem observer wakes its background worker on create/move notifications
+instead of waiting for the next poll interval. The constructor flag
+`event_wakeup_enabled` defaults to false, so existing runtime behavior remains
+poll-based until Point 2 acceptance authorizes activation.
 
 The receiver retains a bounded poll after every wake and when no notification
 arrives. This is a recovery path for missed notifications, observer startup
