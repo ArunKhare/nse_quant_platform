@@ -194,18 +194,28 @@ def evaluate(
                     market.astimezone(IST).date(),
                     include_special=True,
                 )
-                if reasons:
-                    # A malformed or unconfigured evidence scope is a policy
-                    # failure regardless of whether the exchange update
-                    # boundary has been reached.
+                policy_failures = {
+                    "MULTI_TIMEFRAME_SCOPE_MISSING",
+                    "MULTI_TIMEFRAME_FRESHNESS_LIMIT_MISSING",
+                }
+                has_policy_failure = any(reason in policy_failures for reason in reasons)
+                before_update_boundary = (
+                    family in {"spot_features", "multi_timeframe", "vrp", "option_chain"}
+                    and (session is None or market.astimezone(IST) < session.opens_at)
+                )
+                if has_policy_failure:
+                    # An incomplete or unconfigured evidence scope is a policy
+                    # failure even before the exchange update boundary.
                     result.update(status="STALE", reason=",".join(reasons))
-                elif family in {"spot_features", "multi_timeframe", "vrp", "option_chain"} and (
-                    session is None or market.astimezone(IST) < session.opens_at
-                ):
+                elif before_update_boundary:
+                    # Ordinary age violations are expected before the family
+                    # can receive its next session update.
                     result.update(
                         status="DEFERRED",
                         reason="EXPECTED_NSE_UPDATE_BOUNDARY_NOT_REACHED",
                     )
+                elif reasons:
+                    result.update(status="STALE", reason=",".join(reasons))
                 else:
                     result.update(status="FRESH", reason=None)
             except (TypeError, ValueError, KeyError) as exc:
