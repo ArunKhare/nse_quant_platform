@@ -296,6 +296,141 @@ def _strategy_context_document() -> dict[str, Any]:
     }
 
 
+
+def _cohort_strategy_context_document() -> dict[str, Any]:
+    document = _strategy_context_document()
+    market_ts = "2026-12-02T08:00:00+00:00"
+    expiries = []
+    for expiry_index, expiry in enumerate(("2026-12-10", "2026-12-17")):
+        tokens = 1000 + expiry_index * 10
+        marks = []
+        for offset, option_type in enumerate(("CE", "PE")):
+            marks.append(
+                {
+                    "ts": market_ts,
+                    "underlying": "NIFTY",
+                    "expiry": expiry,
+                    "strike": 24100.0,
+                    "option_type": option_type,
+                    "tradingsymbol": f"NIFTY{expiry.replace('-', '')}24100{option_type}",
+                    "instrument_token": tokens + offset,
+                    "lot_size": 25,
+                    "spot": 24100.0,
+                    "ltp": 120.0 if option_type == "CE" else 110.0,
+                    "bid": 119.5,
+                    "ask": 120.5,
+                    "volume": 1000,
+                    "oi": 5000,
+                    "iv": 0.18 + expiry_index * 0.01,
+                    "delta": 0.5,
+                    "gamma": 0.01,
+                    "vega": 0.1,
+                    "theta": -0.02,
+                    "quote_status": "OK",
+                    "quality_status": "VALID",
+                }
+            )
+        expiries.append(
+            {
+                "expiry": expiry,
+                "feature_ts": market_ts,
+                "source": {
+                    "build_id": str(expiry_index + 1) * 64,
+                    "bronze_pins": {"snapshot_id": f"snapshot-{expiry}"},
+                },
+                "feature": {
+                    "spot": 24100.0,
+                    "atm_strike": 24100.0,
+                    "atm_iv": 0.18 + expiry_index * 0.01,
+                    "pcr": 0.92,
+                    "call_oi": 100000,
+                    "put_oi": 92000,
+                    "total_volume": 2000,
+                    "straddle": 230.0,
+                    "expected_move": 0.012 + expiry_index * 0.001,
+                    "observation_count": 2,
+                    "quality_status": "VALID",
+                },
+                "quote_marks": marks,
+            }
+        )
+    cohort_payload = {
+        "version": "option_chain_cohort@1",
+        "underlying": "NIFTY",
+        "market_as_of": market_ts,
+        "knowledge_cutoff": "2026-12-02T08:00:02+00:00",
+        "expiry_count": 2,
+        "quote_mark_count": 4,
+        "quote_marks_complete": True,
+        "decision_eligibility_asserted": False,
+        "expiries": expiries,
+    }
+    member = document["members"]["option_chain"]
+    member.update(
+        {
+            "build_id": "f" * 64,
+            "version": "option_chain_cohort@1",
+            "payload_sha256": "a" * 64,
+            "source_manifest_sha256": "b" * 64,
+            "job_id": "option-chain-cohort:" + "f" * 64,
+            "payload": cohort_payload,
+        }
+    )
+    evaluation = document["evidence"]["evaluations"]["option_chain"]
+    evaluation["source_build_id"] = "f" * 64
+    evaluation["source_payload_sha256"] = "a" * 64
+    return document
+
+
+def test_gold_option_chain_cohort_projects_all_expiries_as_exact_snapshots() -> None:
+    document = _cohort_strategy_context_document()
+
+    projection = adapt_medallion_decision_context(document)
+    snapshots = build_chain_snapshots_from_medallion_context(document)
+    near_features = build_market_features_from_medallion_context(
+        document,
+        expiry=date(2026, 12, 10),
+    )
+    far_features = build_market_features_from_medallion_context(
+        document,
+        expiry=date(2026, 12, 17),
+    )
+
+    assert projection["option_chain"]["expiry_count"] == 2
+    assert projection["option_chain"]["quote_mark_count"] == 4
+    assert projection["option_chain"]["quote_marks_available"] is True
+    assert [snapshot.expiry.isoformat() for snapshot in snapshots] == [
+        "2026-12-10",
+        "2026-12-17",
+    ]
+    assert [len(snapshot.quotes) for snapshot in snapshots] == [2, 2]
+    assert [snapshot.acquisition_id for snapshot in snapshots] == [
+        "snapshot-2026-12-10",
+        "snapshot-2026-12-17",
+    ]
+    assert near_features.atm_iv == pytest.approx(0.18)
+    assert far_features.atm_iv == pytest.approx(0.19)
+
+
+def test_gold_option_chain_cohort_rejects_duplicate_or_incomplete_expiry_marks() -> None:
+    duplicate = _cohort_strategy_context_document()
+    expiries = duplicate["members"]["option_chain"]["payload"]["expiries"]
+    expiries[1]["expiry"] = expiries[0]["expiry"]
+    with pytest.raises(
+        MedallionStrategyContextRejected,
+        match="STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_INVALID",
+    ):
+        adapt_medallion_decision_context(duplicate)
+
+    incomplete = _cohort_strategy_context_document()
+    incomplete["members"]["option_chain"]["payload"]["expiries"][1]["quote_marks"].pop()
+    with pytest.raises(
+        MedallionStrategyContextRejected,
+        match="STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_INVALID",
+    ):
+        adapt_medallion_decision_context(incomplete)
+
+
 def test_gold_strategy_adapter_projects_all_six_families_without_authority() -> None:
     adapted = adapt_medallion_decision_context(_strategy_context_document())
 
@@ -441,13 +576,13 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
     )
     monkeypatch.setattr(
         decision_loop_module,
-        "build_chain_snapshot_from_medallion_context",
-        lambda _document: snapshot,
+        "build_chain_snapshots_from_medallion_context",
+        lambda _document: [snapshot],
     )
     monkeypatch.setattr(
         decision_loop_module,
         "build_market_features_from_medallion_context",
-        lambda _document: object(),
+        lambda _document, **_kwargs: object(),
     )
 
     result = loop.run_once(as_of=datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC))

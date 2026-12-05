@@ -100,7 +100,7 @@ from nse_quant.strategy.iron_condor import IronCondorMonitor
 from nse_quant.strategy.medallion_context_adapter import (
     MedallionStrategyContextRejected,
     adapt_medallion_decision_context,
-    build_chain_snapshot_from_medallion_context,
+    build_chain_snapshots_from_medallion_context,
     build_market_features_from_medallion_context,
 )
 from nse_quant.strategy.timing_filters import MultiTimeframeTimingFilter
@@ -609,70 +609,81 @@ class DecisionLoop:
                 and monitoring_payload.get("decision_eligibility_asserted") is False
                 and monitoring_context.get("decision_eligibility_asserted") is False
             ):
+                open_positions = self.positions.get_open_strategy_positions()
                 try:
-                    gold_snapshot = build_chain_snapshot_from_medallion_context(monitoring_payload)
-                    gold_features = build_market_features_from_medallion_context(monitoring_payload)
-                except MedallionStrategyContextRejected:
-                    gold_snapshot = None
-                    gold_features = None
-                if gold_snapshot is not None and gold_features is not None:
-                    open_positions = self.positions.get_open_strategy_positions()
-                    quote_keys = {
-                        (
-                            quote.instrument.option_type.value,
-                            quote.instrument.strike,
-                        )
-                        for quote in gold_snapshot.quotes
-                    }
-                    coverage_complete = bool(open_positions)
-                    for position in open_positions:
-                        leg_positions = self.positions.get_leg_positions(
-                            position.strategy_position_id
-                        )
-                        if (
-                            position.underlying != symbol
-                            or position.expiry != gold_snapshot.expiry
-                            or not leg_positions
-                            or any(
-                                (
-                                    leg.instrument.option_type.value,
-                                    leg.instrument.strike,
-                                ) not in quote_keys
-                                for leg in leg_positions
+                    gold_snapshots = build_chain_snapshots_from_medallion_context(monitoring_payload)
+                    outcomes: list[dict[str, Any]] = []
+                    stale_marks = 0
+                    monitored_position_ids: set[str] = set()
+                    for gold_snapshot in gold_snapshots:
+                        expiry_positions = [
+                            position for position in open_positions
+                            if position.underlying == symbol and position.expiry == gold_snapshot.expiry
+                        ]
+                        if not expiry_positions:
+                            continue
+                        quote_keys = {
+                            (quote.instrument.option_type.value, quote.instrument.strike)
+                            for quote in gold_snapshot.quotes
+                        }
+                        coverage_complete = True
+                        for position in expiry_positions:
+                            leg_positions = self.positions.get_leg_positions(
+                                position.strategy_position_id
                             )
-                        ):
-                            coverage_complete = False
-                            break
-                    gold_quality = (
-                        self.quality_checker.assess(gold_snapshot, now=decision_ts)
-                        if coverage_complete
-                        else None
-                    )
-                    if coverage_complete and gold_quality is not None and gold_quality.is_usable:
-                        outcomes, stale_marks = self._monitor_open_positions(
+                            if (
+                                not leg_positions
+                                or any(
+                                    (leg.instrument.option_type.value, leg.instrument.strike) not in quote_keys
+                                    for leg in leg_positions
+                                )
+                            ):
+                                coverage_complete = False
+                                break
+                        if not coverage_complete:
+                            continue
+                        gold_features = build_market_features_from_medallion_context(
+                            monitoring_payload,
+                            expiry=gold_snapshot.expiry,
+                        )
+                        gold_quality = self.quality_checker.assess(gold_snapshot, now=decision_ts)
+                        if not gold_quality.is_usable:
+                            continue
+                        expiry_outcomes, expiry_stale_marks = self._monitor_open_positions(
                             snapshot=gold_snapshot,
                             features=gold_features,
                             quality=gold_quality,
+                            strategy_positions=expiry_positions,
                         )
-                        context_audit = _build_decision_context_audit(
-                            monitoring_context,
-                            status="gold_context_position_monitoring",
-                            reason="complete_fresh_leg_quote_coverage",
-                            legacy_analytics_read=False,
+                        outcomes.extend(expiry_outcomes)
+                        stale_marks += expiry_stale_marks
+                        monitored_position_ids.update(
+                            position.strategy_position_id for position in expiry_positions
                         )
-                        self.decisions.save_system_event(
-                            run_id=self.run_id,
-                            event_type="decision_context_position_monitoring",
-                            payload=context_audit,
-                        )
-                        return {
-                            "status": "monitoring_open_positions_gold_context",
-                            "symbol": symbol,
-                            "position_outcomes": outcomes,
-                            "stale_marks": stale_marks,
-                            "legacy_analytics_read": False,
-                            "decision_context": context_audit,
-                        }
+                except MedallionStrategyContextRejected:
+                    outcomes = []
+                    monitored_position_ids = set()
+                    stale_marks = 0
+                if open_positions and len(monitored_position_ids) == len(open_positions):
+                    context_audit = _build_decision_context_audit(
+                        monitoring_context,
+                        status="gold_context_position_monitoring",
+                        reason="complete_fresh_leg_quote_coverage_across_expiries",
+                        legacy_analytics_read=False,
+                    )
+                    self.decisions.save_system_event(
+                        run_id=self.run_id,
+                        event_type="decision_context_position_monitoring",
+                        payload=context_audit,
+                    )
+                    return {
+                        "status": "monitoring_open_positions_gold_context",
+                        "symbol": symbol,
+                        "position_outcomes": outcomes,
+                        "stale_marks": stale_marks,
+                        "legacy_analytics_read": False,
+                        "decision_context": context_audit,
+                    }
 
         if getattr(self, "context_only_mode", False):
             open_positions = self.positions.get_open_strategy_positions()
@@ -1668,11 +1679,17 @@ class DecisionLoop:
         snapshot: ChainSnapshot,
         features: MarketFeatures,
         quality: DataQualityReport,
+        strategy_positions: list[StrategyPosition] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         kill_switch_active = self.kill_switch.is_active()
         outcomes: list[dict[str, Any]] = []
         total_stale_marks = 0
-        for strategy_position in self.positions.get_open_strategy_positions():
+        positions = (
+            strategy_positions
+            if strategy_positions is not None
+            else self.positions.get_open_strategy_positions()
+        )
+        for strategy_position in positions:
             leg_positions = self.positions.get_leg_positions(strategy_position.strategy_position_id)
 
             if not leg_positions:
