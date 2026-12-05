@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import duckdb
+import pytest
 
 from nse_quant.core.settings import MedallionDecisionContextFreshnessSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
@@ -395,6 +396,53 @@ def test_option_chain_schedule_marks_duplicate_revisions_within_expiry_ambiguous
         assert conn.execute(
             "SELECT feature_revision_id,last_status FROM medallion_audit.option_chain_gold_schedule"
         ).fetchone() == (None, "AMBIGUOUS")
+    finally:
+        conn.close()
+
+
+
+def test_decision_context_rejects_cohort_rebuild_that_differs_from_scheduled_pin(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.option_chain_gold_schedule (
+            underlying VARCHAR, feature_revision_id VARCHAR,
+            market_as_of TIMESTAMPTZ, last_status VARCHAR
+        )
+        """
+    )
+    market = datetime.now(UTC) - timedelta(seconds=5)
+    scheduled_id = "c" * 64
+    conn.execute(
+        "INSERT INTO medallion_audit.option_chain_gold_schedule VALUES (?,?,?,?)",
+        ["NIFTY", scheduled_id, market, "PUBLISHED"],
+    )
+
+    def changed_cohort(_conn: Any, **kwargs: Any) -> dict[str, Any]:
+        assert kwargs["symbol"] == "NIFTY"
+        assert kwargs["market_as_of"] == market
+        return {"build_id": "d" * 64}
+
+    monkeypatch.setattr(
+        context_module,
+        "build_option_chain_cohort_member",
+        changed_cohort,
+    )
+    try:
+        with pytest.raises(
+            context_module.DecisionContextRejected,
+            match="DECISION_CONTEXT_OPTION_CHAIN_COHORT_PIN_MISMATCH",
+        ):
+            context_module._option_chain_member(
+                conn,
+                feature_revision_id=scheduled_id,
+                symbol="NIFTY",
+                market_as_of=market,
+                knowledge_cutoff=market + timedelta(minutes=1),
+            )
     finally:
         conn.close()
 

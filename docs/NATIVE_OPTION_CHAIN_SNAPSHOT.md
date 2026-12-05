@@ -33,6 +33,23 @@ recording or a native IV30 observation. Reviewed expiry-calendar, forward,
 rate, and exact observation/hash pins remain mandatory. No latest-record
 discovery or decision eligibility is introduced.
 
+
+## Multi-expiry Gold cohort for decision context
+
+The option-chain decision-context member is a deterministic cohort over the
+per-expiry `option_chain_features@2` Gold revisions sharing one underlying and
+market timestamp. Expiry is part of the member identity: distinct expiries at
+the same timestamp are expected and are not an ambiguity. More than one source
+revision for the same expiry remains ambiguous and is rejected. Every expiry
+must pass the existing Silver audit, Bronze lineage, point-in-time, quality,
+and complete quote-mark checks before the cohort can be used.
+
+The owner schedule stores the cohort hash as its option-chain member pin.
+Decision-context verification rebuilds the cohort from the exact point-in-time
+source revisions and rejects a hash mismatch; it does not silently substitute
+a newer or different set of expiry revisions. The cohort is a serving envelope,
+not a new source of market truth, and never asserts decision eligibility.
+
 ## Historical provider ingestion
 
 `nse_quant.market_data.historical_option_chain_ingestion.ingest_historical_option_chain`
