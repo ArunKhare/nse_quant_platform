@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
@@ -58,7 +59,9 @@ def test_inventory_discovers_actual_objects_and_profiles_scope_and_safety(tmp_pa
     assert candles["row_count"] == 3
     assert candles["scope_column"] == "symbol"
     assert candles["symbol_row_count"] == 2
-    assert candles["latest_timestamp"] == "2026-12-04T04:32:00+00:00"
+    assert datetime.fromisoformat(candles["latest_timestamp"]).astimezone(UTC) == datetime(
+        2026, 12, 4, 4, 32, tzinfo=UTC
+    )
     assert candles["decision_eligibility_true_count"] == 1
     assert rows["silver.provider_capture_receipts"]["role"] == "unmapped"
     assert rows["silver.candle_inventory_view"]["object_type"] == "VIEW"
