@@ -4484,13 +4484,14 @@ class MedallionCaptureConsumer:
             conn, store, ledger = self._open_store()
             outcomes: list[dict[str, object]] = []
 
-            def run_cycle(label: str, operation: Any) -> None:
+            def run_cycle(label: str, operation: Any) -> bool:
                 try:
                     result = operation()
                     if isinstance(result, list):
                         outcomes.extend(result)
                     elif isinstance(result, dict):
                         outcomes.append(result)
+                    return True
                 except Exception as exc:
                     outcomes.append(
                         {
@@ -4501,6 +4502,7 @@ class MedallionCaptureConsumer:
                             "decision_eligibility_asserted": False,
                         }
                     )
+                    return False
 
             try:
                 manifests = ManifestStore(self.manifest_root)
@@ -4508,8 +4510,12 @@ class MedallionCaptureConsumer:
                     "capture_ingestion",
                     lambda: self._consume_ready_sessions(conn, store, ledger, manifests),
                 )
-                run_cycle("instrument_registry", lambda: self._refresh_instrument_processing_registry(conn))
-                self._instrument_registry_initialized = True
+                registry_cycle_ok = run_cycle(
+                    "instrument_registry",
+                    lambda: self._refresh_instrument_processing_registry(conn),
+                )
+                if registry_cycle_ok and outcomes[-1].get("status") != "BLOCKED":
+                    self._instrument_registry_initialized = True
                 run_cycle("india_vix_history", lambda: self._run_india_vix_history_import_cycle(conn))
                 run_cycle("analytics_warmup", lambda: self._run_warmup_cycle(conn))
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
@@ -4578,7 +4584,18 @@ class MedallionCaptureConsumer:
                 last_reference_outcome: dict[str, object] | None = None
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
-                    outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                    try:
+                        outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                    except Exception as exc:
+                        outcomes = [
+                            {
+                                "family": "capture_ingestion",
+                                "status": "CAPTURE_INGESTION_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        ]
                     latest_registry_session = (
                         latest_completed_regular_session_date(
                             self.trading_calendar, datetime.now(UTC)
@@ -4599,8 +4616,21 @@ class MedallionCaptureConsumer:
                             for item in outcomes
                         )
                     ):
-                        outcomes.append(self._refresh_instrument_processing_registry(conn))
-                        self._instrument_registry_initialized = True
+                        try:
+                            registry_outcome = self._refresh_instrument_processing_registry(conn)
+                            outcomes.append(registry_outcome)
+                            self._instrument_registry_initialized = registry_outcome.get("status") != "BLOCKED"
+                        except Exception as exc:
+                            self._instrument_registry_initialized = False
+                            outcomes.append(
+                                {
+                                    "family": "instrument_registry",
+                                    "status": "INSTRUMENT_REGISTRY_FAILED",
+                                    "error_type": type(exc).__name__,
+                                    "reason": str(exc)[:512],
+                                    "decision_eligibility_asserted": False,
+                                }
+                            )
                     vix_outcome = self._run_india_vix_history_import_cycle(conn)
                     if vix_outcome is not None and vix_outcome.get("status") != "EXACT_RETRY":
                         outcomes.append(vix_outcome)
