@@ -675,6 +675,13 @@ def main() -> int:
                 notifier.send("NSE Quant: kill switch active; loop stopped.")
                 break
 
+            if decision_event_inbox is not None:
+                transport_fault = decision_event_inbox.fault or (
+                    decision_event_server.fault if decision_event_server is not None else None
+                )
+                if transport_fault is not None:
+                    raise RuntimeError(f"DECISION_EVENT_RUNTIME_FAIL_CLOSED:{transport_fault}")
+
             if not is_market_open_now() and not settings.runtime.allow_out_of_hours_testing:
                 print("NSE Market is closed. Waiting...")
                 time.sleep(settings.runtime.market_closed_wait_seconds)
