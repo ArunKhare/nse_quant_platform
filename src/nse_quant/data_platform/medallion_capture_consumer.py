@@ -707,6 +707,18 @@ class MedallionCaptureConsumer:
         initialize_instrument_processing_registry(conn)
         calendar = self.trading_calendar
         if calendar is None:
+            # Without a governed session boundary the prior active set cannot
+            # be asserted current. Deactivate it before any downstream reader
+            # can select stale instruments for Gold or decision-context work.
+            conn.execute(
+                """
+                UPDATE medallion_audit.instrument_processing_registry
+                SET active=FALSE, updated_at=?
+                WHERE active=TRUE
+                """,
+                [datetime.now(UTC)],
+            )
+            self._instrument_registry_session_date = None
             return {
                 "family": "instrument_processing_registry",
                 "status": "BLOCKED",
