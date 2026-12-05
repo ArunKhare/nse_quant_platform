@@ -374,6 +374,7 @@ medallion:
       1m: 180
       15m: 1200
       60m: 3900
+      4h: 259200
     max_age_sessions:
       har_rv: 1
       institutional_regime: 1
