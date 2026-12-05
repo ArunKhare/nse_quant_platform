@@ -201,7 +201,17 @@ def test_medallion_multi_timeframe_warmup_resamples_four_hour_session_bars(monke
             as_of=as_of,
             evaluated_at=as_of + timedelta(seconds=1),
             calendar=NSETradingCalendar(),
-            policies={"4h": _policy()},
+            policies={
+                "4h": AnalyticsWarmupPolicy(
+                    policy_id="multi-timeframe-4h-test",
+                    policy_version="1",
+                    analytics_family="multi_timeframe_trend",
+                    minimum_observations=2,
+                    minimum_window_seconds=0,
+                    maximum_age_seconds=10_000,
+                    maximum_gap_seconds=0,
+                )
+            },
         )
         item = result.timeframes["4h"]
         assert result.all_ready
