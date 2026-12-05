@@ -774,15 +774,15 @@ The bounded `MedallionCaptureConsumer.run_once()` path and the continuous
 1. Drains only sealed, audited capture sessions and normalizes admitted candle
    observations into Silver.
 2. Reconciles the active instrument registry from successful source lineage.
-3. Imports the configured India VIX history and, when the governed NSE session
-   is open and native-surface underlyings are configured, acquires the RBI
-   reference observation, freezes the session rate, resolves native reference
-   artifacts and records the newest exact native surface cohort.
-4. Runs warmup, Spot Features, Multi-Timeframe, HAR-RV, Institutional Regime
-   and VRP Gold builders.
-5. Migrates and normalizes option-stream observations, builds Option Chain Gold,
-   and then attempts the atomic six-family decision-context publication.
-6. Runs Gold coverage and decision-context outbox reconciliation.
+3. Imports configured India VIX history, evaluates warmup, and runs Spot
+   Features, Multi-Timeframe and HAR-RV Gold builders.
+4. Migrates and normalizes option-stream observations into Option Chain Gold.
+5. During an active governed NSE session, acquires the RBI reference
+   observation, freezes the session rate, resolves native reference artifacts
+   and records the newest exact native surface cohort. It then runs
+   Institutional Regime and VRP Gold builders.
+6. Attempts the atomic six-family decision-context publication, then runs Gold
+   coverage and decision-context outbox reconciliation.
 
 The native one-shot path opens the separate reference Silver connection only
 for an active governed session and closes it in a `finally` block. A failed RBI
