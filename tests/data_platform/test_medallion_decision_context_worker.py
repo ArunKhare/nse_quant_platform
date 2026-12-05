@@ -12,6 +12,7 @@ class _Cache:
     def __init__(self) -> None:
         self.refresh_count = 0
         self.errors: list[Exception] = []
+        self.refreshed_after_receipt = threading.Event()
 
     @property
     def has_refresh_error(self) -> bool:
@@ -19,6 +20,8 @@ class _Cache:
 
     def refresh(self, *, as_of: Any) -> None:
         self.refresh_count += 1
+        if self.refresh_count >= 2:
+            self.refreshed_after_receipt.set()
 
     def note_refresh_error(self, error: Exception) -> None:
         self.errors.append(error)
@@ -66,7 +69,7 @@ def test_relay_worker_wakes_on_cross_process_event_file(tmp_path: Path, monkeypa
         assert diagnostics["event_watcher_active"] is True
         assert diagnostics["last_wakeup_source"] == "filesystem_event"
         assert diagnostics["decision_eligibility_granted"] is False
-        assert cache.refresh_count >= 2
+        assert cache.refreshed_after_receipt.wait(timeout=3.0)
     finally:
         worker.stop()
     assert not worker.is_alive
