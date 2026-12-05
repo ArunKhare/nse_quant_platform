@@ -170,3 +170,41 @@ def test_decision_event_inbox_latches_overflow_instead_of_dropping_events() -> N
             )
         )
     assert inbox.fault == "DECISION_EVENT_INBOX_OVERFLOW"
+
+
+
+def test_authenticated_receiver_delivers_into_paper_runtime_inbox() -> None:
+    inbox = DecisionEventInbox(maxsize=8)
+    token = "C" * 43
+    server = DecisionEventServer(
+        host="127.0.0.1",
+        port=0,
+        token=token,
+        on_event=inbox.enqueue,
+        on_fault=inbox.latch_fault,
+    )
+    server.start()
+    publisher = DecisionEventPublisher(
+        host="127.0.0.1",
+        port=server.port,
+        token=token,
+        session_id="paper-runtime-session",
+        maxsize=8,
+        connect_retry_seconds=0.01,
+    )
+    try:
+        deadline = time.monotonic() + 2
+        while not publisher.connected and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert publisher.connected
+        now = datetime.now(UTC)
+        assert publisher.publish(256265, {"last_price": 25000.0}, received_at=now) is not None
+        batch = inbox.wait_and_drain(max_events=8, timeout_seconds=2)
+        assert len(batch) == 1
+        assert batch[0].sequence == 1
+        assert inbox.latest_state()[256265].payload()["last_price"] == 25000.0
+        assert inbox.fault is None
+        assert server.fault is None
+    finally:
+        publisher.close()
+        server.close()
