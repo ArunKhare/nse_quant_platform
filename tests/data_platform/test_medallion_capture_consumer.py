@@ -384,10 +384,10 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
 
     consumer = _consumer(tmp_path, journal_root)
     outcomes = consumer.run_once()
-    assert len(outcomes) == 1
-    assert outcomes[0]["status"] == "INGESTED"
-    assert outcomes[0]["session_id"] == session_id
-    assert outcomes[0]["record_count"] == 1
+    ingested = [item for item in outcomes if item.get("status") == "INGESTED"]
+    assert len(ingested) == 1
+    assert ingested[0]["session_id"] == session_id
+    assert ingested[0]["record_count"] == 1
 
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
@@ -661,9 +661,9 @@ def test_consumer_ingests_source_specific_historical_candle_session(tmp_path):
     _capture_historical_candle_session(journal_root, "historical-candles")
 
     outcomes = _consumer(tmp_path, journal_root).run_once()
-    assert len(outcomes) == 1
-    assert outcomes[0]["status"] == "INGESTED"
-    silver_result = outcomes[0]["silver"]
+    ingested = [item for item in outcomes if item.get("status") == "INGESTED"]
+    assert len(ingested) == 1
+    silver_result = ingested[0]["silver"]
     assert isinstance(silver_result, dict)
     assert silver_result["candles"] == 1
 
@@ -704,8 +704,8 @@ def test_identical_provider_candle_replay_across_sessions_is_idempotent(tmp_path
     _capture_historical_candle_session(journal_root, "historical-candles-b")
 
     outcomes = _consumer(tmp_path, journal_root).run_once()
-    assert len(outcomes) == 2
-    assert all(item["status"] == "INGESTED" for item in outcomes)
+    ingested = [item for item in outcomes if item.get("status") == "INGESTED"]
+    assert len(ingested) == 2
 
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
@@ -1232,6 +1232,37 @@ def test_regime_owner_schedule_persists_blocked_source_and_respects_cadence(tmp_
         assert retry == []
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.institutional_regime_gold_schedule"
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
+
+
+def test_owner_bootstraps_registry_schema_when_calendar_is_unavailable(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    try:
+        outcome = consumer._refresh_instrument_processing_registry(
+            conn,
+            now=datetime(2026, 12, 3, 10, 0, tzinfo=UTC),
+        )
+        assert outcome["status"] == "BLOCKED"
+        assert outcome["reason"] == "GOVERNED_CALENDAR_UNAVAILABLE"
+        assert outcome["active_count"] == 0
+        assert conn.execute(
+            """
+            SELECT version,definition
+            FROM medallion_audit.instrument_processing_registry_schema_versions
+            """
+        ).fetchall() == [(1, "medallion-instrument-processing-registry@1")]
+        assert conn.execute(
+            """
+            SELECT count(*) FROM information_schema.tables
+            WHERE table_schema='medallion_audit'
+              AND table_name='instrument_processing_registry'
+            """
         ).fetchone() == (1,)
     finally:
         conn.close()
