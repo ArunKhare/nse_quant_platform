@@ -433,7 +433,11 @@ def test_option_chain_schedule_accepts_later_expiry_as_cohort_expansion(
         assert conn.execute(
             "SELECT feature_revision_id,last_status,source_feature_revision_ids "
             "FROM medallion_audit.option_chain_gold_schedule"
-        ).fetchone() == ("d" * 64, "PUBLISHED", '["1' + "1" * 63 + '","2' + "2" * 63 + '"]')
+        ).fetchone() == (
+            "d" * 64,
+            "PUBLISHED",
+            json.dumps(["1" * 64, "2" * 64], separators=(",", ":")),
+        )
     finally:
         conn.close()
 

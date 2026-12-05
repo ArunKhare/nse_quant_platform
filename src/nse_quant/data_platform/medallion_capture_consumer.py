@@ -2817,10 +2817,6 @@ class MedallionCaptureConsumer:
         """Schedule one immutable multi-expiry cohort per underlying/market timestamp."""
         if not silver_revision_ids:
             return []
-        conn.execute(
-            "ALTER TABLE medallion_audit.option_chain_gold_schedule "
-            "ADD COLUMN IF NOT EXISTS source_feature_revision_ids VARCHAR DEFAULT '[]'"
-        )
         placeholders = ",".join("?" for _ in silver_revision_ids)
         rows = conn.execute(
             f"""
@@ -2929,7 +2925,7 @@ class MedallionCaptureConsumer:
 
             previous = conn.execute(
                 """
-                SELECT feature_revision_id, market_as_of, source_feature_revision_ids
+                SELECT feature_revision_id, market_as_of
                 FROM medallion_audit.option_chain_gold_schedule
                 WHERE underlying=?
                 """,
@@ -2948,46 +2944,29 @@ class MedallionCaptureConsumer:
                         }
                     )
                     continue
-                if cohort_id is not None and previous[1] == newest_market and previous[0] != cohort_id:
-                    try:
-                        previous_source_ids_raw = json.loads(str(previous[2] or "[]"))
-                    except (TypeError, json.JSONDecodeError):
-                        previous_source_ids_raw = []
-                    previous_source_ids = (
-                        {value for value in previous_source_ids_raw if isinstance(value, str)}
-                        if isinstance(previous_source_ids_raw, list)
-                        else set()
-                    )
-                    is_legacy_source_pin = previous[0] in cohort_source_ids
-                    is_expiry_cohort_expansion = bool(previous_source_ids) and previous_source_ids < cohort_source_ids
-                    if not is_legacy_source_pin and not is_expiry_cohort_expansion:
-                        status = "AMBIGUOUS"
-                        cohort_id = None
-                        error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
+                if (
+                    cohort_id is not None
+                    and previous[1] == newest_market
+                    and previous[0] != cohort_id
+                    and previous[0] not in cohort_source_ids
+                ):
+                    status = "AMBIGUOUS"
+                    cohort_id = None
+                    error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
 
             conn.execute(
                 """
                 INSERT INTO medallion_audit.option_chain_gold_schedule
-                    (underlying, feature_revision_id, market_as_of, recorded_at,
-                     last_status, last_error, source_feature_revision_ids)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (underlying, feature_revision_id, market_as_of, recorded_at, last_status, last_error)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (underlying) DO UPDATE SET
                     feature_revision_id=excluded.feature_revision_id,
                     market_as_of=excluded.market_as_of,
                     recorded_at=excluded.recorded_at,
                     last_status=excluded.last_status,
-                    last_error=excluded.last_error,
-                    source_feature_revision_ids=excluded.source_feature_revision_ids
+                    last_error=excluded.last_error
                 """,
-                [
-                    symbol,
-                    cohort_id,
-                    newest_market,
-                    recorded_at,
-                    status,
-                    error,
-                    json.dumps(sorted(cohort_source_ids), separators=(",", ":")),
-                ],
+                [symbol, cohort_id, newest_market, recorded_at, status, error],
             )
             outcomes.append(
                 {

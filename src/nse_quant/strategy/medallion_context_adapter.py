@@ -1,8 +1,9 @@
 """Read-only projection of immutable Medallion Gold into strategy inputs.
 
-This adapter deliberately does not grant decision eligibility. It accepts
-exact per-expiry quote marks from the option-chain cohort for paper-position
-monitoring, while keeping the resulting views observation-only.
+This adapter deliberately does not grant decision eligibility or construct
+tradable option quotes. The current option-chain Gold contract contains
+aggregate feature observations, not the leg-level marks required by the
+paper-position lifecycle.
 """
 from __future__ import annotations
 
@@ -12,7 +13,6 @@ from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, Instrument, MarketFeatures, OptionQuote, OptionType
 from nse_quant.data_platform.medallion_decision_context import MEMBER_KEYS, VERSION
-from nse_quant.data_platform.medallion_option_chain_cohort import COHORT_VERSION
 
 
 class MedallionStrategyContextRejected(ValueError):
@@ -67,105 +67,6 @@ def _member_payload(
     return payload
 
 
-
-def _option_chain_records(
-    payload: Mapping[str, Any],
-    *,
-    symbol: str,
-) -> list[dict[str, Any]]:
-    """Normalize legacy single-expiry and immutable multi-expiry cohort payloads."""
-    if payload.get("version") == COHORT_VERSION:
-        if (
-            payload.get("underlying") != symbol
-            or payload.get("quote_marks_complete") is not True
-            or payload.get("decision_eligibility_asserted") is not False
-        ):
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_COHORT_INVALID")
-        raw_expiries = payload.get("expiries")
-        if (
-            not isinstance(raw_expiries, list)
-            or not raw_expiries
-            or type(payload.get("expiry_count")) is not int
-            or payload["expiry_count"] != len(raw_expiries)
-            or type(payload.get("quote_mark_count")) is not int
-        ):
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRIES_MISSING")
-        records: list[dict[str, Any]] = []
-        seen_expiries: set[str] = set()
-        quote_mark_count = 0
-        for item in raw_expiries:
-            expiry_item = _mapping(item, "OPTION_CHAIN_EXPIRY")
-            expiry_value = expiry_item.get("expiry")
-            feature = dict(_mapping(expiry_item.get("feature"), "OPTION_CHAIN_FEATURE"))
-            quote_marks = expiry_item.get("quote_marks")
-            source = _mapping(expiry_item.get("source"), "OPTION_CHAIN_SOURCE")
-            bronze = _mapping(source.get("bronze_pins"), "OPTION_CHAIN_BRONZE_PINS")
-            if not isinstance(expiry_value, str):
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_INVALID")
-            try:
-                expiry = date.fromisoformat(expiry_value).isoformat()
-                feature_ts = datetime.fromisoformat(str(expiry_item["feature_ts"]))
-            except (KeyError, TypeError, ValueError) as exc:
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
-            if (
-                expiry in seen_expiries
-                or not isinstance(quote_marks, list)
-                or not quote_marks
-                or type(feature.get("observation_count")) is not int
-                or feature["observation_count"] <= 0
-                or len(quote_marks) != feature["observation_count"]
-                or feature.get("quality_status") != "VALID"
-                or feature_ts.tzinfo is None
-                or feature_ts.utcoffset() is None
-                or not _pin(source.get("build_id"))
-                or not isinstance(bronze.get("snapshot_id"), str)
-                or not bronze.get("snapshot_id")
-            ):
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_INVALID")
-            seen_expiries.add(expiry)
-            quote_mark_count += len(quote_marks)
-            feature.update(
-                {
-                    "version": "option_chain_features@2",
-                    "underlying": symbol,
-                    "expiry": expiry,
-                    "ts": feature_ts.isoformat(),
-                    "quote_marks": quote_marks,
-                    "quote_marks_complete": True,
-                }
-            )
-            records.append(
-                {
-                    "expiry": expiry,
-                    "feature": feature,
-                    "quote_marks": quote_marks,
-                    "bronze_pins": bronze,
-                    "quote_marks_available": True,
-                }
-            )
-        if quote_mark_count != payload["quote_mark_count"]:
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_MARK_COUNT_MISMATCH")
-        return sorted(records, key=lambda record: str(record["expiry"]))
-
-    feature = _mapping(payload.get("feature"), "OPTION_CHAIN_FEATURE")
-    bronze = _mapping(payload.get("bronze_pins"), "OPTION_CHAIN_BRONZE_PINS")
-    quote_marks = feature.get("quote_marks")
-    available = (
-        feature.get("quote_marks_complete") is True
-        and isinstance(quote_marks, list)
-        and bool(quote_marks)
-        and len(quote_marks) == feature.get("observation_count")
-    )
-    return [
-        {
-            "expiry": feature.get("expiry"),
-            "feature": feature,
-            "quote_marks": quote_marks,
-            "bronze_pins": bronze,
-            "quote_marks_available": available,
-        }
-    ]
-
 def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, Any]:
     """Project six exact Gold families into a normalized, observation-only strategy view.
 
@@ -214,9 +115,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
     har_forecast = _mapping(har.get("har_rv_forecast"), "HAR_RV_FORECAST")
     vrp_gate = _mapping(vrp.get("gate"), "VRP_GATE")
     regime_result = _mapping(regime.get("result"), "REGIME_RESULT")
-    option_records = _option_chain_records(option, symbol=symbol)
-    option_record = option_records[0]
-    option_feature = _mapping(option_record["feature"], "OPTION_CHAIN_FEATURE")
+    option_feature = _mapping(option.get("feature"), "OPTION_CHAIN_FEATURE")
 
     if (
         spot.get("instrument") != f"NSE:{symbol}"
@@ -224,20 +123,17 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         or har.get("instrument") != f"NSE:{symbol}"
         or regime.get("underlying") != symbol
         or option_feature.get("underlying") != symbol
-        or option_feature.get("version") != "option_chain_features@2"
-        or any(
-            _mapping(record["feature"], "OPTION_CHAIN_FEATURE").get("quality_status") != "VALID"
-            for record in option_records
-        )
+        or option_feature.get("version") != option.get("version")
+        or option_feature.get("quality_status") != "VALID"
     ):
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MEMBER_SYMBOL_MISMATCH")
 
-    quote_marks_available = bool(option_records) and all(
-        record["quote_marks_available"] is True for record in option_records
-    )
-    quote_mark_count = sum(
-        len(record["quote_marks"]) if isinstance(record["quote_marks"], list) else 0
-        for record in option_records
+    quote_marks = option_feature.get("quote_marks")
+    quote_marks_available = (
+        option_feature.get("quote_marks_complete") is True
+        and isinstance(quote_marks, list)
+        and bool(quote_marks)
+        and len(quote_marks) == option_feature.get("observation_count")
     )
     unsupported = ["decision_eligibility_not_asserted"]
     evidence = document.get("evidence")
@@ -326,15 +222,9 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         },
         "option_chain": {
             "expiry": option_feature.get("expiry"),
-            "expiries": [record["expiry"] for record in option_records],
-            "expiry_count": len(option_records),
             "timestamp": option_feature.get("ts"),
-            "observation_count": sum(
-                count
-                for record in option_records
-                if type(count := _mapping(record["feature"], "OPTION_CHAIN_FEATURE").get("observation_count")) is int
-            ),
-            "quote_mark_count": quote_mark_count,
+            "observation_count": option_feature.get("observation_count"),
+            "quote_mark_count": len(quote_marks) if isinstance(quote_marks, list) else 0,
             "quote_marks_available": quote_marks_available,
         },
         "member_build_ids": {
@@ -348,173 +238,136 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
     }
 
 
-def build_chain_snapshots_from_medallion_context(
+def build_chain_snapshot_from_medallion_context(
     document: Mapping[str, Any],
-) -> list[ChainSnapshot]:
-    """Build one exact ChainSnapshot per expiry in a verified Gold cohort."""
+) -> ChainSnapshot:
+    """Build a point-in-time ChainSnapshot only from complete Gold v2 quote marks."""
     projection = adapt_medallion_decision_context(document)
     if projection["option_chain"]["quote_marks_available"] is not True:
         raise MedallionStrategyContextRejected(
             "STRATEGY_CONTEXT_COMPLETE_QUOTE_MARKS_REQUIRED"
         )
+
     members = _mapping(document.get("members"), "MEMBERS")
     option_member = _mapping(members.get("option_chain"), "OPTION_CHAIN_MEMBER")
     option_payload = _mapping(option_member.get("payload"), "OPTION_CHAIN_PAYLOAD")
-    records = _option_chain_records(option_payload, symbol=str(document["symbol"]))
+    feature = _mapping(option_payload.get("feature"), "OPTION_CHAIN_FEATURE")
+    quote_marks = feature.get("quote_marks")
+    if not isinstance(quote_marks, list) or not quote_marks:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARKS_INVALID")
+
     symbol = str(document["symbol"])
-    cohort_build_id = str(option_member.get("build_id"))
-    snapshots: list[ChainSnapshot] = []
+    spot = _number(feature.get("spot"))
+    if spot is None or spot <= 0:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_SPOT_INVALID")
+    try:
+        snapshot_expiry = date.fromisoformat(str(feature["expiry"]))
+        snapshot_ts = datetime.fromisoformat(str(feature["ts"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
+    if snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID")
+
+    quotes: list[OptionQuote] = []
     seen_tokens: set[int] = set()
-    for record in records:
-        feature = _mapping(record["feature"], "OPTION_CHAIN_FEATURE")
-        quote_marks = record["quote_marks"]
-        bronze = _mapping(record["bronze_pins"], "OPTION_CHAIN_BRONZE_PINS")
-        if not isinstance(quote_marks, list) or not quote_marks:
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARKS_INVALID")
-        spot = _number(feature.get("spot"))
-        if spot is None or spot <= 0:
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_SPOT_INVALID")
+    for item in quote_marks:
+        mark = _mapping(item, "QUOTE_MARK")
         try:
-            snapshot_expiry = date.fromisoformat(str(record["expiry"]))
-            snapshot_ts = datetime.fromisoformat(str(feature["ts"]))
+            mark_ts = datetime.fromisoformat(str(mark["ts"]))
+            mark_expiry = date.fromisoformat(str(mark["expiry"]))
+            option_type = OptionType(str(mark["option_type"]))
+            token = int(mark["instrument_token"])
+            lot_size = int(mark["lot_size"])
+            strike = float(mark["strike"])
         except (KeyError, TypeError, ValueError) as exc:
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
-        if snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID")
-        quotes: list[OptionQuote] = []
-        for item in quote_marks:
-            mark = _mapping(item, "QUOTE_MARK")
-            try:
-                mark_ts = datetime.fromisoformat(str(mark["ts"]))
-                mark_expiry = date.fromisoformat(str(mark["expiry"]))
-                option_type = OptionType(str(mark["option_type"]))
-                token = mark["instrument_token"]
-                lot_size = mark["lot_size"]
-                strike = mark["strike"]
-            except (KeyError, TypeError, ValueError) as exc:
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_INVALID") from exc
-            if (
-                mark_ts.tzinfo is None
-                or mark_ts.utcoffset() is None
-                or mark_ts.astimezone(snapshot_ts.tzinfo) != snapshot_ts
-                or mark_expiry != snapshot_expiry
-                or mark.get("underlying") != symbol
-                or mark.get("quality_status") != "VALID"
-                or type(token) is not int
-                or token <= 0
-                or type(lot_size) is not int
-                or lot_size <= 0
-                or isinstance(strike, bool)
-                or not isinstance(strike, (int, float))
-                or strike <= 0
-                or token in seen_tokens
-                or not isinstance(mark.get("tradingsymbol"), str)
-                or not mark["tradingsymbol"]
-            ):
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_COHORT_INVALID")
-            seen_tokens.add(token)
-            instrument = Instrument(
-                tradingsymbol=mark["tradingsymbol"],
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_INVALID") from exc
+        if (
+            mark_ts.tzinfo is None
+            or mark_ts.utcoffset() is None
+            or mark_ts.astimezone(snapshot_ts.tzinfo) != snapshot_ts
+            or mark_expiry != snapshot_expiry
+            or mark.get("underlying") != symbol
+            or mark.get("quality_status") != "VALID"
+            or token <= 0
+            or lot_size <= 0
+            or strike <= 0
+            or token in seen_tokens
+            or not isinstance(mark.get("tradingsymbol"), str)
+            or not mark["tradingsymbol"]
+        ):
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_COHORT_INVALID")
+        seen_tokens.add(token)
+        instrument = Instrument(
+            tradingsymbol=mark["tradingsymbol"],
+            instrument_token=token,
+            underlying=symbol,
+            expiry=mark_expiry,
+            strike=strike,
+            option_type=option_type,
+            lot_size=lot_size,
+        )
+        quotes.append(
+            OptionQuote(
+                instrument=instrument,
                 instrument_token=token,
-                underlying=symbol,
-                expiry=mark_expiry,
-                strike=strike,
-                option_type=option_type,
-                lot_size=lot_size,
-            )
-            quotes.append(
-                OptionQuote(
-                    instrument=instrument,
-                    instrument_token=token,
-                    ltp=_number(mark.get("ltp")),
-                    bid=_number(mark.get("bid")),
-                    ask=_number(mark.get("ask")),
-                    volume=int(mark["volume"]) if type(mark.get("volume")) is int else None,
-                    oi=int(mark["oi"]) if type(mark.get("oi")) is int else None,
-                    iv=_number(mark.get("iv")),
-                    delta=_number(mark.get("delta")),
-                    gamma=_number(mark.get("gamma")),
-                    vega=_number(mark.get("vega")),
-                    theta=_number(mark.get("theta")),
-                    exchange_ts=mark_ts,
-                )
-            )
-        if len(quotes) != feature.get("observation_count"):
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_COUNT_MISMATCH")
-        acquisition_id = bronze.get("snapshot_id")
-        if not isinstance(acquisition_id, str) or not acquisition_id:
-            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_BRONZE_SNAPSHOT_PIN_INVALID")
-        snapshots.append(
-            ChainSnapshot(
-                run_id=f"{cohort_build_id}:{snapshot_expiry.isoformat()}",
-                acquisition_id=acquisition_id,
-                ts=snapshot_ts,
-                underlying=symbol,
-                spot=spot,
-                expiry=snapshot_expiry,
-                quotes=quotes,
+                ltp=_number(mark.get("ltp")),
+                bid=_number(mark.get("bid")),
+                ask=_number(mark.get("ask")),
+                volume=int(mark["volume"]) if type(mark.get("volume")) is int else None,
+                oi=int(mark["oi"]) if type(mark.get("oi")) is int else None,
+                iv=_number(mark.get("iv")),
+                delta=_number(mark.get("delta")),
+                gamma=_number(mark.get("gamma")),
+                vega=_number(mark.get("vega")),
+                theta=_number(mark.get("theta")),
+                exchange_ts=mark_ts,
             )
         )
-    return snapshots
-
-
-def build_chain_snapshot_from_medallion_context(
-    document: Mapping[str, Any],
-) -> ChainSnapshot:
-    """Compatibility wrapper returning the nearest-expiry snapshot from a cohort."""
-    snapshots = build_chain_snapshots_from_medallion_context(document)
-    if not snapshots:
-        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRIES_MISSING")
-    return snapshots[0]
+    return ChainSnapshot(
+        run_id=str(option_member.get("build_id")),
+        acquisition_id=str(
+            _mapping(option_payload.get("bronze_pins"), "BRONZE_PINS").get("snapshot_id")
+        ),
+        ts=snapshot_ts,
+        underlying=symbol,
+        spot=spot,
+        expiry=snapshot_expiry,
+        quotes=quotes,
+    )
 
 
 def build_market_features_from_medallion_context(
     document: Mapping[str, Any],
-    *,
-    expiry: date | None = None,
 ) -> MarketFeatures:
-    """Build legacy-compatible MarketFeatures from one exact Gold expiry member."""
+    """Build legacy-compatible MarketFeatures from exact Gold metrics only."""
     projection = adapt_medallion_decision_context(document)
-    members = _mapping(document.get("members"), "MEMBERS")
-    option_member = _mapping(members.get("option_chain"), "OPTION_CHAIN_MEMBER")
-    option_payload = _mapping(option_member.get("payload"), "OPTION_CHAIN_PAYLOAD")
-    records = _option_chain_records(option_payload, symbol=str(document["symbol"]))
-    selected = next(
-        (
-            record for record in records
-            if expiry is None or record["expiry"] == expiry.isoformat()
-        ),
-        None,
-    )
-    if selected is None:
-        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_UNAVAILABLE")
-    feature = _mapping(selected["feature"], "OPTION_CHAIN_FEATURE")
+    market = projection["market_features"]
     har_member = _mapping(document["members"]["har_rv"], "HAR_RV_MEMBER")
     har_payload = _mapping(har_member.get("payload"), "HAR_RV_PAYLOAD")
     daily_rv = _mapping(har_payload.get("daily_rv"), "DAILY_RV")
-    spot = _number(feature.get("spot"))
-    expiry_value = selected.get("expiry")
-    if not isinstance(spot, float) or spot <= 0 or not isinstance(expiry_value, str):
+    spot = market.get("spot")
+    expiry = market.get("expiry")
+    if not isinstance(spot, float) or spot <= 0 or not isinstance(expiry, str):
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_INCOMPLETE")
     try:
-        expiry_date = date.fromisoformat(expiry_value)
-        market_clock = datetime.fromisoformat(str(feature["ts"]))
-    except (KeyError, ValueError) as exc:
+        expiry_date = date.fromisoformat(expiry)
+        market_clock = datetime.fromisoformat(str(projection["option_chain"]["timestamp"]))
+    except ValueError as exc:
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_CLOCK_INVALID") from exc
     if market_clock.tzinfo is None or market_clock.utcoffset() is None:
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_MARKET_FEATURES_CLOCK_INVALID")
-    expected_move_pct = _number(feature.get("expected_move"))
+    expected_move_pct = market.get("expected_move_pct")
     return MarketFeatures(
         ts=market_clock,
         underlying=str(projection["symbol"]),
         spot=spot,
         expiry=expiry_date,
-        atm_iv=_number(feature.get("atm_iv")),
+        atm_iv=market.get("atm_iv"),
         realized_vol=_number(daily_rv.get("annualized_realized_volatility_21d")),
-        pcr=_number(feature.get("pcr")),
-        total_call_oi=feature.get("call_oi") if type(feature.get("call_oi")) is int else None,
-        total_put_oi=feature.get("put_oi") if type(feature.get("put_oi")) is int else None,
-        straddle_price=_number(feature.get("straddle")),
+        pcr=market.get("pcr"),
+        total_call_oi=market.get("total_call_oi"),
+        total_put_oi=market.get("total_put_oi"),
+        straddle_price=market.get("straddle_price"),
         expected_move_pct=expected_move_pct,
         expected_move_points=(
             spot * expected_move_pct
@@ -525,7 +378,6 @@ def build_market_features_from_medallion_context(
             "source": "medallion_gold_decision_context",
             "bundle_id": document.get("bundle_id"),
             "member_build_ids": projection["member_build_ids"],
-            "option_chain_expiry": expiry_value,
             "institutional_regime": projection["institutional_regime"],
             "vrp": projection["vrp"],
             "har_rv_forecast": projection["har_rv"],
