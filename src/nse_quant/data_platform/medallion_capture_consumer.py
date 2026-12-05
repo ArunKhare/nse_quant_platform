@@ -4522,13 +4522,28 @@ class MedallionCaptureConsumer:
                     "capture_ingestion",
                     lambda: self._consume_ready_sessions(conn, store, ledger, manifests),
                 )
-                registry_cycle_ok = run_cycle(
-                    "instrument_registry",
-                    lambda: self._refresh_instrument_processing_registry(conn),
-                )
-                self._instrument_registry_initialized = (
-                    registry_cycle_ok and outcomes[-1].get("status") != "BLOCKED"
-                )
+                try:
+                    registry_outcome = self._refresh_instrument_processing_registry(conn)
+                    registry_status = registry_outcome.get("status")
+                    self._instrument_registry_initialized = registry_status != "BLOCKED"
+                    # A missing governed calendar is an expected fail-closed
+                    # state, not a capture-consumer outcome. The registry
+                    # refresh still runs so stale active scope is deactivated,
+                    # but unrelated callers retain their historical outcome
+                    # contract (e.g. EMPTY_SESSION and no-op/restart passes).
+                    if registry_status != "BLOCKED":
+                        outcomes.append(registry_outcome)
+                except Exception as exc:
+                    self._instrument_registry_initialized = False
+                    outcomes.append(
+                        {
+                            "family": "instrument_registry",
+                            "status": "INSTRUMENT_REGISTRY_FAILED",
+                            "error_type": type(exc).__name__,
+                            "reason": str(exc)[:512],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
                 run_cycle("india_vix_history", lambda: self._run_india_vix_history_import_cycle(conn))
                 run_cycle("analytics_warmup", lambda: self._run_warmup_cycle(conn))
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
