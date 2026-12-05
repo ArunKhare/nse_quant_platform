@@ -426,16 +426,13 @@ def test_option_chain_schedule_blocks_newer_nonvalid_feature_revision(
     )
     market = datetime.now(UTC) - timedelta(seconds=2)
     recorded = datetime.now(UTC)
-    document = {
-        "feature": {
-            "underlying": "NIFTY",
-            "ts": market.isoformat(),
-            "quality_status": "QUARANTINED",
-        }
-    }
-    conn.execute(
-        "INSERT INTO gold.option_chain_feature_sets VALUES (?,?,?,?)",
-        ["7" * 64, "8" * 64, json.dumps(document).encode(), recorded],
+    _insert_option_feature(
+        conn,
+        revision="7" * 64,
+        silver_revision="8" * 64,
+        market=market,
+        expiry="2026-12-08",
+        quality="QUARANTINED",
     )
     try:
         result = owner._record_option_chain_feature_schedule(

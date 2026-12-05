@@ -2936,7 +2936,7 @@ class MedallionCaptureConsumer:
                         }
                     )
                     continue
-                if previous[1] == newest_market and previous[0] != cohort_id:
+                if cohort_id is not None and previous[1] == newest_market and previous[0] != cohort_id:
                     status = "AMBIGUOUS"
                     cohort_id = None
                     error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"

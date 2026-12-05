@@ -492,21 +492,27 @@ def _option_chain_member(
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
     """Verify a scheduled cohort, retaining a compatibility path for exact legacy pins."""
-    schedule = conn.execute(
-        """
-        SELECT market_as_of FROM medallion_audit.option_chain_gold_schedule
-        WHERE underlying=? AND feature_revision_id=? AND last_status='PUBLISHED'
-        LIMIT 2
-        """,
-        [symbol, feature_revision_id],
-    ).fetchall()
+    try:
+        schedule = conn.execute(
+            """
+            SELECT market_as_of FROM medallion_audit.option_chain_gold_schedule
+            WHERE underlying=? AND feature_revision_id=? AND last_status='PUBLISHED'
+            LIMIT 2
+            """,
+            [symbol, feature_revision_id],
+        ).fetchall()
+    except Exception:
+        schedule = []
     if len(schedule) == 1 and isinstance(schedule[0][0], datetime):
-        return build_option_chain_cohort_member(
+        member = build_option_chain_cohort_member(
             conn,
             symbol=symbol,
             market_as_of=schedule[0][0],
             knowledge_cutoff=knowledge_cutoff,
         )
+        if member["build_id"] != feature_revision_id:
+            raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_PIN_MISMATCH")
+        return member
     if schedule:
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_SCHEDULE_INVALID")
     return _option_chain_feature_member(
