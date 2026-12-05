@@ -451,7 +451,10 @@ class DecisionLoop:
                 "last_received_at": max(event_times).isoformat(),
                 "oldest_event_age_seconds": max(event_age_seconds),
                 "hot_state_instrument_count": len(market_event_state or {}),
-                "hot_state_last_sequence": max((int(event.sequence) for event in (market_event_state or {}).values()), default=0),
+                "hot_state_last_sequence": max(
+                    (int(event.sequence) for event in (market_event_state or {}).values()),
+                    default=0,
+                ),
                 "continuity_valid": continuity_ok,
                 "freshness_valid": freshness_ok,
                 "decision_trigger": "live_market_event",
@@ -461,11 +464,28 @@ class DecisionLoop:
             }
             if not continuity_ok or not freshness_ok:
                 market_event_audit["status"] = "REJECTED"
-                market_event_audit["reason"] = "event_batch_sequence_invalid" if not continuity_ok else "event_batch_stale_or_future"
-                self.decisions.save_system_event(run_id=self.run_id, event_type="decision_market_event_batch_rejected", payload=market_event_audit)
-                return {"status": "decision_event_batch_rejected", "symbol": symbol, "market_event_batch": market_event_audit, "legacy_analytics_read": False}
+                market_event_audit["reason"] = (
+                    "event_batch_sequence_invalid"
+                    if not continuity_ok
+                    else "event_batch_stale_or_future"
+                )
+                self.decisions.save_system_event(
+                    run_id=self.run_id,
+                    event_type="decision_market_event_batch_rejected",
+                    payload=market_event_audit,
+                )
+                return {
+                    "status": "decision_event_batch_rejected",
+                    "symbol": symbol,
+                    "market_event_batch": market_event_audit,
+                    "legacy_analytics_read": False,
+                }
             market_event_audit["status"] = "APPLIED_TO_HOT_STATE"
-            self.decisions.save_system_event(run_id=self.run_id, event_type="decision_market_event_batch", payload=market_event_audit)
+            self.decisions.save_system_event(
+                run_id=self.run_id,
+                event_type="decision_market_event_batch",
+                payload=market_event_audit,
+            )
 
         # The live context-only consumer must establish the published context
         # before any legacy feature/evidence read. Open positions are monitored
