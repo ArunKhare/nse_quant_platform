@@ -31,7 +31,11 @@ class MedallionDecisionContextRelayWorker:
         batch_limit: int = 100,
         event_wakeup_enabled: bool = False,
     ) -> None:
-        if poll_seconds <= 0 or not 1 <= batch_limit <= 1000:
+        if (
+            poll_seconds <= 0
+            or not 1 <= batch_limit <= 1000
+            or type(event_wakeup_enabled) is not bool
+        ):
             raise ValueError("DECISION_CONTEXT_RELAY_WORKER_BOUNDS_INVALID")
         database_path = decisions_db_path.expanduser()
         relay_path = relay_root.expanduser()
