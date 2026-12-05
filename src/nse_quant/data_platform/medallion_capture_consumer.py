@@ -4518,9 +4518,13 @@ class MedallionCaptureConsumer:
 
             try:
                 manifests = ManifestStore(self.manifest_root)
-                run_cycle(
-                    "capture_ingestion",
-                    lambda: self._consume_ready_sessions(conn, store, ledger, manifests),
+                # Capture segment commits are deliberately recoverable at the
+                # session boundary. Propagate ingestion failures to the caller
+                # so operators and tests can distinguish an interrupted
+                # partial commit from a completed owner pass; later Gold
+                # stages must not run against a partially ingested session.
+                outcomes.extend(
+                    self._consume_ready_sessions(conn, store, ledger, manifests)
                 )
                 try:
                     registry_outcome = self._refresh_instrument_processing_registry(conn)
