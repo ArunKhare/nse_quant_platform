@@ -60,6 +60,7 @@ from nse_quant.data_platform.medallion_har_rv_gold import (
 )
 from nse_quant.data_platform.medallion_har_rv_warmup import evaluate_medallion_har_rv_warmup
 from nse_quant.data_platform.medallion_instrument_registry import (
+    initialize_instrument_processing_registry,
     latest_completed_regular_session_date,
     read_active_instruments,
     refresh_active_instrument_registry,
@@ -700,12 +701,17 @@ class MedallionCaptureConsumer:
     def _refresh_instrument_processing_registry(
         self, conn: duckdb.DuckDBPyConnection, *, now: datetime | None = None
     ) -> dict[str, object]:
+        # The owner always bootstraps the versioned registry schema. A missing
+        # governed calendar blocks reconciliation, not schema creation; this
+        # keeps downstream read-only reviews able to report an empty scope.
+        initialize_instrument_processing_registry(conn)
         calendar = self.trading_calendar
         if calendar is None:
             return {
                 "family": "instrument_processing_registry",
                 "status": "BLOCKED",
                 "reason": "GOVERNED_CALENDAR_UNAVAILABLE",
+                "active_count": 0,
                 "decision_eligibility_asserted": False,
             }
         result = refresh_active_instrument_registry(
