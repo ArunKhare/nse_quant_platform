@@ -822,7 +822,7 @@ class MedallionDecisionContextFreshnessSettings(BaseModel):
         }
     )
     max_age_by_timeframe_seconds: dict[str, int] = Field(
-        default_factory=lambda: {"1m": 180, "15m": 1200, "60m": 3900}
+        default_factory=lambda: {"1m": 180, "15m": 1200, "60m": 3900, "4h": 259200}
     )
     max_age_sessions: dict[str, int] = Field(
         default_factory=lambda: {"har_rv": 1, "institutional_regime": 1}
