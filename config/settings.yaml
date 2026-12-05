@@ -18,6 +18,15 @@ runtime:
   enforce_market_hours: true
   allow_out_of_hours_testing: false
 
+# Optional authenticated loopback tick-to-paper-runtime event transport.
+# Keep disabled until the same 43-character URL-safe token is configured in
+# both kite_stream and run_paper_loop via DECISION_EVENT_TRANSPORT__TOKEN.
+decision_event_transport:
+  enabled: false
+  host: 127.0.0.1
+  port: 8767
+  max_queue_size: 8192
+
 storage:
   # Legacy monolithic compatibility path; not an operational-store target.
   db_path: data/nse_quant.duckdb
