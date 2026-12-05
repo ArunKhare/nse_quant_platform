@@ -98,6 +98,7 @@ def test_instrument_scope_rejects_duplicate_symbols_and_tokens() -> None:
         {**_rv_policy(), "timeframe": "60m"},
         {**_rv_policy(), "minimum_observations": 273},
         {**_mtf_policy("15m", 16), "minimum_observations": 15},
+        {**_mtf_policy("4h", 16), "minimum_observations": 15},
         {**_mtf_policy("5m", 100)},
         {**_mtf_policy(), "analytics_family": "unknown"},
     ],
@@ -137,3 +138,10 @@ def test_policy_rejects_duplicate_dependencies() -> None:
 def test_warmup_batch_limit_is_bounded_to_registry_selector_capacity() -> None:
     with pytest.raises(ValidationError):
         MedallionWarmupSettings(max_instruments_per_cycle=1001)
+
+
+def test_four_hour_mtf_policy_is_accepted_with_sixteen_completed_buckets() -> None:
+    policy = MedallionWarmupPolicySettings(**_mtf_policy("4h", 16))
+
+    assert policy.timeframe == "4h"
+    assert policy.minimum_observations == 16
