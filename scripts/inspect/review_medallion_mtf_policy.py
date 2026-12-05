@@ -43,6 +43,14 @@ def main(argv: list[str] | None = None) -> int:
     database = args.medallion_db.expanduser()
     if database.is_symlink() or not database.is_file():
         raise FileNotFoundError("Medallion database must be an existing non-symlink file")
+    settings = get_settings(args.settings)
+    configured_database = (settings.medallion.root_path / "medallion.duckdb").expanduser()
+    if database.resolve() != configured_database.resolve():
+        raise ValueError(
+            "MTF_POLICY_REVIEW_DATABASE_MISMATCH: "
+            f"review path {database.resolve()} differs from owner-configured path "
+            f"{configured_database.resolve()}"
+        )
     output = args.output.expanduser() if args.output is not None else None
     if output is not None:
         if output.resolve() == database.resolve():
@@ -50,7 +58,6 @@ def main(argv: list[str] | None = None) -> int:
         if output.is_symlink():
             raise ValueError("MTF policy review output must not be a symlink")
 
-    settings = get_settings(args.settings)
     calendar = NSETradingCalendar.from_settings(settings.trading_calendar)
     with duckdb.connect(str(database), read_only=True) as conn:
         report = build_mtf_policy_review(
