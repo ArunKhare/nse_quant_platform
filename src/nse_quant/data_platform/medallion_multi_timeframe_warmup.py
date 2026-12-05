@@ -320,6 +320,13 @@ def evaluate_medallion_multi_timeframe_warmup(
             source_pins=pins,
             quality_summary={
                 "resampler_version": history.version,
+                "window_start": window_start.isoformat() if window_start is not None else None,
+                "window_end": window_end.isoformat() if window_end is not None else None,
+                "latest_completed_bucket_at": latest_at.isoformat() if latest_at is not None else None,
+                "age_seconds": (
+                    (cutoff - latest_at).total_seconds() if latest_at is not None else None
+                ),
+                "maximum_observed_gap_seconds": maximum_gap,
                 "sessions_evaluated": len(selected_quality),
                 "complete_sessions": sum(item.complete for item in selected_quality),
                 "incomplete_sessions": sum(not item.complete for item in selected_quality),
