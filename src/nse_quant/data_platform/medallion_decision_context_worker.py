@@ -55,6 +55,7 @@ class MedallionDecisionContextRelayWorker:
         cache: MedallionDecisionContextCache,
         poll_seconds: float = 0.25,
         batch_limit: int = 100,
+        event_wakeup_enabled: bool = False,
     ) -> None:
         if poll_seconds <= 0 or not 1 <= batch_limit <= 1000:
             raise ValueError("DECISION_CONTEXT_RELAY_WORKER_BOUNDS_INVALID")
@@ -67,6 +68,7 @@ class MedallionDecisionContextRelayWorker:
         self.cache = cache
         self.poll_seconds = poll_seconds
         self.batch_limit = batch_limit
+        self.event_wakeup_enabled = event_wakeup_enabled
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -117,11 +119,12 @@ class MedallionDecisionContextRelayWorker:
         conn: duckdb.DuckDBPyConnection | None = None
         try:
             conn = duckdb.connect(str(self.decisions_db_path))
-            try:
-                self._start_event_watcher()
-            except Exception as exc:  # noqa: BLE001
-                self._watcher_error = f"{type(exc).__name__}: {str(exc)[:256]}"
-                self.cache.note_refresh_error(exc)
+            if self.event_wakeup_enabled:
+                try:
+                    self._start_event_watcher()
+                except Exception as exc:  # noqa: BLE001
+                    self._watcher_error = f"{type(exc).__name__}: {str(exc)[:256]}"
+                    self.cache.note_refresh_error(exc)
             try:
                 self.cache.refresh(as_of=datetime.now(UTC))
             except Exception as exc:  # noqa: BLE001
@@ -174,6 +177,7 @@ class MedallionDecisionContextRelayWorker:
         return {
             "worker_alive": self.is_alive,
             "last_outcome_count": self._last_outcome_count,
+            "event_wakeup_enabled": self.event_wakeup_enabled,
             "event_watcher_active": self._event_watcher_active,
             "last_wakeup_source": self._last_wakeup_source,
             "fallback_poll_count": self._fallback_poll_count,
