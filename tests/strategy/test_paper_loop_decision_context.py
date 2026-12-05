@@ -577,13 +577,13 @@ def test_open_positions_use_fresh_gold_quote_marks_before_legacy_analytics(
     )
     monkeypatch.setattr(
         decision_loop_module,
-        "build_chain_snapshot_from_medallion_context",
-        lambda _document: snapshot,
+        "build_chain_snapshots_from_medallion_context",
+        lambda _document: [snapshot],
     )
     monkeypatch.setattr(
         decision_loop_module,
         "build_market_features_from_medallion_context",
-        lambda _document: object(),
+        lambda _document, **_kwargs: object(),
     )
 
     result = loop.run_once(as_of=datetime(2026, 12, 2, 8, 0, 30, tzinfo=UTC))
