@@ -184,3 +184,31 @@ def test_multitimeframe_gap_policy_ignores_exchange_overnight_closure(monkeypatc
         assert item.warmup.decision_eligible is False
     finally:
         conn.close()
+
+
+def test_medallion_multi_timeframe_warmup_resamples_four_hour_session_bars(monkeypatch) -> None:
+    monkeypatch.setattr(adapter, "TIMEFRAME_REQUIREMENTS", {"4h": 2})
+    conn = duckdb.connect(":memory:")
+    try:
+        as_of = _seed(
+            conn,
+            session_dates=(date(2026, 11, 27), date(2026, 11, 30)),
+        )
+        result = adapter.evaluate_medallion_multi_timeframe_warmup(
+            conn,
+            symbol="RELIANCE",
+            instrument_token=738561,
+            as_of=as_of,
+            evaluated_at=as_of + timedelta(seconds=1),
+            calendar=NSETradingCalendar(),
+            policies={"4h": _policy()},
+        )
+        item = result.timeframes["4h"]
+        assert result.all_ready
+        assert item.required_buckets == 2
+        assert item.completed_buckets == 2
+        assert item.warmup.state is WarmupState.READY
+        assert item.source_pins
+        assert item.warmup.decision_eligible is False
+    finally:
+        conn.close()
