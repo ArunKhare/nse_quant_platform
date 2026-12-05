@@ -452,12 +452,13 @@ def build_option_chain_cohort_member(
         )
     if not revisions:
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_EMPTY")
+    cohort_knowledge = max(member["published_at"] for member in members)
     try:
         cohort = assemble_option_chain_cohort(
             revisions,
             underlying=symbol,
             market_as_of=market,
-            knowledge_cutoff=knowledge,
+            knowledge_cutoff=cohort_knowledge,
         )
     except OptionChainCohortRejected as exc:
         raise DecisionContextRejected(str(exc)) from exc
@@ -477,7 +478,7 @@ def build_option_chain_cohort_member(
         "payload": payload,
         "job_id": "option-chain-cohort:" + cohort["cohort_id"],
         "market_as_of": market,
-        "knowledge_cutoff": published_at,
+        "knowledge_cutoff": cohort_knowledge,
         "published_at": published_at,
         "decision_eligibility_asserted": False,
     }
