@@ -92,6 +92,7 @@ def test_relay_worker_retains_poll_fallback_when_watcher_unavailable(
         cache=cache,  # type: ignore[arg-type]
         poll_seconds=0.02,
         batch_limit=10,
+        event_wakeup_enabled=True,
     )
     worker.start()
     try:
