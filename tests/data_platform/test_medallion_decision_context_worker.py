@@ -28,6 +28,9 @@ class _Cache:
 
 
 def test_relay_worker_wakes_on_cross_process_event_file(tmp_path: Path, monkeypatch: Any) -> None:
+    import pytest
+
+    pytest.importorskip("watchdog")
     relay_root = tmp_path / "relay"
     events_dir = relay_root / "events"
     events_dir.mkdir(parents=True)
