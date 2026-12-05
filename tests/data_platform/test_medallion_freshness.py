@@ -25,7 +25,7 @@ def _metadata(
             "build_id": str(index) * 64,
             "market_as_of": market.isoformat(),
             "timeframe_market_as_of": (
-                {"1m": market.isoformat(), "15m": market.isoformat(), "60m": market.isoformat()}
+                {"1m": market.isoformat(), "15m": market.isoformat(), "60m": market.isoformat(), "4h": market.isoformat()}
                 if family == "multi_timeframe"
                 else {}
             ),
@@ -183,3 +183,24 @@ def test_unknown_configured_timeframe_is_invalid() -> None:
     )
     assert result["families"]["multi_timeframe"]["status"] == "STALE"
     assert "MULTI_TIMEFRAME_FRESHNESS_LIMIT_MISSING" in result["families"]["multi_timeframe"]["reason"]
+
+
+def test_four_hour_timeframe_uses_its_own_freshness_limit() -> None:
+    now = datetime(2026, 12, 2, 8, 0, tzinfo=UTC)
+    metadata = _metadata(now, now, now)
+    metadata["multi_timeframe"]["timeframe_market_as_of"] = {
+        "4h": (now - timedelta(hours=48)).isoformat(),
+    }
+    result = medallion_freshness.evaluate(
+        _policy(mode="enforce"),
+        member_metadata=metadata,
+        member_pins=_pins(),
+        market_as_of=now,
+        knowledge_cutoff=now,
+        calendar=NSETradingCalendar(),
+        timeframes=("4h",),
+    )
+    family = result["families"]["multi_timeframe"]
+    assert family["status"] == "FRESH"
+    assert family["timeframe_limits_seconds"]["4h"] == 259200
+    assert family["timeframe_market_age_seconds"]["4h"] == 172800
