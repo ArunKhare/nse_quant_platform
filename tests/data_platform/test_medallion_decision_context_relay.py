@@ -439,3 +439,46 @@ def test_relay_archive_recovers_hot_file_left_by_interrupted_pair_cleanup(
     finally:
         source.close()
         decisions.close()
+
+
+def test_read_received_context_resolves_exact_bundle_without_scanning_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        relay.publish_pending(source, relay_root=root)
+        assert relay.read_received_context(relay_root=root, bundle_id=event["bundle_id"]) is None
+        relay.consume_pending(decisions, relay_root=root)
+        events_dir = root / "events"
+        for index in range(1001):
+            (events_dir / f"{index:064x}.json").write_text("not-json", encoding="utf-8")
+        record = relay.read_received_context(relay_root=root, bundle_id=event["bundle_id"])
+        assert record is not None
+        assert record["bundle_id"] == event["bundle_id"]
+        assert record["payload"] == payload
+        assert record["decision_eligibility_asserted"] is False
+    finally:
+        source.close()
+        decisions.close()
+
+
+def test_read_received_context_rejects_invalid_bundle_id_and_tampered_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, decisions, root, event, payload = _fixture(tmp_path)
+    _patch_source(monkeypatch, event, payload)
+    try:
+        with pytest.raises(relay.DecisionContextRelayRejected, match="READ_BUNDLE_ID_INVALID"):
+            relay.read_received_context(relay_root=root, bundle_id="../unsafe")
+        relay.publish_pending(source, relay_root=root)
+        relay.consume_pending(decisions, relay_root=root)
+        receipt_path = root / "receipts" / f"{event['event_id']}.json"
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["payload_sha256"] = "b" * 64
+        receipt_path.write_bytes(_canonical(receipt))
+        with pytest.raises(relay.DecisionContextRelayRejected, match="RECEIPT_EVENT_MISMATCH"):
+            relay.read_received_context(relay_root=root, bundle_id=event["bundle_id"])
+    finally:
+        source.close()
+        decisions.close()
