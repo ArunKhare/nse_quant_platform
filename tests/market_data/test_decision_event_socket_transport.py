@@ -140,6 +140,8 @@ def test_decision_event_inbox_applies_bounded_batches_to_incremental_hot_state()
         "applied_events": 3,
         "queue_depth": 0,
         "instrument_count": 2,
+        "session_id": "paper-session",
+        "last_enqueued_sequence": 3,
         "last_sequence": 3,
         "fault": None,
     }
@@ -208,3 +210,97 @@ def test_authenticated_receiver_delivers_into_paper_runtime_inbox() -> None:
     finally:
         publisher.close()
         server.close()
+
+
+
+def test_decision_event_inbox_latches_sequence_gap_and_requires_new_session() -> None:
+    from nse_quant.market_data.decision_event_transport import DecisionEventTransportError
+
+    inbox = DecisionEventInbox(maxsize=8)
+    now = datetime.now(UTC)
+
+    first = MarketEventEnvelope.build(
+        session_id="recovery-session-a",
+        sequence=1,
+        instrument_token=256265,
+        received_at=now,
+        normalized_tick={"last_price": 25000.0, "event_kind": "spot"},
+    )
+    gap = MarketEventEnvelope.build(
+        session_id="recovery-session-a",
+        sequence=3,
+        instrument_token=256265,
+        received_at=now,
+        normalized_tick={"last_price": 25002.0, "event_kind": "spot"},
+    )
+    inbox.enqueue(first)
+
+    with pytest.raises(DecisionEventTransportError, match="SEQUENCE_GAP"):
+        inbox.enqueue(gap)
+
+    assert inbox.fault == "DECISION_EVENT_SEQUENCE_GAP"
+    assert inbox.latest_state() == {}
+    with pytest.raises(DecisionEventTransportError, match="SEQUENCE_GAP"):
+        inbox.wait_and_drain(max_events=8, timeout_seconds=0)
+
+
+def test_decision_event_inbox_rejects_session_rollover_without_restart() -> None:
+    from nse_quant.market_data.decision_event_transport import DecisionEventTransportError
+
+    inbox = DecisionEventInbox(maxsize=8)
+    now = datetime.now(UTC)
+    inbox.enqueue(
+        MarketEventEnvelope.build(
+            session_id="recovery-session-a",
+            sequence=1,
+            instrument_token=256265,
+            received_at=now,
+            normalized_tick={"last_price": 25000.0, "event_kind": "spot"},
+        )
+    )
+
+    with pytest.raises(DecisionEventTransportError, match="SESSION_MISMATCH"):
+        inbox.enqueue(
+            MarketEventEnvelope.build(
+                session_id="recovery-session-b",
+                sequence=1,
+                instrument_token=256265,
+                received_at=now,
+                normalized_tick={"last_price": 25001.0, "event_kind": "spot"},
+            )
+        )
+
+    assert inbox.fault == "DECISION_EVENT_SESSION_MISMATCH"
+    assert inbox.diagnostics()["session_id"] == "recovery-session-a"
+    assert inbox.diagnostics()["last_enqueued_sequence"] == 1
+
+
+def test_new_inbox_accepts_fresh_session_after_operator_restart() -> None:
+    old_inbox = DecisionEventInbox(maxsize=8)
+    now = datetime.now(UTC)
+    old_inbox.enqueue(
+        MarketEventEnvelope.build(
+            session_id="old-runtime-session",
+            sequence=1,
+            instrument_token=256265,
+            received_at=now,
+            normalized_tick={"last_price": 25000.0, "event_kind": "spot"},
+        )
+    )
+    old_inbox.latch_fault("DECISION_EVENT_CLIENT_DISCONNECTED")
+
+    # Recovery is a new paper-runtime process/inbox, not an in-place reset.
+    recovered_inbox = DecisionEventInbox(maxsize=8)
+    recovered_event = MarketEventEnvelope.build(
+        session_id="new-runtime-session",
+        sequence=1,
+        instrument_token=256265,
+        received_at=datetime.now(UTC),
+        normalized_tick={"last_price": 25005.0, "event_kind": "spot"},
+    )
+    recovered_inbox.enqueue(recovered_event)
+    batch = recovered_inbox.wait_and_drain(max_events=8, timeout_seconds=0.1)
+
+    assert [event.event_id for event in batch] == ["new-runtime-session:1"]
+    assert recovered_inbox.latest_state()[256265].payload()["event_kind"] == "spot"
+    assert recovered_inbox.fault is None
