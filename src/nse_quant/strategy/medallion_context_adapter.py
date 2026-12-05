@@ -75,40 +75,55 @@ def _option_chain_records(
 ) -> list[dict[str, Any]]:
     """Normalize legacy single-expiry and immutable multi-expiry cohort payloads."""
     if payload.get("version") == COHORT_VERSION:
-        if payload.get("underlying") != symbol or payload.get("quote_marks_complete") is not True:
+        if (
+            payload.get("underlying") != symbol
+            or payload.get("quote_marks_complete") is not True
+            or payload.get("decision_eligibility_asserted") is not False
+        ):
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_COHORT_INVALID")
         raw_expiries = payload.get("expiries")
-        if not isinstance(raw_expiries, list) or not raw_expiries:
+        if (
+            not isinstance(raw_expiries, list)
+            or not raw_expiries
+            or type(payload.get("expiry_count")) is not int
+            or payload["expiry_count"] != len(raw_expiries)
+            or type(payload.get("quote_mark_count")) is not int
+        ):
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRIES_MISSING")
         records: list[dict[str, Any]] = []
         seen_expiries: set[str] = set()
+        quote_mark_count = 0
         for item in raw_expiries:
             expiry_item = _mapping(item, "OPTION_CHAIN_EXPIRY")
-            expiry = expiry_item.get("expiry")
+            expiry_value = expiry_item.get("expiry")
             feature = dict(_mapping(expiry_item.get("feature"), "OPTION_CHAIN_FEATURE"))
             quote_marks = expiry_item.get("quote_marks")
             source = _mapping(expiry_item.get("source"), "OPTION_CHAIN_SOURCE")
             bronze = _mapping(source.get("bronze_pins"), "OPTION_CHAIN_BRONZE_PINS")
+            if not isinstance(expiry_value, str):
+                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_INVALID")
+            try:
+                expiry = date.fromisoformat(expiry_value).isoformat()
+                feature_ts = datetime.fromisoformat(str(expiry_item["feature_ts"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
             if (
-                not isinstance(expiry, str)
-                or expiry in seen_expiries
+                expiry in seen_expiries
                 or not isinstance(quote_marks, list)
                 or not quote_marks
-                or len(quote_marks) != feature.get("observation_count")
+                or type(feature.get("observation_count")) is not int
+                or feature["observation_count"] <= 0
+                or len(quote_marks) != feature["observation_count"]
                 or feature.get("quality_status") != "VALID"
-                or not isinstance(expiry_item.get("feature_ts"), str)
+                or feature_ts.tzinfo is None
+                or feature_ts.utcoffset() is None
+                or not _pin(source.get("build_id"))
                 or not isinstance(bronze.get("snapshot_id"), str)
                 or not bronze.get("snapshot_id")
             ):
                 raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_EXPIRY_INVALID")
-            try:
-                date.fromisoformat(expiry)
-                feature_ts = datetime.fromisoformat(str(expiry_item["feature_ts"]))
-            except ValueError as exc:
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID") from exc
-            if feature_ts.tzinfo is None or feature_ts.utcoffset() is None:
-                raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_CLOCK_INVALID")
             seen_expiries.add(expiry)
+            quote_mark_count += len(quote_marks)
             feature.update(
                 {
                     "version": "option_chain_features@2",
@@ -128,6 +143,8 @@ def _option_chain_records(
                     "quote_marks_available": True,
                 }
             )
+        if quote_mark_count != payload["quote_mark_count"]:
+            raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_MARK_COUNT_MISMATCH")
         return sorted(records, key=lambda record: str(record["expiry"]))
 
     feature = _mapping(payload.get("feature"), "OPTION_CHAIN_FEATURE")
@@ -313,8 +330,9 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             "expiry_count": len(option_records),
             "timestamp": option_feature.get("ts"),
             "observation_count": sum(
-                int(_mapping(record["feature"], "OPTION_CHAIN_FEATURE").get("observation_count", 0))
+                count
                 for record in option_records
+                if type(count := _mapping(record["feature"], "OPTION_CHAIN_FEATURE").get("observation_count")) is int
             ),
             "quote_mark_count": quote_mark_count,
             "quote_marks_available": quote_marks_available,
@@ -370,9 +388,9 @@ def build_chain_snapshots_from_medallion_context(
                 mark_ts = datetime.fromisoformat(str(mark["ts"]))
                 mark_expiry = date.fromisoformat(str(mark["expiry"]))
                 option_type = OptionType(str(mark["option_type"]))
-                token = int(mark["instrument_token"])
-                lot_size = int(mark["lot_size"])
-                strike = float(mark["strike"])
+                token = mark["instrument_token"]
+                lot_size = mark["lot_size"]
+                strike = mark["strike"]
             except (KeyError, TypeError, ValueError) as exc:
                 raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_QUOTE_MARK_INVALID") from exc
             if (
@@ -382,8 +400,12 @@ def build_chain_snapshots_from_medallion_context(
                 or mark_expiry != snapshot_expiry
                 or mark.get("underlying") != symbol
                 or mark.get("quality_status") != "VALID"
+                or type(token) is not int
                 or token <= 0
+                or type(lot_size) is not int
                 or lot_size <= 0
+                or isinstance(strike, bool)
+                or not isinstance(strike, (int, float))
                 or strike <= 0
                 or token in seen_tokens
                 or not isinstance(mark.get("tradingsymbol"), str)
