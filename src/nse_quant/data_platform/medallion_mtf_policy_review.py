@@ -205,6 +205,8 @@ def build_mtf_policy_review(
 
     report: dict[str, object] = {
         "report_version": VERSION,
+        "review_status": "COMPLETED" if instruments else "BLOCKED",
+        "review_reason": None if instruments else "NO_ACTIVE_INSTRUMENTS",
         "as_of": cutoff.isoformat(),
         "calendar": "NSETradingCalendar.from_settings",
         "resampler_version": SESSION_RESAMPLER_VERSION,
