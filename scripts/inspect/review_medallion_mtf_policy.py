@@ -31,7 +31,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--as-of",
         type=_aware_clock,
-        default=lambda: datetime.now(UTC),
+        default=None,
         help="Pinned timezone-aware ISO-8601 cutoff; defaults to current UTC",
     )
     parser.add_argument("--output", type=Path, help="Optional JSON report path outside the database")
@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
             conn,
             settings=settings,
             calendar=calendar,
-            as_of=args.as_of,
+            as_of=args.as_of or datetime.now(UTC),
         )
 
     rendered = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
