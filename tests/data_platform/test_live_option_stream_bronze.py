@@ -9,9 +9,9 @@ import duckdb
 import pytest
 
 from nse_quant.data_platform.live_option_stream_bronze import (
-    build_live_option_stream_capture_rows,
     PAYLOAD_FORMAT,
     SOURCE,
+    build_live_option_stream_capture_rows,
     option_stream_bronze_path,
     preserve_live_option_stream_snapshot,
 )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 from nse_quant.core.settings import Settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
@@ -19,6 +19,14 @@ from nse_quant.market_data.session_candle_resampler import SESSION_RESAMPLER_VER
 VERSION = "medallion-mtf-policy-review@1"
 MAX_ACTIVE_INSTRUMENTS = 10_000
 EXPECTED_TIMEFRAMES = ("1m", "15m", "60m", "4h")
+
+
+class _ActiveInstrument(TypedDict):
+    symbol: str
+    instrument_token: int
+    last_seen_session_date: str
+    last_seen_candle_ts: str
+    last_seen_recorded_at: str
 
 
 def _canonical(value: object) -> bytes:
@@ -39,11 +47,7 @@ def _table_exists(conn: Any, schema: str, table: str) -> bool:
 
 
 def _policies(settings: Settings) -> dict[str, AnalyticsWarmupPolicy]:
-    selected = [
-        item
-        for item in settings.medallion.warmup.policies
-        if item.analytics_family == "multi_timeframe_trend"
-    ]
+    selected = [item for item in settings.medallion.warmup.policies if item.analytics_family == "multi_timeframe_trend"]
     result: dict[str, AnalyticsWarmupPolicy] = {}
     for item in selected:
         if item.timeframe in result:
@@ -114,16 +118,22 @@ def build_mtf_policy_review(
     if len(rows) > MAX_ACTIVE_INSTRUMENTS:
         raise ValueError("MTF_POLICY_REVIEW_ACTIVE_INSTRUMENT_BOUND_EXCEEDED")
 
-    instruments: list[dict[str, object]] = []
+    instruments: list[_ActiveInstrument] = []
     seen_symbols: set[str] = set()
     seen_tokens: set[int] = set()
     for symbol, token, session_date, candle_ts, recorded_at in rows:
         if (
-            not isinstance(symbol, str) or not symbol or symbol != symbol.strip()
-            or type(token) is not int or token <= 0
-            or not isinstance(candle_ts, datetime) or candle_ts.tzinfo is None
-            or not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None
-            or symbol in seen_symbols or token in seen_tokens
+            not isinstance(symbol, str)
+            or not symbol
+            or symbol != symbol.strip()
+            or type(token) is not int
+            or token <= 0
+            or not isinstance(candle_ts, datetime)
+            or candle_ts.tzinfo is None
+            or not isinstance(recorded_at, datetime)
+            or recorded_at.tzinfo is None
+            or symbol in seen_symbols
+            or token in seen_tokens
         ):
             raise ValueError("MTF_POLICY_REVIEW_ACTIVE_INSTRUMENT_IDENTITY_INVALID")
         seen_symbols.add(symbol)
@@ -157,7 +167,7 @@ def build_mtf_policy_review(
         evaluated = evaluate_medallion_multi_timeframe_warmup(
             conn,
             symbol=str(instrument["symbol"]),
-            instrument_token=int(instrument["instrument_token"]),
+            instrument_token=instrument["instrument_token"],
             as_of=cutoff,
             evaluated_at=cutoff,
             calendar=calendar,

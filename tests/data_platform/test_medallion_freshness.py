@@ -25,7 +25,12 @@ def _metadata(
             "build_id": str(index) * 64,
             "market_as_of": market.isoformat(),
             "timeframe_market_as_of": (
-                {"1m": market.isoformat(), "15m": market.isoformat(), "60m": market.isoformat(), "4h": market.isoformat()}
+                {
+                    "1m": market.isoformat(),
+                    "15m": market.isoformat(),
+                    "60m": market.isoformat(),
+                    "4h": market.isoformat(),
+                }
                 if family == "multi_timeframe"
                 else {}
             ),

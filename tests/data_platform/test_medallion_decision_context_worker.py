@@ -58,7 +58,7 @@ def test_relay_worker_wakes_on_cross_process_event_file(tmp_path: Path, monkeypa
     worker = MedallionDecisionContextRelayWorker(
         decisions_db_path=tmp_path / "decisions.duckdb",
         relay_root=relay_root,
-        cache=cache,  # type: ignore[arg-type]
+        cache=cache,
         poll_seconds=10.0,
         batch_limit=10,
         event_wakeup_enabled=True,
@@ -93,7 +93,7 @@ def test_relay_worker_retains_poll_fallback_when_watcher_unavailable(
     worker = MedallionDecisionContextRelayWorker(
         decisions_db_path=tmp_path / "decisions.duckdb",
         relay_root=tmp_path / "relay",
-        cache=cache,  # type: ignore[arg-type]
+        cache=cache,
         poll_seconds=0.02,
         batch_limit=10,
         event_wakeup_enabled=True,

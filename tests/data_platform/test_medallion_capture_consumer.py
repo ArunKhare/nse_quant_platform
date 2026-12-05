@@ -1032,6 +1032,7 @@ def test_owner_retrieves_black76_gold_with_exact_as_of_read_only_reader(tmp_path
     assert result["owner_managed"] is True
     assert result["decision_eligibility_asserted"] is False
 
+
 def test_owner_builds_research_source_from_exact_native_bronze_pins(tmp_path, monkeypatch):
     journal_root = tmp_path / "journals"
     consumer = _consumer(tmp_path, journal_root)
@@ -1208,9 +1209,7 @@ def test_regime_owner_schedule_persists_blocked_source_and_respects_cadence(tmp_
     conn, _store, _ledger = consumer._open_store()
     try:
         first = consumer._run_institutional_regime_gold_cycle(conn, now=first_at)
-        second = consumer._run_institutional_regime_gold_cycle(
-            conn, now=first_at + timedelta(seconds=30)
-        )
+        second = consumer._run_institutional_regime_gold_cycle(conn, now=first_at + timedelta(seconds=30))
         assert first[0]["status"] == "BLOCKED"
         assert first[0]["reason"] == "native_surface_history_unavailable"
         assert second == []
@@ -1228,13 +1227,11 @@ def test_regime_owner_schedule_persists_blocked_source_and_respects_cadence(tmp_
     restarted.trading_calendar = NSETradingCalendar()
     conn, _store, _ledger = restarted._open_store()
     try:
-        retry = restarted._run_institutional_regime_gold_cycle(
-            conn, now=first_at + timedelta(seconds=60)
-        )
+        retry = restarted._run_institutional_regime_gold_cycle(conn, now=first_at + timedelta(seconds=60))
         assert retry == []
-        assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.institutional_regime_gold_schedule"
-        ).fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM medallion_audit.institutional_regime_gold_schedule").fetchone() == (
+            1,
+        )
     finally:
         conn.close()
 
@@ -1303,14 +1300,41 @@ def test_run_once_continues_gold_context_and_outbox_after_family_failure(tmp_pat
         "_run_spot_features_gold_cycle",
         lambda *_args: (_ for _ in ()).throw(RuntimeError("spot source unavailable")),
     )
-    monkeypatch.setattr(consumer, "_run_multi_timeframe_gold_cycle", lambda *_args: calls.append("mtf") or [])
-    monkeypatch.setattr(consumer, "_run_har_rv_gold_cycle", lambda *_args: calls.append("har_rv") or [])
-    monkeypatch.setattr(consumer, "_run_institutional_regime_gold_cycle", lambda *_args: calls.append("regime") or [])
-    monkeypatch.setattr(consumer, "_run_vrp_gold_cycle", lambda *_args: calls.append("vrp") or [])
-    monkeypatch.setattr(consumer, "_run_decision_context_cycle", lambda *_args: calls.append("context") or [])
-    monkeypatch.setattr(consumer, "_run_gold_coverage_cycle", lambda *_args: calls.append("coverage") or [])
-    monkeypatch.setattr(consumer, "_run_decision_context_outbox_cycle", lambda *_args: calls.append("outbox") or [])
-
+    monkeypatch.setattr(
+        consumer,
+        "_run_multi_timeframe_gold_cycle",
+        lambda *_args: record_call(calls, "mtf"),
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_har_rv_gold_cycle",
+        lambda *_args: record_call(calls, "har_rv"),
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_institutional_regime_gold_cycle",
+        lambda *_args: record_call(calls, "regime"),
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_vrp_gold_cycle",
+        lambda *_args: record_call(calls, "vrp"),
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_decision_context_cycle",
+        lambda *_args: record_call(calls, "context"),
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_gold_coverage_cycle",
+        lambda *_args: record_call(calls, "coverage"),
+    )
+    monkeypatch.setattr(
+        consumer,
+        "_run_decision_context_outbox_cycle",
+        lambda *_args: record_call(calls, "outbox"),
+    )
     try:
         outcomes = consumer.run_once()
     finally:
@@ -1319,6 +1343,11 @@ def test_run_once_continues_gold_context_and_outbox_after_family_failure(tmp_pat
     spot_failure = next(item for item in outcomes if item.get("status") == "SPOT_FEATURES_FAILED")
     assert spot_failure["reason"] == "spot source unavailable"
     assert calls == ["mtf", "har_rv", "regime", "vrp", "context", "coverage", "outbox"]
+
+
+def record_call(calls: list[str], name: str) -> list[object]:
+    calls.append(name)
+    return []
 
 
 def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_incomplete(tmp_path):
@@ -1401,11 +1430,14 @@ def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_
 
     conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
     try:
-        assert conn.execute('SELECT count(*) FROM gold.decision_context_bundles').fetchone() == (0,)
-        assert conn.execute('SELECT count(*) FROM medallion_audit.decision_context_outbox').fetchone() == (0,)
-        assert conn.execute(
+        assert conn.execute("SELECT count(*) FROM gold.decision_context_bundles").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM medallion_audit.decision_context_outbox").fetchone() == (0,)
+        row = conn.execute(
             "SELECT count(*) FROM silver.market_candles_1m WHERE symbol='NIFTY' AND instrument_token=256265"
-        ).fetchone()[0] == 1
+        ).fetchone()
+        if row is None:
+            raise AssertionError("Expected at least one row in silver.market_candles_1m")
+        assert row[0] == 1
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.capture_session_receipts "
             "WHERE capture_session_id='source-to-context-real-capture'"

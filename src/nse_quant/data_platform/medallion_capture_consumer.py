@@ -209,8 +209,7 @@ class MedallionCaptureConsumer:
         self.decision_context_evidence_policy = decision_context_evidence_policy
         self.decision_context_underlyings = decision_context_underlyings
         if len(self.decision_context_underlyings) != len(set(self.decision_context_underlyings)) or any(
-            not value or value != value.strip() or value != value.upper()
-            for value in self.decision_context_underlyings
+            not value or value != value.strip() or value != value.upper() for value in self.decision_context_underlyings
         ):
             raise ValueError("DECISION_CONTEXT_UNDERLYING_SCOPE_INVALID")
         self._last_decision_context_relay_compaction_at: float | None = None
@@ -726,9 +725,7 @@ class MedallionCaptureConsumer:
                 "active_count": 0,
                 "decision_eligibility_asserted": False,
             }
-        result = refresh_active_instrument_registry(
-            conn, calendar=calendar, as_of=now or datetime.now(UTC)
-        )
+        result = refresh_active_instrument_registry(conn, calendar=calendar, as_of=now or datetime.now(UTC))
         session_date = result.get("session_date")
         if isinstance(session_date, str):
             self._instrument_registry_session_date = session_date
@@ -4389,8 +4386,7 @@ class MedallionCaptureConsumer:
             now_monotonic = time.monotonic()
             due = (
                 self._last_decision_context_relay_compaction_at is None
-                or now_monotonic - self._last_decision_context_relay_compaction_at
-                >= retention.interval_seconds
+                or now_monotonic - self._last_decision_context_relay_compaction_at >= retention.interval_seconds
             )
             if due:
                 # Throttle repeated failures as well as successful sweeps; a
@@ -4402,10 +4398,7 @@ class MedallionCaptureConsumer:
                     hot_retention_days=retention.hot_retention_days,
                     limit=retention.max_events_per_cycle,
                 )
-        return [
-            {"family": "decision_context_outbox", **item}
-            for item in reconciled + exported + compacted
-        ]
+        return [{"family": "decision_context_outbox", **item} for item in reconciled + exported + compacted]
 
     def _run_native_surface_inputs_once(
         self,
@@ -4523,9 +4516,7 @@ class MedallionCaptureConsumer:
                 # so operators and tests can distinguish an interrupted
                 # partial commit from a completed owner pass; later Gold
                 # stages must not run against a partially ingested session.
-                outcomes.extend(
-                    self._consume_ready_sessions(conn, store, ledger, manifests)
-                )
+                outcomes.extend(self._consume_ready_sessions(conn, store, ledger, manifests))
                 try:
                     registry_outcome = self._refresh_instrument_processing_registry(conn)
                     registry_status = registry_outcome.get("status")
@@ -4553,12 +4544,14 @@ class MedallionCaptureConsumer:
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
                 run_cycle("multi_timeframe", lambda: self._run_multi_timeframe_gold_cycle(conn))
                 run_cycle("har_rv", lambda: self._run_har_rv_gold_cycle(conn))
-                if self.option_stream_bronze_db is not None:
+                option_stream_bronze_db = self.option_stream_bronze_db
+
+                if option_stream_bronze_db is not None:
 
                     def process_option_stream() -> dict[str, object] | None:
                         result = self._process_live_option_stream_bronze_on_connection(
                             conn,
-                            bronze_path=self.option_stream_bronze_db,
+                            bronze_path=option_stream_bronze_db,
                         )
                         if (
                             result["bronze_migrated"]
@@ -4630,9 +4623,7 @@ class MedallionCaptureConsumer:
                             }
                         ]
                     latest_registry_session = (
-                        latest_completed_regular_session_date(
-                            self.trading_calendar, datetime.now(UTC)
-                        )
+                        latest_completed_regular_session_date(self.trading_calendar, datetime.now(UTC))
                         if self.trading_calendar is not None
                         else None
                     )
@@ -4950,11 +4941,7 @@ def configured_consumer(
     ]
     decision_context_underlyings = tuple(
         sorted(
-            {
-                symbol
-                for strategy_id in active_strategy_ids
-                for symbol in configured.strategies[strategy_id].underlyings
-            }
+            {symbol for strategy_id in active_strategy_ids for symbol in configured.strategies[strategy_id].underlyings}
         )
     )
     if settings.evidence_policy.enabled and len(active_strategy_ids) > 1:
