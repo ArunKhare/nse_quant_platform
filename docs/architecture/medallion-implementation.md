@@ -787,8 +787,10 @@ The bounded `MedallionCaptureConsumer.run_once()` path and the continuous
 The native one-shot path opens the separate reference Silver connection only
 for an active governed session and closes it in a `finally` block. A failed RBI
 assessment cannot be used to create a new surface recording: the recording
-requires the exact assessment pin. Per-family failures are retained as explicit
-failed outcomes and do not prevent later families, context fail-closed
+requires the exact assessment pin. If the governed calendar is unavailable,
+the owner deactivates the previous active-instrument scope before downstream
+Gold or context readers can select it. Per-family failures are retained as
+explicit failed outcomes and do not prevent later families, context fail-closed
 evaluation, coverage, or outbox reconciliation from running.
 
 The six-family context is complete only when these exact members are present:
