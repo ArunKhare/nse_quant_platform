@@ -764,3 +764,54 @@ migration. The IV regime classifier, Milestone 2 workflow, dashboard and
 remaining ParquetWarehouse consumers still require separate migration and
 acceptance. No consumer may use the legacy store as an implicit fallback.
 
+
+
+## 11. Bounded owner pass and source-to-context orchestration
+
+The bounded `MedallionCaptureConsumer.run_once()` path and the continuous
+`run_forever()` path share the same source-to-context ordering. A bounded pass:
+
+1. Drains only sealed, audited capture sessions and normalizes admitted candle
+   observations into Silver.
+2. Reconciles the active instrument registry from successful source lineage.
+3. Imports the configured India VIX history and, when the governed NSE session
+   is open and native-surface underlyings are configured, acquires the RBI
+   reference observation, freezes the session rate, resolves native reference
+   artifacts and records the newest exact native surface cohort.
+4. Runs warmup, Spot Features, Multi-Timeframe, HAR-RV, Institutional Regime
+   and VRP Gold builders.
+5. Migrates and normalizes option-stream observations, builds Option Chain Gold,
+   and then attempts the atomic six-family decision-context publication.
+6. Runs Gold coverage and decision-context outbox reconciliation.
+
+The native one-shot path opens the separate reference Silver connection only
+for an active governed session and closes it in a `finally` block. A failed RBI
+assessment cannot be used to create a new surface recording: the recording
+requires the exact assessment pin. Per-family failures are retained as explicit
+failed outcomes and do not prevent later families, context fail-closed
+evaluation, coverage, or outbox reconciliation from running.
+
+The six-family context is complete only when these exact members are present:
+`spot_features`, `multi_timeframe`, `har_rv`, `vrp`,
+`institutional_regime`, and `option_chain`. Context publication verifies
+immutable member identities and audit lineage; configured freshness policy is
+evaluated before publication. An incomplete or stale set is blocked, never
+replaced by a synthetic member. Context publication and every upstream
+artifact retain `decision_eligibility_asserted=false`; this work does not
+authorize paper or live order execution.
+
+Targeted regression coverage:
+
+```powershell
+pytest -q tests/data_platform/test_medallion_instrument_registry.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_mtf_policy_review.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_freshness.py
+```
+
+The integration tests exercise real journal ingestion and Silver normalization,
+the bounded owner cycle's failure isolation, active-session RBI/native-reference/
+surface orchestration, and fail-closed context behavior when source-produced
+Gold members are incomplete. They do not substitute synthetic schedule rows or
+mocked publication receipts for a successful all-six-family production
+acceptance run. Production acceptance still requires a controlled NSE-session
+replay with complete, independently verified source histories and native
+option-surface captures, followed by Windows restart/recovery and relay-receipt
+verification. No live execution authorization is implied.
