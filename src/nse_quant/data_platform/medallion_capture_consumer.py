@@ -4526,8 +4526,9 @@ class MedallionCaptureConsumer:
                     "instrument_registry",
                     lambda: self._refresh_instrument_processing_registry(conn),
                 )
-                if registry_cycle_ok and outcomes[-1].get("status") != "BLOCKED":
-                    self._instrument_registry_initialized = True
+                self._instrument_registry_initialized = (
+                    registry_cycle_ok and outcomes[-1].get("status") != "BLOCKED"
+                )
                 run_cycle("india_vix_history", lambda: self._run_india_vix_history_import_cycle(conn))
                 run_cycle("analytics_warmup", lambda: self._run_warmup_cycle(conn))
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
