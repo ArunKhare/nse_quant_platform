@@ -905,3 +905,36 @@ uv run pytest -q tests/data_platform/test_medallion_decision_context_acceptance.
 uv run ruff check scripts/inspect/verify_medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py tests/data_platform/test_medallion_decision_context_acceptance.py tests/data_platform/test_medallion_decision_context_relay.py
 uv run mypy scripts/inspect/verify_medallion_decision_context.py
 ```
+
+## 14. Read-only source inventory before controlled replay
+
+`scripts/inspect/inspect_medallion_decision_context_sources.py` provides a
+read-only inventory of the known Silver source tables and six-family Gold
+publication tables for one canonical underlying. It reports table presence,
+row counts, scoped counts where the schema has a symbol/underlying key, latest
+source/publication timestamp where defined, and rows that assert decision
+eligibility.
+
+Run it against a closed or otherwise safe-to-read Medallion database snapshot:
+
+```powershell
+uv run python scripts/inspect/inspect_medallion_decision_context_sources.py \
+  --medallion-db "D:\\path\\to\\medallion.duckdb" \
+  --symbol NIFTY
+```
+
+The report is explicitly `INVENTORY_ONLY`: a present/non-empty table does
+not prove complete session grids, sufficient history, valid source lineage,
+freshness, or successful family publication. The inventory does not open the
+separate reference Silver database, run builders, initialize schemas, or mutate
+the owner store. In particular, it must be paired with the governed warmup and
+source-lineage checks and the acceptance verifier; it cannot accept Point 2.
+All reported safety fields remain non-authorizing.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_decision_context_source_inventory.py
+uv run ruff check scripts/inspect/inspect_medallion_decision_context_sources.py tests/data_platform/test_medallion_decision_context_source_inventory.py
+uv run mypy scripts/inspect/inspect_medallion_decision_context_sources.py
+```
