@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.core.settings import MedallionWarmupPolicySettings, MedallionWarmupSettings
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
@@ -1301,3 +1302,96 @@ def test_run_once_continues_gold_context_and_outbox_after_family_failure(tmp_pat
     assert outcomes[0]["status"] == "SPOT_FEATURES_FAILED"
     assert outcomes[0]["reason"] == "spot source unavailable"
     assert calls == ["mtf", "har_rv", "regime", "vrp", "context", "coverage", "outbox"]
+
+
+def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_incomplete(tmp_path):
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    calendar = NSETradingCalendar()
+    now = datetime.now(UTC)
+    local_day = now.astimezone().date()
+    sessions = calendar.sessions_between(local_day - timedelta(days=30), local_day)
+    completed = [session for session in sessions if session.closes_at.astimezone(UTC) <= now]
+    assert completed
+    session = completed[-1]
+    capture_provider_candles(
+        journal_root=journal_root,
+        session_id="source-to-context-real-capture",
+        candles=[
+            {
+                "date": session.opens_at + timedelta(minutes=60),
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 1250,
+                "oi": 0,
+                "symbol": "NIFTY",
+                "interval": "1m",
+                "instrument_token": 256265,
+            }
+        ],
+        symbol="NIFTY",
+        instrument_token=256265,
+        actor_id="kite_stream",
+        code_revision="source-to-context-test",
+    )
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.trading_calendar = calendar
+    consumer.decision_context_underlyings = ("NIFTY",)
+    consumer.warmup_settings = MedallionWarmupSettings(
+        enabled=True,
+        evaluation_interval_seconds=60,
+        max_instruments_per_cycle=1,
+        policies=[
+            MedallionWarmupPolicySettings(
+                policy_id="mtf-nifty-source-context-test",
+                policy_version="1.0.0",
+                analytics_family="multi_timeframe_trend",
+                timeframe="15m",
+                minimum_observations=1,
+                minimum_window_seconds=60,
+                maximum_age_seconds=86400,
+                maximum_gap_seconds=86400,
+            ),
+            MedallionWarmupPolicySettings(
+                policy_id="har-nifty-source-context-test",
+                policy_version="1.0.0",
+                analytics_family="realized_volatility",
+                timeframe="1d",
+                minimum_observations=1,
+                minimum_window_seconds=60,
+                maximum_age_seconds=86400,
+                maximum_gap_seconds=86400,
+            ),
+        ],
+    )
+
+    outcomes = consumer.run_once()
+    assert any(item.get("status") == "INGESTED" for item in outcomes)
+    context = [item for item in outcomes if item.get("family") == "decision_context"]
+    assert len(context) == 1
+    assert context[0]["status"] == "BLOCKED"
+    assert context[0]["decision_eligibility_asserted"] is False
+    assert set(context[0]["missing_member_families"]) == {
+        "spot_features",
+        "multi_timeframe",
+        "har_rv",
+        "vrp",
+        "institutional_regime",
+        "option_chain",
+    }
+
+    conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
+    try:
+        assert conn.execute('SELECT count(*) FROM gold.decision_context_bundles').fetchone() == (0,)
+        assert conn.execute('SELECT count(*) FROM medallion_audit.decision_context_outbox').fetchone() == (0,)
+        assert conn.execute(
+            "SELECT count(*) FROM silver.market_candles_1m WHERE symbol='NIFTY' AND instrument_token=256265"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT count(*) FROM medallion_audit.capture_session_receipts "
+            "WHERE capture_session_id='source-to-context-real-capture'"
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
