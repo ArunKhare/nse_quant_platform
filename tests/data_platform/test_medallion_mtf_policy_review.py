@@ -177,7 +177,7 @@ def test_mtf_policy_review_reports_all_four_timeframes_without_mutation() -> Non
 def test_mtf_policy_review_surfaces_incomplete_session_as_source_quality_failure() -> None:
     calendar = NSETradingCalendar()
     sessions = calendar.sessions_between(date(2026, 10, 20), date(2026, 12, 4))
-    conn, calendar, as_of = _review_store(omit_session_minute=(sessions[-1].session_date, 300))
+    conn, calendar, as_of = _review_store(omit_session_minute=(sessions[-2].session_date, 300))
     try:
         report = build_mtf_policy_review(
             conn,
