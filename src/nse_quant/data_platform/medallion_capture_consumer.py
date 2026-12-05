@@ -4511,16 +4511,10 @@ class MedallionCaptureConsumer:
                 run_cycle("instrument_registry", lambda: self._refresh_instrument_processing_registry(conn))
                 self._instrument_registry_initialized = True
                 run_cycle("india_vix_history", lambda: self._run_india_vix_history_import_cycle(conn))
-                run_cycle(
-                    "native_surface_inputs",
-                    lambda: self._run_native_surface_inputs_once(conn),
-                )
                 run_cycle("analytics_warmup", lambda: self._run_warmup_cycle(conn))
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
                 run_cycle("multi_timeframe", lambda: self._run_multi_timeframe_gold_cycle(conn))
                 run_cycle("har_rv", lambda: self._run_har_rv_gold_cycle(conn))
-                run_cycle("institutional_regime", lambda: self._run_institutional_regime_gold_cycle(conn))
-                run_cycle("vrp", lambda: self._run_vrp_gold_cycle(conn))
                 if self.option_stream_bronze_db is not None:
                     def process_option_stream() -> dict[str, object] | None:
                         result = self._process_live_option_stream_bronze_on_connection(
@@ -4537,6 +4531,12 @@ class MedallionCaptureConsumer:
                         return None
 
                     run_cycle("option_stream", process_option_stream)
+                run_cycle(
+                    "native_surface_inputs",
+                    lambda: self._run_native_surface_inputs_once(conn),
+                )
+                run_cycle("institutional_regime", lambda: self._run_institutional_regime_gold_cycle(conn))
+                run_cycle("vrp", lambda: self._run_vrp_gold_cycle(conn))
                 run_cycle("decision_context", lambda: self._run_decision_context_cycle(conn))
                 run_cycle("gold_coverage", lambda: self._run_gold_coverage_cycle(conn))
                 run_cycle("decision_context_outbox", lambda: self._run_decision_context_outbox_cycle(conn))
