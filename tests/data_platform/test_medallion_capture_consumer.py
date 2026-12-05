@@ -12,6 +12,7 @@ from typing import Any, cast
 import duckdb
 import pytest
 
+from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.core.settings import MedallionWarmupPolicySettings, MedallionWarmupSettings
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
@@ -1309,7 +1310,7 @@ def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_
     journal_root.mkdir(parents=True)
     calendar = NSETradingCalendar()
     now = datetime.now(UTC)
-    local_day = now.astimezone().date()
+    local_day = now.astimezone(IST).date()
     sessions = calendar.sessions_between(local_day - timedelta(days=30), local_day)
     completed = [session for session in sessions if session.closes_at.astimezone(UTC) <= now]
     assert completed
@@ -1349,7 +1350,7 @@ def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_
                 policy_version="1.0.0",
                 analytics_family="multi_timeframe_trend",
                 timeframe="15m",
-                minimum_observations=1,
+                minimum_observations=16,
                 minimum_window_seconds=60,
                 maximum_age_seconds=86400,
                 maximum_gap_seconds=86400,
@@ -1359,7 +1360,7 @@ def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_
                 policy_version="1.0.0",
                 analytics_family="realized_volatility",
                 timeframe="1d",
-                minimum_observations=1,
+                minimum_observations=274,
                 minimum_window_seconds=60,
                 maximum_age_seconds=86400,
                 maximum_gap_seconds=86400,
