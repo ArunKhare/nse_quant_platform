@@ -736,3 +736,57 @@ consumer inventory, rollback rehearsal, or consumer sign-off was available in
 this audit. Keep the legacy publication implementation and rollback path
 until those are explicitly reconciled; do not disable publication, remove the
 writer, or retire the transitional store on this evidence alone.
+
+
+## Legacy API consumer disposition — repository call-site audit
+
+The targeted source and entry-point review distinguishes the retained adapters
+from the active capture writer:
+
+- **Active legacy writer:** `src/nse_quant/market_data/kite_stream.py` owns
+  the operational-store-backed market-state JSON, Parquet-history and optional
+  legacy Quack publication. The path is gated by the transitional store; its
+  capture-only mode bypasses this publication.
+- **Supported non-replay paper loop:**
+  `scripts/run_paper_loop.py` sets its market-data provider to `None`, uses
+  the receipt-confirmed Medallion decision-context cache, and constructs
+  `PersistedChainSnapshotProvider` only inside the isolated replay branch.
+  Its native IV30 Quack reader is a separate service and slot.
+- **Snapshot history adapter:** the concrete
+  `open_market_state_snapshot_store` call sites found in the reviewed tree
+  are in `tests/market_data/test_market_state_history.py`. These exercise
+  historical feature/evidence replay and refresh behavior; no production
+  construction was found in the reviewed paper-loop, dashboard or operational
+  entry points.
+- **Published snapshot facade:**
+  `PublishedMarketStateProvider` and
+  `read_published_market_state_payload` are exercised by
+  `tests/market_data/test_market_state_process_integration.py` and
+  `tests/market_data/test_market_state_consumer.py`; no production construction
+  was found in the reviewed entry points.
+- **Legacy Quack read boundary:**
+  `read_market_state_snapshot` is covered by the market-state Quack unit and
+  integration tests. The separate `market_snapshot_slot` read contract is
+  exercised by `tests/market_data/test_market_snapshot_service.py` and the
+  corresponding Quack boundary tests; no production reader was found in the
+  reviewed entry points.
+- **Dashboard and operational status:** the reviewed
+  `src/nse_quant/ui/dash_app.py`, `src/nse_quant/ops/live_snapshot.py` and
+  `scripts/run_dashboard.py` contain no legacy market-state snapshot or Quack
+  reader references; the dashboard's supported context/status path is
+  documented separately in the migration plan.
+
+The repository's `scripts/README.md` contained stale startup instructions
+claiming that the paper loop consumed `market_state_v1`, that the independent
+option-stream sidecar worker should be started alongside it, and that a fresh
+legacy snapshot was mandatory. Those instructions have been corrected to
+reflect the receipt-confirmed Medallion paper-loop path, the unified owner, and
+the remaining capture/rollback gates.
+
+This is a targeted review of the named runtime, dashboard, operational,
+market-data and migration entry points plus the cited tests—not a claim that
+all 1,863 repository paths, deployment overlays, operator machines or external
+consumers have been exhaustively inspected. The external-consumer and effective
+configuration gaps remain open. Consequently, the legacy writer, publication
+contracts and rollback capability remain retained; no API or runtime code is
+removed by this audit.
