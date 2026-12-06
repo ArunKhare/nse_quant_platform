@@ -65,12 +65,10 @@ def configured_database_specs() -> list[tuple[str, Path]]:
             operational_store_path(OperationalStore.MARKET_DATA),
         ),
         ("option_stream_live_bronze", option_stream_bronze_path(settings)),
-        (
-            "option_stream_silver",
-            Path(settings.medallion.silver.root_path).expanduser()
-            / "option_stream"
-            / "option_stream_silver.duckdb",
-        ),
+        # Option-stream Silver is already owned by the unified Medallion
+        # database. The old standalone path is a transitional sidecar and must
+        # not be treated as the configured target merely because it is absent.
+        ("option_stream_silver", owner_db),
         (
             "option_stream_gold",
             Path(settings.medallion.gold.root_path).expanduser()
@@ -343,6 +341,26 @@ def build_inventory(
         else:
             entries.append(_inventory_artifact_root(family, path, metadata))
     by_family = {item["family"]: item for item in entries}
+
+    # Several logical datasets can share the single configured Medallion
+    # database. Report that physical relationship explicitly instead of
+    # making a missing legacy sidecar look like a missing target dataset.
+    paths_by_family: dict[str, list[str]] = {}
+    for item in entries:
+        if item.get("status") == "INSPECTED" and item.get("path"):
+            paths_by_family.setdefault(str(Path(item["path"]).resolve()), []).append(
+                str(item["family"])
+            )
+    for item in entries:
+        if item.get("status") == "INSPECTED" and item.get("path"):
+            related = sorted(paths_by_family[str(Path(item["path"]).resolve())])
+            item["physical_store_families"] = related
+            item["storage_layout"] = (
+                "SHARED_UNIFIED_MEDALLION_DATABASE"
+                if "black76_gold" in related and len(related) > 1
+                else "DEDICATED_DATABASE"
+            )
+
     missing = sorted(set(required_families) - set(by_family))
     unresolved = sorted(
         family for family, item in by_family.items()
