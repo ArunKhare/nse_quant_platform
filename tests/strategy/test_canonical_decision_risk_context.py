@@ -147,7 +147,7 @@ def test_actual_run_once_risk_call_uses_institutional_evidence_not_legacy_local(
     assert captured[-1]["current_regime"] == "UNKNOWN"
 
 
-def test_actual_risk_method_rejects_before_reading_configured_limits():
+def test_actual_risk_method_uses_static_fallback_only_after_profile_allowlist():
     method = loop_method("_apply_regime_limits")
     method.returns = None
     for argument in (*method.args.posonlyargs, *method.args.args, *method.args.kwonlyargs):
@@ -159,15 +159,34 @@ def test_actual_risk_method_rejects_before_reading_configured_limits():
     }
     module = ast.fix_missing_locations(ast.Module(body=[method], type_ignores=[]))
     exec(compile(module, "actual_apply_regime_limits", "exec"), namespace)
+
+    profile = SimpleNamespace(
+        regime_policy=SimpleNamespace(
+            allowed_regimes={LABEL},
+            blocked_regimes=set(),
+        )
+    )
+    configured_limits = SimpleNamespace(
+        max_lots_per_order=1,
+        max_open_positions=1,
+        max_notional_exposure=100000.0,
+        max_portfolio_vega=1000.0,
+        max_daily_loss=1000.0,
+    )
+    settings = SimpleNamespace(
+        get_strategy_profile=lambda _strategy_id: profile,
+        get_effective_risk_settings=lambda _strategy_id: configured_limits,
+    )
     payload = policy()
     payload["selection_status"] = "STALE"
-    limits = namespace["_apply_regime_limits"](SimpleNamespace(), current_regime=LABEL, regime_policy=payload)
-    assert not limits.allowed and limits.reason == "policy_not_ready"
-    for field in (
-        "max_lots_per_order",
-        "max_open_positions",
-        "max_notional_exposure",
-        "max_portfolio_vega",
-        "max_daily_loss",
-    ):
-        assert getattr(limits, field) == 0
+    limits = namespace["_apply_regime_limits"](
+        SimpleNamespace(settings=settings),
+        current_regime=LABEL,
+        regime_policy=payload,
+    )
+
+    assert limits.allowed is True
+    assert limits.reason == "STATIC_CONFIGURED_FALLBACK"
+    assert limits.max_lots_per_order == configured_limits.max_lots_per_order
+    assert limits.max_open_positions == configured_limits.max_open_positions
+    assert limits.max_notional_exposure == configured_limits.max_notional_exposure
