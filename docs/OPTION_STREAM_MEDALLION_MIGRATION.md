@@ -595,9 +595,8 @@ The read-only inventory now reports the known legacy source-table to
 preservation-codec relationships under the `legacy_market_data` entry:
 `main.daily_rv_observations` (two distinct RV snapshot codecs),
 `main.underlying_iv_observations` (legacy underlying-IV snapshot codec),
-and `main.option_stream` / `main.spot_candles` (legacy market snapshot
-codec). It includes the observed table row counts and columns when those
-tables exist. The legacy market-table snapshot codec is not the separate
+as legacy SQL source tables, with observed row counts and columns when they
+exist. The legacy market-table snapshot codec is not the separate
 `immutable_market_state_snapshots` family; that family remains unresolved.
 
 This is source discovery, not proof that the corresponding Bronze target
