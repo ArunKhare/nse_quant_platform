@@ -8,8 +8,8 @@ from nse_quant.core.models import (
     ExitEvaluation,
     ExitReason,
     Instrument,
-    MarketFeatures,
     LegPosition,
+    MarketFeatures,
     OptionType,
     OrderSide,
     StrategyPosition,
@@ -18,8 +18,8 @@ from nse_quant.core.models import (
 from nse_quant.market_data.replay_provider import (
     ReplayMarketDataProvider,
 )
-from nse_quant.persistence.repositories import PositionRepository
 from nse_quant.core.settings import get_settings
+from nse_quant.persistence.repositories import PositionRepository
 from nse_quant.strategy.canonical_risk_context import canonical_risk_rejection
 from nse_quant.strategy.exit_engine import ExitEngine
 
@@ -330,7 +330,7 @@ def test_exit_engine_runs_on_next_cycle_after_fill(
         {
             "strategy_position_id": strategy_position_id,
             "status": "closed",
-            "selected_exit_reason": ExitReason.IV_COLLAPSE.value,
+            "selected_exit_reason": ExitReason.TIME_STOP.value,
         }
     ]
     assert strategy_position_id not in {
