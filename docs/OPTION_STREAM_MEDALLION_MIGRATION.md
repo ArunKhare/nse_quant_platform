@@ -150,7 +150,13 @@ The standalone native-IV30 Bronze writer remains active in
 `kite_stream` as a transitional duplicate capture path. The Medallion owner's
 S2 surface recording/replay path now consumes the unified Bronze recording
 contract through the exact-pinned owner reader; the owner-side paper transport
-also publishes the verified receipt from this unified path. The sidecar writer
+also publishes the verified receipt from this unified path.
+The owner initializes the S2 surface Silver recorder only when native surface
+underlyings are configured. Generic Medallion startup still creates the
+independent native-IV30 surface schedule used by downstream workflows, but does
+not initialize the S2 recorder or validate its writer identity when the
+capability is disabled. Enabling native surface capture initializes the audited
+S2 table on the unified owner connection before recording begins. The sidecar writer
 is not yet retired because its capture/configuration cleanup and operational
 rollback acceptance are separate migration work. Do not remove its writer
 until the remaining consumers and rollback path are explicitly reconciled.
