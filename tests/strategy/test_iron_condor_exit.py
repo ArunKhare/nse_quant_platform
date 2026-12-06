@@ -125,6 +125,24 @@ def test_target_profit_does_not_trigger_at_entry():
     assert "TARGET_PROFIT" not in evaluation.triggered_reasons
 
 
+
+def test_time_stop_uses_elapsed_holding_days_not_days_to_expiry():
+    proposal = _proposal()
+    position = _strategy_position(proposal)
+    features = _features(proposal.expiry)
+    position.opened_at = features.ts - timedelta(days=21)
+
+    evaluation = ExitEngine().evaluate(
+        proposal=proposal,
+        strategy_position=position,
+        leg_positions=[],
+        features=features,
+    )
+
+    assert evaluation.details["days_to_expiry"] == 1
+    assert evaluation.details["holding_days"] == 21
+    assert ExitReason.TIME_STOP in evaluation.triggered_reasons
+
 def test_target_profit_triggers_at_remaining_credit_target():
     proposal = _proposal()
     position = _strategy_position(proposal)
