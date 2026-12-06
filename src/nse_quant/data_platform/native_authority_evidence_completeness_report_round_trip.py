@@ -84,7 +84,7 @@ def round_trip_authority_evidence_completeness_report(
         "decision_eligibility_asserted": False,
     }
     return {
-        "round_tripped": True,
+        "round_tripped": round_tripped,
         "version": VERSION,
         "round_trip_fingerprint": hashlib.sha256(_canonical_bytes(round_tripped)).hexdigest(),
         "decision_eligibility_asserted": False,

@@ -418,6 +418,22 @@ class DecisionLoop:
         market_events: list[Any] | None = None,
         market_event_state: dict[int, Any] | None = None,
     ) -> dict[str, Any]:
+        """Run one cycle and return a stable result shape on every exit path."""
+        result = self._run_once(
+            as_of=as_of,
+            market_events=market_events,
+            market_event_state=market_event_state,
+        )
+        result.setdefault("position_outcomes", [])
+        return result
+
+    def _run_once(
+        self,
+        as_of: datetime | None = None,
+        *,
+        market_events: list[Any] | None = None,
+        market_event_state: dict[int, Any] | None = None,
+    ) -> dict[str, Any]:
         decision_ts = as_of or datetime.now(UTC)
         if decision_ts.tzinfo is None or decision_ts.utcoffset() is None:
             raise ValueError("decision_loop_as_of_must_be_timezone_aware")

@@ -84,7 +84,7 @@ def reconcile_authority_evidence_completeness_report(
         "decision_eligibility_asserted": False,
     }
     return {
-        "reconciled": True,
+        "reconciled": reconciled,
         "version": VERSION,
         "reconciliation_fingerprint": hashlib.sha256(_canonical_bytes(reconciled)).hexdigest(),
         "decision_eligibility_asserted": False,
