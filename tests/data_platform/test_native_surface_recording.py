@@ -683,6 +683,7 @@ def _unified_surface_case(tmp_path: Path):
         poll_seconds=0.01,
     )
     outcomes = consumer.run_once()
+    consumer.native_surface_underlyings = ("NIFTY",)
     ingested = [item for item in outcomes if item.get("status") == "INGESTED"]
     assert len(ingested) == 4
 
