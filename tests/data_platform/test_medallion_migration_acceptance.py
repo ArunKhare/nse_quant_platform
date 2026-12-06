@@ -185,3 +185,24 @@ def test_acceptance_fails_closed_on_lineage_exceptions(tmp_path: Path) -> None:
             tmp_path / "acceptance.json",
         )
     assert not (tmp_path / "backups").exists()
+
+
+def test_acceptance_rejects_target_only_option_stream_analytics(tmp_path: Path) -> None:
+    inventory, paths = _complete_inventory(tmp_path)
+    inventory_path = tmp_path / "inventory.json"
+    reconciliation_path = tmp_path / "reconciliation.json"
+    reconciliation = _reconciliation(paths)
+    reconciliation["option_stream_silver_gold"]["target_only_silver_revisions"] = [
+        "unexpected-target-revision"
+    ]
+    _write_report(inventory_path, inventory)
+    _write_report(reconciliation_path, reconciliation)
+
+    with pytest.raises(ValueError, match="MD2_LINEAGE_EXCEPTION"):
+        accept(
+            inventory_path,
+            reconciliation_path,
+            tmp_path / "backups",
+            tmp_path / "restores",
+            tmp_path / "acceptance.json",
+        )
