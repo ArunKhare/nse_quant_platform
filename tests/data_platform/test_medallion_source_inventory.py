@@ -155,9 +155,21 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
         '{"capture_session_id":"session-001"}\n',
         encoding="utf-8",
     )
+    market_state_root = tmp_path / "market_state"
+    (market_state_root / "snapshots").mkdir(parents=True)
+    (market_state_root / "history" / "manifests").mkdir(parents=True)
+    (market_state_root / "latest.json").write_text(
+        '{"schema_version":"market_state_v1"}\n',
+        encoding="utf-8",
+    )
+    (market_state_root / "snapshots" / "snapshot-001.json").write_text(
+        '{"schema_version":"market_state_v1"}\n',
+        encoding="utf-8",
+    )
     settings = SimpleNamespace(
         medallion=SimpleNamespace(
-            bronze=SimpleNamespace(root_path=tmp_path / "bronze")
+            root_path=tmp_path / "medallion",
+            bronze=SimpleNamespace(root_path=tmp_path / "bronze"),
         )
     )
     monkeypatch.setattr(
@@ -166,7 +178,10 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     )
 
     roots = configured_artifact_root_specs()
-    assert roots == [("kite_capture_journal", journal_root)]
+    assert roots == [
+        ("kite_capture_journal", journal_root),
+        ("immutable_market_state_snapshots", market_state_root),
+    ]
 
     report = build_inventory(
         [],
@@ -187,11 +202,17 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     )
 
     assert report["source_scope_complete"] is True
-    entry = report["databases_and_roots"][0]
-    assert entry["family"] == "kite_capture_journal"
-    assert entry["status"] == "INSPECTED"
-    assert entry["file_count"] == 1
-    assert entry["files"][0]["relative_path"] == "session-001/session_start.json"
+    entries = {item["family"]: item for item in report["databases_and_roots"]}
+    journal_entry = entries["kite_capture_journal"]
+    assert journal_entry["status"] == "INSPECTED"
+    assert journal_entry["file_count"] == 1
+    assert journal_entry["files"][0]["relative_path"] == "session-001/session_start.json"
+    market_state_entry = entries["immutable_market_state_snapshots"]
+    assert market_state_entry["status"] == "INSPECTED"
+    assert market_state_entry["file_count"] == 2
+    assert {
+        item["relative_path"] for item in market_state_entry["files"]
+    } == {"latest.json", "snapshots/snapshot-001.json"}
     assert report["migration_authorization"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
