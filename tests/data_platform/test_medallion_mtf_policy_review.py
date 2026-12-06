@@ -128,6 +128,7 @@ def test_mtf_policy_review_reports_all_four_timeframes_without_mutation() -> Non
         before_rows = conn.execute("SELECT count(*) FROM silver.market_candles_1m").fetchone()
         settings = get_settings()
         warmup_before = settings.medallion.warmup.model_dump(mode="json")
+        policy_activation_before = settings.medallion.warmup.enabled
 
         report = build_mtf_policy_review(
             conn,
@@ -140,7 +141,7 @@ def test_mtf_policy_review_reports_all_four_timeframes_without_mutation() -> Non
         assert report["review_reason"] is None
         assert report["timeframes"] == ["1m", "15m", "60m", "4h"]
         assert report["active_instrument_count"] == 1
-        assert report["policy_activation_enabled"] is False
+        assert report["policy_activation_enabled"] is policy_activation_before
         assert report["policy_activation_changed"] is False
         assert report["checkpoint_writes"] == 0
         assert report["gold_initialization_or_publication"] is False
