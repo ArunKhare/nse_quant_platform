@@ -261,6 +261,7 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
 
+
 def test_captured_rv_remains_unresolved_without_a_native_source_contract() -> None:
     report = build_inventory([], [], ("captured_rv",))
 
