@@ -122,13 +122,18 @@ def configured_database_specs() -> list[tuple[str, Path]]:
 
 
 def configured_artifact_root_specs() -> list[tuple[str, Path]]:
-    """Resolve capture-journal roots from the same settings used by the consumer."""
+    """Resolve capture and market-state artifact roots from active settings."""
     settings = get_settings()
+    data_root = Path(settings.medallion.root_path).expanduser().parent
     return [
         (
             "kite_capture_journal",
             Path(settings.medallion.bronze.root_path).expanduser() / "journals",
-        )
+        ),
+        (
+            "immutable_market_state_snapshots",
+            data_root / "market_state",
+        ),
     ]
 
 
