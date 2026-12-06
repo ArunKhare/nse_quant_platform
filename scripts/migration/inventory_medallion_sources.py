@@ -276,8 +276,8 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         }
         contracts = []
         for contract in LEGACY_SOURCE_CONTRACTS:
-            table_names = contract["source_table"].split("; ")
-            observed = [observed_tables.get(name) for name in table_names]
+            source_table_names = contract["source_table"].split("; ")
+            observed = [observed_tables.get(name) for name in source_table_names]
             contracts.append(
                 {
                     **contract,
@@ -288,7 +288,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                             "row_count": item["row_count"] if item is not None else None,
                             "columns": item["columns"] if item is not None else [],
                         }
-                        for name, item in zip(table_names, observed, strict=True)
+                        for name, item in zip(source_table_names, observed, strict=True)
                     ],
                     "source_table_status": (
                         "INSPECTED"
