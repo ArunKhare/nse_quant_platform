@@ -141,21 +141,23 @@ def main(argv: list[str] | None = None) -> int:
         actor=args.actor,
         code_revision=args.code_revision,
     )
-    with owner._owner_lock(), duckdb.connect(str(resolved_owner)) as target:
-        # Recheck the source and owner hashes after acquiring the owner lock.
+    with owner._owner_lock():
+        # Recheck the source and owner hashes under the owner lock, before
+        # opening the target writable (which may itself update DuckDB metadata).
         _load_and_validate_inventory(
             inventory_path,
             source_bronze=resolved_sources[0],
             source_silver=resolved_sources[1],
             owner_db=resolved_owner,
         )
-        report = migrate_native_iv30_sidecars(
-            resolved_sources[0],
-            resolved_sources[1],
-            target,
-            actor_id=args.actor,
-            code_revision=args.code_revision,
-        )
+        with duckdb.connect(str(resolved_owner)) as target:
+            report = migrate_native_iv30_sidecars(
+                resolved_sources[0],
+                resolved_sources[1],
+                target,
+                actor_id=args.actor,
+                code_revision=args.code_revision,
+            )
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     temporary.write_text(
