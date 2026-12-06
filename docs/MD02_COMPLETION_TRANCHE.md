@@ -97,7 +97,7 @@ The source files are never opened writable. A changed source hash, missing audit
 
 ### 2.3 Cross-family reconciliation
 
-`scripts/migration/reconcile_medallion_source_families.py` combines the read-only option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity, and native IV30 source/target reconciliation. It compares exact Bronze event/envelope/payload identities and migration receipts, verifies source clocks and audit jobs, compares legacy/unified option-stream Silver observations and Gold feature values (excluding only target-specific audit job IDs and wall-clock recording timestamps), and verifies native IV30 recording fingerprints and old/new S2 surface replay results.
+`scripts/migration/reconcile_medallion_source_families.py` combines the read-only option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity, and native IV30 source/target reconciliation. It compares exact Bronze event/envelope/payload identities and migration receipts, verifies source clocks and audit jobs, compares legacy/unified option-stream Silver observations and Gold feature values (excluding only target-specific audit job IDs and wall-clock recording timestamps), and requires bidirectional equality of Silver revision and Gold feature-set revision identities, including no target-only revisions or target Gold orphans. It also verifies native IV30 recording fingerprints and old/new S2 surface replay results.
 
 ```powershell
 uv run python scripts/migration/reconcile_medallion_source_families.py `
@@ -195,7 +195,7 @@ uv run pytest -q
 git diff --check
 ```
 
-The new regression tests cover native IV30 Bronze/Silver migration, source-store immutability, exact target surface replay and idempotent rerun; source inventory completeness; and option-stream Silver/Gold semantic parity between the legacy sidecar calculation and the unified owner. Audit job IDs and wall-clock recording timestamps are intentionally treated as new target provenance, not as market-result parity fields.
+The new regression tests cover native IV30 Bronze/Silver migration, source-store immutability, exact target surface replay and idempotent rerun; source inventory completeness; bidirectional option-stream Silver/Gold revision-set parity; and semantic parity between the legacy sidecar calculation and the unified owner. Audit job IDs and wall-clock recording timestamps are intentionally treated as new target provenance, not as market-result parity fields.
 
 ## 4. Post-implementation acceptance and operational gates
 
