@@ -879,12 +879,13 @@ class MedallionCaptureConsumer:
             store.verify_target()
             ledger = AuditLedger(conn)
             ledger.initialize()
-            initialize_native_surface(
-                conn,
-                actor_id=self.actor,
-                code_revision=self.code_revision,
-                medallion_owner=True,
-            )
+            if self.native_surface_underlyings:
+                initialize_native_surface(
+                    conn,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    medallion_owner=True,
+                )
             medallion_native_option_chain_silver.initialize_native_option_chain_silver(conn)
             initialize_market_candles_silver(conn)
             initialize_spot_features_gold(conn)
