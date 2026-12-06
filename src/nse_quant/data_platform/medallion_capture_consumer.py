@@ -2935,6 +2935,22 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol],
             ).fetchone()
+            previous_source_ids: set[str] = set()
+            if previous is not None:
+                try:
+                    previous_source_ids_raw = json.loads(str(previous[2] or "[]"))
+                except (TypeError, json.JSONDecodeError):
+                    previous_source_ids_raw = []
+                if isinstance(previous_source_ids_raw, list):
+                    previous_source_ids = {
+                        value for value in previous_source_ids_raw if isinstance(value, str)
+                    }
+            # Failed legacy schedule rows have no cohort identity or source pins.
+            # They are retryable state, not a published head that can conflict
+            # with a newly verified cohort at the same market timestamp.
+            previous_is_unpublished_failure = (
+                previous is not None and previous[0] is None and not previous_source_ids
+            )
             if previous is not None and previous[1] is not None:
                 if previous[1] > newest_market:
                     outcomes.append(
@@ -2948,16 +2964,12 @@ class MedallionCaptureConsumer:
                         }
                     )
                     continue
-                if cohort_id is not None and previous[1] == newest_market and previous[0] != cohort_id:
-                    try:
-                        previous_source_ids_raw = json.loads(str(previous[2] or "[]"))
-                    except (TypeError, json.JSONDecodeError):
-                        previous_source_ids_raw = []
-                    previous_source_ids = (
-                        {value for value in previous_source_ids_raw if isinstance(value, str)}
-                        if isinstance(previous_source_ids_raw, list)
-                        else set()
-                    )
+                if (
+                    cohort_id is not None
+                    and previous[1] == newest_market
+                    and previous[0] != cohort_id
+                    and not previous_is_unpublished_failure
+                ):
                     is_legacy_source_pin = previous[0] in cohort_source_ids
                     is_expiry_cohort_expansion = bool(previous_source_ids) and previous_source_ids < cohort_source_ids
                     if not is_legacy_source_pin and not is_expiry_cohort_expansion:
