@@ -248,7 +248,7 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
 def _competing_owner_attempt(
     journal_root: Path,
     medallion_root: Path,
-    result_queue: Any,
+    result_connection: Any,
 ) -> None:
     consumer = MedallionCaptureConsumer(
         journal_root=journal_root,
@@ -260,9 +260,11 @@ def _competing_owner_attempt(
     try:
         consumer.run_once()
     except MedallionOwnerAlreadyRunning:
-        result_queue.put("LOCKED")
+        result_connection.send("LOCKED")
     else:
-        result_queue.put("ACQUIRED")
+        result_connection.send("ACQUIRED")
+    finally:
+        result_connection.close()
 
 
 def test_consumer_requires_exclusive_process_owner_lock(tmp_path):
@@ -271,19 +273,29 @@ def test_consumer_requires_exclusive_process_owner_lock(tmp_path):
     first = _consumer(tmp_path, journal_root)
     second = _consumer(tmp_path, journal_root)
     context = get_context("spawn")
-    result_queue = context.Queue()
-    with first._owner_lock():
-        process = context.Process(
-            target=_competing_owner_attempt,
-            args=(journal_root, tmp_path / "medallion", result_queue),
-        )
-        process.start()
-        process.join(timeout=10)
-        assert not process.is_alive()
-        assert process.exitcode == 0
-        assert result_queue.get(timeout=2) == "LOCKED"
-    result_queue.close()
-    result_queue.join_thread()
+    result_connection, child_connection = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_competing_owner_attempt,
+        args=(journal_root, tmp_path / "medallion", child_connection),
+    )
+    try:
+        with first._owner_lock():
+            process.start()
+            child_connection.close()
+            # Read while the child is running. Joining before draining a
+            # multiprocessing.Queue can leave its feeder thread as a child
+            # shutdown dependency, making this lock test timing-sensitive.
+            assert result_connection.poll(30), "Competing owner did not report its lock result"
+            assert result_connection.recv() == "LOCKED"
+            process.join(timeout=10)
+            assert not process.is_alive()
+            assert process.exitcode == 0
+    finally:
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        result_connection.close()
+        child_connection.close()
     assert second.run_once() == []
 
 
