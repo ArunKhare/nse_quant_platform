@@ -66,7 +66,7 @@ Silver migration:
 - Persists the immutable observation in unified `silver.s2_surface_variants`, retaining the observation ID and digest, with a new unified audit job and source-to-target receipt.
 - Replays the migrated surface against unified Bronze/Silver and requires semantic result parity before reporting success.
 
-Run only after a completed source inventory and while the normal Medallion owner is stopped. The command acquires the same OS owner lock; it fails rather than writing concurrently with a running owner:
+Run only after the source inventory is complete and while **both** the normal Medallion owner and the `kite_stream` native-IV30 sidecar writer are stopped. The latter is still an active transitional writer; stopping only the Medallion owner does not make the source Bronze/Silver files stable. Keep both processes stopped through migration and the combined source-family reconciliation so the report hashes bind to one quiescent source snapshot. The command acquires the same OS owner lock; it fails rather than writing concurrently with a running owner. This is a temporary migration quiescence window, not authorization to remove or permanently disable either writer:
 
 The default sidecar paths below follow `NativeIV30StorePaths.from_settings`: `medallion.bronze.root_path/native_iv30/option_chain_bronze.duckdb` and `medallion.silver.root_path/native_iv30/surface_silver.duckdb`. With default settings these resolve beneath `data/medallion`; `TRADING_DATA_ROOT` rebases them beneath `<TRADING_DATA_ROOT>/medallion`. Use the actual resolved paths from the active settings when they differ.
 
