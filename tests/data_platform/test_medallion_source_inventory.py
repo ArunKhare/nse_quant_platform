@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 
-from scripts.migration.inventory_medallion_sources import build_inventory
+from scripts.migration.inventory_medallion_sources import (
+    build_inventory,
+    configured_artifact_root_specs,
+)
 
 
 def test_inventory_is_complete_only_when_every_required_family_is_declared_and_inspected(
@@ -138,3 +142,57 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     assert entries["option_stream_silver"]["file_sha256"] == entries["black76_gold"]["file_sha256"]
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
+
+def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    session = journal_root / "session-001"
+    session.mkdir(parents=True)
+    (session / "session_start.json").write_text(
+        '{"capture_session_id":"session-001"}\\n',
+        encoding="utf-8",
+    )
+    settings = SimpleNamespace(
+        medallion=SimpleNamespace(
+            bronze=SimpleNamespace(root_path=tmp_path / "bronze")
+        )
+    )
+    monkeypatch.setattr(
+        "scripts.migration.inventory_medallion_sources.get_settings",
+        lambda: settings,
+    )
+
+    roots = configured_artifact_root_specs()
+    assert roots == [("kite_capture_journal", journal_root)]
+
+    report = build_inventory(
+        [],
+        [
+            (
+                family,
+                path,
+                {
+                    "owner": "native_kite_capture",
+                    "writer": "kite_capture_cli",
+                    "readers": ["medallion_capture_consumer"],
+                    "writer_lock_status": "SESSION_EXCLUSIVE_CREATE",
+                },
+            )
+            for family, path in roots
+        ],
+        ("kite_capture_journal",),
+    )
+
+    assert report["source_scope_complete"] is True
+    entry = report["databases_and_roots"][0]
+    assert entry["family"] == "kite_capture_journal"
+    assert entry["status"] == "INSPECTED"
+    assert entry["file_count"] == 1
+    assert entry["files"][0]["relative_path"] == "session-001/session_start.json"
+    assert report["migration_authorization"] is False
+    assert report["writer_cutover_authorized"] is False
+    assert report["sidecar_retirement_authorized"] is False
+    assert report["decision_eligibility_asserted"] is False
+
