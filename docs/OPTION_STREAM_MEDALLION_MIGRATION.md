@@ -539,6 +539,48 @@ cutover/sidecar retirement. The operator must still supply complete
 source-family paths and ownership/reader/writer/lock evidence before the
 inventory can become a migration acceptance basis.
 
+## Legacy market-state publication and artifact inventory
+
+The `immutable_market_state_snapshots` inventory family is a filesystem
+artifact root, not a DuckDB database or a canonical Medallion dataset. Its
+configured path is the same path used by `kite_stream`:
+`Path(settings.medallion.root_path).expanduser().parent / "market_state"`.
+The inventory discovers this root alongside the configured Kite capture
+journal and hashes its files without interpreting their contents as migrated
+provider datasets.
+
+The current `kite_stream` owner still publishes:
+- `snapshots/*.json` plus `latest.json` through
+  `publish_market_state_snapshot`;
+- Parquet history datasets and `history/latest.json` through
+  `publish_market_state_history`;
+- optionally, the same current `market_state_v1` payload into the
+  `market_state_snapshot_slot` Quack service.
+
+This composite publication is not a clean source-only migration unit. The
+current JSON payload combines captured spot/option-chain state with calculated
+option features and spot features. Its Parquet history includes retained
+option-stream/IV history, legacy daily-RV observations, legacy daily market
+regimes and regime policies, in addition to candle history. Those calculated
+and legacy-derived components must not be copied into current Medallion Gold
+or treated as canonical provider observations. Only independently identified
+provider observations and explicitly approved capture-time RV records are
+within the migration boundary; the latter still has no identified producer.
+
+The live `run_paper_loop.py` path now explicitly uses receipt-confirmed
+six-family Medallion Gold context and does not open market-state snapshots or
+the transitional market-data database. The legacy read helpers and
+`PublishedMarketStateProvider` remain in the repository, with focused tests,
+but their presence alone does not establish a live paper-loop dependency.
+Other external/operator consumers and rollback requirements still need
+operator reconciliation before publication can be disabled.
+
+The source inventory now discovers the configured `market_state` artifact
+root as `immutable_market_state_snapshots`. This is discovery only: file
+hashes and counts do not establish semantic parity, consumer acceptance,
+rollback readiness or retirement authorization. Keep the Kite publication and
+Quack writer intact until those gates are explicitly accepted.
+
 ## Capture-journal and realized-volatility lineage
 
 Configured source discovery includes the Medallion consumer intake root at
