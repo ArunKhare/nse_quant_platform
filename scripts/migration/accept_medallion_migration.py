@@ -185,6 +185,10 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
             "silver_replay_mismatches",
             "missing_gold_revisions",
             "gold_replay_mismatches",
+            "target_only_silver_revisions",
+            "source_only_silver_revisions",
+            "target_only_gold_revisions",
+            "source_only_gold_revisions",
         ),
         "native_iv30": (
             "missing_bronze_receipts",
@@ -206,6 +210,8 @@ def _assert_reconciliation(report: dict[str, Any]) -> None:
         raise ValueError("MD2_NATIVE_IV30_SOURCE_NOT_STABLE")
     if option_analytics.get("source_gold_orphan_count") != 0:
         raise ValueError("MD2_OPTION_STREAM_GOLD_ORPHANS_PRESENT")
+    if option_analytics.get("target_gold_orphan_count") != 0:
+        raise ValueError("MD2_OPTION_STREAM_TARGET_GOLD_ORPHANS_PRESENT")
 
 
 def _validate_database(path: Path, expected_tables: list[dict[str, Any]]) -> int:
