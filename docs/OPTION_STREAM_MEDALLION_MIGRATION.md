@@ -510,3 +510,32 @@ retiring any sidecar.
 Do **not** derive target Silver directly from the legacy enriched
 `option_stream` table; that would bypass the target Bronze provenance boundary.
 Do not treat the enriched option-stream snapshot as raw provider data.
+
+## Source inventory layout resolution
+
+The read-only source inventory resolves `option_stream_silver` against the
+configured unified `medallion.duckdb` owner database. The normalized
+`silver.option_stream_observations`, `silver.option_stream_revisions` and
+related attempt records are already held in that database; a missing
+`silver/option_stream/option_stream_silver.duckdb` sidecar is not evidence
+that the target Silver dataset is absent.
+
+Inventory output marks logical source families that resolve to the same
+physical database with `storage_layout=SHARED_UNIFIED_MEDALLION_DATABASE`
+and lists their `physical_store_families`. This is a discovery annotation,
+not an assertion that their dataset contracts or row counts are interchangeable.
+
+The same inference is deliberately **not** applied to
+`option_stream_gold` or `native_iv30_silver`. The current unified Gold
+option-chain feature tables are not proof of the legacy enriched
+option-stream Gold contract, and `silver.native_option_quotes` is a raw
+source-observation projection, not the exact-pinned native IV30 surface
+dataset. Those families remain separately inventoried until their contract
+and physical source are positively identified.
+
+This path correction does not populate missing ownership metadata, declare
+unknown artifact roots absent, authorize migration, or authorize writer
+cutover/sidecar retirement. The operator must still supply complete
+source-family paths and ownership/reader/writer/lock evidence before the
+inventory can become a migration acceptance basis.
+
