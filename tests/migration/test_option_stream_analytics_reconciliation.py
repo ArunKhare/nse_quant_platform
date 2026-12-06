@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from scripts.migration.reconcile_option_stream_analytics import _revision_set_differences
+from scripts.migration.reconcile_option_stream_analytics import (
+    _revision_set_differences,
+)
 
 
 def test_revision_set_parity_accepts_exact_silver_and_gold_sets() -> None:
