@@ -159,21 +159,17 @@ def test_target_profit_does_not_trigger_above_target():
     assert ExitReason.TARGET_PROFIT not in evaluation.triggered_reasons
 
 
-def test_theta_decay_target_triggers_at_threshold():
+@pytest.mark.parametrize("remaining_credit_pct", [0.5, 0.5833333333])
+def test_theta_decay_setting_is_compatibility_only(remaining_credit_pct):
     proposal = _proposal()
     position = _strategy_position(proposal)
-
-    # Entry credit: 6000
-    # Remaining credit: 3000
-    # Decay: (6000 - 3000) / 6000 * 100 = 50%
-    position.current_price = proposal.entry_limit_price * 0.5
+    position.current_price = proposal.entry_limit_price * remaining_credit_pct
 
     exit_settings = ExitSettings(
         theta_decay_target_pct=50.0,
         iv_collapse_pct=0.0,
         expected_move_violation_buffer=10.0,
     )
-
     evaluation = ExitEngine(exit_settings).evaluate(
         proposal=proposal,
         strategy_position=position,
@@ -181,30 +177,5 @@ def test_theta_decay_target_triggers_at_threshold():
         features=_features(proposal.expiry),
     )
 
-    assert evaluation.details["premium_decay_pct"] == pytest.approx(50.0)
-    assert ExitReason.THETA_DECAY_TARGET in evaluation.triggered_reasons
-
-
-def test_theta_decay_target_does_not_trigger_below_threshold():
-    proposal = _proposal()
-    position = _strategy_position(proposal)
-
-    # Remaining credit: 3500
-    # Decay: (6000 - 3500) / 6000 * 100 = 41.67%
-    position.current_price = proposal.entry_limit_price * 0.5833333333
-
-    exit_settings = ExitSettings(
-        theta_decay_target_pct=50.0,
-        iv_collapse_pct=0.0,
-        expected_move_violation_buffer=10.0,
-    )
-
-    evaluation = ExitEngine(exit_settings).evaluate(
-        proposal=proposal,
-        strategy_position=position,
-        leg_positions=[],
-        features=_features(proposal.expiry),
-    )
-
-    assert evaluation.details["premium_decay_pct"] == pytest.approx(41.6666666667)
+    assert "premium_decay_pct" not in evaluation.details
     assert ExitReason.THETA_DECAY_TARGET not in evaluation.triggered_reasons
