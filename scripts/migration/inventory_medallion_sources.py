@@ -67,14 +67,6 @@ LEGACY_SOURCE_CONTRACTS = (
         "origin_kind": "legacy_snapshot",
         "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
     },
-    {
-        "family": "immutable_market_state_snapshots",
-        "source_table": "main.option_stream; main.spot_candles",
-        "producer_module": "legacy_market_snapshot",
-        "payload_format": "legacy-market-snapshot@1",
-        "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
-    },
 )
 
 
