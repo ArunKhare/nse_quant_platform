@@ -1917,19 +1917,6 @@ class DecisionLoop:
                 reason="non_canonical_regime",
             )
 
-        rejection = canonical_risk_rejection(current_regime, regime_policy)
-        if rejection is not None:
-            return RegimeRiskLimits(
-                regime=current_regime,
-                allowed=False,
-                max_lots_per_order=0,
-                max_open_positions=0,
-                max_notional_exposure=0.0,
-                max_portfolio_vega=0.0,
-                max_daily_loss=0.0,
-                reason=rejection,
-            )
-
         profile = self.settings.get_strategy_profile("iron_condor_monitor")
         configured_allowlist = set(profile.regime_policy.allowed_regimes)
         configured_blocklist = set(profile.regime_policy.blocked_regimes)
