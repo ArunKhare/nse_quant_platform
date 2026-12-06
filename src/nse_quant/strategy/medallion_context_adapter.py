@@ -4,6 +4,7 @@ This adapter deliberately does not grant decision eligibility. It accepts
 exact per-expiry quote marks from the option-chain cohort for paper-position
 monitoring, while keeping the resulting views observation-only.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -32,11 +33,7 @@ def _number(value: object) -> float | None:
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _member_payload(
@@ -45,9 +42,7 @@ def _member_payload(
 ) -> Mapping[str, Any]:
     member = _mapping(members.get(family), f"{family.upper()}_MEMBER")
     if member.get("decision_eligibility_asserted") is not False:
-        raise MedallionStrategyContextRejected(
-            f"STRATEGY_CONTEXT_{family.upper()}_ELIGIBILITY_INVALID"
-        )
+        raise MedallionStrategyContextRejected(f"STRATEGY_CONTEXT_{family.upper()}_ELIGIBILITY_INVALID")
     if (
         not _pin(member.get("build_id"))
         or not _pin(member.get("payload_sha256"))
@@ -55,17 +50,12 @@ def _member_payload(
         or not isinstance(member.get("job_id"), str)
         or not member.get("job_id")
     ):
-        raise MedallionStrategyContextRejected(
-            f"STRATEGY_CONTEXT_{family.upper()}_MEMBER_PINS_INVALID"
-        )
+        raise MedallionStrategyContextRejected(f"STRATEGY_CONTEXT_{family.upper()}_MEMBER_PINS_INVALID")
     payload = _mapping(member.get("payload"), f"{family.upper()}_PAYLOAD")
     version = member.get("version")
     if not isinstance(version, str) or payload.get("version") != version:
-        raise MedallionStrategyContextRejected(
-            f"STRATEGY_CONTEXT_{family.upper()}_VERSION_MISMATCH"
-        )
+        raise MedallionStrategyContextRejected(f"STRATEGY_CONTEXT_{family.upper()}_VERSION_MISMATCH")
     return payload
-
 
 
 def _option_chain_records(
@@ -147,24 +137,25 @@ def _option_chain_records(
             raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_OPTION_CHAIN_MARK_COUNT_MISMATCH")
         return sorted(records, key=lambda record: str(record["expiry"]))
 
-    feature = _mapping(payload.get("feature"), "OPTION_CHAIN_FEATURE")
+    legacy_feature = _mapping(payload.get("feature"), "OPTION_CHAIN_FEATURE")
     bronze = _mapping(payload.get("bronze_pins"), "OPTION_CHAIN_BRONZE_PINS")
-    quote_marks = feature.get("quote_marks")
+    quote_marks = legacy_feature.get("quote_marks")
     available = (
-        feature.get("quote_marks_complete") is True
+        legacy_feature.get("quote_marks_complete") is True
         and isinstance(quote_marks, list)
         and bool(quote_marks)
-        and len(quote_marks) == feature.get("observation_count")
+        and len(quote_marks) == legacy_feature.get("observation_count")
     )
     return [
         {
-            "expiry": feature.get("expiry"),
-            "feature": feature,
+            "expiry": legacy_feature.get("expiry"),
+            "feature": legacy_feature,
             "quote_marks": quote_marks,
             "bronze_pins": bronze,
             "quote_marks_available": available,
         }
     ]
+
 
 def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, Any]:
     """Project six exact Gold families into a normalized, observation-only strategy view.
@@ -202,11 +193,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
         knowledge_clock = datetime.fromisoformat(knowledge_cutoff)
     except ValueError as exc:
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_CLOCKS_INVALID") from exc
-    if (
-        market_clock.tzinfo is None
-        or knowledge_clock.tzinfo is None
-        or market_clock > knowledge_clock
-    ):
+    if market_clock.tzinfo is None or knowledge_clock.tzinfo is None or market_clock > knowledge_clock:
         raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_CLOCK_ORDER_INVALID")
 
     spot_features = _mapping(spot.get("features"), "SPOT_FEATURES")
@@ -270,9 +257,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
                 or reference.get("source_payload_sha256") != member.get("payload_sha256")
                 or reference.get("role") != policy["family_roles"].get(family)
             ):
-                raise MedallionStrategyContextRejected(
-                    f"STRATEGY_CONTEXT_{family.upper()}_EVALUATION_PIN_MISMATCH"
-                )
+                raise MedallionStrategyContextRejected(f"STRATEGY_CONTEXT_{family.upper()}_EVALUATION_PIN_MISMATCH")
     if not quote_marks_available:
         unsupported.append("gold_option_chain_has_no_leg_level_quote_marks")
     if har_forecast.get("gate_eligible") is not True:
@@ -298,27 +283,19 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             "expected_move_pct": _number(option_feature.get("expected_move")),
             "straddle_price": _number(option_feature.get("straddle")),
             "daily_close": _number(spot_features.get("close")),
-            "daily_rv21_annualized": _number(
-                spot_features.get("realized_volatility_21d_annualized")
-            ),
+            "daily_rv21_annualized": _number(spot_features.get("realized_volatility_21d_annualized")),
         },
         "multi_timeframe": dict(timeframe_features),
         "har_rv": {
-            "forecast_annualized_volatility": _number(
-                har_forecast.get("forecast_annualized_volatility")
-            ),
+            "forecast_annualized_volatility": _number(har_forecast.get("forecast_annualized_volatility")),
             "diagnostic_only": har_forecast.get("diagnostic_only"),
             "gate_eligible": har_forecast.get("gate_eligible"),
         },
         "vrp": {
             "available": vrp_gate.get("available"),
             "passed": vrp_gate.get("passed"),
-            "variance_risk_premium": _number(
-                vrp_gate.get("variance_risk_premium")
-            ),
-            "reasons": list(vrp_gate.get("reasons", []))
-            if isinstance(vrp_gate.get("reasons"), list)
-            else [],
+            "variance_risk_premium": _number(vrp_gate.get("variance_risk_premium")),
+            "reasons": list(vrp_gate.get("reasons", [])) if isinstance(vrp_gate.get("reasons"), list) else [],
         },
         "institutional_regime": {
             "available": regime_result.get("available"),
@@ -339,8 +316,7 @@ def adapt_medallion_decision_context(document: Mapping[str, Any]) -> dict[str, A
             "quote_marks_available": quote_marks_available,
         },
         "member_build_ids": {
-            family: _mapping(members[family], f"{family.upper()}_MEMBER").get("build_id")
-            for family in MEMBER_KEYS
+            family: _mapping(members[family], f"{family.upper()}_MEMBER").get("build_id") for family in MEMBER_KEYS
         },
         "evidence": evidence,
         "decision_eligibility_asserted": False,
@@ -355,9 +331,7 @@ def build_chain_snapshots_from_medallion_context(
     """Build one exact ChainSnapshot per expiry in a verified Gold cohort."""
     projection = adapt_medallion_decision_context(document)
     if projection["option_chain"]["quote_marks_available"] is not True:
-        raise MedallionStrategyContextRejected(
-            "STRATEGY_CONTEXT_COMPLETE_QUOTE_MARKS_REQUIRED"
-        )
+        raise MedallionStrategyContextRejected("STRATEGY_CONTEXT_COMPLETE_QUOTE_MARKS_REQUIRED")
     members = _mapping(document.get("members"), "MEMBERS")
     option_member = _mapping(members.get("option_chain"), "OPTION_CHAIN_MEMBER")
     option_payload = _mapping(option_member.get("payload"), "OPTION_CHAIN_PAYLOAD")
@@ -481,10 +455,7 @@ def build_market_features_from_medallion_context(
     option_payload = _mapping(option_member.get("payload"), "OPTION_CHAIN_PAYLOAD")
     records = _option_chain_records(option_payload, symbol=str(document["symbol"]))
     selected = next(
-        (
-            record for record in records
-            if expiry is None or record["expiry"] == expiry.isoformat()
-        ),
+        (record for record in records if expiry is None or record["expiry"] == expiry.isoformat()),
         None,
     )
     if selected is None:
@@ -517,11 +488,7 @@ def build_market_features_from_medallion_context(
         total_put_oi=feature.get("put_oi") if type(feature.get("put_oi")) is int else None,
         straddle_price=_number(feature.get("straddle")),
         expected_move_pct=expected_move_pct,
-        expected_move_points=(
-            spot * expected_move_pct
-            if isinstance(expected_move_pct, float)
-            else None
-        ),
+        expected_move_points=(spot * expected_move_pct if isinstance(expected_move_pct, float) else None),
         diagnostics={
             "source": "medallion_gold_decision_context",
             "bundle_id": document.get("bundle_id"),
