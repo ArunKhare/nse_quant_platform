@@ -690,6 +690,7 @@ def publish(
     feature_set_version: str,
     member_build_ids: dict[str, str],
     freshness_assessment: dict[str, Any] | None = None,
+    require_freshness_assessment: bool = False,
     evidence_policy: dict[str, Any] | None = None,
     actor_id: str,
     code_revision: str,
@@ -727,6 +728,10 @@ def publish(
         or len(set(member_build_ids.values())) != len(MEMBER_KEYS)
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_EXACT_MEMBER_PINS_REQUIRED")
+    if type(require_freshness_assessment) is not bool:
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_REQUIREMENT_INVALID")
+    if require_freshness_assessment and freshness_assessment is None:
+        raise DecisionContextRejected("DECISION_CONTEXT_FRESHNESS_ASSESSMENT_REQUIRED")
     _validate_freshness_assessment(freshness_assessment, member_build_ids)
 
     initialize(conn)

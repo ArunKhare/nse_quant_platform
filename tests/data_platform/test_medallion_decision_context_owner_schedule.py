@@ -190,6 +190,7 @@ def test_context_owner_publishes_exact_six_pins_without_native_surface_once_and_
         }
         assert calls[0]["market_as_of"] == now
         assert calls[0]["knowledge_cutoff"] == now
+        assert calls[0]["require_freshness_assessment"] is False
         second = owner._run_decision_context_cycle(conn, now=now + timedelta(seconds=5))
         assert second[0]["status"] == "UNCHANGED_INPUTS"
         assert len(calls) == 1
