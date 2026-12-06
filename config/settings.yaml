@@ -390,11 +390,10 @@ medallion:
     max_events_per_cycle: 100
     interval_seconds: 3600
 
-  # Warmup is opt-in. Active instruments are discovered from the audited Silver registry.
-  # The legacy instruments list is ignored. These are candidate policy thresholds
-  # for coverage review only; do not enable warmup until replay and freshness review pass.
+  # Warmup is enabled. Active instruments are discovered from the audited Silver registry.
+  # The legacy instruments list is ignored. Policy thresholds govern Gold build coverage.
   warmup:
-    enabled: false
+    enabled: true
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     instruments: []
