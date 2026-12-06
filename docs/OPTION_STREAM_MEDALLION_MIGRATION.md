@@ -189,6 +189,56 @@ forward/rate evidence, native surface Silver recording, calibration and exact
 observation/hash pin requirements remain in force. No latest-row discovery or
 automatic decision eligibility is introduced by migration.
 
+## Native reference-data Silver boundary — consolidation audit (2026-12-06)
+
+The owner-side reference workflow is implemented, but it is not part of
+`migrate_native_iv30_sidecars_to_medallion.py`. The native IV30 migration
+moves the native snapshot Bronze events and audited `silver.s2_surface_variants`
+records only. It does not migrate the RBI, NSE expiry-calendar or Kite matched-
+forward reference assessments.
+
+The current owner wiring deliberately opens a separate reference-data Silver
+database. Unless explicitly overridden, `MedallionCaptureConsumer` resolves it
+to `<medallion_db parent>/silver/reference_data.duckdb`; it is not the unified
+`medallion.duckdb` connection. The owner initializes the RBI reference Silver
+schema there and the reference pipeline writes normalized expiry-calendar,
+forward-observation and risk-free-rate-proxy assessments to that connection.
+The corresponding Bronze acquisitions use the owner connection. Thus the
+reference workflow currently spans the unified owner Bronze and a separate
+reference-data Silver file.
+
+Reference acquisition is conditional, not an automatic consequence of native
+option-chain Bronze ingestion. The one-shot owner path requires a configured
+native-surface underlying scope, a governed trading calendar and an active NSE
+session. The continuous owner path additionally gates native reference work on
+a successful normalized RBI assessment for the current session; it then
+acquires the NSE expiry calendar and matched Kite forwards, resolves explicit
+assessment/source-record pins, freezes the session rate, and only then attempts
+native S2 surface recording. The configured YAML currently opts in to native
+surface capture for NIFTY, but the effective process arguments/environment and
+whether the owner actually completed these runtime cycles are not established
+by repository inspection.
+
+The existing 2026-12-06 source inventory reported zero rows in the standalone
+reference-data Silver file and zero rows in the unified owner's reference-data
+Silver tables. It also reported zero unified S2 surface variants while native
+IV30 Bronze had recorded events. Those counts are a point-in-time inventory
+observation, not proof that the reference workflow was never invoked or that
+the sources are absent. No local database was opened in this audit, and no
+provider/runtime outcome log was available to reconcile acquisition attempts,
+assessment receipts or session freezes.
+
+**Consolidation disposition:** the native IV30 sidecar migration does not close
+the reference-data store boundary. Before claiming store consolidation, the
+operator must reconcile the actual reference Silver file, its source assessments,
+the unified Bronze reference acquisitions, and the exact owner session-freeze
+receipts. The architecture owner must then explicitly confirm whether reference
+Silver remains a governed separate store or is to be consolidated into the
+unified owner; do not silently copy rows across databases or change the owner
+connection boundary. The existing incomplete source inventory blocks migration
+execution. No writer cutover, sidecar deletion, publication disablement or
+decision eligibility is authorized by this audit.
+
 ## Native option-chain Silver source projection
 
 The Medallion store owner now creates `silver.native_option_quotes` from
