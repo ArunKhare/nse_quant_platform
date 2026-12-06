@@ -1,7 +1,7 @@
 # Option Stream Medallion Migration
 
 **Status (2026-12-01):** Live and historical enriched option-stream Bronze imports and read-only Bronze reconciliation are implemented; regression coverage now compares legacy-sidecar and unified-owner Silver/Gold semantics. User-confirmed QA passed for prior import/reconciliation tranches; the new consolidated MD-02 tests and actual production source reconciliation still require local Windows execution. Backup/restore, rollback acceptance and sidecar retirement remain pending. See `docs/MD02_COMPLETION_TRANCHE.md`.  
-**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
 
