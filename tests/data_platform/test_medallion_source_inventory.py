@@ -261,3 +261,14 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
 
+def test_captured_rv_remains_unresolved_without_a_native_source_contract() -> None:
+    report = build_inventory([], [], ("captured_rv",))
+
+    assert report["declared_families"] == []
+    assert report["missing_required_families"] == ["captured_rv"]
+    assert report["unresolved_families"] == []
+    assert report["source_scope_complete"] is False
+    assert report["migration_authorization"] is False
+    assert report["sidecar_retirement_authorized"] is False
+    assert report["writer_cutover_authorized"] is False
+    assert report["decision_eligibility_asserted"] is False
