@@ -121,7 +121,7 @@ def test_malformed_configured_limits_fail_closed(field, value):
 
 
 def test_actual_run_once_risk_call_uses_institutional_evidence_not_legacy_local():
-    method = loop_method("run_once")
+    method = loop_method("_run_once")
     calls = [
         node
         for node in ast.walk(method)
