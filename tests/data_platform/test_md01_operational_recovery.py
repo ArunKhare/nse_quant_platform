@@ -229,7 +229,8 @@ def test_closed_capture_and_quiescent_medallion_backup_restore_are_replay_safe(
         medallion_db=restore_path,
         manifest_root=restored_manifest_root,
         actor="medallion_store_owner",
-        code_revision="md01-operational-restore-test",
+        # Native-surface audit requires a full 40-character revision pin.
+        code_revision="b" * 40,
         poll_seconds=0.01,
     )
     restored_owner.run_once()
