@@ -197,3 +197,71 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert report["sidecar_retirement_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
 
+def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "legacy.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute(
+            "CREATE TABLE main.daily_rv_observations "
+            "(symbol VARCHAR, trading_date DATE, rv DOUBLE, observation_count BIGINT)"
+        )
+        conn.execute(
+            "INSERT INTO main.daily_rv_observations "
+            "VALUES ('NIFTY', DATE '2026-11-30', 0.12, 375)"
+        )
+        conn.execute(
+            "CREATE TABLE main.underlying_iv_observations "
+            "(ts TIMESTAMPTZ, underlying VARCHAR, expiry DATE, iv DOUBLE, "
+            "spot DOUBLE, source VARCHAR)"
+        )
+        conn.execute(
+            "INSERT INTO main.underlying_iv_observations "
+            "VALUES (TIMESTAMPTZ '2026-11-30 10:00:00+00', 'NIFTY', "
+            "DATE '2026-12-31', 0.14, 24000.0, 'legacy')"
+        )
+        conn.execute(
+            "CREATE TABLE main.option_stream "
+            "(run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)"
+        )
+        conn.execute(
+            "CREATE TABLE main.spot_candles "
+            "(instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
+        )
+
+    report = build_inventory(
+        [("legacy_market_data", database, {})],
+        [],
+        ("legacy_market_data", "legacy_underlying_iv_observations_bronze"),
+    )
+
+    legacy = report["databases_and_roots"][0]
+    contracts = {
+        item["family"]: item for item in legacy["legacy_source_contracts"]
+    }
+    iv = contracts["legacy_underlying_iv_observations_bronze"]
+    assert iv["source_table"] == "main.underlying_iv_observations"
+    assert iv["source_table_status"] == "INSPECTED"
+    assert iv["source_tables_observed"][0]["row_count"] == 1
+    assert iv["payload_format"] == "legacy-underlying-iv-snapshot@1"
+    assert iv["origin_kind"] == "legacy_snapshot"
+    assert iv["bronze_target_status"] == "NOT_CONFIGURED_IN_SETTINGS"
+
+    rv = contracts["legacy_daily_rv_bronze"]
+    rv_observations = contracts["legacy_daily_rv_observations_bronze"]
+    assert rv["source_table"] == rv_observations["source_table"]
+    assert rv["payload_format"] != rv_observations["payload_format"]
+    assert rv["source_tables_observed"][0]["row_count"] == 1
+    assert rv_observations["source_tables_observed"][0]["row_count"] == 1
+
+    market = contracts["immutable_market_state_snapshots"]
+    assert market["source_table_status"] == "INSPECTED"
+    assert market["bronze_target_status"] == "NOT_CONFIGURED_IN_SETTINGS"
+
+    assert report["source_scope_complete"] is False
+    assert "legacy_underlying_iv_observations_bronze" in report["missing_required_families"]
+    assert report["migration_authorization"] is False
+    assert report["sidecar_retirement_authorized"] is False
+    assert report["writer_cutover_authorized"] is False
+    assert report["decision_eligibility_asserted"] is False
+
