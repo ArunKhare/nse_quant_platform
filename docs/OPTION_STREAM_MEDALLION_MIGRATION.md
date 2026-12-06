@@ -774,16 +774,6 @@ The implementation trace confirms why that family remains unresolved:
   output explicitly records `legacy_captured_rv_used=false`. It is not a
   capture-time RV producer.
 
-- `RawFrameJournal` persists opaque provider payload bytes with capture-session,
-  source-record, receipt-time, optional exchange-time, payload-hash and
-  acknowledgement lineage. It does not calculate or emit an RV observation.
-- The live native option-chain intake is validated as
-  `native-option-chain-snapshot@1` (underlying/expiry snapshot, source label and
-  timestamp). The consumer imports those events and normalizes native quotes;
-  this path does not publish a captured-RV record or RV-specific dataset.
-- The separate historical-candle normalization path is used by
-  `medallion_har_rv_gold.py`, which recomputes daily RV from canonical one-minute
-  Silver candles. That is a derived Gold calculation, not capture-time RV.
 
 The current capture contracts therefore establish raw option/market source
 observations and their transport lineage, but no independently typed RV
