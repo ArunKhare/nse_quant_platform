@@ -76,8 +76,13 @@ def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
             "silver_replay_mismatches": [],
             "missing_gold_revisions": [],
             "gold_replay_mismatches": [],
+            "target_only_silver_revisions": [],
+            "source_only_silver_revisions": [],
+            "target_only_gold_revisions": [],
+            "source_only_gold_revisions": [],
             "source_files_stable": True,
             "source_gold_orphan_count": 0,
+            "target_gold_orphan_count": 0,
         },
         "native_iv30": {
             "status": "PASS",
