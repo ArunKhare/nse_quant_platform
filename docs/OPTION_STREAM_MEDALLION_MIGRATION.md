@@ -606,6 +606,26 @@ paths `NOT_CONFIGURED_IN_SETTINGS` and leaves the corresponding required
 families unresolved. Do not infer a Bronze recording from a source SQL table,
 or assign the legacy source database as its own Bronze target.
 
+The implementation trace confirms why that family remains unresolved:
+
+- `RawFrameJournal` persists opaque provider payload bytes with capture-session,
+  source-record, receipt-time, optional exchange-time, payload-hash and
+  acknowledgement lineage. It does not calculate or emit an RV observation.
+- The live native option-chain intake is validated as
+  `native-option-chain-snapshot@1` (underlying/expiry snapshot, source label and
+  timestamp). The consumer imports those events and normalizes native quotes;
+  this path does not publish a captured-RV record or RV-specific dataset.
+- The separate historical-candle normalization path is used by
+  `medallion_har_rv_gold.py`, which recomputes daily RV from canonical one-minute
+  Silver candles. That is a derived Gold calculation, not capture-time RV.
+
+The current capture contracts therefore establish raw option/market source
+observations and their transport lineage, but no independently typed RV
+measurement with a producer, method/version, measurement window, source clocks
+and durable target. The inventory regression test keeps `captured_rv` outside
+the declared families and preserves all migration/cutover/eligibility flags as
+false until such a contract is found or explicitly approved.
+
 No separate configured path or canonical native source contract for
 `captured_rv` is established by the current inventory configuration. Keep
 that required family unresolved until its actual producer, durable source,
