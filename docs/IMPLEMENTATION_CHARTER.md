@@ -700,6 +700,15 @@ unbounded latest rows. The dashboard renders that same published context and
 the decision trace. Stale or incomplete required context is surfaced as
 unavailable and handled by the configured decision policy.
 
+The paper-loop relay receiver uses filesystem notifications on the immutable
+decision-context event spool to trigger prompt receipt processing. A bounded
+poll remains mandatory as recovery for missed notifications, watcher startup
+failure, and events published while the receiver is stopped. Watcher failure
+must not stop receipt polling. Receipt persistence and cache refresh remain
+outside the decision-critical thread; only receipt-confirmed contexts may
+populate the cache. This transport does not grant decision or execution
+eligibility. See `docs/DECISION_CONTEXT_RELAY.md`.
+
 ### Single-writer persistence
 
 `medallion.duckdb` contains governed `bronze`, `silver`, `gold` and
