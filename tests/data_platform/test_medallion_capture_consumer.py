@@ -158,7 +158,7 @@ def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path)
         assert conn.execute(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = 'silver' AND table_name = 's2_surface_variants'"
-        ).fetchone() == (1,)
+        ).fetchone() == (0,)
         assert conn.execute(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = 'gold' AND table_name = 'research_black76_surface_artifacts'"
@@ -456,7 +456,7 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
         assert conn.execute(
             "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema = 'silver' AND table_name = 's2_surface_variants'"
-        ).fetchone() == (1,)
+        ).fetchone() == (0,)
     finally:
         conn.close()
 
@@ -1112,6 +1112,26 @@ def test_owner_builds_research_source_from_exact_native_bronze_pins(tmp_path, mo
     assert digest == consumer_module.research_gold_black76._sha(
         consumer_module.research_gold_black76._canonical(artifact)
     )
+
+
+def test_owner_bootstrap_skips_native_surface_when_capability_is_disabled(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.code_revision = "md01-operational-restore-test"
+
+    conn, _store, _ledger = consumer._open_store()
+    try:
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='silver' AND table_name='s2_surface_variants'"
+        ).fetchone() == (0,)
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='medallion_audit' AND table_name='native_iv30_surface_schedule'"
+        ).fetchone() == (1,)
+    finally:
+        conn.close()
 
 
 def test_owner_black76_gold_schedule_is_durable_and_idempotent(tmp_path, monkeypatch):
