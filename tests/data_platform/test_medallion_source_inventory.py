@@ -101,7 +101,6 @@ def test_inventory_requires_explicit_confirmation_for_absent_legacy_source(tmp_p
     assert report["databases_and_roots"][0]["status"] == "NO_SOURCE_ROWS_CONFIRMED"
 
 
-
 def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     tmp_path: Path,
 ) -> None:
