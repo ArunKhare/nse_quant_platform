@@ -577,18 +577,32 @@ The retained read surface is broader than the current paper-loop entry point:
 `SnapshotMarketDataStore` opens the immutable Parquet history manifest as
 read-only views, including legacy `daily_rv_observations`, `market_regimes`
 and `regime_policies`. Its class docstring describes it as exposing reads used
-by `DecisionLoop`, so it must not be retired based only on the
-`run_paper_loop.py` trace. The inspected live entry point does not construct
-this store, but a complete call-site and operator-consumer trace for other
-DecisionLoop/runtime paths remains outstanding.
+by `DecisionLoop`. The inspected repository call-site evidence is narrower:
+the concrete `open_market_state_snapshot_store` uses found are in
+`tests/market_data/test_market_state_history.py`, where the store is used for
+feature/evidence replay parity and refresh-generation tests. The tested
+`DecisionLoop` receives the snapshot store as its `store` argument; this is a
+test/replay path, not proof that the production `run_paper_loop.py` constructs
+it. The production paper-loop entry point does not construct this store.
+Accordingly, classify the adapter as a retained replay/test compatibility
+surface unless another runtime or external caller is identified; do not remove
+it until the broader repository/runtime consumer check is complete.
 
 Separately, `market_snapshot_service.py` reads a service-owned
 `market_snapshot_slot`; this is not the `market_state_snapshot_slot` used by
-the Kite market-state Quack publisher. Its producer and runtime consumers must
-be traced as a distinct boundary rather than assumed to be the same service.
-Neither this distinction nor the current paper-loop trace establishes that
-external/operator consumers have been migrated. Keep both publication paths
-and their rollback capability until each consumer has an explicit disposition.
+the Kite market-state Quack publisher. In the inspected source tree its
+`read_snapshot` call site is its focused unit test
+`tests/market_data/test_market_snapshot_service.py`; no production producer
+or runtime consumer was identified in the inspected entry points. Treat this
+as an apparently orphaned read contract, not as a confirmed active service,
+and retain it until a repository-wide and deployment-level check establishes
+whether an external producer/consumer exists.
+
+The Kite `market_state_snapshot_slot` remains a different publication path
+owned by `kite_stream`. The current paper-loop trace and these source-level
+call-site findings do not establish that external/operator consumers have
+been migrated. Keep the Kite publication and its rollback capability until
+each consumer has an explicit disposition.
 
 The source inventory now discovers the configured `market_state` artifact
 root as `immutable_market_state_snapshots`. This is discovery only: file
