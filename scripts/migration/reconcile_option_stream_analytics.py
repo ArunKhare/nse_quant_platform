@@ -165,6 +165,20 @@ def _feature_observations(conn: Any, feature_revision_id: str) -> list[tuple[Any
     ).fetchall()
 
 
+def _revision_set_differences(
+    source_silver_ids: set[str],
+    target_silver_ids: set[str],
+    source_gold_ids: set[str],
+    target_gold_ids: set[str],
+) -> dict[str, list[str]]:
+    """Return target-only/source-only Silver and Gold revision identities."""
+    return {
+        "target_only_silver_revisions": sorted(target_silver_ids - source_silver_ids),
+        "source_only_silver_revisions": sorted(source_silver_ids - target_silver_ids),
+        "target_only_gold_revisions": sorted(target_gold_ids - source_gold_ids),
+        "source_only_gold_revisions": sorted(source_gold_ids - target_gold_ids),
+    }
+
 def reconcile_option_stream_analytics(
     source_bronze_path: Path,
     source_silver_path: Path,
@@ -319,13 +333,27 @@ def reconcile_option_stream_analytics(
             ):
                 gold_mismatches.append(f"{revision_id}:FEATURES")
 
-        source_revision_ids = {row[0] for row in revisions}
-        source_gold_revision_ids = source_gold.execute(
-            "SELECT silver_revision_id FROM gold.option_chain_feature_sets"
-        ).fetchall()
-        source_gold_orphans = sum(
-            revision_id not in source_revision_ids
-            for (revision_id,) in source_gold_revision_ids
+        source_revision_ids = {str(row[0]) for row in revisions}
+        target_revision_ids = {str(row[0]) for row in target_revisions.values()}
+        source_gold_revision_ids = {
+            str(row[0])
+            for row in source_gold.execute(
+                "SELECT silver_revision_id FROM gold.option_chain_feature_sets"
+            ).fetchall()
+        }
+        target_gold_revision_ids = {
+            str(row[0])
+            for row in owner.execute(
+                "SELECT silver_revision_id FROM gold.option_chain_feature_sets"
+            ).fetchall()
+        }
+        source_gold_orphans = len(source_gold_revision_ids - source_revision_ids)
+        target_gold_orphans = len(target_gold_revision_ids - target_revision_ids)
+        revision_differences = _revision_set_differences(
+            source_revision_ids,
+            target_revision_ids,
+            source_gold_revision_ids,
+            target_gold_revision_ids,
         )
     source_stable = all(
         _sha_file(path) == digest
@@ -340,6 +368,8 @@ def reconcile_option_stream_analytics(
         and not missing_gold
         and not gold_mismatches
         and source_gold_orphans == 0
+        and target_gold_orphans == 0
+        and not any(revision_differences.values())
     )
     report = {
         "schema_version": "option-stream-silver-gold-reconciliation@1",
@@ -352,6 +382,8 @@ def reconcile_option_stream_analytics(
         "missing_silver_revisions": sorted(missing_silver),
         "missing_source_silver_revisions": sorted(missing_source_silver),
         "source_gold_orphan_count": source_gold_orphans,
+        "target_gold_orphan_count": target_gold_orphans,
+        **revision_differences,
         "silver_replay_mismatches": sorted(silver_mismatches),
         "missing_gold_revisions": sorted(missing_gold),
         "gold_replay_mismatches": sorted(gold_mismatches),
