@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
+import pytest
 
 from scripts.migration.inventory_medallion_sources import (
     build_inventory,
@@ -145,7 +146,7 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
 
 def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     journal_root = tmp_path / "bronze" / "journals"
     session = journal_root / "session-001"
