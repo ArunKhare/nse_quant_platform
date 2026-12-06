@@ -3320,6 +3320,7 @@ class MedallionCaptureConsumer:
                         feature_set_version="nse-decision-context-v1",
                         member_build_ids=pins,
                         freshness_assessment=freshness_assessment,
+                        require_freshness_assessment=freshness_enabled,
                         evidence_policy=self.decision_context_evidence_policy,
                         actor_id=self.actor,
                         code_revision=self.code_revision,

@@ -190,6 +190,7 @@ def test_context_owner_publishes_exact_six_pins_without_native_surface_once_and_
         }
         assert calls[0]["market_as_of"] == now
         assert calls[0]["knowledge_cutoff"] == now
+        assert calls[0]["require_freshness_assessment"] is False
         second = owner._run_decision_context_cycle(conn, now=now + timedelta(seconds=5))
         assert second[0]["status"] == "UNCHANGED_INPUTS"
         assert len(calls) == 1
@@ -680,5 +681,57 @@ def test_owner_enforce_mode_blocks_stale_member_without_publishing(tmp_path: Any
         assert conn.execute(
             "SELECT outcome_status FROM medallion_audit.decision_context_freshness_audit"
         ).fetchone() == ("BLOCKED",)
+    finally:
+        conn.close()
+
+def test_context_owner_requires_and_passes_freshness_assessment_when_enabled(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    owner = _owner(tmp_path)
+    owner.decision_context_freshness_settings = SimpleNamespace(
+        enabled=True,
+        policy_id="owner-freshness-policy",
+        policy_version="1",
+    )
+    conn = _schedule_store()
+    assessments: list[dict[str, Any]] = []
+    calls: list[dict[str, Any]] = []
+
+    def evaluate(_policy: Any, **kwargs: Any) -> dict[str, Any]:
+        pins = kwargs["member_pins"]
+        assessment = {
+            "policy_id": "owner-freshness-policy",
+            "policy_version": "1",
+            "policy": {"policy_id": "owner-freshness-policy", "policy_version": "1", "mode": "enforce"},
+            "policy_sha256": "a" * 64,
+            "mode": "enforce",
+            "families": {
+                family: {"build_id": pins[family], "status": "FRESH"}
+                for family in context_module.MEMBER_KEYS
+            },
+            "all_fresh": True,
+            "publication_allowed": True,
+            "decision_eligibility_asserted": False,
+        }
+        assessments.append(assessment)
+        return assessment
+
+    def publish(_conn: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        return {
+            "status": "PUBLISHED",
+            "bundle_id": "f" * 64,
+            "decision_eligibility_asserted": False,
+        }
+
+    monkeypatch.setattr(consumer_module.medallion_decision_context, "verify_member", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(consumer_module.medallion_freshness, "evaluate", evaluate)
+    monkeypatch.setattr(consumer_module.medallion_decision_context, "publish", publish)
+    try:
+        result = owner._run_decision_context_cycle(conn, now=datetime.now(UTC))
+        assert result[0]["status"] == "PUBLISHED"
+        assert len(assessments) == 1
+        assert calls[0]["require_freshness_assessment"] is True
+        assert calls[0]["freshness_assessment"] == assessments[0]
     finally:
         conn.close()

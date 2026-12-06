@@ -479,3 +479,113 @@ def test_context_rejects_future_member_market_data(
             )
     finally:
         conn.close()
+
+def test_context_requires_freshness_assessment_when_governed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    try:
+        with pytest.raises(
+            context.DecisionContextRejected,
+            match="DECISION_CONTEXT_FRESHNESS_ASSESSMENT_REQUIRED",
+        ):
+            context.publish(
+                conn,
+                symbol="NIFTY",
+                instrument_token=256265,
+                market_as_of=market,
+                knowledge_cutoff=knowledge,
+                feature_set_version="nse-decision-context-v1",
+                member_build_ids=pins,
+                require_freshness_assessment=True,
+                actor_id="context-test",
+                code_revision="a" * 40,
+            )
+        assert conn.execute(
+            'SELECT count(*) FROM information_schema.tables '
+            "WHERE table_schema='gold' AND table_name='decision_context_bundles'"
+        ).fetchone() == (0,)
+    finally:
+        conn.close()
+
+
+def test_context_persists_exact_validated_freshness_assessment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    policy = {"policy_id": "test-freshness", "policy_version": "1", "mode": "enforce"}
+    policy_sha = _sha(_canonical(policy))
+    assessment = {
+        "policy_id": policy["policy_id"],
+        "policy_version": policy["policy_version"],
+        "policy": policy,
+        "policy_sha256": policy_sha,
+        "mode": "enforce",
+        "families": {
+            family: {"build_id": pins[family], "status": "FRESH"}
+            for family in context.MEMBER_KEYS
+        },
+        "all_fresh": True,
+        "publication_allowed": True,
+        "decision_eligibility_asserted": False,
+    }
+    try:
+        receipt = context.publish(
+            conn,
+            symbol="NIFTY",
+            instrument_token=256265,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
+            feature_set_version="nse-decision-context-v1",
+            member_build_ids=pins,
+            freshness_assessment=assessment,
+            require_freshness_assessment=True,
+            actor_id="context-test",
+            code_revision="a" * 40,
+        )
+        record = context.read(conn, bundle_id=receipt["bundle_id"])
+        assert record["payload"]["freshness_assessment"] == assessment
+        assert record["decision_eligibility_asserted"] is False
+    finally:
+        conn.close()
+
+
+def test_context_rejects_freshness_assessment_with_false_freshness_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    policy = {"policy_id": "test-freshness", "policy_version": "1", "mode": "enforce"}
+    assessment = {
+        "policy_id": policy["policy_id"],
+        "policy_version": policy["policy_version"],
+        "policy": policy,
+        "policy_sha256": _sha(_canonical(policy)),
+        "mode": "enforce",
+        "families": {
+            family: {"build_id": pins[family], "status": "FRESH"}
+            for family in context.MEMBER_KEYS
+        },
+        "all_fresh": False,
+        "publication_allowed": True,
+        "decision_eligibility_asserted": False,
+    }
+    try:
+        with pytest.raises(
+            context.DecisionContextRejected,
+            match="DECISION_CONTEXT_FRESHNESS_SUMMARY_MISMATCH",
+        ):
+            context.publish(
+                conn,
+                symbol="NIFTY",
+                instrument_token=256265,
+                market_as_of=market,
+                knowledge_cutoff=knowledge,
+                feature_set_version="nse-decision-context-v1",
+                member_build_ids=pins,
+                freshness_assessment=assessment,
+                require_freshness_assessment=True,
+                actor_id="context-test",
+                code_revision="a" * 40,
+            )
+    finally:
+        conn.close()
