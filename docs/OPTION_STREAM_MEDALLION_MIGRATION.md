@@ -541,13 +541,19 @@ inventory can become a migration acceptance basis.
 
 ## Capture-journal and realized-volatility lineage
 
-Configured source discovery includes the Kite capture journal at
+Configured source discovery includes the Medallion consumer intake root at
 `medallion.bronze.root_path / journals`, matching the path passed to the
-`MedallionCaptureConsumer`. The inventory hashes the journal-root files as
-an artifact family; it does not reinterpret the journal as a DuckDB database
-or assume that every session is complete. Session closure, segment seals,
-acknowledgements and the capture audit lifecycle remain separate verification
-requirements before a session can be drained.
+`MedallionCaptureConsumer`. The native capture CLI separately requires an
+explicit `--journal-root`; operators must point it at this same root for the
+configured discovery to cover the writer's output. If deployment uses another
+root, pass that exact path explicitly with `--artifact-root
+kite_capture_journal=PATH` so it overrides the configured default.
+
+The inventory hashes the journal-root files as an artifact family; it does
+not reinterpret the journal as a DuckDB database or assume that every session
+is complete. Session closure, segment seals, acknowledgements and the capture
+audit lifecycle remain separate verification requirements before a session
+can be drained.
 
 The Kite journal is a raw capture/transport source. Its presence does not
 establish a standalone `captured_rv` dataset. Raw frames, explicitly captured
