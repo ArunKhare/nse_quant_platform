@@ -539,3 +539,43 @@ cutover/sidecar retirement. The operator must still supply complete
 source-family paths and ownership/reader/writer/lock evidence before the
 inventory can become a migration acceptance basis.
 
+## Capture-journal and realized-volatility lineage
+
+Configured source discovery includes the Kite capture journal at
+`medallion.bronze.root_path / journals`, matching the path passed to the
+`MedallionCaptureConsumer`. The inventory hashes the journal-root files as
+an artifact family; it does not reinterpret the journal as a DuckDB database
+or assume that every session is complete. Session closure, segment seals,
+acknowledgements and the capture audit lifecycle remain separate verification
+requirements before a session can be drained.
+
+The Kite journal is a raw capture/transport source. Its presence does not
+establish a standalone `captured_rv` dataset. Raw frames, explicitly captured
+and approved RV observations, retained legacy RV SQL snapshots, and Gold
+HAR-RV builds are distinct lineage classes and must not be merged by name or
+row-count similarity.
+
+The two existing legacy daily-RV Bronze packages preserve different retained
+SQL table contracts:
+- `legacy_daily_rv_bronze.py` snapshots the exact legacy daily-RV table
+  contract under `legacy_daily_rv_table_snapshot`.
+- `legacy_daily_rv_observations_bronze.py` snapshots the separate
+  `daily_rv_observations` contract under
+  `legacy_daily_rv_observations_table_snapshot`.
+
+Both use `origin_kind=legacy_snapshot`. Neither recovers overwritten history
+or original provider frames, proves volatility validity, nor grants decision
+eligibility. Their rows are historical preservation evidence only; they are
+not the target's captured-RV input and must not seed current Gold HAR-RV.
+
+No separate configured path or canonical native source contract for
+`captured_rv` is established by the current inventory configuration. Keep
+that required family unresolved until its actual producer, durable source,
+schema/codec, source identity, clocks, ownership and consumers are identified.
+Do not map it to the Kite journal, either legacy daily-RV snapshot package,
+or Gold HAR-RV by inference. The same rule applies to any legacy underlying-IV
+Bronze family whose actual source path and contract have not been confirmed.
+
+This discovery update does not migrate or transform RV data, add a new capture
+writer, or authorize sidecar retirement or writer cutover.
+
