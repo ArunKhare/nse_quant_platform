@@ -179,6 +179,7 @@ def _revision_set_differences(
         "source_only_gold_revisions": sorted(source_gold_ids - target_gold_ids),
     }
 
+
 def reconcile_option_stream_analytics(
     source_bronze_path: Path,
     source_silver_path: Path,
