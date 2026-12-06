@@ -580,6 +580,17 @@ or original provider frames, proves volatility validity, nor grants decision
 eligibility. Their rows are historical preservation evidence only; they are
 not the target's captured-RV input and must not seed current Gold HAR-RV.
 
+The current `medallion-har-rv-gold.py` implementation makes the target
+Gold lineage explicit: `gold.har_rv_builds_v2` recomputes daily realized
+variance and the HAR forecast from complete NSE sessions of canonical
+`silver.market_candles_1m`. Its current source filter is
+`source='kite_rest_historical'` and
+`origin_kind='historical_import'`; it verifies source payload hashes,
+event/envelope identity, receipt/recording clocks and exact one-minute session
+coverage before recomputation. It does not read either retained legacy daily-RV
+snapshot package. A Gold HAR-RV build is therefore a derived result from
+historical candle observations, not a captured-RV source record.
+
 No separate configured path or canonical native source contract for
 `captured_rv` is established by the current inventory configuration. Keep
 that required family unresolved until its actual producer, durable source,
