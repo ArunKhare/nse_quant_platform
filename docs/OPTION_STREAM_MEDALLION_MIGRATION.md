@@ -197,6 +197,17 @@ moves the native snapshot Bronze events and audited `silver.s2_surface_variants`
 records only. It does not migrate the RBI, NSE expiry-calendar or Kite matched-
 forward reference assessments.
 
+The current migration runner and read-only reconciliation compare migrated and
+source counts, but an empty source S2 table is a valid zero-equals-zero result:
+the CLI can exit successfully and reconciliation can report `PASS` with
+`source_surface_record_count=0`. Therefore a green result must always be read
+together with the reported source and target counts. If the operational
+acceptance objective includes an available native IV30 surface, zero source
+surface records is a separate readiness blocker, not successful evidence that
+the surface path was migrated or exercised. Establish the expected non-zero
+surface scope from the operator's actual capture/session evidence; do not invent
+a minimum row count or turn an empty source into synthetic observations.
+
 The current owner wiring deliberately opens a separate reference-data Silver
 database. Unless explicitly overridden, `MedallionCaptureConsumer` resolves it
 to `<medallion_db parent>/silver/reference_data.duckdb`; it is not the unified
