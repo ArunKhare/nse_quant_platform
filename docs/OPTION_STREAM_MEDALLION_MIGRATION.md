@@ -708,3 +708,33 @@ Bronze family whose actual source path and contract have not been confirmed.
 This discovery update does not migrate or transform RV data, add a new capture
 writer, or authorize sidecar retirement or writer cutover.
 
+
+
+## Runtime and Quack publication boundary — follow-up audit
+
+The source-level runtime check confirms that the legacy market-state publisher
+is conditional on the transitional operational store. In
+`kite_stream._open_operational_store`, `--capture-only` returns `None`
+without opening that store. The file/Parquet market-state publication block is
+also guarded by `store is not None`; the legacy Quack market-state service
+requires both that store and `settings.quack.enabled`. Therefore capture-only
+mode bypasses both the legacy market-state file/Parquet publisher and its
+Quack writer. This does not disable or replace the independent durable capture
+journal and Medallion intake path.
+
+The checked-in `config/settings.yaml` sets `quack.enabled: false` and
+`native_surface_quack.enabled: false` by default. These are distinct
+services: the legacy `quack` setting serves `market_state_snapshot_slot`
+(port 8765 by default), whereas `native_surface_quack` serves the exact-pinned
+`native_surface_iv30_slot` (port 8766 by default). The paper-loop entry point
+imports and configures the native-surface reader/provider; it does not
+construct the legacy market-state reader. Do not conflate native IV30
+transport acceptance with acceptance of legacy market-state publication or
+its external consumers.
+
+This is a source/configuration finding, not proof of the operator's effective
+environment overrides or deployed process arguments. No external deployment
+consumer inventory, rollback rehearsal, or consumer sign-off was available in
+this audit. Keep the legacy publication implementation and rollback path
+until those are explicitly reconciled; do not disable publication, remove the
+writer, or retire the transitional store on this evidence alone.
