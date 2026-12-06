@@ -173,8 +173,8 @@ class IronCondorMonitor:
                 expected-move estimate.",
             legs=valid_legs,
             entry_limit_price=credit,
-            target_price=credit * 0.5,
-            stop_loss_price=credit * 2.0,
+            target_price=credit * (1.0 - self.exit_settings.profit_target_pct / 100.0),
+            stop_loss_price=credit * self.exit_settings.stop_loss_credit_multiple,
             expected_move_points=features.expected_move_points,
             metadata={
                 "atm_strike": atm_strike,
@@ -183,6 +183,11 @@ class IronCondorMonitor:
                 "short_call_strike": short_call_strike,
                 "long_call_strike": long_call_strike,
                 "net_credit": credit,
+                "exit_policy": {
+                    "profit_target_pct": self.exit_settings.profit_target_pct,
+                    "stop_loss_credit_multiple": self.exit_settings.stop_loss_credit_multiple,
+                    "time_stop_days": self.exit_settings.time_stop_days,
+                },
                 "quote_scope_version": QUOTE_SCOPE_VERSION,
                 "selected_expiry": snapshot.expiry.isoformat(),
                 "ignored_quote_count": ignored_quote_count,

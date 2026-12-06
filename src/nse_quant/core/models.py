@@ -217,6 +217,7 @@ class ExitReason(StrEnum):
     TARGET_PROFIT = "target_profit"
     THETA_DECAY_TARGET = "theta_decay_target"
     IV_COLLAPSE = "iv_collapse"
+    TIME_STOP = "time_stop"
     EXPECTED_MOVE_VIOLATION = "expected_move_violation"
     DATA_QUALITY_EXIT = "data_quality_exit"
     EOD_FORCE_CLOSE = "eod_force_close"
@@ -229,6 +230,7 @@ EXIT_PRIORITY: list[ExitReason] = [
     ExitReason.EOD_FORCE_CLOSE,
     ExitReason.STOP_LOSS,
     ExitReason.TARGET_PROFIT,
+    ExitReason.TIME_STOP,
     ExitReason.THETA_DECAY_TARGET,
     ExitReason.IV_COLLAPSE,
     ExitReason.EXPECTED_MOVE_VIOLATION,
