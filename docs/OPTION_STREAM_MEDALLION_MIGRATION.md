@@ -740,6 +740,40 @@ or assign the legacy source database as its own Bronze target.
 
 The implementation trace confirms why that family remains unresolved:
 
+- `src/nse_quant/data_platform/native_kite_capture.py` implements the journal
+  envelope and asynchronous writer. `KiteRawCallbacks.on_message` records
+  SDK-provided WebSocket bytes (or explicitly marked UTF-8 re-encoding), while
+  `RawFrameJournalWorker.submit_observation` accepts encoded source bytes and
+  preserves them. The journal has no RV-specific decoder, calculation,
+  measurement schema or publication step. Because some frames remain opaque,
+  this source review cannot prove that no provider frame ever contains an
+  undocumented RV-like field; it proves only that the repository does not
+  extract or persist such a field as a typed captured-RV observation.
+- `src/nse_quant/data_platform/native_option_chain_snapshot.py` defines a
+  strict snapshot schema. Its top-level fields are `ts`, `underlying`, `spot`,
+  `expiry`, `is_market_open` and `quotes`; quote fields are contract identity,
+  `ltp`, `bid`, `ask`, `volume`, `oi`, `exchange_ts`, `trade_ts` and
+  `received_at`. There is no RV field in this codec.
+- `src/nse_quant/data_platform/live_native_option_chain_bronze.py` builds that
+  payload from the in-memory option-chain snapshot and tick marks, then submits
+  it using `native-option-chain-snapshot@1`. It deliberately keeps this raw
+  contract separate from calculated IV/Greeks; it does not compute or emit RV.
+- `src/nse_quant/data_platform/live_option_stream_bronze.py` writes a separate
+  enriched legacy contract. Its row builder includes quote marks and calculated
+  IV/Greeks, but no realized-volatility measurement field or RV-specific
+  measurement identity. Its existence is not evidence of captured RV.
+- `src/nse_quant/data_platform/medallion_capture_consumer.py` validates the
+  native snapshot codec and imports it into unified Bronze, then normalizes
+  native quotes into Silver. The inspected intake/normalization path contains
+  no captured-RV record publication or RV-specific dataset write.
+- `src/nse_quant/data_platform/medallion_har_rv_gold.py` is a separate derived
+  analytics path. It selects canonical `silver.market_candles_1m` observations,
+  validates exact source lineage and complete NSE session coverage, then
+  recomputes daily realized variance and HAR-RV. Its source filter is
+  `source='kite_rest_historical'` and `origin_kind='historical_import'`; its
+  output explicitly records `legacy_captured_rv_used=false`. It is not a
+  capture-time RV producer.
+
 - `RawFrameJournal` persists opaque provider payload bytes with capture-session,
   source-record, receipt-time, optional exchange-time, payload-hash and
   acknowledgement lineage. It does not calculate or emit an RV observation.
