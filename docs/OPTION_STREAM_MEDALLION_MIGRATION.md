@@ -708,8 +708,6 @@ Bronze family whose actual source path and contract have not been confirmed.
 This discovery update does not migrate or transform RV data, add a new capture
 writer, or authorize sidecar retirement or writer cutover.
 
-
-
 ## Runtime and Quack publication boundary — follow-up audit
 
 The source-level runtime check confirms that the legacy market-state publisher
