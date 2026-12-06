@@ -152,7 +152,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     session = journal_root / "session-001"
     session.mkdir(parents=True)
     (session / "session_start.json").write_text(
-        '{"capture_session_id":"session-001"}\\n',
+        '{"capture_session_id":"session-001"}\n',
         encoding="utf-8",
     )
     settings = SimpleNamespace(
