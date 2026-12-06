@@ -555,13 +555,19 @@ and approved RV observations, retained legacy RV SQL snapshots, and Gold
 HAR-RV builds are distinct lineage classes and must not be merged by name or
 row-count similarity.
 
-The two existing legacy daily-RV Bronze packages preserve different retained
-SQL table contracts:
-- `legacy_daily_rv_bronze.py` snapshots the exact legacy daily-RV table
-  contract under `legacy_daily_rv_table_snapshot`.
-- `legacy_daily_rv_observations_bronze.py` snapshots the separate
-  `daily_rv_observations` contract under
-  `legacy_daily_rv_observations_table_snapshot`.
+The two existing legacy daily-RV Bronze packages target the same retained
+`main.daily_rv_observations` base table and exact four-column SQL schema, but
+use distinct versioned snapshot codecs and Bronze source identities:
+- `legacy_daily_rv_bronze.py` uses
+  `legacy_daily_rv_table_snapshot` and
+  `legacy-daily-rv-snapshot@1`.
+- `legacy_daily_rv_observations_bronze.py` uses
+  `legacy_daily_rv_observations_table_snapshot` and
+  `legacy-daily-rv-observations-snapshot@1`.
+
+These are separate preservation contracts over the same retained table, not
+independent source datasets. Their event counts must not be added as if they
+represented disjoint observations.
 
 Both use `origin_kind=legacy_snapshot`. Neither recovers overwritten history
 or original provider frames, proves volatility validity, nor grants decision
