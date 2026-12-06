@@ -67,10 +67,15 @@ class ExitEngine:
                 triggered.append(ExitReason.TARGET_PROFIT)
 
         exit_settings = self.exit_settings
-        days_to_expiry = (proposal.expiry - features.ts.date()).days
+        days_to_expiry = (proposal.expiry - features.ts.astimezone(UTC).date()).days
+        holding_days = max(
+            (features.ts.astimezone(UTC).date() - strategy_position.opened_at.astimezone(UTC).date()).days,
+            0,
+        )
         details["days_to_expiry"] = days_to_expiry
+        details["holding_days"] = holding_days
         details["time_stop_days"] = exit_settings.time_stop_days
-        if 0 < days_to_expiry <= exit_settings.time_stop_days:
+        if holding_days >= exit_settings.time_stop_days:
             triggered.append(ExitReason.TIME_STOP)
 
         if (
