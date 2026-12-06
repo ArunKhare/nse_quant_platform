@@ -203,7 +203,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
                     "readers": (
                         ["medallion_capture_consumer"]
                         if family == "kite_capture_journal"
-                        else ["legacy_market_state_consumers"]
+                        else ["UNRECONCILED_EXTERNAL_OR_OPERATOR_CONSUMERS"]
                     ),
                     "writer_lock_status": "SESSION_EXCLUSIVE_CREATE",
                 },
