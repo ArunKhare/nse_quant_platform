@@ -589,3 +589,48 @@ def test_context_rejects_freshness_assessment_with_false_freshness_summary(
             )
     finally:
         conn.close()
+
+
+def test_context_rejects_legacy_enriched_option_stream_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn, pins, market, knowledge = _fixture(monkeypatch)
+    try:
+        raw_value = conn.execute(
+            'SELECT feature_context FROM "gold"."option_chain_feature_sets" WHERE feature_revision_id=?',
+            [pins["option_chain"]],
+        ).fetchone()[0]
+        document = json.loads(bytes(raw_value))
+        document["bronze_pins"]["source_label"] = "kite_live_option_stream:legacy"
+        raw = _canonical(document)
+        digest = _sha(raw)
+        conn.execute(
+            'UPDATE "gold"."option_chain_feature_sets" SET feature_context=?, feature_context_sha256=? WHERE feature_revision_id=?',
+            [raw, digest, pins["option_chain"]],
+        )
+        conn.execute(
+            'UPDATE "gold"."option_chain_feature_observations" SET feature_record=? WHERE feature_revision_id=?',
+            [raw, pins["option_chain"]],
+        )
+        job_id = conn.execute(
+            'SELECT job_id FROM "gold"."option_chain_feature_attempts" WHERE feature_revision_id=?',
+            [pins["option_chain"]],
+        ).fetchone()[0]
+        conn.execute(
+            "UPDATE medallion_audit.jobs SET config_hash=? WHERE job_id=?",
+            [digest, job_id],
+        )
+
+        with pytest.raises(
+            context.DecisionContextRejected,
+            match="DECISION_CONTEXT_OPTION_CHAIN_CONTEXT_INVALID",
+        ):
+            context._option_chain_feature_member(
+                conn,
+                feature_revision_id=pins["option_chain"],
+                symbol="NIFTY",
+                market_as_of=market,
+                knowledge_cutoff=knowledge,
+            )
+    finally:
+        conn.close()
