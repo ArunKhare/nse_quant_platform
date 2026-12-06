@@ -254,7 +254,6 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert rv["source_tables_observed"][0]["row_count"] == 1
     assert rv_observations["source_tables_observed"][0]["row_count"] == 1
 
-
     assert report["source_scope_complete"] is False
     assert "legacy_underlying_iv_observations_bronze" in report["missing_required_families"]
     assert report["migration_authorization"] is False
