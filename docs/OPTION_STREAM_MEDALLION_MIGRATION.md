@@ -591,6 +591,21 @@ coverage before recomputation. It does not read either retained legacy daily-RV
 snapshot package. A Gold HAR-RV build is therefore a derived result from
 historical candle observations, not a captured-RV source record.
 
+The read-only inventory now reports the known legacy source-table to
+preservation-codec relationships under the `legacy_market_data` entry:
+`main.daily_rv_observations` (two distinct RV snapshot codecs),
+`main.underlying_iv_observations` (legacy underlying-IV snapshot codec),
+and `main.option_stream` / `main.spot_candles` (legacy market snapshot
+codec). It includes the observed table row counts and columns when those
+tables exist.
+
+This is source discovery, not proof that the corresponding Bronze target
+recordings exist. The current settings do not configure dedicated target paths
+for these legacy preservation packages; the inventory marks those target
+paths `NOT_CONFIGURED_IN_SETTINGS` and leaves the corresponding required
+families unresolved. Do not infer a Bronze recording from a source SQL table,
+or assign the legacy source database as its own Bronze target.
+
 No separate configured path or canonical native source contract for
 `captured_rv` is established by the current inventory configuration. Keep
 that required family unresolved until its actual producer, durable source,
