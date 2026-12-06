@@ -5,6 +5,28 @@
 
 ## Purpose
 
+## Legacy calculated-feature migration boundary
+
+The target Medallion path does not migrate retained legacy feature snapshots,
+legacy spot-feature rows, or legacy regime labels as current analytical outputs.
+Those values are derived from prior implementations and are not canonical
+provider observations. Their Bronze/Silver preservation packages are retired
+from the target migration scope.
+
+The migration boundary is source observations captured by the provider/option
+stream and explicitly approved realized-volatility observations captured with
+that stream. Medallion Silver and Gold must recompute spot features, option
+analytics, regimes and other derived outputs from accepted source records under
+their current versioned definitions. A retained legacy calculation may remain
+available only as clearly labelled historical audit material; it cannot seed
+current Gold, evidence policy, strategy eligibility or decision context.
+
+This exclusion does not retire native raw option-chain capture or the exact-pinned
+native IV30/VRP evidence path. It also does not authorize sidecar deletion or
+operational cutover before the separately required reconciliation, backup and
+rollback acceptance gates.
+
+
 This document records the existing option-stream capture and migration contracts
 and defines their transition to the target Medallion architecture.
 
