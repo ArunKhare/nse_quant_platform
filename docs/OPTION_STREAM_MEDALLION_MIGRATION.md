@@ -73,6 +73,19 @@ The enriched option-stream Bronze path is retained only as explicitly labelled
 legacy/derived evidence. It must not be used as a substitute for native raw
 option-chain source observations or treated as a pristine provider payload.
 
+The current compatibility importer still normalizes this enriched payload and
+builds the legacy option-stream Silver/Gold projection for source-parity and
+historical diagnostics. Those outputs carry the
+`kite_live_option_stream:` source label and are **not** canonical option-chain
+analytics. The decision-context reader now accepts an option-chain Gold member
+only when its exact Bronze source label is `kite_live_option_chain:`; it rejects
+the enriched legacy label. This is deliberately fail-closed: the current
+compatibility importer does not yet build a native-source option-chain Gold
+member, so the option-chain cohort remains unavailable until that separate
+native Silver-to-Gold calculation path exists. Do not remove this source gate
+to make a bundle appear complete, and do not promote the compatibility Gold
+projection to current analytical truth.
+
 ### Live enriched Bronze owner migration — implementation tranche
 
 The owner opens the dedicated enriched option-stream Bronze database read-only,
