@@ -580,7 +580,7 @@ or original provider frames, proves volatility validity, nor grants decision
 eligibility. Their rows are historical preservation evidence only; they are
 not the target's captured-RV input and must not seed current Gold HAR-RV.
 
-The current `medallion-har-rv-gold.py` implementation makes the target
+The current `medallion_har_rv_gold.py` implementation makes the target
 Gold lineage explicit: `gold.har_rv_builds_v2` recomputes daily realized
 variance and the HAR forecast from complete NSE sessions of canonical
 `silver.market_candles_1m`. Its current source filter is
