@@ -68,6 +68,16 @@ Silver migration:
 
 Run only after the source inventory is complete and while **both** the normal Medallion owner and the `kite_stream` native-IV30 sidecar writer are stopped. The latter is still an active transitional writer; stopping only the Medallion owner does not make the source Bronze/Silver files stable. Keep both processes stopped through migration and the combined source-family reconciliation so the report hashes bind to one quiescent source snapshot. The command acquires the same OS owner lock; it fails rather than writing concurrently with a running owner. This is a temporary migration quiescence window, not authorization to remove or permanently disable either writer:
 
+The migration CLI requires `--inventory-report`. It validates the report
+schema and digest, complete default family scope, empty missing/unresolved/
+ownership-metadata lists, and quiescent writer-lock declarations. It also
+requires the report's native IV30 Bronze, native IV30 Silver and unified owner
+paths and file hashes to match the command arguments. These checks are repeated
+under the owner lock immediately before opening the target writable. This is a
+preflight enforcement of the inventory/quiescence prerequisite, not migration
+authorization: the inventory's `migration_authorization` remains false, and
+the command does not authorize cutover or retirement.
+
 The default sidecar paths below follow `NativeIV30StorePaths.from_settings`: `medallion.bronze.root_path/native_iv30/option_chain_bronze.duckdb` and `medallion.silver.root_path/native_iv30/surface_silver.duckdb`. With default settings these resolve beneath `data/medallion`; `TRADING_DATA_ROOT` rebases them beneath `<TRADING_DATA_ROOT>/medallion`. Use the actual resolved paths from the active settings when they differ.
 
 
@@ -77,6 +87,7 @@ uv run python scripts/migration/migrate_native_iv30_sidecars_to_medallion.py `
   --source-bronze-db .\data\medallion\bronze\native_iv30\option_chain_bronze.duckdb `
   --source-silver-db .\data\medallion\silver\native_iv30\surface_silver.duckdb `
   --owner-db .\data\medallion\medallion.duckdb `
+  --inventory-report .\data\reports\md02-source-inventory.json `
   --actor md02-native-iv30-migration `
   --code-revision $revision `
   --output .\data\reports\md02-native-iv30-migration.json
