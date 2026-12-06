@@ -88,8 +88,8 @@ notifier:
 
 market_data:
   india_vix:
-    # Explicit read-only acquisition API; not yet launcher/publication wiring.
-    enabled: true
+    # Disabled until acquisition is wired to the governed Medallion publication path.
+    enabled: false
     quote_key: "NSE:INDIA VIX"
     tradingsymbol: "INDIA VIX"
     max_age_seconds: 300
