@@ -572,8 +572,23 @@ six-family Medallion Gold context and does not open market-state snapshots or
 the transitional market-data database. The legacy read helpers and
 `PublishedMarketStateProvider` remain in the repository, with focused tests,
 but their presence alone does not establish a live paper-loop dependency.
-Other external/operator consumers and rollback requirements still need
-operator reconciliation before publication can be disabled.
+
+The retained read surface is broader than the current paper-loop entry point:
+`SnapshotMarketDataStore` opens the immutable Parquet history manifest as
+read-only views, including legacy `daily_rv_observations`, `market_regimes`
+and `regime_policies`. Its class docstring describes it as exposing reads used
+by `DecisionLoop`, so it must not be retired based only on the
+`run_paper_loop.py` trace. The inspected live entry point does not construct
+this store, but a complete call-site and operator-consumer trace for other
+DecisionLoop/runtime paths remains outstanding.
+
+Separately, `market_snapshot_service.py` reads a service-owned
+`market_snapshot_slot`; this is not the `market_state_snapshot_slot` used by
+the Kite market-state Quack publisher. Its producer and runtime consumers must
+be traced as a distinct boundary rather than assumed to be the same service.
+Neither this distinction nor the current paper-loop trace establishes that
+external/operator consumers have been migrated. Keep both publication paths
+and their rollback capability until each consumer has an explicit disposition.
 
 The source inventory now discovers the configured `market_state` artifact
 root as `immutable_market_state_snapshots`. This is discovery only: file
