@@ -26,10 +26,11 @@ def canonical_regime_for_risk(evidence: dict[str, Any]) -> str | None:
 
 
 def canonical_risk_rejection(regime: str, policy: dict[str, Any] | None) -> str | None:
-    """Check readiness before the loop's configured-limit shortcut is evaluated.
+    """Validate a READY canonical policy before using its per-regime limits.
 
-    None means continue through the existing limit builder, not authorize a
-    trade. No policy, label translation, static fallback or evidence is created.
+    Static configured fallback is resolved by the caller only after the
+    strategy profile allowlist has been enforced. None means continue through
+    the existing limit builder, not authorize a trade.
     """
     if not is_canonical_regime_label(regime):
         return "non_canonical_regime"
