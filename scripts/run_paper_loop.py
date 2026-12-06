@@ -420,6 +420,7 @@ def main() -> int:
                 relay_root=relay_root,
                 cache=decision_context_cache,
                 poll_seconds=float(args.context_poll_seconds),
+                event_wakeup_enabled=True,
             )
             decision_context_relay_worker.start()
             if settings.decision_event_transport.enabled:
