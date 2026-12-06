@@ -597,7 +597,11 @@ def test_context_rejects_legacy_enriched_option_stream_source(
     conn, pins, market, knowledge = _fixture(monkeypatch)
     try:
         raw_value = conn.execute(
-            'SELECT feature_context FROM "gold"."option_chain_feature_sets" WHERE feature_revision_id=?',
+            """
+            SELECT feature_context
+            FROM "gold"."option_chain_feature_sets"
+            WHERE feature_revision_id=?
+            """,
             [pins["option_chain"]],
         ).fetchone()[0]
         document = json.loads(bytes(raw_value))
@@ -605,11 +609,19 @@ def test_context_rejects_legacy_enriched_option_stream_source(
         raw = _canonical(document)
         digest = _sha(raw)
         conn.execute(
-            'UPDATE "gold"."option_chain_feature_sets" SET feature_context=?, feature_context_sha256=? WHERE feature_revision_id=?',
+            """
+            UPDATE "gold"."option_chain_feature_sets"
+            SET feature_context=?, feature_context_sha256=?
+            WHERE feature_revision_id=?
+            """,
             [raw, digest, pins["option_chain"]],
         )
         conn.execute(
-            'UPDATE "gold"."option_chain_feature_observations" SET feature_record=? WHERE feature_revision_id=?',
+            """
+            UPDATE "gold"."option_chain_feature_observations"
+            SET feature_record=?
+            WHERE feature_revision_id=?
+            """,
             [raw, pins["option_chain"]],
         )
         job_id = conn.execute(
