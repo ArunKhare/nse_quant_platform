@@ -42,6 +42,41 @@ TIME_COLUMNS = (
     "committed_at", "as_of", "timestamp", "ts", "session_date", "trading_date",
 )
 
+LEGACY_SOURCE_CONTRACTS = (
+    {
+        "family": "legacy_daily_rv_bronze",
+        "source_table": "main.daily_rv_observations",
+        "producer_module": "legacy_daily_rv_bronze",
+        "payload_format": "legacy-daily-rv-snapshot@1",
+        "origin_kind": "legacy_snapshot",
+        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+    },
+    {
+        "family": "legacy_daily_rv_observations_bronze",
+        "source_table": "main.daily_rv_observations",
+        "producer_module": "legacy_daily_rv_observations_bronze",
+        "payload_format": "legacy-daily-rv-observations-snapshot@1",
+        "origin_kind": "legacy_snapshot",
+        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+    },
+    {
+        "family": "legacy_underlying_iv_observations_bronze",
+        "source_table": "main.underlying_iv_observations",
+        "producer_module": "legacy_underlying_iv_bronze",
+        "payload_format": "legacy-underlying-iv-snapshot@1",
+        "origin_kind": "legacy_snapshot",
+        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+    },
+    {
+        "family": "immutable_market_state_snapshots",
+        "source_table": "main.option_stream; main.spot_candles",
+        "producer_module": "legacy_market_snapshot",
+        "payload_format": "legacy-market-snapshot@1",
+        "origin_kind": "legacy_snapshot",
+        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+    },
+)
+
 
 def configured_database_specs() -> list[tuple[str, Path]]:
     """Resolve source paths that are explicitly governed by current application settings."""
@@ -237,6 +272,35 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                 {"state": row[0], "event_count": row[1]} for row in state_rows
             ],
         }
+
+    if family == "legacy_market_data":
+        observed_tables = {
+            f"{item['schema']}.{item['table']}": item for item in result["tables"]
+        }
+        contracts = []
+        for contract in LEGACY_SOURCE_CONTRACTS:
+            table_names = contract["source_table"].split("; ")
+            observed = [observed_tables.get(name) for name in table_names]
+            contracts.append(
+                {
+                    **contract,
+                    "source_tables_observed": [
+                        {
+                            "table": name,
+                            "status": "INSPECTED" if item is not None else "NOT_FOUND",
+                            "row_count": item["row_count"] if item is not None else None,
+                            "columns": item["columns"] if item is not None else [],
+                        }
+                        for name, item in zip(table_names, observed, strict=True)
+                    ],
+                    "source_table_status": (
+                        "INSPECTED"
+                        if all(item is not None for item in observed)
+                        else "PARTIALLY_OR_NOT_FOUND"
+                    ),
+                }
+            )
+        result["legacy_source_contracts"] = contracts
     result["audit_summary"] = audit_summary
     result["contract_or_registry_tables"] = sorted(
         f"{schema}.{table}"
