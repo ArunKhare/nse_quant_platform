@@ -190,15 +190,27 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
                 family,
                 path,
                 {
-                    "owner": "native_kite_capture",
-                    "writer": "kite_capture_cli",
-                    "readers": ["medallion_capture_consumer"],
+                    "owner": (
+                        "native_kite_capture"
+                        if family == "kite_capture_journal"
+                        else "kite_stream"
+                    ),
+                    "writer": (
+                        "kite_capture_cli"
+                        if family == "kite_capture_journal"
+                        else "kite_stream"
+                    ),
+                    "readers": (
+                        ["medallion_capture_consumer"]
+                        if family == "kite_capture_journal"
+                        else ["legacy_market_state_consumers"]
+                    ),
                     "writer_lock_status": "SESSION_EXCLUSIVE_CREATE",
                 },
             )
             for family, path in roots
         ],
-        ("kite_capture_journal",),
+        ("kite_capture_journal", "immutable_market_state_snapshots"),
     )
 
     assert report["source_scope_complete"] is True
