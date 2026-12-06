@@ -15,10 +15,10 @@ from nse_quant.core.models import (
     StrategyPosition,
     StrategyPositionStatus,
 )
+from nse_quant.core.settings import get_settings
 from nse_quant.market_data.replay_provider import (
     ReplayMarketDataProvider,
 )
-from nse_quant.core.settings import get_settings
 from nse_quant.persistence.repositories import PositionRepository
 from nse_quant.strategy.canonical_risk_context import canonical_risk_rejection
 from nse_quant.strategy.exit_engine import ExitEngine
