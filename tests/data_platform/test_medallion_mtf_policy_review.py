@@ -127,9 +127,7 @@ def test_mtf_policy_review_reports_all_four_timeframes_without_mutation() -> Non
         before_tables = _table_snapshot(conn)
         before_rows = conn.execute("SELECT count(*) FROM silver.market_candles_1m").fetchone()
         settings = get_settings()
-        # Warmup is accepted and configured; this review must remain read-only
-        # and must not activate or mutate its runtime schedule.
-        assert settings.medallion.warmup.enabled is True
+        warmup_before = settings.medallion.warmup.model_dump(mode="json")
 
         report = build_mtf_policy_review(
             conn,
@@ -147,6 +145,7 @@ def test_mtf_policy_review_reports_all_four_timeframes_without_mutation() -> Non
         assert report["checkpoint_writes"] == 0
         assert report["gold_initialization_or_publication"] is False
         assert report["runtime_schedule_changes"] is False
+        assert settings.medallion.warmup.model_dump(mode="json") == warmup_before
         assert report["decision_eligibility_asserted"] is False
         assert len(report["report_sha256"]) == 64
 
