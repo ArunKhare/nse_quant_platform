@@ -68,11 +68,14 @@ Silver migration:
 
 Run only after a completed source inventory and while the normal Medallion owner is stopped. The command acquires the same OS owner lock; it fails rather than writing concurrently with a running owner:
 
+The default sidecar paths below follow `NativeIV30StorePaths.from_settings`: `medallion.bronze.root_path/native_iv30/option_chain_bronze.duckdb` and `medallion.silver.root_path/native_iv30/surface_silver.duckdb`. With default settings these resolve beneath `data/medallion`; `TRADING_DATA_ROOT` rebases them beneath `<TRADING_DATA_ROOT>/medallion`. Use the actual resolved paths from the active settings when they differ.
+
+
 ```powershell
 $revision = git rev-parse HEAD
 uv run python scripts/migration/migrate_native_iv30_sidecars_to_medallion.py `
-  --source-bronze-db .\data\bronze\native_iv30\option_chain_bronze.duckdb `
-  --source-silver-db .\data\silver\native_iv30\surface_silver.duckdb `
+  --source-bronze-db .\data\medallion\bronze\native_iv30\option_chain_bronze.duckdb `
+  --source-silver-db .\data\medallion\silver\native_iv30\surface_silver.duckdb `
   --owner-db .\data\medallion\medallion.duckdb `
   --actor md02-native-iv30-migration `
   --code-revision $revision `
@@ -87,12 +90,12 @@ The source files are never opened writable. A changed source hash, missing audit
 
 ```powershell
 uv run python scripts/migration/reconcile_medallion_source_families.py `
-  --option-stream-source-bronze-db .\data\bronze\option_stream\option_stream_bronze.duckdb `
+  --option-stream-source-bronze-db .\data\medallion\bronze\option_stream\option_stream_bronze.duckdb `
   --option-stream-source-bronze-db .\data\staging\option_stream_historical.duckdb `
-  --option-stream-source-silver-db .\data\silver\option_stream\option_stream_silver.duckdb `
-  --option-stream-source-gold-db .\data\gold\option_stream\option_stream_gold.duckdb `
-  --native-iv30-source-bronze-db .\data\bronze\native_iv30\option_chain_bronze.duckdb `
-  --native-iv30-source-silver-db .\data\silver\native_iv30\surface_silver.duckdb `
+  --option-stream-source-silver-db .\data\medallion\silver\option_stream\option_stream_silver.duckdb `
+  --option-stream-source-gold-db .\data\medallion\gold\option_stream\option_stream_gold.duckdb `
+  --native-iv30-source-bronze-db .\data\medallion\bronze\native_iv30\option_chain_bronze.duckdb `
+  --native-iv30-source-silver-db .\data\medallion\silver\native_iv30\surface_silver.duckdb `
   --owner-db .\data\medallion\medallion.duckdb `
   --output .\data\reports\md02-source-family-reconciliation.json
 ```
