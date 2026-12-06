@@ -95,7 +95,8 @@ def _consumer(root: Path, journal_root: Path) -> MedallionCaptureConsumer:
         medallion_db=medallion_root / "medallion.duckdb",
         manifest_root=medallion_root / "manifests" / "capture_ingestion",
         actor="medallion_store_owner",
-        code_revision="md01-operational-test",
+        # Native-surface audit requires a full 40-character revision pin.
+        code_revision="a" * 40,
         poll_seconds=0.01,
     )
 

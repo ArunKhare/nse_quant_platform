@@ -127,7 +127,9 @@ def test_mtf_policy_review_reports_all_four_timeframes_without_mutation() -> Non
         before_tables = _table_snapshot(conn)
         before_rows = conn.execute("SELECT count(*) FROM silver.market_candles_1m").fetchone()
         settings = get_settings()
-        assert settings.medallion.warmup.enabled is False
+        # Warmup is accepted and configured; this review must remain read-only
+        # and must not activate or mutate its runtime schedule.
+        assert settings.medallion.warmup.enabled is True
 
         report = build_mtf_policy_review(
             conn,

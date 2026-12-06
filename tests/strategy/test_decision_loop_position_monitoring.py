@@ -232,6 +232,9 @@ def test_ready_policy_allows_matching_canonical_regime() -> None:
 
 def test_iv_contraction_does_not_force_close_short_vega_iron_condor(entry_snapshots):
     proposal = entry_snapshots["proposal"].model_copy(deep=True)
+    # Isolate the IV signal from the independent portfolio P&L exits.
+    proposal.target_price = None
+    proposal.stop_loss_price = None
     as_of = datetime.combine(proposal.expiry - timedelta(days=22), datetime.min.time(), tzinfo=UTC)
     position = StrategyPosition(
         proposal_id=proposal.proposal_id,
@@ -260,6 +263,9 @@ def test_iv_contraction_does_not_force_close_short_vega_iron_condor(entry_snapsh
 
 def test_iron_condor_time_stop_triggers_at_21_dte(entry_snapshots):
     proposal = entry_snapshots["proposal"].model_copy(deep=True)
+    # Isolate the DTE boundary from the independent portfolio P&L exits.
+    proposal.target_price = None
+    proposal.stop_loss_price = None
     as_of = datetime.combine(proposal.expiry - timedelta(days=21), datetime.min.time(), tzinfo=UTC)
     position = StrategyPosition(
         proposal_id=proposal.proposal_id,
