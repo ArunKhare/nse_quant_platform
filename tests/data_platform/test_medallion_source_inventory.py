@@ -99,3 +99,43 @@ def test_inventory_requires_explicit_confirmation_for_absent_legacy_source(tmp_p
     )
     assert report["source_scope_complete"] is True
     assert report["databases_and_roots"][0]["status"] == "NO_SOURCE_ROWS_CONFIRMED"
+
+
+
+def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "medallion.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE SCHEMA silver")
+        conn.execute(
+            "CREATE TABLE silver.option_stream_observations "
+            "(event_ts TIMESTAMP, observation_id VARCHAR)"
+        )
+        conn.execute(
+            "INSERT INTO silver.option_stream_observations "
+            "VALUES ('2026-12-04 10:00:00', 'observation-1')"
+        )
+
+    report = build_inventory(
+        [
+            ("black76_gold", database, {}),
+            ("option_stream_silver", database, {}),
+        ],
+        [],
+        ("black76_gold", "option_stream_silver"),
+    )
+
+    assert report["source_scope_complete"] is False
+    entries = {item["family"]: item for item in report["databases_and_roots"]}
+    assert entries["option_stream_silver"]["status"] == "INSPECTED"
+    assert entries["option_stream_silver"]["storage_layout"] == (
+        "SHARED_UNIFIED_MEDALLION_DATABASE"
+    )
+    assert entries["option_stream_silver"]["physical_store_families"] == [
+        "black76_gold",
+        "option_stream_silver",
+    ]
+    assert entries["option_stream_silver"]["file_sha256"] == entries["black76_gold"]["file_sha256"]
+    assert report["writer_cutover_authorized"] is False
+    assert report["sidecar_retirement_authorized"] is False
