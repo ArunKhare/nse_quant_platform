@@ -94,6 +94,17 @@ def configured_database_specs() -> list[tuple[str, Path]]:
     ]
 
 
+def configured_artifact_root_specs() -> list[tuple[str, Path]]:
+    """Resolve capture-journal roots from the same settings used by the consumer."""
+    settings = get_settings()
+    return [
+        (
+            "kite_capture_journal",
+            Path(settings.medallion.bronze.root_path).expanduser() / "journals",
+        )
+    ]
+
+
 def _has_symlink_component(path: Path) -> bool:
     candidate = path.expanduser()
     return any(part.is_symlink() for part in (candidate, *candidate.parents))
@@ -428,18 +439,26 @@ def main(argv: list[str] | None = None) -> int:
                 if key == "readers" else str(value)
             )
     database_paths = list(args.database)
-    explicit_families = {family for family, _path in database_paths}
+    artifact_paths = list(args.artifact_root)
+    explicit_families = {
+        family for family, _path in database_paths + artifact_paths
+    }
     if args.discover_configured:
         database_paths.extend(
             (family, path)
             for family, path in configured_database_specs()
             if family not in explicit_families
         )
+        artifact_paths.extend(
+            (family, path)
+            for family, path in configured_artifact_root_specs()
+            if family not in explicit_families
+        )
     databases = [
         (family, path, metadata.get(family, {}))
         for family, path in database_paths
     ]
-    roots = [(family, path, metadata.get(family, {})) for family, path in args.artifact_root]
+    roots = [(family, path, metadata.get(family, {})) for family, path in artifact_paths]
     report = build_inventory(
         databases,
         roots,
