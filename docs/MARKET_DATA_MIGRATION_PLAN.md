@@ -508,6 +508,13 @@ The existing enriched option-stream snapshot contract contains calculated IV/Gre
 - The existing option-stream Silver/Gold calculations must be rebuilt or reconciled from source-linked Silver inputs before they can feed a decision context.
 - No legacy artifact receives a provenance upgrade, decision eligibility or publication status by migration.
 
+- The decision-context option-chain member is source-gated to the native
+  `kite_live_option_chain:` lineage. The enriched
+  `kite_live_option_stream:` compatibility projection is rejected even when
+  its internal audit and hashes are valid. Until a native-source option-chain
+  Gold builder is available, the option-chain cohort remains unavailable;
+  do not use the enriched compatibility Gold as a fallback.
+
 ## 5. Target Medallion datasets
 
 ### Bronze
