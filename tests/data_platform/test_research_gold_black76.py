@@ -100,6 +100,32 @@ def _wrapped(kind, data):
     return raw, adapter._sha(raw)
 
 
+def test_black76_contract_greeks_match_finite_difference_sensitivities():
+    forward, strike, years, rate, volatility = 22000.0, 22100.0, 0.25, 0.05, 0.24
+    greeks = cm.black76_greeks(forward, strike, years, rate, volatility, "CE")
+    step_forward = 0.5
+    gamma_fd = (
+        cm.black76_price(forward + step_forward, strike, years, rate, volatility, "CE")
+        - 2 * cm.black76_price(forward, strike, years, rate, volatility, "CE")
+        + cm.black76_price(forward - step_forward, strike, years, rate, volatility, "CE")
+    ) / (step_forward * step_forward)
+    assert greeks["gamma"] == pytest.approx(gamma_fd, rel=1e-5)
+
+    step_volatility = 1e-4
+    vega_fd = (
+        cm.black76_price(forward, strike, years, rate, volatility + step_volatility, "CE")
+        - cm.black76_price(forward, strike, years, rate, volatility - step_volatility, "CE")
+    ) / (2 * step_volatility) / 100
+    assert greeks["vega_per_vol_point"] == pytest.approx(vega_fd, rel=1e-6)
+
+    step_years = 1 / 365
+    theta_fd = (
+        cm.black76_price(forward, strike, years - step_years, rate, volatility, "CE")
+        - cm.black76_price(forward, strike, years + step_years, rate, volatility, "CE")
+    ) / 2
+    assert greeks["theta_per_calendar_day"] == pytest.approx(theta_fd, rel=1e-5)
+
+
 def test_build_and_replay_research_gold_black76_surface():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
