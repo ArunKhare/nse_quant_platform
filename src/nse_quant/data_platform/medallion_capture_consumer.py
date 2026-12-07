@@ -2366,6 +2366,7 @@ class MedallionCaptureConsumer:
                     "capture_event_id": pin["capture_event_id"],
                     "envelope_hash": pin["envelope_hash"],
                     "recording_fingerprint": fingerprint,
+                    "expiry": str(snapshot["expiry"]),
                     "silver_revision_id": silver_revision_id,
                     "silver_job_id": silver_job_id,
                     "instrument_tokens": sorted(snapshot_tokens),
