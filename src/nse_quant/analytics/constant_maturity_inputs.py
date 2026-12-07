@@ -369,3 +369,54 @@ def build_surface_inputs(
         tuple(sorted(q.token for q in used)),
         tuple(fmap[expiry].reference_id for expiry in sorted(required)),
     )
+
+def black76_greeks(
+    forward: float,
+    strike: float,
+    years: float,
+    rate: float,
+    volatility: float,
+    option_type: str,
+) -> dict[str, float]:
+    """Return versioned Black-76 contract sensitivities.
+
+    Delta follows DELTA_CONVENTION (undiscounted forward delta).
+    Gamma is the discounted second derivative with respect to forward.
+    Vega is currency units per one volatility percentage point (0.01).
+    Theta is calendar-time decay in currency units per calendar day, holding
+    forward, rate and volatility fixed. Time uses ACT/365, matching this module.
+    """
+    forward, strike, years, volatility = (
+        _positive(value, name)
+        for value, name in (
+            (forward, "forward"),
+            (strike, "strike"),
+            (years, "years"),
+            (volatility, "iv"),
+        )
+    )
+    if isinstance(rate, bool) or not isinstance(rate, (float, int)) or not math.isfinite(rate) or abs(rate) > 1:
+        raise SurfaceInputError("invalid_rate")
+    if option_type not in {"CE", "PE"}:
+        raise SurfaceInputError("invalid_option_type")
+    root = volatility * math.sqrt(years)
+    d1 = (math.log(forward / strike) + 0.5 * root * root) / root
+    density = math.exp(-0.5 * d1 * d1) / math.sqrt(2.0 * math.pi)
+    discount = math.exp(-float(rate) * years)
+    price = black76_price(forward, strike, years, float(rate), volatility, option_type)
+    delta = black76_forward_delta(forward, strike, years, volatility, option_type)
+    gamma = discount * density / (forward * root)
+    vega_per_vol_point = discount * forward * density * math.sqrt(years) / 100.0
+    theta_per_calendar_day = (
+        float(rate) * price
+        - discount * forward * density * volatility / (2.0 * math.sqrt(years))
+    ) / 365.0
+    values = {
+        "delta": delta,
+        "gamma": gamma,
+        "vega_per_vol_point": vega_per_vol_point,
+        "theta_per_calendar_day": theta_per_calendar_day,
+    }
+    if any(not math.isfinite(value) for value in values.values()):
+        raise SurfaceInputError("non_finite_black76_greek")
+    return values
