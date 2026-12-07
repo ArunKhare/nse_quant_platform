@@ -24,7 +24,7 @@ def test_missing_core_history_rejects_before_chain_provider() -> None:
     assert report.can_evaluate_new_entries is False
 
 
-def test_partial_htf_history_blocks_entries_but_allows_monitoring() -> None:
+def test_partial_htf_history_blocks_entries_but_allows_monitoring(monkeypatch) -> None:
     store = MagicMock()
 
     store.conn.execute.return_value.fetchone.side_effect = [
