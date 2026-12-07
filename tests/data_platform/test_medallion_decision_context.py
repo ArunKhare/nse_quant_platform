@@ -79,6 +79,44 @@ def test_option_chain_member_routes_exact_native_research_gold_artifact(
     conn.close()
 
 
+def test_option_chain_member_replays_native_gold_by_immutable_id_after_schedule_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = duckdb.connect(":memory:")
+    captured: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        context.research_gold_black76_store,
+        "research_gold_black76_artifact_exists_owner",
+        lambda connection, **kwargs: connection is conn and kwargs["artifact_id"] == "a" * 64,
+    )
+
+    def native_reader(connection: Any, **kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        assert connection is conn
+        return {"build_id": kwargs["artifact_id"], "native": True}
+
+    monkeypatch.setattr(context, "_native_research_gold_option_chain_member", native_reader)
+    market = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    member = context._option_chain_member(
+        conn,
+        feature_revision_id="a" * 64,
+        symbol="NIFTY",
+        market_as_of=market,
+        knowledge_cutoff=market + timedelta(seconds=10),
+    )
+    assert member == {"build_id": "a" * 64, "native": True}
+    assert captured == {
+        "artifact_id": "a" * 64,
+        "expected_sha256": None,
+        "source_snapshot_ts": None,
+        "symbol": "NIFTY",
+        "market_as_of": market,
+        "knowledge_cutoff": market + timedelta(seconds=10),
+    }
+    conn.close()
+
+
 def test_native_option_chain_member_rejects_missing_exact_silver_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
