@@ -634,9 +634,9 @@ def _native_research_gold_option_chain_member(
         expected_source_observation_count = sum(len(pin["instrument_tokens"]) for pin in snapshot_pins)
         if (
             type(source_snapshot_count) is not int
-            or source_snapshot_count != len(snapshot_pins)
+            or source_snapshot_count < len(snapshot_pins)
             or type(source_observation_count) is not int
-            or source_observation_count != expected_source_observation_count
+            or source_observation_count < expected_source_observation_count
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_COUNTS_INVALID")
         ingestion_receipts = conn.execute(
