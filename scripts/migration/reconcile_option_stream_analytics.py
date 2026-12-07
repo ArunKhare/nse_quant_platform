@@ -102,7 +102,7 @@ def _gold_job_verified(
     return (
         jobs
         == [(
-            "build.option_chain_features@1",
+            "build.option_chain_features@2",
             "sha256:" + feature_revision_id,
             feature_context_sha256,
             None,
