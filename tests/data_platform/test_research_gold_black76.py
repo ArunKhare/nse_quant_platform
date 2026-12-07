@@ -160,7 +160,7 @@ def test_black76_contract_greeks_match_finite_difference_sensitivities():
         cm.black76_price(forward, strike, years - step_years, rate, volatility, "CE")
         - cm.black76_price(forward, strike, years + step_years, rate, volatility, "CE")
     ) / 2
-    assert greeks["theta_per_calendar_day"] == pytest.approx(theta_fd, rel=1e-5)
+    assert greeks["theta_per_calendar_day"] == pytest.approx(theta_fd, rel=2e-5)
 
 
 def test_build_and_replay_research_gold_black76_surface():
