@@ -4642,9 +4642,6 @@ class MedallionCaptureConsumer:
                 while True:
                     try:
                         outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
-                        captured_rv_outcome = self._preserve_captured_rv_snapshots(conn)
-                        if captured_rv_outcome is not None:
-                            outcomes.append(captured_rv_outcome)
                     except Exception as exc:
                         outcomes = [
                             {
@@ -4655,6 +4652,20 @@ class MedallionCaptureConsumer:
                                 "decision_eligibility_asserted": False,
                             }
                         ]
+                    try:
+                        captured_rv_outcome = self._preserve_captured_rv_snapshots(conn)
+                        if captured_rv_outcome is not None:
+                            outcomes.append(captured_rv_outcome)
+                    except Exception as exc:
+                        outcomes.append(
+                            {
+                                "family": "captured_rv",
+                                "status": "CAPTURED_RV_FAILED",
+                                "error_type": type(exc).__name__,
+                                "reason": str(exc)[:512],
+                                "decision_eligibility_asserted": False,
+                            }
+                        )
                     latest_registry_session = (
                         latest_completed_regular_session_date(self.trading_calendar, datetime.now(UTC))
                         if self.trading_calendar is not None
