@@ -348,6 +348,8 @@ def migrate_reference_data_silver(
         "inserted_audit_job_count": inserted_jobs,
         "inserted_audit_event_count": inserted_events,
         "inserted_freeze_count": inserted_freezes,
-        "exact_retry": not any((\n            inserted_assessments, inserted_records, inserted_jobs, inserted_events, inserted_freezes\n        )),
+        "exact_retry": not any((
+            inserted_assessments, inserted_records, inserted_jobs, inserted_events, inserted_freezes
+        )),
         "decision_eligibility_asserted": False,
     }
