@@ -315,7 +315,14 @@ def _verify_research_gold_job(
         or [(row[0], row[1]) for row in events] != expected_states
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_INVALID")
-    clocks = [jobs[0][3], *(row[2] for row in events), recorded_at]
+    event_clocks = [row[2] for row in events]
+    clocks = [
+        jobs[0][3],
+        event_clocks[0],
+        event_clocks[1],
+        recorded_at,
+        *event_clocks[2:],
+    ]
     if any(
         not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
         for value in clocks
