@@ -534,7 +534,15 @@ def build_research_gold_black76_bundle(
         "rate_sha256": rate_sha256,
         "snapshot_ts": snapshot_ts.isoformat(),
     }
-    identity = _canonical([VERSION, evidence_pins, policy, surface_bundle.sha256(bundle)])
+    identity = _canonical(
+        [
+            VERSION,
+            evidence_pins,
+            policy,
+            surface_bundle.sha256(bundle),
+            _sha(_canonical(contract_analytics)),
+        ]
+    )
     return {
         "version": VERSION,
         "artifact_id": _sha(identity),
@@ -650,14 +658,15 @@ def replay_research_gold_black76_bundle(
             raise ResearchGoldBlack76Rejected("BLACK76_CONTRACT_ANALYTICS_REPLAY_FAILED") from exc
         if _canonical(contract_analytics) != _canonical(expected_contract_analytics):
             raise ResearchGoldBlack76Rejected("BLACK76_CONTRACT_ANALYTICS_REPLAY_MISMATCH")
-    identity = _canonical(
-        [
-            VERSION,
-            pins,
-            document["policy"],
-            document["bundle_sha256"],
-        ]
-    )
+    identity_parts = [
+        VERSION,
+        pins,
+        document["policy"],
+        document["bundle_sha256"],
+    ]
+    if contract_analytics is not None:
+        identity_parts.append(_sha(_canonical(contract_analytics)))
+    identity = _canonical(identity_parts)
     if _sha(identity) != document["artifact_id"]:
         raise ResearchGoldBlack76Rejected("BLACK76_ANALYTICS_IDENTITY_MISMATCH")
     return result
