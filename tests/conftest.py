@@ -659,10 +659,12 @@ def exit_trigger_snapshots(snapshot_factory, test_proposal):
                 call_price=120.0,
                 put_price=115.0,
             ),
+            # Adverse mark: long call collapses while the short put expands,
+            # producing a close-out debit above the configured stop-loss.
             snapshot_factory(
                 spot=22500.0,
-                call_price=280.0,
-                put_price=20.0,
+                call_price=20.0,
+                put_price=800.0,
             ),
         ],
     }
