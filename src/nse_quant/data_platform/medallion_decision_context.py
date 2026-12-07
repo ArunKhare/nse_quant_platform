@@ -637,6 +637,12 @@ def _native_research_gold_option_chain_member(
             or receipt_eligibility is not False
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_UNSAFE")
+        silver_job_rows = conn.execute(
+            "SELECT parent_job_id FROM medallion_audit.jobs WHERE job_id=?",
+            [silver_job_id],
+        ).fetchall()
+        if silver_job_rows != [(parent_job_id,)]:
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_PARENT_JOB_MISMATCH")
         _verify_job(
             conn,
             job_id=silver_job_id,
@@ -644,6 +650,12 @@ def _native_research_gold_option_chain_member(
             knowledge_cutoff=knowledge_cutoff,
             expected_scope="sha256:" + _sha(capture_session_id.encode()),
             expected_config_hash=lineage_sha256,
+        )
+        _verify_job(
+            conn,
+            job_id=parent_job_id,
+            expected_command="medallion.ingest_kite_session@1",
+            knowledge_cutoff=knowledge_cutoff,
         )
         for token in expected_tokens:
             if type(token) is not int or token <= 0 or token in token_to_pin:
