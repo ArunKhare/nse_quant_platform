@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
-import scripts.migration.inventory_medallion_sources as inventory
 
+import scripts.migration.inventory_medallion_sources as inventory
 from scripts.migration.inventory_medallion_sources import (
     build_inventory,
     configured_artifact_root_specs,
@@ -114,18 +114,9 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     with duckdb.connect(str(database)) as conn:
         conn.execute("CREATE SCHEMA silver")
         conn.execute("CREATE SCHEMA gold")
-        conn.execute(
-            "CREATE TABLE silver.option_stream_observations "
-            "(event_ts TIMESTAMP, observation_id VARCHAR)"
-        )
-        conn.execute(
-            "INSERT INTO silver.option_stream_observations "
-            "VALUES ('2026-12-04 10:00:00', 'observation-1')"
-        )
-        conn.execute(
-            "CREATE TABLE gold.option_chain_feature_sets "
-            "(recorded_at TIMESTAMP, feature_revision_id VARCHAR)"
-        )
+        conn.execute("CREATE TABLE silver.option_stream_observations (event_ts TIMESTAMP, observation_id VARCHAR)")
+        conn.execute("INSERT INTO silver.option_stream_observations VALUES ('2026-12-04 10:00:00', 'observation-1')")
+        conn.execute("CREATE TABLE gold.option_chain_feature_sets (recorded_at TIMESTAMP, feature_revision_id VARCHAR)")
 
     report = build_inventory(
         [
@@ -190,6 +181,7 @@ def test_configured_option_stream_gold_uses_unified_medallion_database(
     assert configured["option_stream_gold"] == unified
     assert configured["black76_gold"] == unified
 
+
 def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -237,16 +229,8 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
                 family,
                 path,
                 {
-                    "owner": (
-                        "native_kite_capture"
-                        if family == "kite_capture_journal"
-                        else "kite_stream"
-                    ),
-                    "writer": (
-                        "kite_capture_cli"
-                        if family == "kite_capture_journal"
-                        else "kite_stream"
-                    ),
+                    "owner": ("native_kite_capture" if family == "kite_capture_journal" else "kite_stream"),
+                    "writer": ("kite_capture_cli" if family == "kite_capture_journal" else "kite_stream"),
                     "readers": (
                         ["medallion_capture_consumer"]
                         if family == "kite_capture_journal"
@@ -270,9 +254,10 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     market_state_entry = entries["immutable_market_state_snapshots"]
     assert market_state_entry["status"] == "INSPECTED"
     assert market_state_entry["file_count"] == 2
-    assert {
-        item["relative_path"] for item in market_state_entry["files"]
-    } == {"latest.json", "snapshots/snapshot-001.json"}
+    assert {item["relative_path"] for item in market_state_entry["files"]} == {
+        "latest.json",
+        "snapshots/snapshot-001.json",
+    }
     assert report["migration_authorization"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
@@ -291,9 +276,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert contract["measurements"][1]["methodology_status"] == (
         "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED"
     )
-    assert contract["missing_value_policy"] == (
-        "NULL_WITH_EXPLICIT_MISSING_STATUS_ZERO_REMAINS_PRESENT"
-    )
+    assert contract["missing_value_policy"] == ("NULL_WITH_EXPLICIT_MISSING_STATUS_ZERO_REMAINS_PRESENT")
     assert contract["decision_eligibility_asserted"] is False
 
 
@@ -306,10 +289,7 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
             "CREATE TABLE main.daily_rv_observations "
             "(symbol VARCHAR, trading_date DATE, rv DOUBLE, observation_count BIGINT)"
         )
-        conn.execute(
-            "INSERT INTO main.daily_rv_observations "
-            "VALUES ('NIFTY', DATE '2026-11-30', 0.12, 375)"
-        )
+        conn.execute("INSERT INTO main.daily_rv_observations VALUES ('NIFTY', DATE '2026-11-30', 0.12, 375)")
         conn.execute(
             "CREATE TABLE main.underlying_iv_observations "
             "(ts TIMESTAMPTZ, underlying VARCHAR, expiry DATE, iv DOUBLE, "
@@ -320,13 +300,9 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
             "VALUES (TIMESTAMPTZ '2026-11-30 10:00:00+00', 'NIFTY', "
             "DATE '2026-12-31', 0.14, 24000.0, 'legacy')"
         )
+        conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)")
         conn.execute(
-            "CREATE TABLE main.option_stream "
-            "(run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)"
-        )
-        conn.execute(
-            "CREATE TABLE main.spot_candles "
-            "(instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
+            "CREATE TABLE main.spot_candles (instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
         )
 
     report = build_inventory(
@@ -336,9 +312,7 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     )
 
     legacy = report["databases_and_roots"][0]
-    contracts = {
-        item["family"]: item for item in legacy["legacy_source_contracts"]
-    }
+    contracts = {item["family"]: item for item in legacy["legacy_source_contracts"]}
     iv = contracts["legacy_underlying_iv_observations_bronze"]
     assert iv["source_table"] == "main.underlying_iv_observations"
     assert iv["source_table_status"] == "INSPECTED"
@@ -373,6 +347,7 @@ def test_captured_rv_remains_unresolved_without_a_native_source_contract() -> No
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
+
 
 def test_artifact_inventory_reports_locked_file_without_aborting(
     tmp_path: Path,
@@ -415,12 +390,11 @@ def test_artifact_inventory_reports_locked_file_without_aborting(
     entry = report["databases_and_roots"][0]
     assert entry["status"] == "BUSY_OR_UNREADABLE"
     assert entry["file_count"] == 1
-    assert entry["unreadable_files"] == [
-        {"relative_path": "audit.duckdb", "error": "PermissionError"}
-    ]
+    assert entry["unreadable_files"] == [{"relative_path": "audit.duckdb", "error": "PermissionError"}]
     assert report["source_scope_complete"] is False
     assert report["unresolved_families"] == ["kite_capture_journal"]
     assert report["writer_cutover_authorized"] is False
+
 
 def test_inventory_classifies_unified_medallion_without_black76_family(
     tmp_path: Path,
@@ -429,14 +403,8 @@ def test_inventory_classifies_unified_medallion_without_black76_family(
     with duckdb.connect(str(database)) as conn:
         conn.execute("CREATE SCHEMA silver")
         conn.execute("CREATE SCHEMA gold")
-        conn.execute(
-            "CREATE TABLE silver.option_stream_observations "
-            "(event_ts TIMESTAMP, observation_id VARCHAR)"
-        )
-        conn.execute(
-            "CREATE TABLE gold.option_chain_feature_sets "
-            "(recorded_at TIMESTAMP, feature_revision_id VARCHAR)"
-        )
+        conn.execute("CREATE TABLE silver.option_stream_observations (event_ts TIMESTAMP, observation_id VARCHAR)")
+        conn.execute("CREATE TABLE gold.option_chain_feature_sets (recorded_at TIMESTAMP, feature_revision_id VARCHAR)")
 
     report = build_inventory(
         [
@@ -475,4 +443,3 @@ def test_inventory_distinguishes_generic_shared_database_from_medallion_store(
 
     entries = report["databases_and_roots"]
     assert {item["storage_layout"] for item in entries} == {"SHARED_DATABASE"}
-

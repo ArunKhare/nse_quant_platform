@@ -12,6 +12,8 @@ import pytest
 
 from nse_quant.data_platform import (
     medallion_decision_context as context,
+)
+from nse_quant.data_platform import (
     research_gold_black76_store,
 )
 from nse_quant.data_platform.audit import AuditLedger
@@ -261,15 +263,9 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
     ledger = AuditLedger(conn)
     ledger.initialize()
     conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
-    conn.execute(
-        'CREATE TABLE "gold"."spot_feature_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
-    )
-    conn.execute(
-        'CREATE TABLE "gold"."multi_timeframe_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
-    )
-    conn.execute(
-        'CREATE TABLE "gold"."vrp_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
-    )
+    conn.execute('CREATE TABLE "gold"."spot_feature_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)')
+    conn.execute('CREATE TABLE "gold"."multi_timeframe_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)')
+    conn.execute('CREATE TABLE "gold"."vrp_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)')
     conn.execute(
         """
         CREATE TABLE "gold"."option_chain_feature_sets" (
@@ -322,9 +318,7 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
             config_hash="d" * 64,
         ),
         "vrp": _job(ledger, commands["vrp"], "NSE:NIFTY:vrp"),
-        "institutional_regime": _job(
-            ledger, commands["institutional_regime"], "NSE:NIFTY:regime"
-        ),
+        "institutional_regime": _job(ledger, commands["institutional_regime"], "NSE:NIFTY:regime"),
     }
 
     silver_revision = "e" * 64
@@ -353,11 +347,7 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
         },
     }
     option_raw = _canonical(option_document)
-    option_id = _sha(
-        _canonical(
-            [OPTION_CHAIN_VERSION, silver_revision, silver_context, recording_fingerprint]
-        )
-    )
+    option_id = _sha(_canonical([OPTION_CHAIN_VERSION, silver_revision, silver_context, recording_fingerprint]))
     option_job = _job(
         ledger,
         context.OPTION_CHAIN_COMMAND,
@@ -367,9 +357,7 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
     job_ids["option_chain"] = option_job
     knowledge = datetime.now(UTC)
 
-    spot_id, multi_id, har_id, vrp_id, regime_id = (
-        "1" * 64, "2" * 64, "3" * 64, "4" * 64, "5" * 64
-    )
+    spot_id, multi_id, har_id, vrp_id, regime_id = ("1" * 64, "2" * 64, "3" * 64, "4" * 64, "5" * 64)
     spot = {
         "build_id": spot_id,
         "payload": {
@@ -484,14 +472,19 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
         'INSERT INTO "gold"."option_chain_feature_observations" VALUES (?,?,?,?)',
         [option_id, 0, option_raw, knowledge - timedelta(seconds=1)],
     )
-    return conn, {
-        "spot_features": spot_id,
-        "multi_timeframe": multi_id,
-        "har_rv": har_id,
-        "vrp": vrp_id,
-        "institutional_regime": regime_id,
-        "option_chain": option_id,
-    }, market, knowledge
+    return (
+        conn,
+        {
+            "spot_features": spot_id,
+            "multi_timeframe": multi_id,
+            "har_rv": har_id,
+            "vrp": vrp_id,
+            "institutional_regime": regime_id,
+            "option_chain": option_id,
+        },
+        market,
+        knowledge,
+    )
 
 
 def test_context_binds_immutable_evidence_policy_and_six_evaluation_pins(
@@ -547,10 +540,7 @@ def test_legacy_evidence_context_replay_does_not_add_policy_impact(
         "strategy_config": {"strategy_type": "iron_condor", "enabled": True},
         "policy_id": "iron-condor-evidence-policy",
         "policy_version": "1",
-        "family_roles": {
-            family: "observation"
-            for family in context.medallion_evidence_registry.FAMILY_DEFINITIONS
-        },
+        "family_roles": {family: "observation" for family in context.medallion_evidence_registry.FAMILY_DEFINITIONS},
         "policy_impact_enabled": False,
     }
     try:
@@ -630,9 +620,7 @@ def test_context_publication_is_atomic_immutable_and_exactly_retryable(
             'SELECT publication_seq FROM "gold"."decision_context_heads" WHERE symbol=?',
             ["NIFTY"],
         ).fetchone() == (1,)
-        assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.decision_context_outbox"
-        ).fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM medallion_audit.decision_context_outbox").fetchone() == (1,)
     finally:
         conn.close()
 
@@ -684,6 +672,7 @@ def test_context_rejects_future_member_market_data(
     finally:
         conn.close()
 
+
 def test_context_requires_freshness_assessment_when_governed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -706,7 +695,7 @@ def test_context_requires_freshness_assessment_when_governed(
                 code_revision="a" * 40,
             )
         assert conn.execute(
-            'SELECT count(*) FROM information_schema.tables '
+            "SELECT count(*) FROM information_schema.tables "
             "WHERE table_schema='gold' AND table_name='decision_context_bundles'"
         ).fetchone() == (0,)
     finally:
@@ -725,10 +714,7 @@ def test_context_persists_exact_validated_freshness_assessment(
         "policy": policy,
         "policy_sha256": policy_sha,
         "mode": "enforce",
-        "families": {
-            family: {"build_id": pins[family], "status": "FRESH"}
-            for family in context.MEMBER_KEYS
-        },
+        "families": {family: {"build_id": pins[family], "status": "FRESH"} for family in context.MEMBER_KEYS},
         "all_fresh": True,
         "publication_allowed": True,
         "decision_eligibility_asserted": False,
@@ -765,10 +751,7 @@ def test_context_rejects_freshness_assessment_with_false_freshness_summary(
         "policy": policy,
         "policy_sha256": _sha(_canonical(policy)),
         "mode": "enforce",
-        "families": {
-            family: {"build_id": pins[family], "status": "FRESH"}
-            for family in context.MEMBER_KEYS
-        },
+        "families": {family: {"build_id": pins[family], "status": "FRESH"} for family in context.MEMBER_KEYS},
         "all_fresh": False,
         "publication_allowed": True,
         "decision_eligibility_asserted": False,
@@ -850,6 +833,7 @@ def test_context_rejects_legacy_enriched_option_stream_source(
             )
     finally:
         conn.close()
+
 
 def test_native_black76_artifact_lookup_treats_uninitialized_gold_table_as_absent() -> None:
     conn = duckdb.connect(":memory:")

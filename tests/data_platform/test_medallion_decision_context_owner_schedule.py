@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import duckdb
-import pytest
 
 from nse_quant.core.settings import MedallionDecisionContextFreshnessSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
@@ -134,10 +133,18 @@ def _schedule_store() -> duckdb.DuckDBPyConnection:
     )
     conn.execute(
         "INSERT INTO medallion_audit.instrument_processing_registry VALUES (?,?,?,?,?,?,?,?,?,?)",
-        ["NIFTY",256265,"kite_rest_historical","historical_import",
-         datetime(2026,12,2).date(),datetime(2026,12,2,4,15,tzinfo=UTC),
-         datetime(2026,12,2,10,0,tzinfo=UTC),True,
-         datetime(2026,12,2,10,0,tzinfo=UTC),datetime(2026,12,2,10,0,tzinfo=UTC)],
+        [
+            "NIFTY",
+            256265,
+            "kite_rest_historical",
+            "historical_import",
+            datetime(2026, 12, 2).date(),
+            datetime(2026, 12, 2, 4, 15, tzinfo=UTC),
+            datetime(2026, 12, 2, 10, 0, tzinfo=UTC),
+            True,
+            datetime(2026, 12, 2, 10, 0, tzinfo=UTC),
+            datetime(2026, 12, 2, 10, 0, tzinfo=UTC),
+        ],
     )
     conn.execute(
         "INSERT INTO medallion_audit.spot_features_gold_schedule VALUES (?,?,?,?)",
@@ -212,9 +219,7 @@ def test_context_owner_publishes_exact_six_pins_without_native_surface_once_and_
         conn.close()
 
 
-def test_owner_republishes_when_evidence_policy_snapshot_changes(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+def test_owner_republishes_when_evidence_policy_snapshot_changes(tmp_path: Path, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     policy = {
         "strategy_id": "iron_condor_monitor",
@@ -457,9 +462,8 @@ def test_owner_enforce_mode_blocks_stale_member_without_publishing(tmp_path: Any
     finally:
         conn.close()
 
-def test_context_owner_requires_and_passes_freshness_assessment_when_enabled(
-    tmp_path: Path, monkeypatch: Any
-) -> None:
+
+def test_context_owner_requires_and_passes_freshness_assessment_when_enabled(tmp_path: Path, monkeypatch: Any) -> None:
     owner = _owner(tmp_path)
     owner.decision_context_freshness_settings = SimpleNamespace(
         enabled=True,
@@ -479,8 +483,7 @@ def test_context_owner_requires_and_passes_freshness_assessment_when_enabled(
             "policy_sha256": "a" * 64,
             "mode": "enforce",
             "families": {
-                family: {"build_id": pins[family], "status": "FRESH"}
-                for family in context_module.MEMBER_KEYS
+                family: {"build_id": pins[family], "status": "FRESH"} for family in context_module.MEMBER_KEYS
             },
             "all_fresh": True,
             "publication_allowed": True,

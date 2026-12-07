@@ -19,9 +19,8 @@ from nse_quant.core.settings import (
     NativeSurfaceQuackSettings,
 )
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform import captured_rv_bronze
+from nse_quant.data_platform import captured_rv_bronze, native_surface_recording
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
-from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import (
     BronzeEvent,
@@ -30,9 +29,9 @@ from nse_quant.data_platform.bronze import (
 )
 from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.medallion_capture_consumer import (
-    _is_native_research_gold_option_chain_head,
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
+    _is_native_research_gold_option_chain_head,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
@@ -1644,6 +1643,7 @@ def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_pat
         owner_conn.close()
         silver.close()
 
+
 def test_decision_option_chain_head_requires_exact_native_research_gold_artifact():
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA medallion_audit")
@@ -1668,9 +1668,7 @@ def test_decision_option_chain_head_requires_exact_native_research_gold_artifact
             VALUES ('NIFTY', '2026-12-07T07:00:00+00:00', 'native-artifact', 'PUBLISHED')
             """
         )
-        assert _is_native_research_gold_option_chain_head(
-            conn, underlying="NIFTY", artifact_id="native-artifact"
-        )
+        assert _is_native_research_gold_option_chain_head(conn, underlying="NIFTY", artifact_id="native-artifact")
 
         conn.execute(
             """
@@ -1678,12 +1676,9 @@ def test_decision_option_chain_head_requires_exact_native_research_gold_artifact
             VALUES ('NIFTY', '2026-12-07T07:01:00+00:00', 'native-artifact', 'EXACT_RETRY')
             """
         )
-        assert not _is_native_research_gold_option_chain_head(
-            conn, underlying="NIFTY", artifact_id="native-artifact"
-        )
+        assert not _is_native_research_gold_option_chain_head(conn, underlying="NIFTY", artifact_id="native-artifact")
     finally:
         conn.close()
-
 
 
 def test_captured_rv_snapshots_are_preserved_by_unified_medallion_owner_cycle(

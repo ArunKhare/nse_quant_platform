@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
@@ -112,10 +112,13 @@ def test_captured_rv_preserves_exact_snapshot_and_distinct_measurements(tmp_path
         assert option[5].startswith("option-rv-")
         assert option[6] == "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED"
         assert spot[7] is False and option[7] is False
-        assert _scalar(
-            conn,
-            "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver','gold')",
-        ) == 0
+        assert (
+            _scalar(
+                conn,
+                "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver','gold')",
+            )
+            == 0
+        )
     finally:
         conn.close()
 
@@ -127,12 +130,18 @@ def test_captured_rv_exact_retry_is_idempotent(tmp_path: Path) -> None:
     try:
         initialize(conn)
         first = preserve_snapshot_file(
-            conn, source_root=root / "snapshots", source_path=path,
-            actor_id="migration_test", code_revision=REVISION,
+            conn,
+            source_root=root / "snapshots",
+            source_path=path,
+            actor_id="migration_test",
+            code_revision=REVISION,
         )
         second = preserve_snapshot_file(
-            conn, source_root=root / "snapshots", source_path=path,
-            actor_id="migration_test", code_revision=REVISION,
+            conn,
+            source_root=root / "snapshots",
+            source_path=path,
+            actor_id="migration_test",
+            code_revision=REVISION,
         )
         assert first["capture_event_id"] == second["capture_event_id"]
         assert second["status"] == "ALREADY_RECORDED"
@@ -150,8 +159,11 @@ def test_captured_rv_retains_missing_measurement_as_missing_not_zero(tmp_path: P
     try:
         initialize(conn)
         preserve_snapshot_file(
-            conn, source_root=root / "snapshots", source_path=path,
-            actor_id="migration_test", code_revision=REVISION,
+            conn,
+            source_root=root / "snapshots",
+            source_path=path,
+            actor_id="migration_test",
+            code_revision=REVISION,
         )
         rows = conn.execute(
             """
@@ -190,9 +202,7 @@ def test_captured_rv_retains_missing_measurement_as_missing_not_zero(tmp_path: P
         ),
     ],
 )
-def test_captured_rv_rejects_invalid_source_contract(
-    tmp_path: Path, mutate, reason: str
-) -> None:
+def test_captured_rv_rejects_invalid_source_contract(tmp_path: Path, mutate, reason: str) -> None:
     document = _snapshot()
     mutate(document)
     root = tmp_path / "market_state"
@@ -202,8 +212,11 @@ def test_captured_rv_rejects_invalid_source_contract(
         initialize(conn)
         with pytest.raises(Rejected, match=reason):
             preserve_snapshot_file(
-                conn, source_root=root / "snapshots", source_path=path,
-                actor_id="migration_test", code_revision=REVISION,
+                conn,
+                source_root=root / "snapshots",
+                source_path=path,
+                actor_id="migration_test",
+                code_revision=REVISION,
             )
         assert _scalar(conn, "SELECT count(*) FROM bronze.event_variants") == 0
     finally:
