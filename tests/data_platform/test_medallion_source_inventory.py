@@ -113,6 +113,7 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     database = tmp_path / "medallion.duckdb"
     with duckdb.connect(str(database)) as conn:
         conn.execute("CREATE SCHEMA silver")
+        conn.execute("CREATE SCHEMA gold")
         conn.execute(
             "CREATE TABLE silver.option_stream_observations "
             "(event_ts TIMESTAMP, observation_id VARCHAR)"
@@ -121,29 +122,73 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
             "INSERT INTO silver.option_stream_observations "
             "VALUES ('2026-12-04 10:00:00', 'observation-1')"
         )
+        conn.execute(
+            "CREATE TABLE gold.option_chain_feature_sets "
+            "(recorded_at TIMESTAMP, feature_revision_id VARCHAR)"
+        )
 
     report = build_inventory(
         [
             ("black76_gold", database, {}),
             ("option_stream_silver", database, {}),
+            ("option_stream_gold", database, {}),
         ],
         [],
-        ("black76_gold", "option_stream_silver"),
+        ("black76_gold", "option_stream_silver", "option_stream_gold"),
     )
 
     assert report["source_scope_complete"] is False
     entries = {item["family"]: item for item in report["databases_and_roots"]}
-    assert entries["option_stream_silver"]["status"] == "INSPECTED"
-    assert entries["option_stream_silver"]["storage_layout"] == (
-        "SHARED_UNIFIED_MEDALLION_DATABASE"
-    )
-    assert entries["option_stream_silver"]["physical_store_families"] == [
-        "black76_gold",
-        "option_stream_silver",
-    ]
-    assert entries["option_stream_silver"]["file_sha256"] == entries["black76_gold"]["file_sha256"]
+    for family in ("option_stream_silver", "option_stream_gold"):
+        assert entries[family]["status"] == "INSPECTED"
+        assert entries[family]["storage_layout"] == "SHARED_UNIFIED_MEDALLION_DATABASE"
+        assert entries[family]["physical_store_families"] == [
+            "black76_gold",
+            "option_stream_gold",
+            "option_stream_silver",
+        ]
+        assert entries[family]["file_sha256"] == entries["black76_gold"]["file_sha256"]
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
+
+
+def test_configured_option_stream_gold_uses_unified_medallion_database(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "medallion"
+    settings = SimpleNamespace(
+        storage=SimpleNamespace(db_path=tmp_path / "legacy.duckdb"),
+        medallion=SimpleNamespace(
+            root_path=root,
+            bronze=SimpleNamespace(root_path=root / "bronze"),
+            silver=SimpleNamespace(root_path=root / "silver"),
+            gold=SimpleNamespace(root_path=root / "gold"),
+        ),
+    )
+    monkeypatch.setattr(inventory, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        inventory.NativeIV30StorePaths,
+        "from_settings",
+        staticmethod(lambda _settings: None),
+    )
+    monkeypatch.setattr(
+        inventory,
+        "option_stream_bronze_path",
+        lambda _settings: root / "bronze" / "option_stream.duckdb",
+    )
+    monkeypatch.setattr(
+        inventory,
+        "operational_store_path",
+        lambda _store: tmp_path / "operational.duckdb",
+    )
+
+    configured = dict(inventory.configured_database_specs())
+    unified = root / "medallion.duckdb"
+
+    assert configured["option_stream_silver"] == unified
+    assert configured["option_stream_gold"] == unified
+    assert configured["black76_gold"] == unified
 
 def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     tmp_path: Path,
