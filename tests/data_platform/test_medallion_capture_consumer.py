@@ -31,6 +31,7 @@ from nse_quant.data_platform.historical_candle_capture import capture_provider_c
 from nse_quant.data_platform.medallion_capture_consumer import (
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
+    _is_native_research_gold_option_chain_head,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
@@ -1641,3 +1642,43 @@ def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_pat
     finally:
         owner_conn.close()
         silver.close()
+
+def test_decision_option_chain_head_requires_exact_native_research_gold_artifact():
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.research_gold_black76_schedule (
+            underlying VARCHAR,
+            source_snapshot_ts TIMESTAMPTZ,
+            artifact_id VARCHAR,
+            status VARCHAR
+        )
+        """
+    )
+    try:
+        assert not _is_native_research_gold_option_chain_head(
+            conn, underlying="NIFTY", artifact_id="legacy-option-stream-cohort"
+        )
+
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.research_gold_black76_schedule
+            VALUES ('NIFTY', '2026-12-07T07:00:00+00:00', 'native-artifact', 'PUBLISHED')
+            """
+        )
+        assert _is_native_research_gold_option_chain_head(
+            conn, underlying="NIFTY", artifact_id="native-artifact"
+        )
+
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.research_gold_black76_schedule
+            VALUES ('NIFTY', '2026-12-07T07:01:00+00:00', 'native-artifact', 'EXACT_RETRY')
+            """
+        )
+        assert not _is_native_research_gold_option_chain_head(
+            conn, underlying="NIFTY", artifact_id="native-artifact"
+        )
+    finally:
+        conn.close()
