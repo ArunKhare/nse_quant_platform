@@ -631,6 +631,12 @@ def replay_research_gold_black76_bundle(
         raise ResearchGoldBlack76Rejected("BLACK76_BUNDLE_REPLAY_FAILED") from exc
     contract_analytics = document.get("contract_analytics")
     if contract_analytics is not None:
+        if (
+            not isinstance(contract_analytics, dict)
+            or contract_analytics.get("source_artifact_id") != pins["source_artifact_id"]
+            or contract_analytics.get("source_artifact_sha256") != pins["source_artifact_sha256"]
+        ):
+            raise ResearchGoldBlack76Rejected("BLACK76_CONTRACT_ANALYTICS_SOURCE_PIN_MISMATCH")
         try:
             expected_contract_analytics = _build_contract_analytics(
                 evidence,
