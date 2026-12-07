@@ -183,7 +183,7 @@ def _build_contract_analytics(
     token_pins: dict[int, dict[str, Any]] = {}
     required_snapshot_fields = {
         "source_label", "snapshot_id", "capture_event_id", "envelope_hash",
-        "recording_fingerprint", "silver_revision_id", "silver_job_id",
+        "recording_fingerprint", "expiry", "silver_revision_id", "silver_job_id",
         "instrument_tokens",
     }
     for snapshot_pin in source_pins["snapshots"]:
@@ -192,6 +192,9 @@ def _build_contract_analytics(
             or set(snapshot_pin) != required_snapshot_fields
             or not isinstance(snapshot_pin["source_label"], str)
             or not snapshot_pin["source_label"].startswith("kite_live_option_chain:")
+            or not isinstance(snapshot_pin["expiry"], str)
+            or not isinstance(snapshot_pin["silver_job_id"], str)
+            or not snapshot_pin["silver_job_id"]
             or any(
                 not _pin(snapshot_pin[key])
                 for key in (
@@ -199,8 +202,6 @@ def _build_contract_analytics(
                     "recording_fingerprint", "silver_revision_id",
                 )
             )
-            or not isinstance(snapshot_pin["silver_job_id"], str)
-            or not snapshot_pin["silver_job_id"]
             or not isinstance(snapshot_pin["instrument_tokens"], list)
             or not snapshot_pin["instrument_tokens"]
         ):
@@ -231,6 +232,8 @@ def _build_contract_analytics(
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_SOURCE_TOKEN_PIN_MISSING")
         expiry_close = premium["expiry_close"]
         expiry_date = _clock(expiry_close).astimezone(IST).date().isoformat()
+        if snapshot_pin["expiry"] != expiry_date:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_SOURCE_EXPIRY_PIN_MISMATCH")
         if calendar_closes.get(expiry_date) != _clock(expiry_close):
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EXPIRY_NOT_PINNED")
         forward_row = forwards.get(expiry_close)
