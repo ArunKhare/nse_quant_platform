@@ -24,10 +24,16 @@ def _path(value: str) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(\n        "--legacy-bronze-db", required=True,\n        help="Read-only DB containing source reference Bronze batches",\n    )
+    parser.add_argument(
+        "--legacy-bronze-db", required=True,
+        help="Read-only DB containing source reference Bronze batches",
+    )
     parser.add_argument("--legacy-silver-db", required=True, help="Read-only legacy reference_data.duckdb")
     parser.add_argument("--target-medallion-db", required=True, help="Unified Medallion owner database")
-    parser.add_argument(\n        "--apply", action="store_true",\n        help="Apply exact-byte migration; default is read-only inventory",\n    )
+    parser.add_argument(
+        "--apply", action="store_true",
+        help="Apply exact-byte migration; default is read-only inventory",
+    )
     args = parser.parse_args()
 
     bronze_path = _path(args.legacy_bronze_db)
