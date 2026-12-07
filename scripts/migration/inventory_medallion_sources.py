@@ -135,6 +135,8 @@ def configured_artifact_root_specs() -> list[tuple[str, Path]]:
             "immutable_market_state_snapshots",
             data_root / "market_state",
         ),
+        # Captured RV is a logical projection embedded in immutable snapshots.
+        ("captured_rv", data_root / "market_state" / "snapshots"),
     ]
 
 
@@ -354,7 +356,7 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
         if unreadable_files
         else "UNSTABLE_OBSERVATION" if unstable else "INSPECTED"
     )
-    return {
+    result: dict[str, Any] = {
         "family": family,
         "path": str(path.resolve()),
         "status": status,
@@ -368,6 +370,32 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
         "files": files,
         "unreadable_files": unreadable_files,
     }
+    if family == "captured_rv":
+        result["source_contract_status"] = "SOURCE_IDENTIFIED_BRONZE_CODEC_PENDING"
+        result["source_contract"] = {
+            "payload_schema": "market_state_v1",
+            "producer": "kite_stream._market_state_payload",
+            "source_artifact": "snapshots/*.json",
+            "source_identity": ["snapshot_id", "filename", "sha256", "run_id"],
+            "measurements": [
+                {
+                    "field": "spot.latest_feature.rv_1m_30",
+                    "measurement_ts": "spot.latest_feature.ts",
+                    "refreshed_at": "spot.latest_feature.refreshed_at",
+                    "method": "30 one-minute log returns; sample standard deviation; annualized by sqrt(252*375)",
+                    "calculation": "src/nse_quant/features/spot_features.py",
+                },
+                {
+                    "field": "option_features.realized_vol",
+                    "measurement_ts": "option_features.ts",
+                    "method": "20 one-minute simple percentage returns; sample standard deviation; annualized by sqrt(252)",
+                    "calculation": "src/nse_quant/core/calculations.py via option feature builder",
+                },
+            ],
+            "bronze_target_status": "NOT_CONFIGURED",
+            "decision_eligibility_asserted": False,
+        }
+    return result
 
 
 def build_inventory(
@@ -470,6 +498,12 @@ def build_inventory(
             for field in ownership_fields
         )
     )
+    unresolved_source_contracts = sorted(
+        family
+        for family in required_families
+        if family in by_family
+        and by_family[family].get("source_contract_status") not in (None, "READY")
+    )
     report = {
         "schema_version": "medallion-source-inventory@1",
         "observed_at": datetime.now(UTC).isoformat(),
@@ -478,7 +512,11 @@ def build_inventory(
         "missing_required_families": missing,
         "unresolved_families": unresolved,
         "missing_ownership_metadata_families": missing_ownership,
-        "source_scope_complete": not missing and not unresolved and not missing_ownership,
+        "unresolved_source_contract_families": unresolved_source_contracts,
+        "source_scope_complete": (
+            not missing and not unresolved and not missing_ownership
+            and not unresolved_source_contracts
+        ),
         "ownership_is_operator_declared": True,
         "databases_and_roots": entries,
         "migration_authorization": False,
