@@ -13,6 +13,7 @@ from typing import Any
 
 from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
 from nse_quant.data_platform.reference_data_silver import _verify_audit
+from nse_quant.data_platform.reference_supersession import AssessmentNode, resolve_supersession
 from nse_quant.data_platform.rbi_session_freeze_store import replay as replay_rbi_freeze
 
 ASSESSMENTS = "reference_data_assessments"
@@ -240,11 +241,15 @@ def inventory_reference_data_silver(legacy_bronze: Any, legacy_silver: Any, targ
     missing: list[str] = []
     roots: set[str] = set()
     record_count = 0
+    history: dict[str, list[AssessmentNode]] = {}
     for row in source_rows:
         records = _record_rows(legacy_silver, str(row[0]))
         detail = _validate_assessment(legacy_bronze, legacy_silver, row, records)
         datasets[detail["dataset"]] += 1
         roots.add(detail["first_job_id"])
+        history.setdefault(str(row[1]), []).append(
+            AssessmentNode(str(row[0]), str(row[1]), tuple(json.loads(row[8])))
+        )
         record_count += detail["record_count"]
         source_batch = read_reference_data_batch(
             legacy_bronze, batch_key=detail["batch_key"],
@@ -261,6 +266,14 @@ def inventory_reference_data_silver(legacy_bronze: Any, legacy_silver: Any, targ
             missing.append(detail["revision_id"])
         elif tuple(existing) != tuple(row):
             raise ValueError("REFERENCE_MIGRATION_TARGET_REVISION_CONFLICT")
+
+    for nodes in history.values():
+        resolution = resolve_supersession(tuple(nodes), nodes[0].revision_id)
+        if (
+            resolution.reason_code not in {"ACTIVE_PINNED_ASSESSMENT", "ASSESSMENT_SUPERSEDED"}
+            or len(resolution.active_revision_ids) != 1
+        ):
+            raise ValueError("REFERENCE_MIGRATION_SUPERSESSION_GRAPH_INVALID")
 
     freezes = _freeze_rows(legacy_silver)
     for freeze in freezes:
