@@ -2983,6 +2983,31 @@ class MedallionCaptureConsumer:
             previous_is_unpublished_failure = (
                 previous is not None and previous[0] is None and not previous_source_ids
             )
+            previous_native_gold = (
+                conn.execute(
+                    """
+                    SELECT 1 FROM medallion_audit.research_gold_black76_schedule
+                    WHERE underlying=? AND artifact_id=?
+                      AND status IN ('PUBLISHED', 'EXACT_RETRY')
+                    LIMIT 1
+                    """,
+                    [symbol, previous[0]],
+                ).fetchone()
+                if previous is not None and isinstance(previous[0], str)
+                else None
+            )
+            if previous_native_gold is not None:
+                outcomes.append(
+                    {
+                        "family": "option_chain",
+                        "symbol": symbol,
+                        "status": "NATIVE_RESEARCH_GOLD_HEAD_PRESERVED",
+                        "cohort_id": previous[0],
+                        "feature_revision_id": previous[0],
+                        "decision_eligibility_asserted": False,
+                    }
+                )
+                continue
             if previous is not None and previous[1] is not None:
                 if previous[1] > newest_market:
                     outcomes.append(
