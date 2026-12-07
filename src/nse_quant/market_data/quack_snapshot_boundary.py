@@ -71,6 +71,14 @@ class SnapshotPublisher:
         self.last_capture = captured
 
 
+def _register_authorization_macro(connection: Any, authorized_sql: str) -> None:
+    """Install the exact service allowlist, replacing a persisted prior definition."""
+    query = authorized_sql.replace("'", "''")
+    connection.execute(
+        f"CREATE OR REPLACE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')"
+    )
+
+
 def serve(
     connection: Any,
     *,
@@ -114,8 +122,7 @@ def serve(
         "native_surface_iv30": NATIVE_SURFACE_IV30_READ_SQL,
         "market_state_snapshot": MARKET_STATE_READ_SQL,
     }[service]
-    query = authorized_sql.replace("'", "''")
-    connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
+    _register_authorization_macro(connection, authorized_sql)
     connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
     uri = f"quack:127.0.0.1:{port}"
     connection.execute("CALL quack_serve(?, token => ?)", [uri, token]).fetchall()
