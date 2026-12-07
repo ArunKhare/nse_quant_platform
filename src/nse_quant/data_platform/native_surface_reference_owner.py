@@ -93,6 +93,7 @@ def acquire_resolve_and_freeze_native_surface_references(
     cycle_id: str | None = None,
     session_freeze_at: datetime | None = None,
     include_artifacts: bool = False,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
     """Acquire exact NSE/Kite sources, resolve them with the frozen RBI rate.
 
@@ -159,6 +160,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         revision_id=calendar_pin.revision_id,
         expected_context_sha256=calendar_pin.context_sha256,
         normalizer=NSEExpiryCalendarNormalizer(),
+        owner_managed=owner_managed,
     )
     forward_assessment = read_reference_data_silver(
         bronze,
@@ -166,6 +168,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         revision_id=forward_pin.revision_id,
         expected_context_sha256=forward_pin.context_sha256,
         normalizer=MatchedForwardNormalizer(),
+        owner_managed=owner_managed,
     )
     rbi_assessment = read_reference_data_silver(
         bronze,
@@ -173,6 +176,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         revision_id=rbi_assessment_pin.revision_id,
         expected_context_sha256=rbi_assessment_pin.context_sha256,
         normalizer=RBI91DayTBillYieldNormalizer(),
+        owner_managed=owner_managed,
     )
 
     calendar_rows = _accepted(calendar_assessment, dataset="expiry_calendar", subject=underlying)
