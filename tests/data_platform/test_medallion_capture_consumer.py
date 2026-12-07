@@ -19,8 +19,8 @@ from nse_quant.core.settings import (
     NativeSurfaceQuackSettings,
 )
 from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform import medallion_capture_consumer as consumer_module
 from nse_quant.data_platform import captured_rv_bronze
+from nse_quant.data_platform import medallion_capture_consumer as consumer_module
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import (
