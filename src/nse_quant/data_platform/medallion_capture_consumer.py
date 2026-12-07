@@ -2539,6 +2539,24 @@ class MedallionCaptureConsumer:
                     completed_at,
                 ],
             )
+            native_market_as_of = datetime.fromisoformat(
+                str(candidate["evidence_pins"]["snapshot_ts"])
+            ).astimezone(UTC)
+            conn.execute(
+                """
+                INSERT INTO medallion_audit.option_chain_gold_schedule
+                    (underlying, feature_revision_id, market_as_of, recorded_at,
+                     last_status, last_error)
+                VALUES (?, ?, ?, ?, 'PUBLISHED', NULL)
+                ON CONFLICT (underlying) DO UPDATE SET
+                    feature_revision_id=excluded.feature_revision_id,
+                    market_as_of=excluded.market_as_of,
+                    recorded_at=excluded.recorded_at,
+                    last_status=excluded.last_status,
+                    last_error=NULL
+                """,
+                [underlying, receipt["artifact_id"], native_market_as_of, completed_at],
+            )
             return {
                 **receipt,
                 "source_artifact_id": source_artifact["artifact_id"],
