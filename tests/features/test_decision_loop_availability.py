@@ -12,6 +12,13 @@ def test_missing_core_history_rejects_before_chain_provider() -> None:
     store.conn.execute.return_value.fetchone.return_value = [0]
 
     checker = FeatureAvailabilityChecker(store)
+    # Isolate availability classification: production HTF counts are derived
+    # from canonical 1m candles by the shared resampler.
+    monkeypatch.setattr(
+        checker,
+        "_derived_higher_timeframe_counts",
+        lambda **_kwargs: {"15m": 20, "60m": 20},
+    )
 
     report = checker.evaluate(
         symbol="NIFTY",
@@ -29,10 +36,9 @@ def test_partial_htf_history_blocks_entries_but_allows_monitoring(monkeypatch) -
 
     store.conn.execute.return_value.fetchone.side_effect = [
         [100],  # 1m candles
-        [20],  # 15m candles
-        [20],  # 60m candles
         [300],  # IV observations
         [300],  # daily spot observations
+        [300],  # IV trading days
     ]
 
     checker = FeatureAvailabilityChecker(store)
