@@ -1940,13 +1940,13 @@ class DecisionLoop:
         ):
             return RegimeRiskLimits(
                 regime=current_regime,
-                allowed=True,
-                max_lots_per_order=configured_limits.max_lots_per_order,
-                max_open_positions=configured_limits.max_open_positions,
-                max_notional_exposure=configured_limits.max_notional_exposure,
-                max_portfolio_vega=configured_limits.max_portfolio_vega,
-                max_daily_loss=configured_limits.max_daily_loss,
-                reason="STATIC_CONFIGURED_FALLBACK",
+                allowed=False,
+                max_lots_per_order=0,
+                max_open_positions=0,
+                max_notional_exposure=0.0,
+                max_portfolio_vega=0.0,
+                max_daily_loss=0.0,
+                reason="policy_not_ready",
             )
 
         rejection = canonical_risk_rejection(current_regime, regime_policy)
