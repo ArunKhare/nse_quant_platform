@@ -52,6 +52,13 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _finite_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise Rejected("NONFINITE_SOURCE_JSON")
+    return parsed
+
+
 def _pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in items:
@@ -102,6 +109,7 @@ def decode_source(raw: bytes, *, filename: str) -> dict[str, Any]:
         document = json.loads(
             raw,
             object_pairs_hook=_pairs,
+            parse_float=_finite_float,
             parse_constant=lambda _value: (_ for _ in ()).throw(Rejected("NONFINITE_SOURCE_JSON")),
         )
     except Rejected:
@@ -254,7 +262,9 @@ def preserve_snapshot_file(
         raise Rejected("CAPTURED_RV_CODE_REVISION_REQUIRED")
     root = source_root.expanduser()
     path = source_path.expanduser()
-    if root.is_symlink() or path.is_symlink():
+    if any(part.is_symlink() for part in (root, *root.parents)) or any(
+        part.is_symlink() for part in (path, *path.parents)
+    ):
         raise Rejected("CAPTURED_RV_SYMLINK_REJECTED")
     resolved_root = root.resolve()
     resolved_path = path.resolve()
@@ -283,8 +293,17 @@ def preserve_snapshot_file(
         }
 
     raw = resolved_path.read_bytes()
+    after_read = resolved_path.stat()
+    if (
+        after_read.st_size != stat.st_size
+        or after_read.st_mtime_ns != stat.st_mtime_ns
+        or len(raw) != stat.st_size
+    ):
+        raise Rejected("CAPTURED_RV_SOURCE_CHANGED_DURING_READ")
     decoded = decode_source(raw, filename=resolved_path.name)
     snapshot_id = decoded["snapshot_id"]
+    if current is not None and current[0] != snapshot_id:
+        raise Rejected("CAPTURED_RV_SOURCE_PATH_IDENTITY_CHANGED")
     source_sha256 = decoded["source_sha256"]
     source_label = f"market_state_snapshot:{snapshot_id}"
     capture_session_id = _sha(_canonical([VERSION, source_label]))
@@ -316,6 +335,12 @@ def preserve_snapshot_file(
     ).fetchone()
     if existing_batch is not None and existing_batch[0] != expected_fingerprint:
         raise Rejected("CAPTURED_RV_EXISTING_BATCH_CONFLICT")
+    artifact = conn.execute(
+        "SELECT artifact_bytes FROM bronze.input_artifacts WHERE artifact_hash=?",
+        [source_sha256],
+    ).fetchone()
+    if artifact is not None and bytes(artifact[0]) != raw:
+        raise Rejected("CAPTURED_RV_INPUT_ARTIFACT_CONFLICT")
     existing_variant = conn.execute(
         """
         SELECT envelope_hash, payload, payload_hash, envelope_json
@@ -324,9 +349,12 @@ def preserve_snapshot_file(
         """,
         [event.capture_event_id],
     ).fetchall()
+    if existing_batch is not None and len(existing_variant) != 1:
+        raise Rejected("CAPTURED_RV_EXISTING_BATCH_EVENT_MISSING")
+    if existing_batch is None and existing_variant:
+        raise Rejected("CAPTURED_RV_ORPHAN_EVENT_VARIANT")
     if existing_variant and (
-        len(existing_variant) != 1
-        or existing_variant[0][0] != event.envelope_hash
+        existing_variant[0][0] != event.envelope_hash
         or bytes(existing_variant[0][1]) != raw
         or existing_variant[0][2] != source_sha256
         or existing_variant[0][3] != event.envelope_json
