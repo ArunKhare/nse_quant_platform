@@ -2315,7 +2315,7 @@ class MedallionCaptureConsumer:
             raise ValueError("BLACK76_NATIVE_SOURCE_PINS_REQUIRED")
 
         observations: list[dict[str, Any]] = []
-        retained_pins: list[dict[str, str]] = []
+        retained_pins: list[dict[str, Any]] = []
         source_quote_count = 0
         excluded_quote_count = 0
         for raw_pin in raw_pins:
@@ -2348,6 +2348,17 @@ class MedallionCaptureConsumer:
                 snapshot=snapshot,
                 recording_fingerprint=fingerprint,
             )
+            snapshot_tokens = [
+                quote.get("instrument", {}).get("instrument_token")
+                for quote in snapshot["quotes"]
+                if isinstance(quote, dict) and isinstance(quote.get("instrument"), dict)
+            ]
+            if (
+                len(snapshot_tokens) != len(snapshot["quotes"])
+                or any(type(token) is not int or token <= 0 for token in snapshot_tokens)
+                or len(set(snapshot_tokens)) != len(snapshot_tokens)
+            ):
+                raise ValueError("BLACK76_NATIVE_SOURCE_SNAPSHOT_TOKEN_SET_INVALID")
             retained_pins.append(
                 {
                     "source_label": pin["source_label"],
@@ -2357,6 +2368,7 @@ class MedallionCaptureConsumer:
                     "recording_fingerprint": fingerprint,
                     "silver_revision_id": silver_revision_id,
                     "silver_job_id": silver_job_id,
+                    "instrument_tokens": sorted(snapshot_tokens),
                 }
             )
             for quote in snapshot["quotes"]:
