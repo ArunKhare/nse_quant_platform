@@ -144,7 +144,13 @@ class BronzeEventStore:
               AND table_schema NOT IN ('bronze', 'silver', 'gold', 'medallion_audit', 'analytics_warmup')"""
         ).fetchall()
         if forbidden:
-            raise ValueError("Use the governed Medallion DB, not a legacy source database")
+            unexpected_schemas = sorted({str(row[0]) for row in forbidden})
+            database = self.conn.execute("SELECT current_database()").fetchone()
+            database_name = str(database[0]) if database is not None else "<unknown>"
+            raise ValueError(
+                "Use the governed Medallion DB, not a legacy source database; "
+                f"database={database_name!r}, unexpected_schemas={unexpected_schemas!r}"
+            )
         if require_initialized:
             versions = self.conn.execute(f"SELECT version FROM {self.object_name('schema_versions')}").fetchall()
             if versions != [(1,)]:
