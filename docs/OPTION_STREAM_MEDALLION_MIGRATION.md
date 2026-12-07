@@ -682,10 +682,12 @@ Spot and option RV remain distinct measurements. The option method's historical
 `IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED`; no
 historical setting value is invented. Missing values are represented by a NULL
 value with explicit `MISSING` status rather than converted to zero; a captured
-zero remains `PRESENT`. The inventory now reports `IMPLEMENTED_AWAITING_QA`
-and keeps `captured_rv` in
-`unresolved_source_contract_families` until local QA confirms the codec and
-owner integration. This preservation path writes no Silver/Gold records and
+zero remains `PRESENT`. The codec and owner integration have passed local QA.
+The inventory now reports `source_contract_status=READY` and
+`source_contract_qa_status=PASS`; the captured-RV source contract no longer
+blocks inventory completeness. This is implementation/test acceptance only:
+actual source inventory and production reconciliation remain separate
+operational gates. The preservation path writes no Silver/Gold records and
 asserts no decision eligibility; it is not migration or cutover acceptance.
 
 The live `run_paper_loop.py` path now explicitly uses receipt-confirmed
