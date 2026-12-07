@@ -318,6 +318,29 @@ def retrieve_research_gold_black76(
     }
 
 
+def retrieve_research_gold_black76_by_id_owner(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    artifact_id: str,
+    as_of: datetime,
+) -> dict[str, Any]:
+    """Resolve and verify an immutable Research Gold artifact by its exact ID."""
+    if not black76._pin(artifact_id):
+        raise ResearchGoldBlack76StoreRejected("EXACT_BLACK76_ARTIFACT_ID_REQUIRED")
+    rows = gold.execute(
+        f"SELECT artifact_sha256 FROM {_table(gold)} WHERE artifact_id=?",
+        [artifact_id],
+    ).fetchall()
+    if len(rows) != 1 or not black76._pin(rows[0][0]):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_ID_MISSING_OR_CONFLICTED")
+    return retrieve_research_gold_black76_owner(
+        gold,
+        artifact_id=artifact_id,
+        expected_sha256=str(rows[0][0]),
+        as_of=as_of,
+    )
+
+
 def retrieve_research_gold_black76_owner(
     gold: duckdb.DuckDBPyConnection,
     *,
