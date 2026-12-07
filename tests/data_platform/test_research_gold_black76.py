@@ -391,6 +391,15 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
         code_revision="b" * 40,
     )
     assert retry["status"] == "EXACT_RETRY"
+    owner_read = store.retrieve_research_gold_black76_owner(
+        gold,
+        artifact_id=receipt["artifact_id"],
+        expected_sha256=receipt["artifact_sha256"],
+        as_of=at,
+    )
+    assert owner_read["job_id"]
+    assert owner_read["recorded_at"] is not None
+    assert owner_read["artifact"]["contract_analytics"]["record_count"] == len(observations)
     gold.close()
 
     reader = duckdb.connect(str(gold_path), read_only=True)
