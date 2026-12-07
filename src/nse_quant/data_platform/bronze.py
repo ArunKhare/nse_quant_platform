@@ -139,17 +139,23 @@ class BronzeEventStore:
 
     def verify_target(self, *, require_initialized: bool = True) -> None:
         forbidden = self.conn.execute(
-            """SELECT table_name FROM information_schema.tables
+            """SELECT table_schema, table_name FROM information_schema.tables
             WHERE table_catalog = current_database()
-              AND table_schema NOT IN ('bronze', 'silver', 'gold', 'medallion_audit', 'analytics_warmup')"""
+              AND table_schema NOT IN ('bronze', 'silver', 'gold', 'medallion_audit', 'analytics_warmup')
+            ORDER BY table_schema, table_name"""
         ).fetchall()
         if forbidden:
             unexpected_schemas = sorted({str(row[0]) for row in forbidden})
+            unexpected_tables = [
+                {"schema": str(schema), "table": str(table)}
+                for schema, table in forbidden
+            ]
             database = self.conn.execute("SELECT current_database()").fetchone()
             database_name = str(database[0]) if database is not None else "<unknown>"
             raise ValueError(
                 "Use the governed Medallion DB, not a legacy source database; "
-                f"database={database_name!r}, unexpected_schemas={unexpected_schemas!r}"
+                f"database={database_name!r}, unexpected_schemas={unexpected_schemas!r}, "
+                f"unexpected_tables={unexpected_tables!r}"
             )
         if require_initialized:
             versions = self.conn.execute(f"SELECT version FROM {self.object_name('schema_versions')}").fetchall()
