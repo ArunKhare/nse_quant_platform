@@ -11,9 +11,13 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform import medallion_evidence_registry, medallion_regime_gold, medallion_vrp_gold
+from nse_quant.data_platform import (
+    medallion_evidence_registry,
+    medallion_regime_gold,
+    medallion_vrp_gold,
+    research_gold_black76_store,
+)
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform import research_gold_black76_store
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.data_platform.medallion_option_chain_cohort import (
     OptionChainCohortRejected,
