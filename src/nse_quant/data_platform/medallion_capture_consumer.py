@@ -1057,21 +1057,6 @@ class MedallionCaptureConsumer:
             ensure_silver(conn)
             initialize_option_chain_gold(conn)
             register_option_chain_gold_contract(conn)
-            existing_option_revisions = [
-                str(row[0])
-                for row in conn.execute(
-                    """
-                    SELECT silver_revision_id
-                    FROM gold.option_chain_feature_sets
-                    ORDER BY recorded_at DESC, feature_revision_id DESC
-                    LIMIT 5000
-                    """
-                ).fetchall()
-            ]
-            self._record_option_chain_feature_schedule(
-                conn,
-                silver_revision_ids=existing_option_revisions,
-            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.option_stream_bronze_migrations (
@@ -2866,239 +2851,6 @@ class MedallionCaptureConsumer:
             "decision_eligibility_asserted": False,
         }
 
-    def _record_option_chain_feature_schedule(
-        self,
-        conn: duckdb.DuckDBPyConnection,
-        *,
-        silver_revision_ids: list[str],
-    ) -> list[dict[str, object]]:
-        """Schedule one immutable multi-expiry cohort per underlying/market timestamp."""
-        if not silver_revision_ids:
-            return []
-        conn.execute(
-            "ALTER TABLE medallion_audit.option_chain_gold_schedule "
-            "ADD COLUMN IF NOT EXISTS source_feature_revision_ids VARCHAR DEFAULT '[]'"
-        )
-        placeholders = ",".join("?" for _ in silver_revision_ids)
-        rows = conn.execute(
-            f"""
-            SELECT feature_revision_id, feature_context, recorded_at
-            FROM gold.option_chain_feature_sets
-            WHERE silver_revision_id IN ({placeholders})
-            ORDER BY recorded_at, feature_revision_id
-            """,
-            silver_revision_ids,
-        ).fetchall()
-        by_symbol: dict[str, list[tuple[str, datetime, datetime, str, str]]] = {}
-        for feature_revision_id, raw_context, recorded_at in rows:
-            if not isinstance(feature_revision_id, str) or len(feature_revision_id) != 64:
-                continue
-            try:
-                document = json.loads(bytes(raw_context))
-                feature = document.get("feature")
-                if not isinstance(feature, dict):
-                    continue
-                symbol = feature.get("underlying")
-                event_value = feature.get("ts")
-                expiry_value = feature.get("expiry")
-                if (
-                    not isinstance(symbol, str)
-                    or not symbol
-                    or symbol != symbol.strip()
-                    or symbol != symbol.upper()
-                    or not isinstance(event_value, str)
-                    or not isinstance(expiry_value, str)
-                    or not isinstance(recorded_at, datetime)
-                    or recorded_at.tzinfo is None
-                ):
-                    continue
-                event_at = datetime.fromisoformat(event_value)
-                if event_at.tzinfo is None or event_at.utcoffset() is None:
-                    continue
-                expiry = date.fromisoformat(expiry_value).isoformat()
-            except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            quality_status = str(feature.get("quality_status", "MISSING"))
-            by_symbol.setdefault(symbol, []).append(
-                (
-                    feature_revision_id,
-                    event_at.astimezone(UTC),
-                    recorded_at.astimezone(UTC),
-                    expiry,
-                    quality_status,
-                )
-            )
-
-        outcomes: list[dict[str, object]] = []
-        for symbol, candidates in sorted(by_symbol.items()):
-            newest_market = max(item[1] for item in candidates)
-            newest = [item for item in candidates if item[1] == newest_market]
-            by_expiry: dict[str, list[tuple[str, datetime, datetime, str, str]]] = {}
-            for item in newest:
-                by_expiry.setdefault(item[3], []).append(item)
-            duplicate_expiries = sorted(
-                expiry for expiry, revisions in by_expiry.items()
-                if len({item[0] for item in revisions}) > 1
-            )
-            recorded_at = max(item[2] for item in newest)
-            cohort_id: str | None = None
-            cohort_source_ids: set[str] = set()
-            if duplicate_expiries:
-                status = "AMBIGUOUS"
-                error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY:" + ",".join(duplicate_expiries)
-            else:
-                invalid = sorted(
-                    (expiry, revisions[0][4])
-                    for expiry, revisions in by_expiry.items()
-                    if revisions[0][4] != "VALID"
-                )
-                if invalid:
-                    status = "BLOCKED"
-                    error = "OPTION_CHAIN_FEATURE_QUALITY_NOT_VALID:" + ",".join(
-                        f"{expiry}:{quality}" for expiry, quality in invalid
-                    )
-                else:
-                    try:
-                        cohort = medallion_decision_context.build_option_chain_cohort_member(
-                            conn,
-                            symbol=symbol,
-                            market_as_of=newest_market,
-                            knowledge_cutoff=datetime.now(UTC),
-                        )
-                        cohort_id = str(cohort["build_id"])
-                        source_pins = cohort.get("source_pins")
-                        if isinstance(source_pins, dict):
-                            raw_source_ids = source_pins.get("source_feature_revision_ids")
-                            if isinstance(raw_source_ids, list):
-                                cohort_source_ids = {
-                                    value for value in raw_source_ids if isinstance(value, str)
-                                }
-                        recorded_at = max(recorded_at, cohort["published_at"])
-                        status = "PUBLISHED"
-                        error = None
-                    except Exception as exc:
-                        reason = str(exc)
-                        if "DUPLICATE_EXPIRY" in reason:
-                            status = "AMBIGUOUS"
-                            error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY"
-                        else:
-                            status = "BLOCKED"
-                            error = f"OPTION_CHAIN_COHORT_REJECTED:{type(exc).__name__}:{reason[:180]}"
-
-            previous = conn.execute(
-                """
-                SELECT feature_revision_id, market_as_of, source_feature_revision_ids
-                FROM medallion_audit.option_chain_gold_schedule
-                WHERE underlying=?
-                """,
-                [symbol],
-            ).fetchone()
-            previous_source_ids: set[str] = set()
-            if previous is not None:
-                try:
-                    previous_source_ids_raw = json.loads(str(previous[2] or "[]"))
-                except (TypeError, json.JSONDecodeError):
-                    previous_source_ids_raw = []
-                if isinstance(previous_source_ids_raw, list):
-                    previous_source_ids = {
-                        value for value in previous_source_ids_raw if isinstance(value, str)
-                    }
-            # Failed legacy schedule rows have no cohort identity or source pins.
-            # They are retryable state, not a published head that can conflict
-            # with a newly verified cohort at the same market timestamp.
-            previous_is_unpublished_failure = (
-                previous is not None and previous[0] is None and not previous_source_ids
-            )
-            previous_native_gold = (
-                conn.execute(
-                    """
-                    SELECT 1 FROM medallion_audit.research_gold_black76_schedule
-                    WHERE underlying=? AND artifact_id=?
-                      AND status IN ('PUBLISHED', 'EXACT_RETRY')
-                    LIMIT 1
-                    """,
-                    [symbol, previous[0]],
-                ).fetchone()
-                if previous is not None and isinstance(previous[0], str)
-                else None
-            )
-            if previous_native_gold is not None:
-                outcomes.append(
-                    {
-                        "family": "option_chain",
-                        "symbol": symbol,
-                        "status": "NATIVE_RESEARCH_GOLD_HEAD_PRESERVED",
-                        "cohort_id": previous[0],
-                        "feature_revision_id": previous[0],
-                        "decision_eligibility_asserted": False,
-                    }
-                )
-                continue
-            if previous is not None and previous[1] is not None:
-                if previous[1] > newest_market:
-                    outcomes.append(
-                        {
-                            "family": "option_chain",
-                            "symbol": symbol,
-                            "status": "OLDER_REVISION_IGNORED",
-                            "cohort_id": previous[0],
-                            "feature_revision_id": previous[0],
-                            "decision_eligibility_asserted": False,
-                        }
-                    )
-                    continue
-                if (
-                    cohort_id is not None
-                    and previous[1] == newest_market
-                    and previous[0] != cohort_id
-                    and not previous_is_unpublished_failure
-                ):
-                    is_legacy_source_pin = previous[0] in cohort_source_ids
-                    is_expiry_cohort_expansion = bool(previous_source_ids) and previous_source_ids < cohort_source_ids
-                    if not is_legacy_source_pin and not is_expiry_cohort_expansion:
-                        status = "AMBIGUOUS"
-                        cohort_id = None
-                        error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
-
-            conn.execute(
-                """
-                INSERT INTO medallion_audit.option_chain_gold_schedule
-                    (underlying, feature_revision_id, market_as_of, recorded_at,
-                     last_status, last_error, source_feature_revision_ids)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (underlying) DO UPDATE SET
-                    feature_revision_id=excluded.feature_revision_id,
-                    market_as_of=excluded.market_as_of,
-                    recorded_at=excluded.recorded_at,
-                    last_status=excluded.last_status,
-                    last_error=excluded.last_error,
-                    source_feature_revision_ids=excluded.source_feature_revision_ids
-                """,
-                [
-                    symbol,
-                    cohort_id,
-                    newest_market,
-                    recorded_at,
-                    status,
-                    error,
-                    json.dumps(sorted(cohort_source_ids), separators=(",", ":")),
-                ],
-            )
-            outcomes.append(
-                {
-                    "family": "option_chain",
-                    "symbol": symbol,
-                    "status": status,
-                    "cohort_id": cohort_id,
-                    "feature_revision_id": cohort_id,
-                    "market_as_of": newest_market.isoformat(),
-                    "expiry_count": len(by_expiry),
-                    "reason": error,
-                    "decision_eligibility_asserted": False,
-                }
-            )
-        return outcomes
-
     def _run_decision_context_cycle(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -3227,7 +2979,26 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol],
             ).fetchone()
-            if option is not None and option[0] and option[1] == "PUBLISHED":
+            native_option_rows = (
+                conn.execute(
+                    """
+                    SELECT artifact_id
+                    FROM medallion_audit.research_gold_black76_schedule
+                    WHERE underlying=? AND artifact_id=?
+                      AND status IN ('PUBLISHED', 'EXACT_RETRY')
+                    LIMIT 2
+                    """,
+                    [symbol, str(option[0])],
+                ).fetchall()
+                if option is not None and option[0] and option[1] == "PUBLISHED"
+                else []
+            )
+            if (
+                option is not None
+                and option[0]
+                and option[1] == "PUBLISHED"
+                and len(native_option_rows) == 1
+            ):
                 pins["option_chain"] = str(option[0])
             else:
                 reasons.append("OPTION_CHAIN_PIN_UNAVAILABLE")
@@ -4072,10 +3843,6 @@ class MedallionCaptureConsumer:
                 revision_ids=processed_revision_ids,
             )
             gold_built = int(gold_receipt["built"])
-            self._record_option_chain_feature_schedule(
-                conn,
-                silver_revision_ids=processed_revision_ids,
-            )
         return {
             "bronze_candidates": candidate_count,
             "bronze_migrated": bronze_migrated,
