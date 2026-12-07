@@ -93,7 +93,8 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
         acquire_forwards,
     )
 
-    def read_silver(_bronze, _silver, *, normalizer, **_kwargs):
+    def read_silver(_bronze, _silver, *, normalizer, owner_managed=False, **_kwargs):
+        assert owner_managed is True
         if normalizer.normalizer_id == "nse_expiry_calendar":
             return calendar_assessment
         if normalizer.normalizer_id == "native_matched_forward":
@@ -139,6 +140,7 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
         cycle_id="cycle-20261130T092000Z",
         session_freeze_at=FREEZE_AT - timedelta(minutes=1),
         include_artifacts=True,
+        owner_managed=True,
     )
 
     assert result["status"] == "SESSION_RATE_FROZEN"
