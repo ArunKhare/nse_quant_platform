@@ -648,8 +648,11 @@ capture-time RV projections in this composite payload:
   `sqrt(252*375)`.
 - `option_features.realized_vol`: present and finite in 406 snapshots; its
   measurement clock is `option_features.ts`. The option feature builder
-  uses 20 one-minute simple percentage returns, sample standard deviation and
-  annualization by `sqrt(252)`.
+  uses the configured `rv_window` of one-minute simple percentage returns,
+  sample standard deviation and annualization by `sqrt(252)`. The snapshot
+  does not pin the historical setting value, so its exact window is not
+  recoverable from this artifact; the current configuration value is not
+  retroactively asserted as the value used for every retained snapshot.
 
 The audit found no malformed JSON, non-finite present values, missing source
 or publication clocks, or invalid measurement-clock ordering. The snapshot
@@ -661,15 +664,28 @@ must be preserved separately. They are historical capture-time evidence only:
 they must not seed current Gold HAR-RV, current spot-feature Gold, decision
 context or decision eligibility.
 
-The inventory now declares `captured_rv` as a logical projection over
+The inventory declares `captured_rv` as a logical projection over
 `market_state/snapshots`, while retaining `immutable_market_state_snapshots`
-as the broader composite artifact family. The source fields and producer
-(`kite_stream._market_state_payload`) are identified, but there is not yet a
-typed captured-RV Bronze codec or configured Bronze target. The inventory
-therefore reports `SOURCE_IDENTIFIED_BRONZE_CODEC_PENDING` and keeps
-`captured_rv` in `unresolved_source_contract_families`; source-scope
-completeness remains false. This is a discovery improvement, not a migration
-or cutover acceptance.
+as the broader composite artifact family. The new
+`captured-rv-market-state-bronze@1` codec in
+`nse_quant.data_platform.captured_rv_bronze` preserves each exact original JSON
+payload as a `bronze.event_variants` event and creates two separately keyed
+historical measurement rows in `bronze.captured_rv_measurements`. The
+`bronze.captured_rv_source_files` receipt table tracks source path, size,
+mtime, source hash and exact Bronze pins so unchanged immutable files are
+skipped on subsequent owner cycles. The Medallion owner runs this preservation
+cycle under its existing single-writer lock in both bounded and continuous
+modes.
+
+Spot and option RV remain distinct measurements. The option method's historical
+`rv_window` is not present in the snapshot and is therefore explicitly marked
+`IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED`; no historical setting value is
+invented. Missing values are represented as NULL measurement values rather
+than converted to zero. The inventory now reports
+`IMPLEMENTED_AWAITING_QA` and keeps `captured_rv` in
+`unresolved_source_contract_families` until local QA confirms the codec and
+owner integration. This preservation path writes no Silver/Gold records and
+asserts no decision eligibility; it is not migration or cutover acceptance.
 
 The live `run_paper_loop.py` path now explicitly uses receipt-confirmed
 six-family Medallion Gold context and does not open market-state snapshots or
@@ -809,8 +825,9 @@ The implementation trace confirms why that family remains unresolved:
   measurement identity. Its existence is not evidence of captured RV.
 - `src/nse_quant/data_platform/medallion_capture_consumer.py` validates the
   native snapshot codec and imports it into unified Bronze, then normalizes
-  native quotes into Silver. The inspected intake/normalization path contains
-  no captured-RV record publication or RV-specific dataset write.
+  native quotes into Silver. It also invokes the captured-RV preservation
+  contract while holding the unified Medallion owner lock; this is a separate
+  historical Bronze family and does not feed native quote Silver or Gold.
 - `src/nse_quant/data_platform/medallion_har_rv_gold.py` is a separate derived
   analytics path. It selects canonical `silver.market_candles_1m` observations,
   validates exact source lineage and complete NSE session coverage, then
@@ -820,23 +837,15 @@ The implementation trace confirms why that family remains unresolved:
   capture-time RV producer.
 
 
-The current capture contracts therefore establish raw option/market source
-observations and their transport lineage, but no independently typed RV
-measurement with a producer, method/version, measurement window, source clocks
-and durable target. The inventory regression test keeps `captured_rv` outside
-the declared families and preserves all migration/cutover/eligibility flags as
-false until such a contract is found or explicitly approved.
-
-No separate configured path or canonical native source contract for
-`captured_rv` is established by the current inventory configuration. Keep
-that required family unresolved until its actual producer, durable source,
-schema/codec, source identity, clocks, ownership and consumers are identified.
-Do not map it to the Kite journal, either legacy daily-RV snapshot package,
-or Gold HAR-RV by inference. The same rule applies to any legacy underlying-IV
-Bronze family whose actual source path and contract have not been confirmed.
-
-This discovery update does not migrate or transform RV data, add a new capture
-writer, or authorize sidecar retirement or writer cutover.
+The captured-RV source and Bronze preservation contract are now identified,
+but its local QA and production reconciliation remain pending. The owner
+preserves the original snapshot as a legacy-origin Bronze event and stores
+measurement metadata alongside the raw event pins. It does not reinterpret
+the historical fields as native RV, reconstruct the missing historical option
+window, seed current HAR-RV/spot Gold, or publish decision evidence. The
+existing inventory continues to require QA before marking the source contract
+READY. All migration authorization, writer cutover, sidecar retirement and
+decision-eligibility flags remain false.
 
 ## Runtime and Quack publication boundary — follow-up audit
 
