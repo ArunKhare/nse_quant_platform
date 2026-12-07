@@ -402,6 +402,7 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
             ],
             "bronze_target_status": "UNIFIED_MEDALLION_BRONZE_CONFIGURED",
             "silver_gold_projection": "NOT_IMPLEMENTED_BY_THIS_PRESERVATION_CONTRACT",
+            "missing_value_policy": "NULL_WITH_EXPLICIT_MISSING_STATUS_ZERO_REMAINS_PRESENT",
             "decision_eligibility_asserted": False,
         }
     return result
