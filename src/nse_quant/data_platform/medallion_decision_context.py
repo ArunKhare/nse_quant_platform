@@ -13,6 +13,7 @@ from typing import Any
 
 from nse_quant.data_platform import medallion_evidence_registry, medallion_regime_gold, medallion_vrp_gold
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform import research_gold_black76_store
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
 from nse_quant.data_platform.medallion_option_chain_cohort import (
     OptionChainCohortRejected,
@@ -393,6 +394,259 @@ def _option_chain_feature_member(
         "market_as_of": event_clock,
         "knowledge_cutoff": publication_clock,
         "published_at": publication_clock,
+        "decision_eligibility_asserted": False,
+    }
+
+
+def _native_research_gold_option_chain_member(
+    conn: Any,
+    *,
+    artifact_id: str,
+    expected_sha256: str,
+    source_snapshot_ts: datetime,
+    symbol: str,
+    market_as_of: datetime,
+    knowledge_cutoff: datetime,
+) -> dict[str, Any]:
+    """Verify native Research Gold contract analytics and exact Silver lineage."""
+    artifact_receipt = research_gold_black76_store.retrieve_research_gold_black76_owner(
+        conn,
+        artifact_id=artifact_id,
+        expected_sha256=expected_sha256,
+        as_of=knowledge_cutoff,
+    )
+    document = artifact_receipt["artifact"]
+    analytics = document.get("contract_analytics")
+    pins = document.get("evidence_pins")
+    if (
+        not isinstance(analytics, dict)
+        or analytics.get("version") != "native-black76-contract-analytics@1"
+        or analytics.get("decision_eligibility_asserted") is not False
+        or not isinstance(pins, dict)
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_ANALYTICS_MISSING")
+    source_pins = analytics.get("source_pins")
+    if (
+        not isinstance(source_pins, dict)
+        or source_pins.get("underlying") != symbol
+        or _clock(source_pins.get("source_as_of"), "NATIVE_OPTION_SOURCE_AS_OF")
+        != _clock(source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF")
+        or analytics.get("source_artifact_id") != pins.get("source_artifact_id")
+        or analytics.get("source_artifact_sha256") != pins.get("source_artifact_sha256")
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PINS_INVALID")
+    market_clock = _clock(pins.get("snapshot_ts"), "NATIVE_OPTION_VALUATION_AS_OF")
+    published_clock = _clock(artifact_receipt["recorded_at"], "NATIVE_OPTION_GOLD_RECORDED_AT")
+    available_clock = _clock(artifact_receipt["available_at"], "NATIVE_OPTION_GOLD_AVAILABLE_AT")
+    knowledge_clock = max(published_clock, available_clock)
+    if (
+        market_clock > market_as_of
+        or knowledge_clock > knowledge_cutoff
+        or market_clock != available_clock
+        or analytics.get("as_of") != market_clock.isoformat()
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_OUTSIDE_CUTOFF")
+    records = analytics.get("records")
+    if (
+        not isinstance(records, list)
+        or not records
+        or analytics.get("record_count") != len(records)
+        or analytics.get("kernel") != document["policy"].get("kernel")
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORDS_INVALID")
+
+    snapshot_pins = source_pins.get("snapshots")
+    if not isinstance(snapshot_pins, list) or not snapshot_pins:
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SNAPSHOTS_MISSING")
+    token_to_pin: dict[int, dict[str, Any]] = {}
+    for pin in snapshot_pins:
+        if not isinstance(pin, dict) or not isinstance(pin.get("instrument_tokens"), list):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SNAPSHOT_PIN_INVALID")
+        capture_event_id = pin.get("capture_event_id")
+        envelope_hash = pin.get("envelope_hash")
+        snapshot_id = pin.get("snapshot_id")
+        silver_revision_id = pin.get("silver_revision_id")
+        silver_job_id = pin.get("silver_job_id")
+        if (
+            not isinstance(capture_event_id, str)
+            or not isinstance(envelope_hash, str)
+            or not isinstance(snapshot_id, str)
+            or not isinstance(silver_revision_id, str)
+            or not isinstance(silver_job_id, str)
+            or not isinstance(pin.get("source_label"), str)
+            or not pin["source_label"].startswith("kite_live_option_chain:")
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SNAPSHOT_PIN_INVALID")
+        snapshot_rows = conn.execute(
+            """
+            SELECT revision_id, payload_hash, recording_fingerprint, source_label,
+                   snapshot_ts, underlying, expiry, capture_session_id, job_id,
+                   publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_chain_snapshots
+            WHERE capture_event_id=? AND envelope_hash=?
+            """,
+            [capture_event_id, envelope_hash],
+        ).fetchall()
+        if len(snapshot_rows) != 1:
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISSING")
+        (
+            silver_revision,
+            payload_hash,
+            recording_fingerprint,
+            source_label,
+            snapshot_clock_value,
+            snapshot_underlying,
+            expiry_value,
+            capture_session_id,
+            silver_job,
+            publication_asserted,
+            decision_eligibility_asserted,
+        ) = snapshot_rows[0]
+        if (
+            silver_revision != silver_revision_id
+            or payload_hash != snapshot_id
+            or recording_fingerprint != pin.get("recording_fingerprint")
+            or source_label != pin.get("source_label")
+            or snapshot_underlying != symbol
+            or str(expiry_value) != pin.get("expiry")
+            or _clock(snapshot_clock_value, "NATIVE_OPTION_SILVER_SNAPSHOT_TS")
+            != _clock(source_snapshot_ts, "NATIVE_OPTION_SOURCE_SNAPSHOT_TS")
+            or silver_job != silver_job_id
+            or publication_asserted is not False
+            or decision_eligibility_asserted is not False
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISMATCH")
+        quote_rows = conn.execute(
+            """
+            SELECT instrument_token, revision_id, source_label, snapshot_id,
+                   publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_quotes
+            WHERE capture_event_id=? AND envelope_hash=?
+            ORDER BY instrument_token
+            """,
+            [capture_event_id, envelope_hash],
+        ).fetchall()
+        expected_tokens = sorted(pin["instrument_tokens"])
+        if (
+            [row[0] for row in quote_rows] != expected_tokens
+            or any(
+                row[1] != silver_revision
+                or row[2] != source_label
+                or row[3] != snapshot_id
+                or row[4] is not False
+                or row[5] is not False
+                for row in quote_rows
+            )
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTES_MISMATCH")
+        receipt_rows = conn.execute(
+            """
+            SELECT parent_job_id, job_id, lineage_sha256,
+                   publication_asserted, decision_eligibility_asserted
+            FROM silver.native_option_chain_session_receipts
+            WHERE capture_session_id=?
+            """,
+            [capture_session_id],
+        ).fetchall()
+        if len(receipt_rows) != 1 or receipt_rows[0][1] != silver_job_id:
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_MISSING")
+        parent_job_id, receipt_job_id, lineage_sha256, receipt_publication, receipt_eligibility = receipt_rows[0]
+        ingestion_receipts = conn.execute(
+            """
+            SELECT ingestion_job_id
+            FROM medallion_audit.capture_session_receipts
+            WHERE capture_session_id=?
+            """,
+            [capture_session_id],
+        ).fetchall()
+        if (
+            ingestion_receipts != [(parent_job_id,)]
+            or receipt_publication is not False
+            or receipt_eligibility is not False
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_UNSAFE")
+        _verify_job(
+            conn,
+            job_id=silver_job_id,
+            expected_command="medallion.normalize_native_option_chain@2",
+            knowledge_cutoff=knowledge_cutoff,
+            expected_scope="sha256:" + _sha(capture_session_id.encode()),
+            expected_config_hash=lineage_sha256,
+        )
+        for token in expected_tokens:
+            if type(token) is not int or token <= 0 or token in token_to_pin:
+                raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_TOKEN_DUPLICATE")
+            token_to_pin[token] = pin
+
+    seen_tokens: set[int] = set()
+    for record in records:
+        if (
+            not isinstance(record, dict)
+            or record.get("underlying") != symbol
+            or record.get("quality_status") != "VALID"
+            or record.get("source_snapshot_pins") != token_to_pin.get(record.get("instrument_token"))
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_LINEAGE_INVALID")
+        token = record.get("instrument_token")
+        if type(token) is not int or token <= 0 or token in seen_tokens:
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_TOKEN_INVALID")
+        seen_tokens.add(token)
+        if (
+            _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") > market_clock
+            or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT") > market_clock
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_QUOTE_AFTER_AS_OF")
+
+    gold_job_id = artifact_receipt["job_id"]
+    _verify_job(
+        conn,
+        job_id=gold_job_id,
+        expected_command=research_gold_black76_store.BUILD_COMMAND,
+        knowledge_cutoff=knowledge_cutoff,
+        expected_scope=artifact_id,
+        expected_config_hash=expected_sha256,
+    )
+    payload = {
+        "version": "native-option-chain-contract-analytics@1",
+        "underlying": symbol,
+        "market_as_of": market_clock.isoformat(),
+        "source_snapshot_as_of": _clock(source_snapshot_ts, "NATIVE_OPTION_SOURCE_AS_OF").isoformat(),
+        "surface": document["bundle"]["result"],
+        "contract_analytics": analytics,
+        "source_pins": source_pins,
+        "reference_pins": pins,
+        "decision_eligibility_asserted": False,
+    }
+    source_manifest = _sha(
+        _canonical(
+            {
+                "artifact_id": artifact_id,
+                "artifact_sha256": expected_sha256,
+                "source_artifact_id": analytics["source_artifact_id"],
+                "source_artifact_sha256": analytics["source_artifact_sha256"],
+                "source_pins": source_pins,
+                "reference_pins": pins,
+            }
+        )
+    )
+    return {
+        "build_id": artifact_id,
+        "version": payload["version"],
+        "payload_sha256": expected_sha256,
+        "source_manifest_sha256": source_manifest,
+        "source_pins": {
+            "research_gold_artifact_id": artifact_id,
+            "research_gold_artifact_sha256": expected_sha256,
+            "source_artifact_id": analytics["source_artifact_id"],
+            "source_artifact_sha256": analytics["source_artifact_sha256"],
+            "native_snapshots": snapshot_pins,
+            "reference_pins": pins,
+        },
+        "payload": payload,
+        "job_id": gold_job_id,
+        "market_as_of": market_clock,
+        "knowledge_cutoff": knowledge_clock,
+        "published_at": published_clock,
         "decision_eligibility_asserted": False,
     }
 
