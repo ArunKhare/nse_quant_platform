@@ -129,6 +129,7 @@ _CAPTURE_COMMANDS = {
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
 
+
 def _is_native_research_gold_option_chain_head(
     conn: duckdb.DuckDBPyConnection,
     *,
