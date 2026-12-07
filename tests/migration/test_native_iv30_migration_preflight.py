@@ -20,7 +20,7 @@ def _fixture(tmp_path: Path):
         path.write_bytes(family.encode())
     entries = []
     for family in DEFAULT_REQUIRED:
-        path = stores.get(family)
+        path: Path | None = stores.get(family)
         if path is None:
             entries.append({"family": family, "path": str(tmp_path / family),
                             "status": "NO_SOURCE_ROWS_CONFIRMED", "writer_lock_status": "NOT_APPLICABLE"})
