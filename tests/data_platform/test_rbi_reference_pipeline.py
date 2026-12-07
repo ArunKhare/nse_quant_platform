@@ -203,6 +203,44 @@ def test_existing_batch_scope_mismatch_fails_before_normalization(tmp_path, monk
 
 
 
+def test_rbi_reference_pipeline_propagates_unified_owner_mode(tmp_path, monkeypatch):
+    conn = _bronze(tmp_path)
+    pipeline.initialize_rbi_reference_silver(conn, owner_managed=True)
+    try:
+        day = date(2026, 11, 30)
+        start, end = pipeline.rbi_reference_request_window(day)
+        expected_key = pipeline.rbi_reference_batch_key(from_dt=start, to_dt=end)
+        monkeypatch.setattr(
+            pipeline,
+            "ingest_reference_data",
+            lambda _registry, _conn, **_kwargs: {
+                "batch_key": expected_key,
+                "manifest_sha256": "9" * 64,
+                "record_count": 1,
+            },
+        )
+        normalize_calls = []
+
+        def normalize(*_args, **kwargs):
+            normalize_calls.append(kwargs)
+            return _normalization_result()
+
+        monkeypatch.setattr(pipeline, "normalize_reference_data_batch", normalize)
+        result = pipeline.acquire_and_normalize_rbi_reference(
+            conn,
+            conn,
+            session_day=day,
+            actor_id=ACTOR,
+            code_revision=REVISION,
+            owner_managed=True,
+        )
+        assert result["status"] == "NORMALIZED"
+        assert len(normalize_calls) == 1
+        assert normalize_calls[0]["owner_managed"] is True
+    finally:
+        conn.close()
+
+
 def test_prior_committed_bronze_batch_is_recovered_before_new_daily_scope(
     tmp_path, monkeypatch
 ):
