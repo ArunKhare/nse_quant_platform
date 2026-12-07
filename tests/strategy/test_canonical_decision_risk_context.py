@@ -34,6 +34,7 @@ def evidence():
 def policy():
     return {
         "selection_status": "READY",
+        "regime_vocabulary": "canonical_v1",
         "allowed_regimes": [LABEL],
         "risk_limits": {
             LABEL: {
