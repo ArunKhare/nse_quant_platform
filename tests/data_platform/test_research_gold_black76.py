@@ -520,6 +520,7 @@ def test_research_black76_quack_publish_and_reader_revalidation():
     receipt = _black76_receipt_for_quack()
     artifact, raw = quack.validate_research_black76_receipt(receipt)
     assert artifact["decision_eligibility_asserted"] is False
+    assert artifact["contract_analytics"]["record_count"] > 0
     assert raw == adapter._canonical(receipt)
     connection = duckdb.connect(":memory:")
     publisher = quack.ResearchBlack76SnapshotPublisher(connection)
