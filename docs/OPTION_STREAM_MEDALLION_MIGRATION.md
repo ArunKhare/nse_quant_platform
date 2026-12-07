@@ -221,15 +221,20 @@ the surface path was migrated or exercised. Establish the expected non-zero
 surface scope from the operator's actual capture/session evidence; do not invent
 a minimum row count or turn an empty source into synthetic observations.
 
-The current owner wiring deliberately opens a separate reference-data Silver
-database. Unless explicitly overridden, `MedallionCaptureConsumer` resolves it
-to `<medallion_db parent>/silver/reference_data.duckdb`; it is not the unified
-`medallion.duckdb` connection. The owner initializes the RBI reference Silver
-schema there and the reference pipeline writes normalized expiry-calendar,
-forward-observation and risk-free-rate-proxy assessments to that connection.
-The corresponding Bronze acquisitions use the owner connection. Thus the
-reference workflow currently spans the unified owner Bronze and a separate
-reference-data Silver file.
+The reference-data Silver workflow has now been moved onto the
+unified `medallion.duckdb` owner connection. The owner initializes
+`silver.reference_data_assessments` and `silver.reference_data_records`
+alongside Bronze and the existing Medallion audit catalog. RBI, NSE expiry-
+calendar and Kite matched-forward acquisitions, normalization, exact-pinned
+replay and session-freeze resolution now use that same owner connection; no
+separate reference-data Silver writer or database is opened by the runtime.
+
+The former `reference_data.duckdb` remains an inventory/reconciliation source
+until its actual contents and audit lineage are compared with the unified owner.
+This code cutover does not copy, delete or rewrite the old file, and does not
+authorize its retirement. If the sidecar contains assessments, they must be
+migrated with their immutable assessment/record bytes and corresponding audit
+jobs/events, then reconciled against the unified Bronze source batches.
 
 Reference acquisition is conditional, not an automatic consequence of native
 option-chain Bronze ingestion. The one-shot owner path requires a configured
@@ -252,16 +257,15 @@ the sources are absent. No local database was opened in this audit, and no
 provider/runtime outcome log was available to reconcile acquisition attempts,
 assessment receipts or session freezes.
 
-**Consolidation disposition:** the native IV30 sidecar migration does not close
-the reference-data store boundary. Before claiming store consolidation, the
-operator must reconcile the actual reference Silver file, its source assessments,
-the unified Bronze reference acquisitions, and the exact owner session-freeze
-receipts. The architecture owner must then explicitly confirm whether reference
-Silver remains a governed separate store or is to be consolidated into the
-unified owner; do not silently copy rows across databases or change the owner
-connection boundary. The existing incomplete source inventory blocks migration
-execution. No writer cutover, sidecar deletion, publication disablement or
-decision eligibility is authorized by this audit.
+**Consolidation disposition:** runtime writes and reads now use the unified
+owner; historical sidecar disposition remains open until the actual
+`reference_data.duckdb` file, its assessment/record rows, source audit lineage,
+unified Bronze reference batches and session-freeze receipts have been
+reconciled. A zero-row sidecar may be accepted only when the operator's
+inventory and source hashes confirm it; non-empty content requires exact
+assessment, record and audit-lineage migration. No sidecar deletion,
+publication disablement, decision eligibility or live execution is authorized
+by this code change.
 
 ## Native option-chain Silver source projection
 
