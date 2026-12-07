@@ -13,6 +13,7 @@ from nse_quant.data_platform.reference_data_silver import (
     NormalizedReferenceRecord,
     initialize_reference_data_silver,
     normalize_reference_data_batch,
+    read_reference_data_silver,
 )
 from nse_quant.data_platform.reference_data_silver_migration import (
     inventory_reference_data_silver,
