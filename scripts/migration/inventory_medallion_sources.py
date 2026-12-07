@@ -96,12 +96,10 @@ def configured_database_specs() -> list[tuple[str, Path]]:
         # database. The old standalone path is a transitional sidecar and must
         # not be treated as the configured target merely because it is absent.
         ("option_stream_silver", owner_db),
-        (
-            "option_stream_gold",
-            Path(settings.medallion.gold.root_path).expanduser()
-            / "option_stream"
-            / "option_stream_gold.duckdb",
-        ),
+        # Option-stream Gold is a logical family in the unified owner
+        # database, alongside Silver and Black-76 Gold. Do not inventory the
+        # retired standalone Gold sidecar as the configured target.
+        ("option_stream_gold", owner_db),
         ("native_iv30_bronze", native_bronze),
         ("native_iv30_silver", native_silver),
         ("black76_gold", owner_db),
