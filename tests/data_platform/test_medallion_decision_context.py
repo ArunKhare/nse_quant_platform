@@ -88,7 +88,18 @@ def test_native_option_chain_member_rejects_missing_exact_silver_snapshot(
         """
         CREATE TABLE silver.native_option_chain_snapshots (
             capture_event_id VARCHAR,
-            envelope_hash VARCHAR
+            envelope_hash VARCHAR,
+            revision_id VARCHAR,
+            payload_hash VARCHAR,
+            recording_fingerprint VARCHAR,
+            source_label VARCHAR,
+            snapshot_ts TIMESTAMPTZ,
+            underlying VARCHAR,
+            expiry DATE,
+            capture_session_id VARCHAR,
+            job_id VARCHAR,
+            publication_asserted BOOLEAN,
+            decision_eligibility_asserted BOOLEAN
         )
         """
     )
