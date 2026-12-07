@@ -518,8 +518,24 @@ def build_research_gold_black76_bundle(
         not isinstance(source_pins, dict)
         or _clock(source_pins.get("source_as_of")) != source_available_at
         or source_pins.get("underlying") != artifact.get("underlying")
+        or not isinstance(source_pins.get("snapshots"), list)
     ):
         raise ResearchGoldBlack76Rejected("NATIVE_RESEARCH_SOURCE_PIN_CLOCK_OR_UNDERLYING_MISMATCH")
+    source_quote_count = sum(
+        len(item.get("instrument_tokens", []))
+        for item in source_pins["snapshots"]
+        if isinstance(item, dict) and isinstance(item.get("instrument_tokens"), list)
+    )
+    if (
+        type(artifact.get("source_quote_count")) is not int
+        or artifact["source_quote_count"] != source_quote_count
+        or type(artifact.get("included_quote_count")) is not int
+        or artifact["included_quote_count"] != len(artifact["observations"])
+        or type(artifact.get("excluded_quote_count")) is not int
+        or artifact["excluded_quote_count"] != source_quote_count - len(artifact["observations"])
+        or artifact["excluded_quote_count"] < 0
+    ):
+        raise ResearchGoldBlack76Rejected("NATIVE_RESEARCH_SOURCE_QUOTE_COUNTS_INVALID")
     contract_analytics = _build_contract_analytics(
         bundle_document["evidence"],
         source_pins=source_pins,
