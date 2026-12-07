@@ -13,8 +13,14 @@ from nse_quant.strategy.decision_loop import DecisionLoop
 
 
 class SyntheticProvider:
+    def __init__(self) -> None:
+        # Pin the synthetic observation before DecisionLoop captures its as-of
+        # timestamp; a provider-generated default timestamp would be later and
+        # correctly rejected as future evidence.
+        self.snapshot_ts = datetime.now(UTC)
+
     def get_chain_snapshot(self):
-        expiry = datetime.now(UTC).date() + timedelta(days=5)
+        expiry = self.snapshot_ts.date() + timedelta(days=5)
 
         quotes = []
 
@@ -53,6 +59,7 @@ class SyntheticProvider:
             )
 
         return ChainSnapshot(
+            ts=self.snapshot_ts,
             underlying="NIFTY",
             spot=25000.0,
             expiry=expiry,
