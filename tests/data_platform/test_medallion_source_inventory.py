@@ -400,3 +400,58 @@ def test_artifact_inventory_reports_locked_file_without_aborting(
     assert report["source_scope_complete"] is False
     assert report["unresolved_families"] == ["kite_capture_journal"]
     assert report["writer_cutover_authorized"] is False
+
+def test_inventory_classifies_unified_medallion_without_black76_family(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "medallion.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE SCHEMA silver")
+        conn.execute("CREATE SCHEMA gold")
+        conn.execute(
+            "CREATE TABLE silver.option_stream_observations "
+            "(event_ts TIMESTAMP, observation_id VARCHAR)"
+        )
+        conn.execute(
+            "CREATE TABLE gold.option_chain_feature_sets "
+            "(recorded_at TIMESTAMP, feature_revision_id VARCHAR)"
+        )
+
+    report = build_inventory(
+        [
+            ("option_stream_silver", database, {}),
+            ("option_stream_gold", database, {}),
+        ],
+        [],
+        ("option_stream_silver", "option_stream_gold"),
+    )
+
+    entries = {item["family"]: item for item in report["databases_and_roots"]}
+    for family in ("option_stream_silver", "option_stream_gold"):
+        assert entries[family]["storage_layout"] == "SHARED_UNIFIED_MEDALLION_DATABASE"
+        assert entries[family]["physical_store_families"] == [
+            "option_stream_gold",
+            "option_stream_silver",
+        ]
+
+
+def test_inventory_distinguishes_generic_shared_database_from_medallion_store(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "shared.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE TABLE first_table (value INTEGER)")
+        conn.execute("CREATE TABLE second_table (value INTEGER)")
+
+    report = build_inventory(
+        [
+            ("first_family", database, {}),
+            ("second_family", database, {}),
+        ],
+        [],
+        ("first_family", "second_family"),
+    )
+
+    entries = report["databases_and_roots"]
+    assert {item["storage_layout"] for item in entries} == {"SHARED_DATABASE"}
+
