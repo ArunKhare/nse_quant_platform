@@ -189,7 +189,7 @@ def decode_source(raw: bytes, *, filename: str) -> dict[str, Any]:
                 "measurement_ts": spot_ts,
                 "refreshed_at": spot_refreshed,
                 "method_id": "spot-rv-1m-30-log-return-sample-std-annualized-252x375@1",
-                "methodology_status": "IMPLEMENTATION_IDENTIFIED",
+                "methodology_status": "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_UNPINNED",
             },
             {
                 "measurement_name": MEASUREMENTS[1],
@@ -197,7 +197,7 @@ def decode_source(raw: bytes, *, filename: str) -> dict[str, Any]:
                 "measurement_ts": option_ts,
                 "refreshed_at": None,
                 "method_id": "option-rv-simple-return-sample-std-annualized-252@1",
-                "methodology_status": "IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED",
+                "methodology_status": "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED",
             },
         ),
     }
