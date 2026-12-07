@@ -245,6 +245,13 @@ def test_research_gold_black76_replay_rejects_mutated_contract_greeks():
             mutated,
             expected_sha256=adapter._sha(adapter._canonical(mutated)),
         )
+    mutated_source = json.loads(json.dumps(candidate))
+    mutated_source["contract_analytics"]["source_artifact_id"] = "c" * 64
+    with pytest.raises(adapter.ResearchGoldBlack76Rejected, match="CONTRACT_ANALYTICS_SOURCE_PIN_MISMATCH"):
+        adapter.replay_research_gold_black76_bundle(
+            mutated_source,
+            expected_sha256=adapter._sha(adapter._canonical(mutated_source)),
+        )
 
 
 def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_as_of():
