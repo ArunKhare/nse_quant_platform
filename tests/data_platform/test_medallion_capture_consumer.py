@@ -20,6 +20,7 @@ from nse_quant.core.settings import (
 )
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
+from nse_quant.data_platform import captured_rv_bronze
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import (
@@ -1680,5 +1681,65 @@ def test_decision_option_chain_head_requires_exact_native_research_gold_artifact
         assert not _is_native_research_gold_option_chain_head(
             conn, underlying="NIFTY", artifact_id="native-artifact"
         )
+    finally:
+        conn.close()
+
+
+
+def test_captured_rv_snapshots_are_preserved_by_unified_medallion_owner_cycle(
+    tmp_path: Path,
+) -> None:
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    source_root = consumer.market_state_snapshot_root
+    source_root.mkdir(parents=True)
+    snapshot_id = "b" * 32
+    payload = {
+        "schema_version": "market_state_v1",
+        "snapshot_id": snapshot_id,
+        "run_id": "owner-cycle-capture-001",
+        "source_ts": "2026-12-04T10:00:00+00:00",
+        "published_at": "2026-12-04T10:00:02+00:00",
+        "decision_eligibility_asserted": False,
+        "spot": {
+            "latest_feature": {
+                "rv_1m_30": 0.12,
+                "ts": "2026-12-04T10:00:00+00:00",
+                "refreshed_at": "2026-12-04T10:00:00+00:00",
+            }
+        },
+        "option_features": {
+            "realized_vol": 0.01,
+            "ts": "2026-12-04T10:00:00+00:00",
+        },
+    }
+    source_path = source_root / f"{snapshot_id}.json"
+    source_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    raw = source_path.read_bytes()
+
+    conn = duckdb.connect(str(consumer.medallion_db))
+    try:
+        captured_rv_bronze.initialize(conn)
+        first = consumer._preserve_captured_rv_snapshots(conn)
+        second = consumer._preserve_captured_rv_snapshots(conn)
+        assert first is not None
+        assert first["family"] == "captured_rv"
+        assert first["status"] == "RECORDED"
+        assert first["source_file_count"] == 1
+        assert first["recorded_count"] == 1
+        assert second is not None
+        assert second["status"] == "EXACT_RETRY"
+        assert second["already_recorded_count"] == 1
+        stored = conn.execute(
+            "SELECT payload FROM bronze.event_variants WHERE source=?",
+            [captured_rv_bronze.SOURCE],
+        ).fetchone()
+        assert stored is not None
+        assert bytes(stored[0]) == raw
+        assert conn.execute(
+            "SELECT count(*) FROM bronze.captured_rv_measurements WHERE snapshot_id=?",
+            [snapshot_id],
+        ).fetchone() == (2,)
     finally:
         conn.close()
