@@ -654,6 +654,8 @@ class MedallionCaptureConsumer:
         if root.is_symlink() or not root.is_dir():
             raise ValueError("CAPTURED_RV_SOURCE_ROOT_INVALID")
         paths = sorted(root.glob("*.json"))
+        if not paths:
+            return None
         if len(paths) > 5000:
             raise ValueError("CAPTURED_RV_SOURCE_FILE_BOUND")
         receipts: list[dict[str, Any]] = []
