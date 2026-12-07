@@ -95,6 +95,42 @@ def _evidence(at: datetime):
     return calendar, forwards, rates, observations
 
 
+def _source_artifact(at: datetime, observations: list[dict[str, object]]) -> dict[str, Any]:
+    grouped: dict[str, list[int]] = {}
+    for observation in observations:
+        grouped.setdefault(str(observation["expiry"]), []).append(int(observation["instrument_token"]))
+    snapshots = []
+    for index, (expiry, tokens) in enumerate(sorted(grouped.items()), start=1):
+        snapshots.append(
+            {
+                "source_label": "kite_live_option_chain:fixture",
+                "snapshot_id": f"{index:064x}",
+                "capture_event_id": f"{index + 10:064x}",
+                "envelope_hash": f"{index + 20:064x}",
+                "recording_fingerprint": f"{index + 30:064x}",
+                "silver_revision_id": f"{index + 40:064x}",
+                "silver_job_id": f"silver-job-{index}",
+                "instrument_tokens": sorted(tokens),
+            }
+        )
+    source_pins = {
+        "version": "native-option-chain-snapshot@1",
+        "underlying": "NIFTY",
+        "source_as_of": at.isoformat(),
+        "snapshots": snapshots,
+    }
+    artifact_id = adapter._sha(adapter._canonical([adapter.SOURCE_VERSION, source_pins]))
+    return {
+        "version": adapter.SOURCE_VERSION,
+        "artifact_id": artifact_id,
+        "available_at": at.isoformat(),
+        "underlying": "NIFTY",
+        "observations": observations,
+        "source_pins": source_pins,
+        "decision_eligibility_asserted": False,
+    }
+
+
 def _wrapped(kind, data):
     raw = canonical({"kind": kind, "data": data})
     return raw, adapter._sha(raw)
@@ -129,14 +165,7 @@ def test_black76_contract_greeks_match_finite_difference_sensitivities():
 def test_build_and_replay_research_gold_black76_surface():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     source_sha = adapter._sha(adapter._canonical(source))
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
@@ -180,14 +209,7 @@ def test_build_and_replay_research_gold_black76_surface():
 def test_research_gold_black76_replay_rejects_mutated_contract_greeks():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -222,14 +244,7 @@ def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_a
     source_at = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
     valuation_at = source_at + timedelta(seconds=15)
     calendar, forwards, rates, observations = _evidence(source_at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": source_at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(source_at, observations)
     source_sha = adapter._sha(adapter._canonical(source))
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
@@ -269,14 +284,7 @@ def test_research_gold_black76_rejects_missing_original_quote_clock():
     quote["exchange_ts"] = None
     quote["trade_ts"] = None
     observations[0]["payload_json"] = json.dumps(quote, sort_keys=True, separators=(",", ":"))
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -304,14 +312,7 @@ def test_research_gold_black76_rejects_missing_original_quote_clock():
 def test_research_gold_black76_rejects_rehashed_bundle_mutation():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -344,14 +345,7 @@ def test_research_gold_black76_rejects_rehashed_bundle_mutation():
 def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path):
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     source_sha = adapter._sha(adapter._canonical(source))
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
@@ -438,14 +432,7 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
 def test_research_gold_black76_rejects_source_not_available_at_snapshot():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": (at + timedelta(seconds=1)).isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at + timedelta(seconds=1), observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -476,14 +463,7 @@ def test_research_gold_black76_rejects_source_not_available_at_snapshot():
 def _black76_receipt_for_quack():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
