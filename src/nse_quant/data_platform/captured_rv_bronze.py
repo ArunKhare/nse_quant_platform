@@ -439,7 +439,7 @@ def preserve_snapshot_file(
                          measurement_value,measurement_status,measurement_ts,refreshed_at,source_ts,
                          published_at,run_id,method_id,methodology_status,source_sha256,
                          first_job_id,decision_eligibility_asserted)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
                         [*values[:14], job_id, False],
                     )
