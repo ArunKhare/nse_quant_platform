@@ -136,7 +136,11 @@ def decode_source(raw: bytes, *, filename: str) -> dict[str, Any]:
         latest_feature.get("rv_1m_30") if latest_feature else None,
         MEASUREMENTS[0],
     )
-    spot_ts = _aware(latest_feature["ts"], "spot.latest_feature.ts") if latest_feature and latest_feature.get("ts") is not None else None
+    spot_ts = (
+        _aware(latest_feature["ts"], "spot.latest_feature.ts")
+        if latest_feature and latest_feature.get("ts") is not None
+        else None
+    )
     spot_refreshed = (
         _aware(latest_feature["refreshed_at"], "spot.latest_feature.refreshed_at")
         if latest_feature and latest_feature.get("refreshed_at") is not None
