@@ -472,18 +472,26 @@ def _native_research_gold_option_chain_member(
     conn: Any,
     *,
     artifact_id: str,
-    expected_sha256: str,
-    source_snapshot_ts: datetime,
+    expected_sha256: str | None,
+    source_snapshot_ts: datetime | None,
     symbol: str,
     market_as_of: datetime,
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
     """Verify native Research Gold contract analytics and exact Silver lineage."""
-    artifact_receipt = research_gold_black76_store.retrieve_research_gold_black76_owner(
-        conn,
-        artifact_id=artifact_id,
-        expected_sha256=expected_sha256,
-        as_of=knowledge_cutoff,
+    artifact_receipt = (
+        research_gold_black76_store.retrieve_research_gold_black76_owner(
+            conn,
+            artifact_id=artifact_id,
+            expected_sha256=expected_sha256,
+            as_of=knowledge_cutoff,
+        )
+        if expected_sha256 is not None
+        else research_gold_black76_store.retrieve_research_gold_black76_by_id_owner(
+            conn,
+            artifact_id=artifact_id,
+            as_of=knowledge_cutoff,
+        )
     )
     document = artifact_receipt["artifact"]
     analytics = document.get("contract_analytics")
@@ -499,12 +507,16 @@ def _native_research_gold_option_chain_member(
     if (
         not isinstance(source_pins, dict)
         or source_pins.get("underlying") != symbol
-        or _clock(source_pins.get("source_as_of"), "NATIVE_OPTION_SOURCE_AS_OF")
-        != _clock(source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF")
         or analytics.get("source_artifact_id") != pins.get("source_artifact_id")
         or analytics.get("source_artifact_sha256") != pins.get("source_artifact_sha256")
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PINS_INVALID")
+    source_snapshot_clock = _clock(source_pins.get("source_as_of"), "NATIVE_OPTION_SOURCE_AS_OF")
+    if (
+        source_snapshot_ts is not None
+        and source_snapshot_clock != _clock(source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF")
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_SOURCE_AS_OF_MISMATCH")
     market_clock = _clock(pins.get("snapshot_ts"), "NATIVE_OPTION_VALUATION_AS_OF")
     published_clock = _clock(artifact_receipt["recorded_at"], "NATIVE_OPTION_GOLD_RECORDED_AT")
     available_clock = _clock(artifact_receipt["available_at"], "NATIVE_OPTION_GOLD_AVAILABLE_AT")
@@ -585,7 +597,7 @@ def _native_research_gold_option_chain_member(
             or snapshot_underlying != symbol
             or str(expiry_value) != pin.get("expiry")
             or _clock(snapshot_clock_value, "NATIVE_OPTION_SILVER_SNAPSHOT_TS")
-            != _clock(source_snapshot_ts, "NATIVE_OPTION_SOURCE_SNAPSHOT_TS")
+            != source_snapshot_clock
             or silver_job != silver_job_id
             or publication_asserted is not False
             or decision_eligibility_asserted is not False
@@ -783,7 +795,7 @@ def _native_research_gold_option_chain_member(
         "version": "native-option-chain-contract-analytics@1",
         "underlying": symbol,
         "market_as_of": market_clock.isoformat(),
-        "source_snapshot_as_of": _clock(source_snapshot_ts, "NATIVE_OPTION_SOURCE_AS_OF").isoformat(),
+        "source_snapshot_as_of": source_snapshot_clock.isoformat(),
         "surface": document["bundle"]["result"],
         "contract_analytics": analytics,
         "source_pins": source_pins,
@@ -955,6 +967,19 @@ def _option_chain_member(
         )
     if native_schedule:
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
+    if research_gold_black76_store.research_gold_black76_artifact_exists_owner(
+        conn,
+        artifact_id=feature_revision_id,
+    ):
+        return _native_research_gold_option_chain_member(
+            conn,
+            artifact_id=feature_revision_id,
+            expected_sha256=None,
+            source_snapshot_ts=None,
+            symbol=symbol,
+            market_as_of=market_as_of,
+            knowledge_cutoff=knowledge_cutoff,
+        )
 
     schedule_table = conn.execute(
         """
