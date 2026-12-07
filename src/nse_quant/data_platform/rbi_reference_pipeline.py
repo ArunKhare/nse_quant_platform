@@ -152,6 +152,7 @@ def acquire_and_normalize_rbi_reference(
     session_day: date,
     actor_id: str,
     code_revision: str,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
     """Acquire once per deterministic daily scope, then idempotently normalize.
 
@@ -227,6 +228,7 @@ def acquire_and_normalize_rbi_reference(
         actor_id=actor_id,
         code_revision=code_revision,
         initialize=False,
+        owner_managed=owner_managed,
     )
     if silver_result.get("decision_eligibility_asserted") is not False:
         raise ValueError("RBI_REFERENCE_SILVER_ELIGIBILITY_MUST_REMAIN_FALSE")
@@ -249,6 +251,8 @@ def acquire_and_normalize_rbi_reference(
     }
 
 
-def initialize_rbi_reference_silver(silver: Any) -> None:
-    """Initialize the isolated reference-data Silver catalog explicitly."""
-    initialize_reference_data_silver(silver)
+def initialize_rbi_reference_silver(
+    silver: Any, *, owner_managed: bool = False
+) -> None:
+    """Initialize reference Silver in the selected owner-controlled catalog."""
+    initialize_reference_data_silver(silver, owner_managed=owner_managed)
