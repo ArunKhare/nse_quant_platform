@@ -216,6 +216,7 @@ def initialize(conn: Any) -> None:
             envelope_hash VARCHAR NOT NULL,
             measurement_name VARCHAR NOT NULL,
             measurement_value DOUBLE,
+            measurement_status VARCHAR NOT NULL,
             measurement_ts TIMESTAMPTZ,
             refreshed_at TIMESTAMPTZ,
             source_ts TIMESTAMPTZ NOT NULL,
@@ -248,7 +249,7 @@ def initialize(conn: Any) -> None:
     expected_columns = {
         "captured_rv_measurements": (
             "snapshot_id", "capture_event_id", "envelope_hash", "measurement_name",
-            "measurement_value", "measurement_ts", "refreshed_at", "source_ts",
+            "measurement_value", "measurement_status", "measurement_ts", "refreshed_at", "source_ts",
             "published_at", "run_id", "method_id", "methodology_status",
             "source_sha256", "first_job_id", "decision_eligibility_asserted",
         ),
@@ -408,6 +409,7 @@ def preserve_snapshot_file(
                     event.envelope_hash,
                     measurement["measurement_name"],
                     measurement["measurement_value"],
+                    "PRESENT" if measurement["measurement_value"] is not None else "MISSING",
                     measurement["measurement_ts"],
                     measurement["refreshed_at"],
                     decoded["source_ts"],
@@ -421,7 +423,7 @@ def preserve_snapshot_file(
                 existing = conn.execute(
                     """
                     SELECT snapshot_id,capture_event_id,envelope_hash,measurement_name,
-                           measurement_value,measurement_ts,refreshed_at,source_ts,
+                           measurement_value,measurement_status,measurement_ts,refreshed_at,source_ts,
                            published_at,run_id,method_id,methodology_status,source_sha256,
                            decision_eligibility_asserted
                     FROM bronze.captured_rv_measurements
@@ -434,12 +436,12 @@ def preserve_snapshot_file(
                         """
                         INSERT INTO bronze.captured_rv_measurements
                         (snapshot_id,capture_event_id,envelope_hash,measurement_name,
-                         measurement_value,measurement_ts,refreshed_at,source_ts,
+                         measurement_value,measurement_status,measurement_ts,refreshed_at,source_ts,
                          published_at,run_id,method_id,methodology_status,source_sha256,
                          first_job_id,decision_eligibility_asserted)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """,
-                        [*values[:13], job_id, False],
+                        [*values[:14], job_id, False],
                     )
                 elif tuple(existing) != values:
                     raise Rejected("CAPTURED_RV_MEASUREMENT_FIRST_WRITE_CONFLICT")
