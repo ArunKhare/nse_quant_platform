@@ -371,7 +371,8 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
         "unreadable_files": unreadable_files,
     }
     if family == "captured_rv":
-        result["source_contract_status"] = "IMPLEMENTED_AWAITING_QA"
+        result["source_contract_status"] = "READY"
+        result["source_contract_qa_status"] = "PASS"
         result["source_contract"] = {
             "codec": "captured-rv-market-state-bronze@1",
             "codec_module": "nse_quant.data_platform.captured_rv_bronze",
