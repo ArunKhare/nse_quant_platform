@@ -1933,6 +1933,27 @@ class DecisionLoop:
             )
 
         if (
+            isinstance(regime_policy, dict)
+            and regime_policy.get("selection_status") == "STALE"
+            and regime_policy.get("regime_vocabulary") == "canonical_v1"
+        ):
+            # A stale canonical policy may use the explicitly configured static
+            # limits only after the strategy profile allowlist/blocklist above
+            # has admitted this regime. Missing, malformed, or untrained policy
+            # remains fail-closed.
+            configured_limits = self.settings.get_effective_risk_settings("iron_condor_monitor")
+            return RegimeRiskLimits(
+                regime=current_regime,
+                allowed=True,
+                max_lots_per_order=configured_limits.max_lots_per_order,
+                max_open_positions=configured_limits.max_open_positions,
+                max_notional_exposure=configured_limits.max_notional_exposure,
+                max_portfolio_vega=configured_limits.max_portfolio_vega,
+                max_daily_loss=configured_limits.max_daily_loss,
+                reason="STATIC_CONFIGURED_FALLBACK",
+            )
+
+        if (
             not isinstance(regime_policy, dict)
             or regime_policy.get("selection_status") != "READY"
             or regime_policy.get("regime_vocabulary") != "canonical_v1"
