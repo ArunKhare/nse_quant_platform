@@ -36,6 +36,7 @@ from nse_quant.data_platform.medallion_spot_features_gold import (
 from nse_quant.data_platform.medallion_spot_features_gold import (
     read_spot_features_gold,
 )
+from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot
 from nse_quant.data_platform.option_stream_gold import (
     COMMAND as OPTION_CHAIN_COMMAND,
 )
@@ -554,7 +555,7 @@ def _native_research_gold_option_chain_member(
             """
             SELECT revision_id, payload_hash, recording_fingerprint, source_label,
                    snapshot_ts, underlying, expiry, capture_session_id, job_id,
-                   publication_asserted, decision_eligibility_asserted
+                   publication_asserted, decision_eligibility_asserted, source_payload
             FROM silver.native_option_chain_snapshots
             WHERE capture_event_id=? AND envelope_hash=?
             """,
@@ -574,6 +575,7 @@ def _native_research_gold_option_chain_member(
             silver_job,
             publication_asserted,
             decision_eligibility_asserted,
+            source_payload,
         ) = snapshot_rows[0]
         if (
             silver_revision != silver_revision_id
@@ -587,30 +589,87 @@ def _native_research_gold_option_chain_member(
             or silver_job != silver_job_id
             or publication_asserted is not False
             or decision_eligibility_asserted is not False
+            or not isinstance(source_payload, (bytes, bytearray))
+            or _sha(bytes(source_payload)) != snapshot_id
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISMATCH")
+        try:
+            decoded_snapshot = replay_snapshot(bytes(source_payload), expected_snapshot_id=snapshot_id)["snapshot"]
+        except (ValueError, TypeError, KeyError) as exc:
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PAYLOAD_INVALID") from exc
+        if (
+            decoded_snapshot.get("underlying") != symbol
+            or decoded_snapshot.get("expiry") != pin.get("expiry")
+            or _clock(decoded_snapshot.get("ts"), "NATIVE_OPTION_SOURCE_PAYLOAD_TS")
+            != _clock(source_snapshot_ts, "NATIVE_OPTION_SOURCE_PAYLOAD_TS")
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PAYLOAD_MISMATCH")
         quote_rows = conn.execute(
             """
-            SELECT instrument_token, source_label, snapshot_id,
+            SELECT source_ordinal, instrument_token, tradingsymbol, strike, option_type,
+                   lot_size, ltp, bid, ask, volume, oi, exchange_ts, trade_ts,
+                   quote_received_at, source_label, snapshot_id,
                    publication_asserted, decision_eligibility_asserted
             FROM silver.native_option_quotes
             WHERE capture_event_id=? AND envelope_hash=?
-            ORDER BY instrument_token
+            ORDER BY source_ordinal
             """,
             [capture_event_id, envelope_hash],
         ).fetchall()
+        source_quotes = decoded_snapshot.get("quotes")
         expected_tokens = sorted(pin["instrument_tokens"])
         if (
-            [row[0] for row in quote_rows] != expected_tokens
-            or any(
-                row[1] != source_label
-                or row[2] != snapshot_id
-                or row[3] is not False
-                or row[4] is not False
-                for row in quote_rows
-            )
+            not isinstance(source_quotes, list)
+            or len(quote_rows) != len(source_quotes)
+            or sorted(row[1] for row in quote_rows) != expected_tokens
         ):
-            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTES_MISMATCH")
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTES_MISSING")
+        silver_quotes_by_token: dict[int, dict[str, Any]] = {}
+        for ordinal, (row, source_quote) in enumerate(zip(quote_rows, source_quotes, strict=True)):
+            instrument = source_quote["instrument"]
+            expected_exchange = (
+                _clock(source_quote["exchange_ts"], "NATIVE_OPTION_EXCHANGE_TS")
+                if source_quote["exchange_ts"] is not None
+                else None
+            )
+            expected_trade = (
+                _clock(source_quote["trade_ts"], "NATIVE_OPTION_TRADE_TS")
+                if source_quote["trade_ts"] is not None
+                else None
+            )
+            expected_received = _clock(source_quote["received_at"], "NATIVE_OPTION_QUOTE_RECEIVED_AT")
+            if (
+                row[0] != ordinal
+                or row[1] != instrument["instrument_token"]
+                or row[2] != instrument["tradingsymbol"]
+                or row[3] != instrument["strike"]
+                or row[4] != instrument["option_type"]
+                or row[5] != instrument["lot_size"]
+                or row[6] != source_quote["ltp"]
+                or row[7] != source_quote["bid"]
+                or row[8] != source_quote["ask"]
+                or row[9] != source_quote["volume"]
+                or row[10] != source_quote["oi"]
+                or row[11] != expected_exchange
+                or row[12] != expected_trade
+                or row[13] != expected_received
+                or row[14] != source_label
+                or row[15] != snapshot_id
+                or row[16] is not False
+                or row[17] is not False
+            ):
+                raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTE_SOURCE_MISMATCH")
+            silver_quotes_by_token[row[1]] = {
+                "bid": row[7],
+                "ask": row[8],
+                "strike": row[3],
+                "option_type": row[4],
+                "expiry": pin["expiry"],
+                "exchange_ts": row[11],
+                "trade_ts": row[12],
+                "received_at": row[13],
+                "source_snapshot_pins": pin,
+            }
         receipt_rows = conn.execute(
             """
             SELECT parent_job_id, job_id, lineage_sha256, source_snapshots,
@@ -691,8 +750,22 @@ def _native_research_gold_option_chain_member(
         if type(token) is not int or token <= 0 or token in seen_tokens:
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_TOKEN_INVALID")
         seen_tokens.add(token)
+        token_quote = silver_quotes_by_token.get(token)
+        if token_quote is None:
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTE_MISSING")
+        expected_source_time = token_quote["exchange_ts"] or token_quote["trade_ts"]
         if (
-            _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") > market_clock
+            record.get("bid") != token_quote["bid"]
+            or record.get("ask") != token_quote["ask"]
+            or record.get("strike") != token_quote["strike"]
+            or record.get("option_type") != token_quote["option_type"]
+            or record.get("expiry") != token_quote["expiry"]
+            or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT")
+            != token_quote["received_at"]
+            or expected_source_time is None
+            or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME")
+            != expected_source_time
+            or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") > market_clock
             or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT") > market_clock
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_QUOTE_AFTER_AS_OF")
