@@ -13,7 +13,11 @@ import duckdb
 import pytest
 
 from nse_quant.core.constants import IST
-from nse_quant.core.settings import MedallionWarmupPolicySettings, MedallionWarmupSettings
+from nse_quant.core.settings import (
+    MedallionWarmupPolicySettings,
+    MedallionWarmupSettings,
+    NativeSurfaceQuackSettings,
+)
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
 from nse_quant.data_platform import native_surface_recording
@@ -130,6 +134,43 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
         code_revision="c" * 40,
         poll_seconds=0.01,
     )
+
+
+
+def test_native_surface_quack_slot_uses_isolated_transport_connection(tmp_path, monkeypatch):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    consumer = _consumer(tmp_path, journal_root)
+    consumer.native_surface_quack_settings = NativeSurfaceQuackSettings(
+        enabled=True,
+        port=8766,
+        token="a" * 43,
+    )
+    served = {}
+
+    def serve(connection, **kwargs):
+        served["connection"] = connection
+        served["kwargs"] = kwargs
+        return "quack:127.0.0.1:8766", "a" * 43
+
+    monkeypatch.setattr(consumer_module, "serve_native_surface_snapshot", serve)
+    medallion = duckdb.connect(str(consumer.medallion_db))
+    try:
+        quack_connection, publisher = consumer._open_native_surface_quack()
+        assert quack_connection is not None and publisher is not None
+        assert quack_connection is not medallion
+        assert served["connection"] is quack_connection
+        assert quack_connection.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='main' AND table_name='native_surface_iv30_slot'"
+        ).fetchone() == (1,)
+        assert medallion.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema='main' AND table_name='native_surface_iv30_slot'"
+        ).fetchone() == (0,)
+        quack_connection.close()
+    finally:
+        medallion.close()
 
 
 def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path):
