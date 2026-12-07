@@ -140,7 +140,56 @@ def test_build_and_replay_research_gold_black76_surface():
     assert replay["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert replay["iv90"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert replay["rr25"] == pytest.approx(0.0, abs=1e-8)
+    contract = result["contract_analytics"]
+    assert contract["version"] == adapter.CONTRACT_ANALYTICS_VERSION
+    assert contract["record_count"] == len(observations)
+    assert contract["decision_eligibility_asserted"] is False
+    assert all(row["iv"] == pytest.approx(0.25, abs=1e-6) for row in contract["records"])
+    assert all(row["quality_status"] == "VALID" for row in contract["records"])
+    assert contract["records"][0]["vega_per_vol_point"] > 0
+    assert contract["records"][0]["gamma"] > 0
     assert result["decision_eligibility_asserted"] is False
+
+
+def test_research_gold_black76_replay_rejects_mutated_contract_greeks():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = {
+        "version": "research_option_chain_observations@1",
+        "artifact_id": "a" * 64,
+        "underlying": "NIFTY",
+        "available_at": at.isoformat(),
+        "decision_eligibility_asserted": False,
+        "observations": observations,
+    }
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    candidate = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=adapter._sha(adapter._canonical(source)),
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    mutated = json.loads(json.dumps(candidate))
+    mutated["contract_analytics"]["records"][0]["gamma"] *= 2
+    with pytest.raises(adapter.ResearchGoldBlack76Rejected, match="CONTRACT_ANALYTICS_REPLAY_MISMATCH"):
+        adapter.replay_research_gold_black76_bundle(
+            mutated,
+            expected_sha256=adapter._sha(adapter._canonical(mutated)),
+        )
 
 
 def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_as_of():
