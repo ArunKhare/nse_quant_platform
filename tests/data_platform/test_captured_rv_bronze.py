@@ -81,8 +81,9 @@ def test_captured_rv_preserves_exact_snapshot_and_distinct_measurements(tmp_path
 
         rows = conn.execute(
             """
-            SELECT measurement_name,measurement_value,measurement_ts,refreshed_at,
-                   method_id,methodology_status,decision_eligibility_asserted
+            SELECT measurement_name,measurement_value,measurement_status,
+                   measurement_ts,refreshed_at,method_id,methodology_status,
+                   decision_eligibility_asserted
             FROM bronze.captured_rv_measurements
             WHERE snapshot_id=? ORDER BY measurement_name
             """,
@@ -94,14 +95,15 @@ def test_captured_rv_preserves_exact_snapshot_and_distinct_measurements(tmp_path
         option = by_name["option_features.realized_vol"]
         assert spot[1] == pytest.approx(0.12)
         assert option[1] == pytest.approx(0.01)
-        assert spot[2] == datetime.fromisoformat(SOURCE_TS)
-        assert option[2] == datetime.fromisoformat(SOURCE_TS)
+        assert spot[2] == "PRESENT" and option[2] == "PRESENT"
         assert spot[3] == datetime.fromisoformat(SOURCE_TS)
-        assert option[3] is None
-        assert spot[4].startswith("spot-rv-")
-        assert option[4].startswith("option-rv-")
-        assert option[5] == "IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED"
-        assert spot[6] is False and option[6] is False
+        assert option[3] == datetime.fromisoformat(SOURCE_TS)
+        assert spot[4] == datetime.fromisoformat(SOURCE_TS)
+        assert option[4] is None
+        assert spot[5].startswith("spot-rv-")
+        assert option[5].startswith("option-rv-")
+        assert option[6] == "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED"
+        assert spot[7] is False and option[7] is False
         assert conn.execute(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver','gold')"
         ).fetchone()[0] == 0
@@ -144,14 +146,18 @@ def test_captured_rv_retains_missing_measurement_as_missing_not_zero(tmp_path: P
         )
         rows = conn.execute(
             """
-            SELECT measurement_name,measurement_value,methodology_status
+            SELECT measurement_name,measurement_value,measurement_status,methodology_status
             FROM bronze.captured_rv_measurements WHERE snapshot_id=?
             """,
             [SNAPSHOT_ID],
         ).fetchall()
         values = {row[0]: row[1:] for row in rows}
-        assert values["spot.latest_feature.rv_1m_30"][0] is None
-        assert values["option_features.realized_vol"][0] == 0.0
+        assert values["spot.latest_feature.rv_1m_30"] == (None, "MISSING", "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_UNPINNED")
+        assert values["option_features.realized_vol"] == (
+            0.0,
+            "PRESENT",
+            "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED",
+        )
     finally:
         conn.close()
 
