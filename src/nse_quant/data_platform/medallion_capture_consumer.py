@@ -129,6 +129,28 @@ _CAPTURE_COMMANDS = {
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
 
+def _is_native_research_gold_option_chain_head(
+    conn: duckdb.DuckDBPyConnection,
+    *,
+    underlying: str,
+    artifact_id: str,
+) -> bool:
+    """Require an exact successful native Research Gold artifact for the option-chain pin."""
+    if not underlying or not artifact_id:
+        return False
+    rows = conn.execute(
+        """
+        SELECT artifact_id
+        FROM medallion_audit.research_gold_black76_schedule
+        WHERE underlying=? AND artifact_id=?
+          AND status IN ('PUBLISHED', 'EXACT_RETRY')
+        LIMIT 2
+        """,
+        [underlying, artifact_id],
+    ).fetchall()
+    return len(rows) == 1 and rows[0][0] == artifact_id
+
+
 
 class MedallionOwnerAlreadyRunning(RuntimeError):
     """Another process currently owns the Medallion write lock."""
@@ -2979,25 +3001,15 @@ class MedallionCaptureConsumer:
                 """,
                 [symbol],
             ).fetchone()
-            native_option_rows = (
-                conn.execute(
-                    """
-                    SELECT artifact_id
-                    FROM medallion_audit.research_gold_black76_schedule
-                    WHERE underlying=? AND artifact_id=?
-                      AND status IN ('PUBLISHED', 'EXACT_RETRY')
-                    LIMIT 2
-                    """,
-                    [symbol, str(option[0])],
-                ).fetchall()
-                if option is not None and option[0] and option[1] == "PUBLISHED"
-                else []
-            )
             if (
                 option is not None
                 and option[0]
                 and option[1] == "PUBLISHED"
-                and len(native_option_rows) == 1
+                and _is_native_research_gold_option_chain_head(
+                    conn,
+                    underlying=symbol,
+                    artifact_id=str(option[0]),
+                )
             ):
                 pins["option_chain"] = str(option[0])
             else:
