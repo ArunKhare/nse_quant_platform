@@ -30,6 +30,7 @@ from nse_quant.core.settings import (
 )
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import (
+    captured_rv_bronze,
     medallion_decision_context,
     medallion_decision_context_relay,
     medallion_decision_context_retention,
@@ -180,6 +181,7 @@ class MedallionCaptureConsumer:
         journal_root: Path,
         medallion_db: Path,
         manifest_root: Path,
+        market_state_snapshot_root: Path | None = None,
         reference_silver_db: Path | None = None,
         actor: str,
         code_revision: str,
@@ -219,6 +221,14 @@ class MedallionCaptureConsumer:
         if self.decision_context_relay_root.is_symlink():
             raise ValueError("Decision-context relay root must not be a symlink")
         self.manifest_root = manifest_root.resolve()
+        snapshot_root = (
+            market_state_snapshot_root
+            if market_state_snapshot_root is not None
+            else self.medallion_db.parent.parent / "market_state" / "snapshots"
+        )
+        if snapshot_root.is_symlink():
+            raise ValueError("Captured-RV source root must not be a symlink")
+        self.market_state_snapshot_root = snapshot_root.resolve()
         self.reference_silver_db = reference_path.resolve()
         if self.reference_silver_db == self.medallion_db:
             raise ValueError("Reference-data Silver database must be separate from the owner database")
@@ -634,6 +644,44 @@ class MedallionCaptureConsumer:
             is not None
         )
 
+    def _preserve_captured_rv_snapshots(
+        self, conn: duckdb.DuckDBPyConnection
+    ) -> dict[str, object] | None:
+        """Preserve immutable market-state snapshot bytes and captured RV lineage."""
+        root = self.market_state_snapshot_root
+        if not root.exists():
+            return None
+        if root.is_symlink() or not root.is_dir():
+            raise ValueError("CAPTURED_RV_SOURCE_ROOT_INVALID")
+        paths = sorted(root.glob("*.json"))
+        if len(paths) > 5000:
+            raise ValueError("CAPTURED_RV_SOURCE_FILE_BOUND")
+        receipts: list[dict[str, Any]] = []
+        for path in paths:
+            if path.is_symlink():
+                raise ValueError("CAPTURED_RV_SOURCE_SYMLINK_REJECTED")
+            receipts.append(
+                captured_rv_bronze.preserve_snapshot_file(
+                    conn,
+                    source_root=root,
+                    source_path=path,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+            )
+        recorded = sum(item["status"] == "RECORDED" for item in receipts)
+        return {
+            "family": "captured_rv",
+            "status": "RECORDED" if recorded else "EXACT_RETRY",
+            "source_file_count": len(receipts),
+            "recorded_count": recorded,
+            "already_recorded_count": len(receipts) - recorded,
+            "present_measurement_count": sum(
+                int(item.get("present_measurements", 0)) for item in receipts
+            ),
+            "decision_eligibility_asserted": False,
+        }
+
     def _consume_ready_sessions(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -917,6 +965,7 @@ class MedallionCaptureConsumer:
             store.verify_target()
             ledger = AuditLedger(conn)
             ledger.initialize()
+            captured_rv_bronze.initialize(conn)
             if self.native_surface_underlyings:
                 initialize_native_surface(
                     conn,
@@ -4483,6 +4532,7 @@ class MedallionCaptureConsumer:
                 # partial commit from a completed owner pass; later Gold
                 # stages must not run against a partially ingested session.
                 outcomes.extend(self._consume_ready_sessions(conn, store, ledger, manifests))
+                run_cycle("captured_rv", lambda: self._preserve_captured_rv_snapshots(conn))
                 try:
                     registry_outcome = self._refresh_instrument_processing_registry(conn)
                     registry_status = registry_outcome.get("status")
@@ -4592,6 +4642,9 @@ class MedallionCaptureConsumer:
                 while True:
                     try:
                         outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                        captured_rv_outcome = self._preserve_captured_rv_snapshots(conn)
+                        if captured_rv_outcome is not None:
+                            outcomes.append(captured_rv_outcome)
                     except Exception as exc:
                         outcomes = [
                             {
