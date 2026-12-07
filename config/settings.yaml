@@ -268,7 +268,7 @@ llm_enrichment:
     allowed_symbols: []
 quack:
   # Disabled until platform-specific Quack acceptance is complete.
-  enabled: true
+  enabled: false
   port: 8765
   memory_limit: 512MB
   threads: 2
@@ -277,7 +277,7 @@ quack:
 native_surface_quack:
   # Separate authenticated endpoint owned by the Medallion writer process.
   # Enable with NATIVE_SURFACE_QUACK__ENABLED=true and provide its token via .env.
-  enabled: true
+  enabled: false
   port: 8766
   memory_limit: 512MB
   threads: 2
