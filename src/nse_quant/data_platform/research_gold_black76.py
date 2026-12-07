@@ -156,10 +156,59 @@ def _source_quote(observation: dict[str, Any]) -> dict[str, Any]:
 CONTRACT_ANALYTICS_VERSION = "native-black76-contract-analytics@1"
 
 
-def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
+def _build_contract_analytics(
+    evidence: dict[str, Any],
+    *,
+    source_pins: dict[str, Any],
+    source_artifact_id: str,
+    source_artifact_sha256: str,
+) -> dict[str, Any]:
     """Recompute per-contract IV/Greeks from exact native premiums and references."""
     policy = evidence["policy"]
     as_of = _clock(policy["as_of"])
+    if (
+        not isinstance(source_pins, dict)
+        or set(source_pins) != {"version", "underlying", "source_as_of", "snapshots"}
+        or source_pins.get("version") != "native-option-chain-snapshot@1"
+        or not isinstance(source_pins.get("underlying"), str)
+        or not source_pins["underlying"]
+        or not _pin(source_artifact_id)
+        or not _pin(source_artifact_sha256)
+        or _sha(_canonical([SOURCE_VERSION, source_pins])) != source_artifact_id
+        or _clock(source_pins["source_as_of"]) > as_of
+        or not isinstance(source_pins.get("snapshots"), list)
+        or not 1 <= len(source_pins["snapshots"]) <= 16
+    ):
+        raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_SOURCE_PINS_INVALID")
+    token_pins: dict[int, dict[str, Any]] = {}
+    required_snapshot_fields = {
+        "source_label", "snapshot_id", "capture_event_id", "envelope_hash",
+        "recording_fingerprint", "silver_revision_id", "silver_job_id",
+        "instrument_tokens",
+    }
+    for snapshot_pin in source_pins["snapshots"]:
+        if (
+            not isinstance(snapshot_pin, dict)
+            or set(snapshot_pin) != required_snapshot_fields
+            or not isinstance(snapshot_pin["source_label"], str)
+            or not snapshot_pin["source_label"].startswith("kite_live_option_chain:")
+            or any(
+                not _pin(snapshot_pin[key])
+                for key in (
+                    "snapshot_id", "capture_event_id", "envelope_hash",
+                    "recording_fingerprint", "silver_revision_id",
+                )
+            )
+            or not isinstance(snapshot_pin["silver_job_id"], str)
+            or not snapshot_pin["silver_job_id"]
+            or not isinstance(snapshot_pin["instrument_tokens"], list)
+            or not snapshot_pin["instrument_tokens"]
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_SNAPSHOT_PIN_INVALID")
+        for token_value in snapshot_pin["instrument_tokens"]:
+            if type(token_value) is not int or token_value <= 0 or token_value in token_pins:
+                raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_TOKEN_PIN_INVALID")
+            token_pins[token_value] = snapshot_pin
     calendar = evidence["calendar"]
     calendar_closes = {
         _clock(value).astimezone(IST).date().isoformat(): _clock(value)
@@ -177,6 +226,9 @@ def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
         if type(token) is not int or token <= 0 or token in seen_tokens:
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_TOKEN_INVALID_OR_DUPLICATE")
         seen_tokens.add(token)
+        snapshot_pin = token_pins.get(token)
+        if snapshot_pin is None:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_SOURCE_TOKEN_PIN_MISSING")
         expiry_close = premium["expiry_close"]
         expiry_date = _clock(expiry_close).astimezone(IST).date().isoformat()
         if calendar_closes.get(expiry_date) != _clock(expiry_close):
@@ -275,6 +327,7 @@ def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
             **greeks,
             "forward_reference_sha256": _sha(_canonical(forward_row)),
             "rate_reference_sha256": _sha(_canonical(rate)),
+            "source_snapshot_pins": snapshot_pin,
             "quality_status": "VALID",
         })
     if not records:
@@ -289,6 +342,9 @@ def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
         "vega_units": "currency_per_1_volatility_percentage_point",
         "theta_units": "currency_per_calendar_day",
         "calendar_reference_sha256": _sha(_canonical(calendar)),
+        "source_artifact_id": source_artifact_id,
+        "source_artifact_sha256": source_artifact_sha256,
+        "source_pins": source_pins,
         "as_of": as_of.isoformat(),
         "record_count": len(records),
         "records": records,
@@ -438,7 +494,12 @@ def build_research_gold_black76_bundle(
     result = bundle_document.get("result")
     if not isinstance(result, dict) or result.get("decision_eligibility_asserted") is not False:
         raise ResearchGoldBlack76Rejected("BLACK76_SURFACE_RESULT_NOT_RESEARCH_ONLY")
-    contract_analytics = _build_contract_analytics(bundle_document["evidence"])
+    contract_analytics = _build_contract_analytics(
+        bundle_document["evidence"],
+        source_pins=artifact["source_pins"],
+        source_artifact_id=artifact["artifact_id"],
+        source_artifact_sha256=expected_source_sha256,
+    )
     evidence_pins = {
         "source_artifact_id": artifact["artifact_id"],
         "source_artifact_sha256": expected_source_sha256,
@@ -545,7 +606,12 @@ def replay_research_gold_black76_bundle(
     contract_analytics = document.get("contract_analytics")
     if contract_analytics is not None:
         try:
-            expected_contract_analytics = _build_contract_analytics(evidence)
+            expected_contract_analytics = _build_contract_analytics(
+                evidence,
+                source_pins=contract_analytics["source_pins"],
+                source_artifact_id=contract_analytics["source_artifact_id"],
+                source_artifact_sha256=pins["source_artifact_sha256"],
+            )
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             if isinstance(exc, ResearchGoldBlack76Rejected):
                 raise
