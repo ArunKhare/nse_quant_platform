@@ -292,6 +292,8 @@ def preserve_snapshot_file(
         raise Rejected("CAPTURED_RV_SOURCE_PATH_OUTSIDE_ROOT")
     relative_path = resolved_path.relative_to(resolved_root).as_posix()
     stat = resolved_path.stat()
+    if stat.st_size <= 0 or stat.st_size > MAX_SOURCE_BYTES:
+        raise Rejected("SOURCE_SNAPSHOT_BYTE_BOUND")
     current = conn.execute(
         """
         SELECT snapshot_id, file_size_bytes, file_mtime_ns, source_sha256,
