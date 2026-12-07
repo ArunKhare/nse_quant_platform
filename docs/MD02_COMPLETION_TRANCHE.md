@@ -195,7 +195,7 @@ uv run pytest -q
 git diff --check
 ```
 
-The new regression tests cover native IV30 Bronze/Silver migration, source-store immutability, exact target surface replay and idempotent rerun; source inventory completeness; bidirectional option-stream Silver/Gold revision-set parity; native-only option-chain decision-context lineage, native Research Gold artifact routing and owner-side retrieval; and semantic parity between the legacy sidecar calculation and the unified owner. Audit job IDs and wall-clock recording timestamps are intentionally treated as new target provenance, not as market-result parity fields.
+The new regression tests cover native IV30 Bronze/Silver migration, source-store immutability, exact target surface replay and idempotent rerun; source inventory completeness; bidirectional option-stream Silver/Gold revision-set parity; native-only option-chain decision-context lineage, native Research Gold artifact routing and exact-ID retrieval, fail-closed Silver-lineage checks, Black-76 Greek finite-difference/replay validation and incomplete-quote rejection; and semantic parity between the legacy sidecar calculation and the unified owner. Audit job IDs and wall-clock recording timestamps are intentionally treated as new target provenance, not as market-result parity fields.
 
 ## 4. Post-implementation acceptance and operational gates
 
