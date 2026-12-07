@@ -190,3 +190,23 @@ def test_actual_risk_method_uses_static_fallback_only_after_profile_allowlist():
     assert limits.max_lots_per_order == configured_limits.max_lots_per_order
     assert limits.max_open_positions == configured_limits.max_open_positions
     assert limits.max_notional_exposure == configured_limits.max_notional_exposure
+
+    # The static fallback is permitted only while the canonical regime remains
+    # explicitly allowlisted; missing policy evidence remains fail-closed.
+    profile.regime_policy.allowed_regimes = set()
+    blocked = namespace["_apply_regime_limits"](
+        SimpleNamespace(settings=settings),
+        current_regime=LABEL,
+        regime_policy=payload,
+    )
+    assert blocked.allowed is False
+    assert blocked.reason == "regime_not_in_configured_allowlist"
+
+    profile.regime_policy.allowed_regimes = {LABEL}
+    not_ready = namespace["_apply_regime_limits"](
+        SimpleNamespace(settings=settings),
+        current_regime=LABEL,
+        regime_policy=None,
+    )
+    assert not_ready.allowed is False
+    assert not_ready.reason == "policy_not_ready"
