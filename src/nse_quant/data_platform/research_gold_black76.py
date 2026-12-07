@@ -333,8 +333,10 @@ def _build_contract_analytics(
             "source_snapshot_pins": snapshot_pin,
             "quality_status": "VALID",
         })
-    if not records:
-        raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EMPTY")
+    source_quote_count = len(token_pins)
+    excluded_quote_count = source_quote_count - len(records)
+    if not records or excluded_quote_count < 0:
+        raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EMPTY_OR_SOURCE_COUNT_INVALID")
     return {
         "version": CONTRACT_ANALYTICS_VERSION,
         "kernel": cm.VERSION,
@@ -349,6 +351,10 @@ def _build_contract_analytics(
         "source_artifact_sha256": source_artifact_sha256,
         "source_pins": source_pins,
         "as_of": as_of.isoformat(),
+        "source_quote_count": source_quote_count,
+        "included_quote_count": len(records),
+        "excluded_quote_count": excluded_quote_count,
+        "quality_status": "VALID" if excluded_quote_count == 0 else "PARTIAL",
         "record_count": len(records),
         "records": records,
         "decision_eligibility_asserted": False,
