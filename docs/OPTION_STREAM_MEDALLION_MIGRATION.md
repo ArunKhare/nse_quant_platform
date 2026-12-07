@@ -680,8 +680,8 @@ modes.
 Spot and option RV remain distinct measurements. The option method's historical
 `rv_window` is not present in the snapshot and is therefore explicitly marked
 `IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED`; no historical setting value is
-invented. Missing values are represented as NULL measurement values rather
-than converted to zero. The inventory now reports
+invented. Missing values are represented by a NULL value with explicit `MISSING`
+status rather than converted to zero; a captured zero remains `PRESENT`. The inventory now reports
 `IMPLEMENTED_AWAITING_QA` and keeps `captured_rv` in
 `unresolved_source_contract_families` until local QA confirms the codec and
 owner integration. This preservation path writes no Silver/Gold records and
