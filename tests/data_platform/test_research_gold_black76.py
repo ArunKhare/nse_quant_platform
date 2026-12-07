@@ -213,6 +213,48 @@ def test_build_and_replay_research_gold_black76_surface():
     assert result["decision_eligibility_asserted"] is False
 
 
+def test_native_contract_analytics_marks_incomplete_quote_coverage_partial():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = _source_artifact(at, observations)
+    source["source_pins"]["snapshots"][0]["instrument_tokens"].append(999999)
+    source["source_pins"]["snapshots"][0]["instrument_tokens"].sort()
+    source["artifact_id"] = adapter._sha(
+        adapter._canonical([adapter.SOURCE_VERSION, source["source_pins"]])
+    )
+    source_sha = adapter._sha(adapter._canonical(source))
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    candidate = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    analytics = candidate["contract_analytics"]
+    assert analytics["quality_status"] == "PARTIAL"
+    assert analytics["source_quote_count"] == len(observations) + 1
+    assert analytics["included_quote_count"] == len(observations)
+    assert analytics["excluded_quote_count"] == 1
+    adapter.replay_research_gold_black76_bundle(
+        candidate,
+        expected_sha256=adapter._sha(adapter._canonical(candidate)),
+    )
+
+
 def test_research_gold_black76_replay_rejects_mutated_contract_greeks():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
