@@ -11,7 +11,7 @@ import json
 from collections import Counter
 from typing import Any
 
-from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch
+from nse_quant.data_platform.reference_data_bronze_reader import read_reference_data_batch\nfrom nse_quant.data_platform.reference_data_silver import _verify_audit
 
 ASSESSMENTS = "reference_data_assessments"
 RECORDS = "reference_data_records"
@@ -200,11 +200,12 @@ def inventory_reference_data_silver(legacy_bronze: Any, legacy_silver: Any, targ
     datasets: Counter[str] = Counter()
     valid_revisions = 0
     missing_target_batches: list[str] = []
-    source_jobs: set[str] = set()
+    source_jobs: set[str] = set()\n    source_freeze_rows: list[tuple[Any, ...]] = []\n    if ("silver", _FREEZE_TABLE) in _tables(legacy_silver):\n        source_freeze_rows = legacy_silver.execute(\n            f"SELECT session_freeze_id,underlying,session_id,methodology_id,session_frozen_at,"\n            f"record_sha256,record_bytes,audit_job_id,recorded_at FROM silver.{_FREEZE_TABLE} "
+            "ORDER BY session_freeze_id"\n        ).fetchall()\n        for freeze in source_freeze_rows:\n            if _sha(bytes(freeze[6])) != freeze[5]:\n                raise ValueError("REFERENCE_MIGRATION_FREEZE_HASH_MISMATCH")\n            source_jobs.add(str(freeze[7]))
     record_total = 0
     for row in source_rows:
         records = _record_rows(legacy_silver, str(row[0]))
-        detail = _validate_assessment(legacy_bronze, row, records)
+        detail = _validate_assessment(legacy_bronze, legacy_silver, row, records)
         datasets[detail["dataset"]] += 1
         source_jobs.add(detail["first_job_id"])
         record_total += detail["record_count"]
@@ -238,7 +239,7 @@ def inventory_reference_data_silver(legacy_bronze: Any, legacy_silver: Any, targ
         "missing_target_revision_ids": sorted(missing_target_batches),
         "dataset_assessment_counts": dict(sorted(datasets.items())),
         "source_audit_root_count": len(source_jobs),
-        "source_freeze_count": freezes,
+        "source_freeze_count": freezes,\n        "source_freeze_rows": source_freeze_rows,
         "decision_eligibility_asserted": False,
     }
 
@@ -252,11 +253,11 @@ def migrate_reference_data_silver(
     inventory = inventory_reference_data_silver(legacy_bronze, legacy_silver, target)
     rows = _assessment_rows(legacy_silver)
     all_records = {str(row[0]): _record_rows(legacy_silver, str(row[0])) for row in rows}
-    audit = _job_closure(legacy_silver, {str(row[9]) for row in rows})
+    freeze_rows = inventory["source_freeze_rows"]\n    audit = _job_closure(legacy_silver, {str(row[9]) for row in rows} | {str(row[7]) for row in freeze_rows})
     inserted_assessments = 0
     inserted_records = 0
     inserted_jobs = 0
-    inserted_events = 0
+    inserted_events = 0\n    inserted_freezes = 0
     target.execute("BEGIN TRANSACTION")
     try:
         for job_id in sorted(audit):
@@ -308,7 +309,7 @@ def migrate_reference_data_silver(
         "inserted_assessment_count": inserted_assessments,
         "inserted_record_count": inserted_records,
         "inserted_audit_job_count": inserted_jobs,
-        "inserted_audit_event_count": inserted_events,
-        "exact_retry": inserted_assessments == 0 and inserted_records == 0,
+        "inserted_audit_event_count": inserted_events,\n        "inserted_freeze_count": inserted_freezes,
+        "exact_retry": inserted_assessments == 0 and inserted_records == 0 and inserted_freezes == 0,
         "decision_eligibility_asserted": False,
     }
