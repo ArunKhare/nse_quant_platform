@@ -80,8 +80,10 @@ def test_existing_unrelated_data_rejected_without_schema_mutation():
     conn = duckdb.connect(":memory:")
     try:
         conn.execute("CREATE TABLE original_data AS SELECT 42 AS value")
-        with pytest.raises(ValueError, match="governed Medallion"):
+        with pytest.raises(ValueError, match="governed Medallion") as exc_info:
             BronzeEventStore(conn).initialize()
+        assert "database=" in str(exc_info.value)
+        assert "unexpected_schemas=['main']" in str(exc_info.value)
         assert conn.execute("SELECT * FROM original_data").fetchall() == [(42,)]
         assert (
             conn.execute(
