@@ -19,6 +19,12 @@ SOURCE_TS = "2026-12-04T10:00:00+00:00"
 PUBLISHED_AT = "2026-12-04T10:00:02+00:00"
 
 
+def _scalar(conn, query: str):
+    row = conn.execute(query).fetchone()
+    assert row is not None
+    return row[0]
+
+
 def _snapshot(*, spot_rv: float | None = 0.12, option_rv: float | None = 0.01) -> dict[str, object]:
     return {
         "schema_version": "market_state_v1",
@@ -106,9 +112,10 @@ def test_captured_rv_preserves_exact_snapshot_and_distinct_measurements(tmp_path
         assert option[5].startswith("option-rv-")
         assert option[6] == "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED"
         assert spot[7] is False and option[7] is False
-        assert conn.execute(
-            "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver','gold')"
-        ).fetchone()[0] == 0
+        assert _scalar(
+            conn,
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver','gold')",
+        ) == 0
     finally:
         conn.close()
 
@@ -129,9 +136,9 @@ def test_captured_rv_exact_retry_is_idempotent(tmp_path: Path) -> None:
         )
         assert first["capture_event_id"] == second["capture_event_id"]
         assert second["status"] == "ALREADY_RECORDED"
-        assert conn.execute("SELECT count(*) FROM bronze.event_variants").fetchone()[0] == 1
-        assert conn.execute("SELECT count(*) FROM bronze.captured_rv_measurements").fetchone()[0] == 2
-        assert conn.execute("SELECT count(*) FROM medallion_audit.jobs").fetchone()[0] == 1
+        assert _scalar(conn, "SELECT count(*) FROM bronze.event_variants") == 1
+        assert _scalar(conn, "SELECT count(*) FROM bronze.captured_rv_measurements") == 2
+        assert _scalar(conn, "SELECT count(*) FROM medallion_audit.jobs") == 1
     finally:
         conn.close()
 
