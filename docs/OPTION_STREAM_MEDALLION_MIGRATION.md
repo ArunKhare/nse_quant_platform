@@ -947,10 +947,13 @@ The decision-context option-chain member now has a separate native Research
 Gold reader path. After a successful native Gold build, the owner also advances
 `medallion_audit.option_chain_gold_schedule` to that exact Research Gold
 artifact ID and valuation-as-of clock. The member build ID is therefore the
-exact Research Gold artifact ID; the reader resolves its immutable schedule
-row and requires the exact artifact SHA-256. It replays the artifact, verifies
-the six-stage Research Gold publication audit, and checks the artifact
-valuation-as-of and recorded knowledge clocks against the context cutoffs.
+exact Research Gold artifact ID. For the active head, the reader resolves the
+immutable schedule row and checks its exact artifact SHA-256; for historical
+bundle replay after schedule rotation, it resolves the same immutable artifact
+by ID from the Gold store and verifies the stored digest. It replays the
+artifact, verifies the six-stage Research Gold publication audit, and checks
+the artifact valuation-as-of and recorded knowledge clocks against the context
+cutoffs.
 
 The reader also verifies every native source snapshot pin against
 `silver.native_option_chain_snapshots`, every token against
