@@ -613,8 +613,8 @@ def _native_research_gold_option_chain_member(
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTES_MISMATCH")
         receipt_rows = conn.execute(
             """
-            SELECT parent_job_id, job_id, lineage_sha256,
-                   publication_asserted, decision_eligibility_asserted
+            SELECT parent_job_id, job_id, lineage_sha256, source_snapshots,
+                   source_observations, publication_asserted, decision_eligibility_asserted
             FROM silver.native_option_chain_session_receipts
             WHERE capture_session_id=?
             """,
@@ -622,7 +622,23 @@ def _native_research_gold_option_chain_member(
         ).fetchall()
         if len(receipt_rows) != 1 or receipt_rows[0][1] != silver_job_id:
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_MISSING")
-        parent_job_id, receipt_job_id, lineage_sha256, receipt_publication, receipt_eligibility = receipt_rows[0]
+        (
+            parent_job_id,
+            receipt_job_id,
+            lineage_sha256,
+            source_snapshot_count,
+            source_observation_count,
+            receipt_publication,
+            receipt_eligibility,
+        ) = receipt_rows[0]
+        expected_source_observation_count = sum(len(pin["instrument_tokens"]) for pin in snapshot_pins)
+        if (
+            type(source_snapshot_count) is not int
+            or source_snapshot_count != len(snapshot_pins)
+            or type(source_observation_count) is not int
+            or source_observation_count != expected_source_observation_count
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_COUNTS_INVALID")
         ingestion_receipts = conn.execute(
             """
             SELECT ingestion_job_id
