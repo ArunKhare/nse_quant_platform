@@ -30,9 +30,11 @@ RECEIPT_KEYS = frozenset(
 ARTIFACT_KEYS = frozenset(
     {
         "version", "artifact_id", "evidence_pins", "policy",
-        "bundle_sha256", "bundle", "decision_eligibility_asserted",
+        "bundle_sha256", "bundle", "contract_analytics",
+        "decision_eligibility_asserted",
     }
 )
+LEGACY_ARTIFACT_KEYS = ARTIFACT_KEYS - {"contract_analytics"}
 
 
 def _canonical(value: object) -> bytes:
@@ -73,7 +75,7 @@ def validate_research_black76_receipt(
     ):
         raise ValueError("RESEARCH_BLACK76_RECEIPT_NOT_SERVABLE")
     artifact = receipt["artifact"]
-    if not isinstance(artifact, dict) or set(artifact) != ARTIFACT_KEYS:
+    if not isinstance(artifact, dict) or set(artifact) not in (ARTIFACT_KEYS, LEGACY_ARTIFACT_KEYS):
         raise ValueError("RESEARCH_BLACK76_ARTIFACT_SCHEMA_MISMATCH")
     raw_artifact = _canonical(artifact)
     if (
