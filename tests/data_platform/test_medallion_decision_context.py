@@ -13,6 +13,7 @@ import pytest
 from nse_quant.data_platform import medallion_decision_context as context
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.option_stream_gold import VERSION as OPTION_CHAIN_VERSION
+from nse_quant.data_platform import research_gold_black76_store
 
 
 def _canonical(value: object) -> bytes:
@@ -845,5 +846,16 @@ def test_context_rejects_legacy_enriched_option_stream_source(
                 market_as_of=market,
                 knowledge_cutoff=knowledge,
             )
+    finally:
+        conn.close()
+
+def test_native_black76_artifact_lookup_treats_uninitialized_gold_table_as_absent():
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA gold")
+    try:
+        assert not research_gold_black76_store.research_gold_black76_artifact_exists_owner(
+            conn,
+            artifact_id="a" * 64,
+        )
     finally:
         conn.close()
