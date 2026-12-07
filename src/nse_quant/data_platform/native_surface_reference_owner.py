@@ -139,6 +139,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         actor_id=actor_id,
         code_revision=code_revision,
         acquisition_id=f"NSE:{session_id}",
+        owner_managed=owner_managed,
     )
     forward_result = acquire_and_normalize_kite_matched_forwards(
         bronze,
@@ -150,6 +151,7 @@ def acquire_resolve_and_freeze_native_surface_references(
         actor_id=actor_id,
         code_revision=code_revision,
         acquisition_id=forward_acquisition_id,
+        owner_managed=owner_managed,
     )
 
     calendar_pin = _pin(calendar_result)
