@@ -136,7 +136,6 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
     )
 
 
-
 def test_native_surface_quack_slot_uses_isolated_transport_connection(tmp_path, monkeypatch):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
