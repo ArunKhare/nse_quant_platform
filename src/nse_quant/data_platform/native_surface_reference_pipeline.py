@@ -84,8 +84,9 @@ def _acquire_and_normalize(
     code_revision: str,
     acquisition_id: str | None = None,
     max_payload_bytes: int | None = None,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
-    initialize_reference_data_silver(silver)
+    initialize_reference_data_silver(silver, owner_managed=owner_managed)
     provider_id = provider.provider_id
     batch_key = _batch_key(
         provider_id=provider_id,
@@ -94,6 +95,7 @@ def _acquire_and_normalize(
         from_dt=from_dt,
         to_dt=to_dt,
         acquisition_id=acquisition_id,
+        owner_managed=owner_managed,
     )
     store = BronzeEventStore(bronze)
     store.verify_target()
@@ -150,6 +152,7 @@ def _acquire_and_normalize(
         actor_id=actor_id,
         code_revision=code_revision,
         initialize=False,
+        owner_managed=owner_managed,
     )
     if assessment.get("decision_eligibility_asserted") is not False:
         raise ValueError("NATIVE_SURFACE_REFERENCE_ELIGIBILITY_MUST_REMAIN_FALSE")
@@ -178,6 +181,7 @@ def acquire_and_normalize_nse_expiry_calendar(
     actor_id: str,
     code_revision: str,
     acquisition_id: str | None = None,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
     """Ingest and normalize one exact NSE contract-master expiry snapshot."""
     return _acquire_and_normalize(
@@ -193,6 +197,7 @@ def acquire_and_normalize_nse_expiry_calendar(
         code_revision=code_revision,
         acquisition_id=acquisition_id,
         max_payload_bytes=NSE_CONTRACT_MASTER_MAX_BYTES,
+        owner_managed=owner_managed,
     )
 
 
@@ -207,6 +212,7 @@ def acquire_and_normalize_kite_matched_forwards(
     actor_id: str,
     code_revision: str,
     acquisition_id: str | None = None,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
     """Ingest and normalize explicitly observed Kite NFO futures forwards."""
     return _acquire_and_normalize(
