@@ -1555,21 +1555,22 @@ def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_sessi
             return Session()
 
     consumer.trading_calendar = cast(Any, Calendar())
-    silver = duckdb.connect(":memory:")
-    monkeypatch.setattr(consumer, "_open_reference_silver", lambda: silver)
     calls: list[str] = []
 
     def rbi(_conn, _silver, *, now):
+        assert _conn is _silver
         calls.append("rbi")
         return {"status": "NORMALIZED", "assessment_pin": {"revision_id": "a" * 64, "context_sha256": "b" * 64}}
 
     def reference(_conn, _silver, *, underlying, session_day, rbi_outcome):
+        assert _conn is _silver
         assert underlying == "NIFTY"
         assert rbi_outcome["status"] == "NORMALIZED"
         calls.append("reference")
         return {"status": "SESSION_RATE_FROZEN", "decision_eligibility_asserted": False}
 
     def recording(_conn, _silver, *, underlying, session_day, rbi_outcome, quack_publisher):
+        assert _conn is _silver
         assert underlying == "NIFTY"
         assert rbi_outcome["assessment_pin"]["revision_id"] == "a" * 64
         assert quack_publisher is None
@@ -1612,9 +1613,7 @@ def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_pat
             return Session()
 
     consumer.trading_calendar = cast(Any, Calendar())
-    silver = duckdb.connect(":memory:")
     owner_conn = duckdb.connect(":memory:")
-    monkeypatch.setattr(consumer, "_open_reference_silver", lambda: silver)
     monkeypatch.setattr(
         consumer,
         "_run_rbi_reference_data_cycle",
@@ -1641,7 +1640,6 @@ def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_pat
         assert [item["status"] for item in outcomes] == ["FAILED", "SESSION_RATE_REPLAYED"]
     finally:
         owner_conn.close()
-        silver.close()
 
 
 def test_decision_option_chain_head_requires_exact_native_research_gold_artifact():
