@@ -289,7 +289,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert contract["measurements"][0]["field"] == "spot.latest_feature.rv_1m_30"
     assert contract["measurements"][1]["field"] == "option_features.realized_vol"
     assert contract["measurements"][1]["methodology_status"] == (
-        "IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED"
+        "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED"
     )
     assert contract["decision_eligibility_asserted"] is False
 
