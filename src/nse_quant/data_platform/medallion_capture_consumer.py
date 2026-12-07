@@ -2174,6 +2174,7 @@ class MedallionCaptureConsumer:
             freeze_writer=lambda **kwargs: self._persist_rbi_session_rate_freeze_on_owner_connection(bronze, **kwargs),
             actor_id=self.actor,
             code_revision=self.code_revision,
+            owner_managed=True,
         )
         return result
 
