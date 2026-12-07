@@ -133,6 +133,60 @@ def test_kite_matched_forward_provider_uses_governed_bronze_silver_pipeline(tmp_
         bronze.close()
 
 
+def test_native_reference_pipeline_propagates_unified_owner_mode(tmp_path, monkeypatch):
+    owner_conn = duckdb.connect(str(tmp_path / "medallion.duckdb"))
+    BronzeEventStore(owner_conn).initialize()
+    AuditLedger(owner_conn).initialize()
+    try:
+        provider = NSEExpiryCalendarProvider(
+            lambda: (
+                b"raw-contract-master",
+                "NSE_FO_contract_30112026.csv.gz",
+                datetime(2026, 11, 30, 8, 0, tzinfo=UTC),
+            ),
+            clock=lambda: datetime(2026, 11, 30, 8, 1, tzinfo=UTC),
+        )
+        normalize_calls = []
+
+        def ingest(_registry, _conn, **kwargs):
+            return {
+                "batch_key": pipeline._batch_key(
+                    provider_id=provider.provider_id,
+                    dataset=kwargs["dataset"],
+                    subject=kwargs["subject"],
+                    from_dt=kwargs["from_dt"],
+                    to_dt=kwargs["to_dt"],
+                    acquisition_id=kwargs.get("acquisition_id"),
+                ),
+                "manifest_sha256": "d" * 64,
+                "record_count": 1,
+            }
+
+        def normalize(*_args, **kwargs):
+            normalize_calls.append(kwargs)
+            return _assessment()
+
+        monkeypatch.setattr(pipeline, "ingest_reference_data", ingest)
+        monkeypatch.setattr(pipeline, "normalize_reference_data_batch", normalize)
+        result = pipeline.acquire_and_normalize_nse_expiry_calendar(
+            owner_conn,
+            owner_conn,
+            provider=provider,
+            underlying="NIFTY",
+            from_dt=datetime(2026, 11, 30, 9, 0, tzinfo=UTC),
+            to_dt=datetime(2027, 1, 14, 9, 0, tzinfo=UTC),
+            actor_id=ACTOR,
+            code_revision=REVISION,
+            acquisition_id="NSE:2026-11-30",
+            owner_managed=True,
+        )
+        assert result["decision_eligibility_asserted"] is False
+        assert len(normalize_calls) == 1
+        assert normalize_calls[0]["owner_managed"] is True
+    finally:
+        owner_conn.close()
+
+
 def test_native_reference_batch_key_is_session_scoped_when_requested():
     start = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)
     end = start + timedelta(days=550)
