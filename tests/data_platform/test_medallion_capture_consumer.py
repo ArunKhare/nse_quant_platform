@@ -1718,6 +1718,7 @@ def test_captured_rv_snapshots_are_preserved_by_unified_medallion_owner_cycle(
     source_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     raw = source_path.read_bytes()
 
+    consumer.medallion_db.parent.mkdir(parents=True, exist_ok=True)
     conn = duckdb.connect(str(consumer.medallion_db))
     try:
         captured_rv_bronze.initialize(conn)
