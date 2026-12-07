@@ -306,3 +306,54 @@ def test_captured_rv_remains_unresolved_without_a_native_source_contract() -> No
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
+
+def test_artifact_inventory_reports_locked_file_without_aborting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "capture-journals"
+    root.mkdir()
+    readable = root / "session.json"
+    locked = root / "audit.duckdb"
+    readable.write_text("{}", encoding="utf-8")
+    locked.write_bytes(b"duckdb")
+    original_sha = __import__(
+        "scripts.migration.inventory_medallion_sources",
+        fromlist=["_sha"],
+    )._sha
+
+    def sha_with_locked_file(path: Path) -> str:
+        if path == locked:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_sha(path)
+
+    monkeypatch.setattr(
+        "scripts.migration.inventory_medallion_sources._sha",
+        sha_with_locked_file,
+    )
+    report = build_inventory(
+        [],
+        [
+            (
+                "kite_capture_journal",
+                root,
+                {
+                    "owner": "capture_owner",
+                    "writer": "capture_writer",
+                    "readers": ["medallion_capture_consumer"],
+                    "writer_lock_status": "SESSION_EXCLUSIVE_CREATE",
+                },
+            )
+        ],
+        ("kite_capture_journal",),
+    )
+
+    entry = report["databases_and_roots"][0]
+    assert entry["status"] == "BUSY_OR_UNREADABLE"
+    assert entry["file_count"] == 1
+    assert entry["unreadable_files"] == [
+        {"relative_path": "audit.duckdb", "error": "PermissionError"}
+    ]
+    assert report["source_scope_complete"] is False
+    assert report["unresolved_families"] == ["kite_capture_journal"]
+    assert report["writer_cutover_authorized"] is False
