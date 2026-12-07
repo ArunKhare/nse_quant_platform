@@ -167,7 +167,7 @@ def test_captured_rv_retains_missing_measurement_as_missing_not_zero(tmp_path: P
         ),
         (
             lambda d: d["option_features"].update(realized_vol=float("nan")),
-            "JSON_INVALID",
+            "NONFINITE_SOURCE_JSON",
         ),
     ],
 )
