@@ -279,12 +279,19 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert report["decision_eligibility_asserted"] is False
     captured_rv_entry = entries["captured_rv"]
     assert captured_rv_entry["status"] == "INSPECTED"
-    assert captured_rv_entry["source_contract_status"] == (
-        "SOURCE_IDENTIFIED_BRONZE_CODEC_PENDING"
+    assert captured_rv_entry["source_contract_status"] == "IMPLEMENTED_AWAITING_QA"
+    contract = captured_rv_entry["source_contract"]
+    assert contract["codec"] == "captured-rv-market-state-bronze@1"
+    assert contract["payload_schema"] == "market_state_v1"
+    assert contract["raw_payload_target"] == "bronze.event_variants"
+    assert contract["measurement_target"] == "bronze.captured_rv_measurements"
+    assert contract["bronze_target_status"] == "UNIFIED_MEDALLION_BRONZE_CONFIGURED"
+    assert contract["measurements"][0]["field"] == "spot.latest_feature.rv_1m_30"
+    assert contract["measurements"][1]["field"] == "option_features.realized_vol"
+    assert contract["measurements"][1]["methodology_status"] == (
+        "IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED"
     )
-    assert captured_rv_entry["source_contract"]["payload_schema"] == "market_state_v1"
-    assert captured_rv_entry["source_contract"]["bronze_target_status"] == "NOT_CONFIGURED"
-    assert captured_rv_entry["source_contract"]["decision_eligibility_asserted"] is False
+    assert contract["decision_eligibility_asserted"] is False
 
 
 def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
