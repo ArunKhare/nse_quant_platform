@@ -124,7 +124,7 @@ def test_reference_silver_migration_preserves_exact_assessments_and_audit(tmp_pa
             [source["revision_id"]],
         ).fetchone()
 
-        retried = migrate_reference_data_silver(target, legacy, target)
+        retried = migrate_reference_data_silver(bronze_reader, legacy, target)
         assert retried["exact_retry"] is True
         assert retried["inserted_assessment_count"] == 0
         assert retried["inserted_record_count"] == 0
