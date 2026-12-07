@@ -84,6 +84,7 @@ def _recover_unassessed_rbi_batches(
     actor_id: str,
     code_revision: str,
     exclude_batch_key: str,
+    owner_managed: bool = False,
 ) -> list[dict[str, Any]]:
     """Resume committed RBI Bronze batches whose Silver assessment is absent."""
     store = BronzeEventStore(bronze)
@@ -130,6 +131,7 @@ def _recover_unassessed_rbi_batches(
             actor_id=actor_id,
             code_revision=code_revision,
             initialize=False,
+            owner_managed=owner_managed,
         )
         if result.get("decision_eligibility_asserted") is not False:
             raise ValueError("RBI_REFERENCE_SILVER_ELIGIBILITY_MUST_REMAIN_FALSE")
@@ -167,6 +169,7 @@ def acquire_and_normalize_rbi_reference(
         actor_id=actor_id,
         code_revision=code_revision,
         exclude_batch_key=batch_key,
+        owner_managed=owner_managed,
     )
     store = BronzeEventStore(bronze)
     store.verify_target()
