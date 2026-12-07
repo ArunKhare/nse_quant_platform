@@ -41,6 +41,9 @@ TIME_COLUMNS = (
     "event_ts", "exchange_ts", "received_at", "recorded_at", "created_at",
     "committed_at", "as_of", "timestamp", "ts", "session_date", "trading_date",
 )
+MEDALLION_LOGICAL_FAMILIES = frozenset(
+    {"option_stream_silver", "option_stream_gold", "black76_gold"}
+)
 
 LEGACY_SOURCE_CONTRACTS = (
     {
@@ -441,11 +444,13 @@ def build_inventory(
         if item.get("status") == "INSPECTED" and item.get("path"):
             related = sorted(paths_by_family[str(Path(item["path"]).resolve())])
             item["physical_store_families"] = related
-            item["storage_layout"] = (
-                "SHARED_UNIFIED_MEDALLION_DATABASE"
-                if "black76_gold" in related and len(related) > 1
-                else "DEDICATED_DATABASE"
-            )
+            medallion_families = MEDALLION_LOGICAL_FAMILIES.intersection(related)
+            if len(medallion_families) > 1:
+                item["storage_layout"] = "SHARED_UNIFIED_MEDALLION_DATABASE"
+            elif len(related) > 1:
+                item["storage_layout"] = "SHARED_DATABASE"
+            else:
+                item["storage_layout"] = "DEDICATED_DATABASE"
 
     missing = sorted(set(required_families) - set(by_family))
     unresolved = sorted(
