@@ -941,21 +941,31 @@ Methodology contract:
 The surface artifact remains immutable and research-only. This calculation
 does not set publication or decision eligibility to true.
 
-### Remaining decision-context integration
+### Native Gold decision-context reader
 
-The decision-context reader still consumes the legacy-shaped
-`gold.option_chain_feature_sets` / cohort contract and accepts only native
-`kite_live_option_chain:` source labels. The new Research Gold artifact is
-stored under its own immutable artifact contract and is not yet adapted into
-the decision-context option-chain member. Therefore the native option-chain
-decision-context cohort remains unavailable; do not relabel Research Gold
-surface artifacts as option-chain cohort builds or weaken the existing
-source-lineage guard.
+The decision-context option-chain member now has a separate native Research
+Gold reader path. The member build ID is the exact Research Gold artifact ID;
+the reader resolves its immutable schedule row and requires the exact artifact
+SHA-256. It replays the artifact, verifies the six-stage Research Gold
+publication audit, and checks the artifact valuation-as-of and recorded
+knowledge clocks against the context cutoffs.
 
-The next integration step is a separate decision-context reader for the
-Research Gold native contract, with exact artifact ID/hash, publication
-audit, source Silver/Bronze pins, reference artifact pins, market-as-of and
-knowledge-cutoff validation. Until that reader and its point-in-time cohort
-tests are complete, keep the option-chain member fail-closed. No decision
-eligibility, live trading, writer cutover, sidecar deletion or migration
-authorization is implied by this calculation.
+The reader also verifies every native source snapshot pin against
+`silver.native_option_chain_snapshots`, every token against
+`silver.native_option_quotes`, the capture-session normalization receipt,
+and the successful native Silver audit job. Per-contract records must carry
+the matching snapshot pins and native `kite_live_option_chain:` source
+lineage. It rejects partial quote coverage: all captured quote tokens must
+have valid two-sided Black-76 contract analytics before the native
+option-chain member can be assembled.
+
+This path is distinct from the legacy
+`gold.option_chain_feature_sets` cohort reader. The enriched
+`kite_live_option_stream:` compatibility projection remains rejected. The
+native Research Gold member remains research-only;
+`decision_eligibility_asserted=false` remains invariant. A context bundle
+containing this member is still not trading authorization; downstream
+evidence policy and operator acceptance remain separate gates.
+
+No migration, writer cutover, sidecar deletion or live trading is authorized
+by the native Gold reader.
