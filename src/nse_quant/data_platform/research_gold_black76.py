@@ -181,6 +181,8 @@ def _build_contract_analytics(
     ):
         raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_SOURCE_PINS_INVALID")
     token_pins: dict[int, dict[str, Any]] = {}
+    seen_snapshot_ids: set[str] = set()
+    seen_capture_event_ids: set[str] = set()
     required_snapshot_fields = {
         "source_label", "snapshot_id", "capture_event_id", "envelope_hash",
         "recording_fingerprint", "expiry", "silver_revision_id", "silver_job_id",
@@ -206,6 +208,13 @@ def _build_contract_analytics(
             or not snapshot_pin["instrument_tokens"]
         ):
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_SNAPSHOT_PIN_INVALID")
+        if (
+            snapshot_pin["snapshot_id"] in seen_snapshot_ids
+            or snapshot_pin["capture_event_id"] in seen_capture_event_ids
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_SNAPSHOT_PIN_DUPLICATE")
+        seen_snapshot_ids.add(snapshot_pin["snapshot_id"])
+        seen_capture_event_ids.add(snapshot_pin["capture_event_id"])
         for token_value in snapshot_pin["instrument_tokens"]:
             if type(token_value) is not int or token_value <= 0 or token_value in token_pins:
                 raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_NATIVE_TOKEN_PIN_INVALID")
@@ -250,6 +259,7 @@ def _build_contract_analytics(
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_REFERENCE_SCHEMA_INVALID")
         if (
             forward_evidence["underlying"] != premium["underlying"]
+            or premium["underlying"] != source_pins["underlying"]
             or not isinstance(forward_evidence["source"], str)
             or not forward_evidence["source"]
         ):
@@ -503,9 +513,16 @@ def build_research_gold_black76_bundle(
     result = bundle_document.get("result")
     if not isinstance(result, dict) or result.get("decision_eligibility_asserted") is not False:
         raise ResearchGoldBlack76Rejected("BLACK76_SURFACE_RESULT_NOT_RESEARCH_ONLY")
+    source_pins = artifact.get("source_pins")
+    if (
+        not isinstance(source_pins, dict)
+        or _clock(source_pins.get("source_as_of")) != source_available_at
+        or source_pins.get("underlying") != artifact.get("underlying")
+    ):
+        raise ResearchGoldBlack76Rejected("NATIVE_RESEARCH_SOURCE_PIN_CLOCK_OR_UNDERLYING_MISMATCH")
     contract_analytics = _build_contract_analytics(
         bundle_document["evidence"],
-        source_pins=artifact["source_pins"],
+        source_pins=source_pins,
         source_artifact_id=artifact["artifact_id"],
         source_artifact_sha256=expected_source_sha256,
     )
