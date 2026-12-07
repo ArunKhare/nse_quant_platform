@@ -141,6 +141,7 @@ def test_native_surface_quack_slot_uses_isolated_transport_connection(tmp_path, 
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
     consumer = _consumer(tmp_path, journal_root)
+    consumer.medallion_db.parent.mkdir(parents=True, exist_ok=True)
     consumer.native_surface_quack_settings = NativeSurfaceQuackSettings(
         enabled=True,
         port=8766,
