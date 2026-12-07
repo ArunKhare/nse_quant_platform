@@ -227,6 +227,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert roots == [
         ("kite_capture_journal", journal_root),
         ("immutable_market_state_snapshots", market_state_root),
+        ("captured_rv", market_state_root / "snapshots"),
     ]
 
     report = build_inventory(
@@ -256,10 +257,11 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
             )
             for family, path in roots
         ],
-        ("kite_capture_journal", "immutable_market_state_snapshots"),
+        ("kite_capture_journal", "immutable_market_state_snapshots", "captured_rv"),
     )
 
-    assert report["source_scope_complete"] is True
+    assert report["source_scope_complete"] is False
+    assert report["unresolved_source_contract_families"] == ["captured_rv"]
     entries = {item["family"]: item for item in report["databases_and_roots"]}
     journal_entry = entries["kite_capture_journal"]
     assert journal_entry["status"] == "INSPECTED"
@@ -275,6 +277,15 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
+    captured_rv_entry = entries["captured_rv"]
+    assert captured_rv_entry["status"] == "INSPECTED"
+    assert captured_rv_entry["source_contract_status"] == (
+        "SOURCE_IDENTIFIED_BRONZE_CODEC_PENDING"
+    )
+    assert captured_rv_entry["source_contract"]["payload_schema"] == "market_state_v1"
+    assert captured_rv_entry["source_contract"]["bronze_target_status"] == "NOT_CONFIGURED"
+    assert captured_rv_entry["source_contract"]["decision_eligibility_asserted"] is False
+
 
 def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     tmp_path: Path,
