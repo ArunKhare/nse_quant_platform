@@ -79,6 +79,100 @@ def test_option_chain_member_routes_exact_native_research_gold_artifact(
     conn.close()
 
 
+def test_native_option_chain_member_rejects_missing_exact_silver_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA silver")
+    conn.execute(
+        """
+        CREATE TABLE silver.native_option_chain_snapshots (
+            capture_event_id VARCHAR,
+            envelope_hash VARCHAR
+        )
+        """
+    )
+    source_as_of = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    valuation_as_of = source_as_of + timedelta(seconds=15)
+    snapshot_pin = {
+        "source_label": "kite_live_option_chain:fixture",
+        "snapshot_id": "1" * 64,
+        "capture_event_id": "2" * 64,
+        "envelope_hash": "3" * 64,
+        "recording_fingerprint": "4" * 64,
+        "expiry": "2026-12-10",
+        "silver_revision_id": "5" * 64,
+        "silver_job_id": "silver-job",
+        "instrument_tokens": [123],
+    }
+    source_artifact_id = "6" * 64
+    source_artifact_sha256 = "7" * 64
+    artifact_id = "8" * 64
+    artifact_sha256 = "9" * 64
+    analytics = {
+        "version": "native-black76-contract-analytics@1",
+        "decision_eligibility_asserted": False,
+        "source_pins": {
+            "underlying": "NIFTY",
+            "source_as_of": source_as_of.isoformat(),
+            "snapshots": [snapshot_pin],
+        },
+        "source_artifact_id": source_artifact_id,
+        "source_artifact_sha256": source_artifact_sha256,
+        "as_of": valuation_as_of.isoformat(),
+        "kernel": "black76-test",
+        "quality_status": "VALID",
+        "source_quote_count": 1,
+        "included_quote_count": 1,
+        "excluded_quote_count": 0,
+        "record_count": 1,
+        "records": [
+            {
+                "instrument_token": 123,
+                "underlying": "NIFTY",
+                "quality_status": "VALID",
+                "source_snapshot_pins": snapshot_pin,
+                "source_time": source_as_of.isoformat(),
+                "received_at": source_as_of.isoformat(),
+            }
+        ],
+    }
+    document = {
+        "contract_analytics": analytics,
+        "evidence_pins": {
+            "source_artifact_id": source_artifact_id,
+            "source_artifact_sha256": source_artifact_sha256,
+            "snapshot_ts": valuation_as_of.isoformat(),
+        },
+        "policy": {"kernel": "black76-test"},
+        "bundle": {"result": {}},
+    }
+    monkeypatch.setattr(
+        context.research_gold_black76_store,
+        "retrieve_research_gold_black76_owner",
+        lambda *args, **kwargs: {
+            "artifact": document,
+            "available_at": valuation_as_of.isoformat(),
+            "recorded_at": valuation_as_of + timedelta(seconds=1),
+            "job_id": "gold-job",
+        },
+    )
+    with pytest.raises(
+        context.DecisionContextRejected,
+        match="NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISSING",
+    ):
+        context._native_research_gold_option_chain_member(
+            conn,
+            artifact_id=artifact_id,
+            expected_sha256=artifact_sha256,
+            source_snapshot_ts=source_as_of,
+            symbol="NIFTY",
+            market_as_of=valuation_as_of,
+            knowledge_cutoff=valuation_as_of + timedelta(seconds=2),
+        )
+    conn.close()
+
+
 def test_clock_parses_aware_iso_strings_and_rejects_naive_values() -> None:
     parsed = context._clock("2026-12-02T07:45:51+05:30", "TEST_CLOCK")
     assert parsed == datetime(2026, 12, 2, 2, 15, 51, tzinfo=UTC)
