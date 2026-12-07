@@ -4748,27 +4748,41 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+    def _open_native_surface_quack(
+        self,
+    ) -> tuple[duckdb.DuckDBPyConnection | None, NativeSurfaceSnapshotPublisher | None]:
+        """Create the Quack slot on an isolated transport connection, never in Medallion."""
+        settings = self.native_surface_quack_settings
+        if settings is None or not settings.enabled:
+            return None, None
+        token = settings.token
+        if not token:
+            raise RuntimeError("NATIVE_SURFACE_QUACK_TOKEN_REQUIRED")
+        connection = duckdb.connect(":memory:")
+        try:
+            publisher = NativeSurfaceSnapshotPublisher(connection)
+            publisher.initialize()
+            serve_native_surface_snapshot(
+                connection,
+                port=settings.port,
+                memory_limit=settings.memory_limit,
+                threads=settings.threads,
+                token=token,
+            )
+        except BaseException:
+            connection.close()
+            raise
+        return connection, publisher
+
     def run_forever(self) -> None:
         """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
             silver: duckdb.DuckDBPyConnection | None = None
+            quack_connection: duckdb.DuckDBPyConnection | None = None
             quack_publisher: NativeSurfaceSnapshotPublisher | None = None
             try:
-                quack_settings = self.native_surface_quack_settings
-                if quack_settings is not None and quack_settings.enabled:
-                    token = quack_settings.token
-                    if not token:
-                        raise RuntimeError("NATIVE_SURFACE_QUACK_TOKEN_REQUIRED")
-                    quack_publisher = NativeSurfaceSnapshotPublisher(conn)
-                    quack_publisher.initialize()
-                    serve_native_surface_snapshot(
-                        conn,
-                        port=quack_settings.port,
-                        memory_limit=quack_settings.memory_limit,
-                        threads=quack_settings.threads,
-                        token=token,
-                    )
+                quack_connection, quack_publisher = self._open_native_surface_quack()
                 silver = self._open_reference_silver()
                 self._active_owner_connection = conn
                 manifests = ManifestStore(self.manifest_root)
@@ -5058,6 +5072,8 @@ class MedallionCaptureConsumer:
             finally:
                 if silver is not None:
                     silver.close()
+                if quack_connection is not None:
+                    quack_connection.close()
                 conn.close()
 
 
