@@ -637,9 +637,39 @@ option features and spot features. Its Parquet history includes retained
 option-stream/IV history, legacy daily-RV observations, legacy daily market
 regimes and regime policies, in addition to candle history. Those calculated
 and legacy-derived components must not be copied into current Medallion Gold
-or treated as canonical provider observations. Only independently identified
-provider observations and explicitly approved capture-time RV records are
-within the migration boundary; the latter still has no identified producer.
+or treated as canonical provider observations.
+
+A read-only audit of the 499 files under `snapshots/*.json` identified two
+capture-time RV projections in this composite payload:
+- `spot.latest_feature.rv_1m_30`: present and finite in 491 snapshots; its
+  measurement clock is `spot.latest_feature.ts`, with a separate
+  `spot.latest_feature.refreshed_at` clock. The producer calculation uses
+  30 one-minute log returns, sample standard deviation and annualization by
+  `sqrt(252*375)`.
+- `option_features.realized_vol`: present and finite in 406 snapshots; its
+  measurement clock is `option_features.ts`. The option feature builder
+  uses 20 one-minute simple percentage returns, sample standard deviation and
+  annualization by `sqrt(252)`.
+
+The audit found no malformed JSON, non-finite present values, missing source
+or publication clocks, or invalid measurement-clock ordering. The snapshot
+identity is retained by `snapshot_id`/filename, SHA-256 and `run_id`;
+`source_ts` and `published_at` remain distinct clocks. These are two
+different calculated measurements, not interchangeable RV values and not
+raw provider observations. Their original snapshot bytes and method lineage
+must be preserved separately. They are historical capture-time evidence only:
+they must not seed current Gold HAR-RV, current spot-feature Gold, decision
+context or decision eligibility.
+
+The inventory now declares `captured_rv` as a logical projection over
+`market_state/snapshots`, while retaining `immutable_market_state_snapshots`
+as the broader composite artifact family. The source fields and producer
+(`kite_stream._market_state_payload`) are identified, but there is not yet a
+typed captured-RV Bronze codec or configured Bronze target. The inventory
+therefore reports `SOURCE_IDENTIFIED_BRONZE_CODEC_PENDING` and keeps
+`captured_rv` in `unresolved_source_contract_families`; source-scope
+completeness remains false. This is a discovery improvement, not a migration
+or cutover acceptance.
 
 The live `run_paper_loop.py` path now explicitly uses receipt-confirmed
 six-family Medallion Gold context and does not open market-state snapshots or
@@ -700,11 +730,13 @@ is complete. Session closure, segment seals, acknowledgements and the capture
 audit lifecycle remain separate verification requirements before a session
 can be drained.
 
-The Kite journal is a raw capture/transport source. Its presence does not
-establish a standalone `captured_rv` dataset. Raw frames, explicitly captured
-and approved RV observations, retained legacy RV SQL snapshots, and Gold
-HAR-RV builds are distinct lineage classes and must not be merged by name or
-row-count similarity.
+The Kite journal is a raw capture/transport source. Its presence
+does not establish a standalone `captured_rv` dataset. The market-state snapshot
+audit has now identified the two RV projections described above, but they
+remain calculated fields inside a composite legacy snapshot, not a typed
+standalone dataset. Raw frames, these captured feature projections, retained
+legacy RV SQL snapshots, and Gold HAR-RV builds are distinct lineage classes
+and must not be merged by name or row-count similarity.
 
 The two existing legacy daily-RV Bronze packages target the same retained
 `main.daily_rv_observations` base table and exact four-column SQL schema, but
