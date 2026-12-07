@@ -94,11 +94,11 @@ def test_reference_silver_migration_preserves_exact_assessments_and_audit(tmp_pa
             code_revision="b" * 40,
             initialize=True,
         )
-        before = inventory_reference_data_silver(target, legacy, target)
+        before = inventory_reference_data_silver(bronze_reader, legacy, target)
         assert before["status"] == "READY"
         assert before["missing_target_revision_count"] == 1
 
-        migrated = migrate_reference_data_silver(target, legacy, target)
+        migrated = migrate_reference_data_silver(bronze_reader, legacy, target)
         assert migrated["status"] == "MIGRATED"
         assert migrated["inserted_assessment_count"] == 1
         assert migrated["inserted_record_count"] == 1
