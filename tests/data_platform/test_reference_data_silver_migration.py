@@ -19,6 +19,7 @@ from nse_quant.data_platform.reference_data_silver_migration import (
     migrate_reference_data_silver,
 )
 from nse_quant.market_data.provider_registry import (
+    MarketDataProviderRegistry,
     ProviderCapability,
     ProviderPayload,
 )
@@ -29,7 +30,9 @@ class Provider:
     provider_id = "migration_fixture"
     capabilities = (ProviderCapability(("reference",), ("expiry_calendar",), ("reference",)),)
 
-    def fetch_reference_data(self, dataset: str, subject: str, from_dt: datetime, to_dt: datetime):
+    def fetch_reference_data(
+        self, dataset: str, subject: str, from_dt: datetime, to_dt: datetime
+    ) -> tuple[ProviderPayload, ...]:
         assert (dataset, subject) == ("expiry_calendar", "NIFTY")
         return (
             ProviderPayload(
@@ -45,7 +48,9 @@ class Normalizer:
     normalizer_id = "migration_fixture"
     version = "migration-fixture@1"
 
-    def normalize(self, *, dataset: str, subject: str, records: tuple[dict[str, Any], ...]):
+    def normalize(
+        self, *, dataset: str, subject: str, records: tuple[dict[str, Any], ...]
+    ) -> tuple[NormalizedReferenceRecord, ...]:
         assert (dataset, subject) == ("expiry_calendar", "NIFTY")
         return tuple(
             NormalizedReferenceRecord(
@@ -62,43 +67,54 @@ class Normalizer:
         )
 
 
+def _ingest(database: Any) -> dict[str, Any]:
+    registry = MarketDataProviderRegistry()
+    registry.register(Provider())
+    return ingest_reference_data(
+        registry,
+        database,
+        provider_id="migration_fixture",
+        dataset="expiry_calendar",
+        subject="NIFTY",
+        from_dt=datetime(2026, 11, 1, tzinfo=UTC),
+        to_dt=datetime(2026, 12, 1, tzinfo=UTC),
+        actor_id="migration-test",
+        code_revision="a" * 40,
+    )
+
+
 def test_reference_silver_migration_preserves_exact_assessments_and_audit(tmp_path: Path):
+    source_bronze_writer = duckdb.connect(str(tmp_path / "legacy_bronze.duckdb"))
+    AuditLedger(source_bronze_writer).initialize()
+    BronzeEventStore(source_bronze_writer).initialize()
+    source_receipt = _ingest(source_bronze_writer)
+    source_bronze_writer.close()
+
+    source_bronze = duckdb.connect(str(tmp_path / "legacy_bronze.duckdb"), read_only=True)
     target = duckdb.connect(str(tmp_path / "medallion.duckdb"))
     legacy = duckdb.connect(str(tmp_path / "reference_data.duckdb"))
     AuditLedger(target).initialize()
     BronzeEventStore(target).initialize()
     initialize_reference_data_silver(target, owner_managed=True)
     try:
-        from nse_quant.market_data.provider_registry import MarketDataProviderRegistry
-
-        registry = MarketDataProviderRegistry()
-        registry.register(Provider())
-        receipt = ingest_reference_data(
-            registry,
-            target,
-            provider_id="migration_fixture",
-            dataset="expiry_calendar",
-            subject="NIFTY",
-            from_dt=datetime(2026, 11, 1, tzinfo=UTC),
-            to_dt=datetime(2026, 12, 1, tzinfo=UTC),
-            actor_id="migration-test",
-            code_revision="a" * 40,
-        )
+        target_receipt = _ingest(target)
+        assert target_receipt["batch_key"] == source_receipt["batch_key"]
+        assert target_receipt["manifest_sha256"] == source_receipt["manifest_sha256"]
         source = normalize_reference_data_batch(
-            target,
+            source_bronze,
             legacy,
-            batch_key=receipt["batch_key"],
-            manifest_sha256=receipt["manifest_sha256"],
+            batch_key=source_receipt["batch_key"],
+            manifest_sha256=source_receipt["manifest_sha256"],
             normalizer=Normalizer(),
             actor_id="migration-test",
             code_revision="b" * 40,
             initialize=True,
         )
-        before = inventory_reference_data_silver(bronze_reader, legacy, target)
+        before = inventory_reference_data_silver(source_bronze, legacy, target)
         assert before["status"] == "READY"
         assert before["missing_target_revision_count"] == 1
 
-        migrated = migrate_reference_data_silver(bronze_reader, legacy, target)
+        migrated = migrate_reference_data_silver(source_bronze, legacy, target)
         assert migrated["status"] == "MIGRATED"
         assert migrated["inserted_assessment_count"] == 1
         assert migrated["inserted_record_count"] == 1
@@ -124,10 +140,11 @@ def test_reference_silver_migration_preserves_exact_assessments_and_audit(tmp_pa
             [source["revision_id"]],
         ).fetchone()
 
-        retried = migrate_reference_data_silver(bronze_reader, legacy, target)
+        retried = migrate_reference_data_silver(source_bronze, legacy, target)
         assert retried["exact_retry"] is True
         assert retried["inserted_assessment_count"] == 0
         assert retried["inserted_record_count"] == 0
     finally:
+        source_bronze.close()
         legacy.close()
         target.close()
