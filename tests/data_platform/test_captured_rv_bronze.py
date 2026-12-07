@@ -205,6 +205,6 @@ def test_captured_rv_rejects_invalid_source_contract(
                 conn, source_root=root / "snapshots", source_path=path,
                 actor_id="migration_test", code_revision=REVISION,
             )
-        assert conn.execute("SELECT count(*) FROM bronze.event_variants").fetchone()[0] == 0
+        assert _scalar(conn, "SELECT count(*) FROM bronze.event_variants") == 0
     finally:
         conn.close()
