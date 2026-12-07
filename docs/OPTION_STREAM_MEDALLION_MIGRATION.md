@@ -838,15 +838,15 @@ The implementation trace confirms why that family remains unresolved:
   capture-time RV producer.
 
 
-The captured-RV source and Bronze preservation contract are now identified,
-but its local QA and production reconciliation remain pending. The owner
+The captured-RV source and Bronze preservation contract have passed local QA;
+production source inventory and reconciliation remain pending. The owner
 preserves the original snapshot as a legacy-origin Bronze event and stores
 measurement metadata alongside the raw event pins. It does not reinterpret
 the historical fields as native RV, reconstruct the missing historical option
 window, seed current HAR-RV/spot Gold, or publish decision evidence. The
-existing inventory continues to require QA before marking the source contract
-READY. All migration authorization, writer cutover, sidecar retirement and
-decision-eligibility flags remain false.
+inventory marks the source contract READY while retaining the explicit
+methodology-unpinned statuses. All migration authorization, writer cutover,
+sidecar retirement and decision-eligibility flags remain false.
 
 ## Runtime and Quack publication boundary — follow-up audit
 
