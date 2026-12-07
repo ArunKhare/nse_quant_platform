@@ -747,7 +747,42 @@ def _option_chain_member(
     market_as_of: datetime,
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
-    """Verify a scheduled cohort, retaining a compatibility path for exact legacy pins."""
+    """Verify native Research Gold first, retaining legacy exact-pin compatibility."""
+    native_schedule_table = conn.execute(
+        """
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema='medallion_audit'
+          AND table_name='research_gold_black76_schedule'
+        LIMIT 1
+        """
+    ).fetchone()
+    native_schedule = (
+        conn.execute(
+            """
+            SELECT source_snapshot_ts, artifact_sha256
+            FROM medallion_audit.research_gold_black76_schedule
+            WHERE underlying=? AND artifact_id=?
+              AND status IN ('PUBLISHED', 'EXACT_RETRY')
+            LIMIT 2
+            """,
+            [symbol, feature_revision_id],
+        ).fetchall()
+        if native_schedule_table is not None
+        else []
+    )
+    if len(native_schedule) == 1 and isinstance(native_schedule[0][0], datetime):
+        return _native_research_gold_option_chain_member(
+            conn,
+            artifact_id=feature_revision_id,
+            expected_sha256=str(native_schedule[0][1]),
+            source_snapshot_ts=native_schedule[0][0],
+            symbol=symbol,
+            market_as_of=market_as_of,
+            knowledge_cutoff=knowledge_cutoff,
+        )
+    if native_schedule:
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
+
     schedule_table = conn.execute(
         """
         SELECT 1 FROM information_schema.tables
