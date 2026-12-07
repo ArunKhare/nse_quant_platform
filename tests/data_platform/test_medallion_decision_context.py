@@ -23,6 +23,62 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def test_option_chain_member_routes_exact_native_research_gold_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.research_gold_black76_schedule (
+            underlying VARCHAR,
+            source_snapshot_ts TIMESTAMPTZ,
+            artifact_id VARCHAR,
+            artifact_sha256 VARCHAR,
+            status VARCHAR
+        )
+        """
+    )
+    source_snapshot = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
+    artifact_id = "a" * 64
+    artifact_sha256 = "b" * 64
+    conn.execute(
+        "INSERT INTO medallion_audit.research_gold_black76_schedule VALUES (?,?,?,?,?)",
+        ["NIFTY", source_snapshot, artifact_id, artifact_sha256, "PUBLISHED"],
+    )
+    captured: dict[str, Any] = {}
+
+    def native_reader(connection: Any, **kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        assert connection is conn
+        return {"build_id": kwargs["artifact_id"], "native": True}
+
+    monkeypatch.setattr(
+        context,
+        "_native_research_gold_option_chain_member",
+        native_reader,
+    )
+    market = source_snapshot + timedelta(seconds=20)
+    knowledge = market + timedelta(seconds=5)
+    member = context._option_chain_member(
+        conn,
+        feature_revision_id=artifact_id,
+        symbol="NIFTY",
+        market_as_of=market,
+        knowledge_cutoff=knowledge,
+    )
+    assert member == {"build_id": artifact_id, "native": True}
+    assert captured == {
+        "artifact_id": artifact_id,
+        "expected_sha256": artifact_sha256,
+        "source_snapshot_ts": source_snapshot,
+        "symbol": "NIFTY",
+        "market_as_of": market,
+        "knowledge_cutoff": knowledge,
+    }
+    conn.close()
+
+
 def test_clock_parses_aware_iso_strings_and_rejects_naive_values() -> None:
     parsed = context._clock("2026-12-02T07:45:51+05:30", "TEST_CLOCK")
     assert parsed == datetime(2026, 12, 2, 2, 15, 51, tzinfo=UTC)
