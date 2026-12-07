@@ -150,6 +150,20 @@ def test_reference_silver_migration_preserves_exact_assessments_and_audit(tmp_pa
                 [source_v2["revision_id"]],
             ).fetchone()[0]
         ) == [source["revision_id"]]
+        replayed = read_reference_data_silver(
+            target,
+            target,
+            revision_id=source_v2["revision_id"],
+            expected_context_sha256=target.execute(
+                "SELECT context_sha256 FROM silver.reference_data_assessments WHERE revision_id=?",
+                [source_v2["revision_id"]],
+            ).fetchone()[0],
+            normalizer=NormalizerV2(),
+            owner_managed=True,
+        )
+        assert replayed["source_verified"] is True
+        assert replayed["supersession_resolved"] is True
+        assert replayed["decision_eligibility_asserted"] is False
         for revision_id in (source["revision_id"], source_v2["revision_id"]):
             assert target.execute(
                 "SELECT record_bytes,record_sha256,source_observation_id "
