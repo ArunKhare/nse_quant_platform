@@ -318,6 +318,75 @@ def retrieve_research_gold_black76(
     }
 
 
+def retrieve_research_gold_black76_owner(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    artifact_id: str,
+    expected_sha256: str,
+    as_of: datetime,
+) -> dict[str, Any]:
+    """Verify one exact Research Gold artifact on the active Medallion owner connection."""
+    if not black76._pin(artifact_id) or not black76._pin(expected_sha256):
+        raise ResearchGoldBlack76StoreRejected("EXACT_BLACK76_ARTIFACT_PINS_REQUIRED")
+    if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ResearchGoldBlack76StoreRejected("AWARE_BLACK76_AS_OF_REQUIRED")
+    rows = gold.execute(
+        f"""
+        SELECT artifact_sha256, payload, available_at, recorded_at, job_id
+        FROM {_table(gold)} WHERE artifact_id = ?
+        """,
+        [artifact_id],
+    ).fetchall()
+    if len(rows) != 1:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_NOT_FOUND_OR_CONFLICTED")
+    digest, raw, available_at, recorded_at, job_id = rows[0]
+    payload = bytes(raw)
+    if digest != expected_sha256 or black76._sha(payload) != digest:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_HASH_MISMATCH")
+    if (
+        available_at > as_of.astimezone(UTC)
+        or not isinstance(recorded_at, datetime)
+        or recorded_at.tzinfo is None
+        or not isinstance(job_id, str)
+        or not job_id
+    ):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_OUTSIDE_CUTOFF_OR_AUDIT_INVALID")
+    _verify_audit(
+        gold,
+        job_id=job_id,
+        artifact_id=artifact_id,
+        digest=digest,
+        recorded_at=recorded_at,
+    )
+    try:
+        document = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_MALFORMED") from exc
+    pins = document.get("evidence_pins") if isinstance(document, dict) else None
+    if (
+        not isinstance(document, dict)
+        or not isinstance(pins, dict)
+        or black76._canonical(document) != payload
+        or document.get("artifact_id") != artifact_id
+        or document.get("decision_eligibility_asserted") is not False
+        or black76._clock(pins.get("snapshot_ts")) != available_at
+    ):
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_SCHEMA_OR_AVAILABILITY_INVALID")
+    try:
+        black76.replay_research_gold_black76_bundle(document, expected_sha256=digest)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_REPLAY_INVALID") from exc
+    return {
+        "status": "AVAILABLE",
+        "artifact": document,
+        "artifact_sha256": digest,
+        "available_at": available_at.isoformat(),
+        "recorded_at": recorded_at,
+        "job_id": job_id,
+        "decision_eligibility_asserted": False,
+    }
+
+
 def replay_research_gold_black76(
     document: dict[str, Any],
     *,
