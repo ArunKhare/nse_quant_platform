@@ -679,7 +679,7 @@ modes.
 
 Spot and option RV remain distinct measurements. The option method's historical
 `rv_window` is not present in the snapshot and is therefore explicitly marked
-`IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED`; no historical setting value is
+`IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED`; no historical setting value is
 invented. Missing values are represented as NULL measurement values rather
 than converted to zero. The inventory now reports
 `IMPLEMENTED_AWAITING_QA` and keeps `captured_rv` in
