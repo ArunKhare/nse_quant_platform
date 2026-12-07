@@ -318,6 +318,23 @@ def retrieve_research_gold_black76(
     }
 
 
+def research_gold_black76_artifact_exists_owner(
+    gold: duckdb.DuckDBPyConnection,
+    *,
+    artifact_id: str,
+) -> bool:
+    """Check whether an exact immutable artifact ID exists in the owner store."""
+    if not black76._pin(artifact_id):
+        return False
+    rows = gold.execute(
+        f"SELECT 1 FROM {_table(gold)} WHERE artifact_id=? LIMIT 2",
+        [artifact_id],
+    ).fetchall()
+    if len(rows) > 1:
+        raise ResearchGoldBlack76StoreRejected("BLACK76_ARTIFACT_ID_CONFLICTED")
+    return len(rows) == 1
+
+
 def retrieve_research_gold_black76_by_id_owner(
     gold: duckdb.DuckDBPyConnection,
     *,
