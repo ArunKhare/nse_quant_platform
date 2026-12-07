@@ -3,11 +3,11 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import duckdb
-from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
 from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotPublisher,
