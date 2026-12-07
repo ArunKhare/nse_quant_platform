@@ -153,6 +153,143 @@ def _source_quote(observation: dict[str, Any]) -> dict[str, Any]:
     return quote
 
 
+CONTRACT_ANALYTICS_VERSION = "native-black76-contract-analytics@1"
+
+
+def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
+    """Recompute per-contract IV/Greeks from exact native premiums and references."""
+    policy = evidence["policy"]
+    as_of = _clock(policy["as_of"])
+    calendar = evidence["calendar"]
+    calendar_closes = {
+        _clock(value).astimezone(IST).date().isoformat(): _clock(value)
+        for value in calendar["closes"]
+    }
+    if len(calendar_closes) != len(calendar["closes"]):
+        raise ResearchGoldBlack76Rejected("AMBIGUOUS_EXPIRY_CALENDAR_DATE")
+    forwards = {row["expiry_close"]: row for row in evidence["forwards"]}
+    if len(forwards) != len(evidence["forwards"]):
+        raise ResearchGoldBlack76Rejected("DUPLICATE_CONTRACT_FORWARD_REFERENCE")
+    records = []
+    seen_tokens: set[int] = set()
+    for premium in evidence["premiums"]:
+        token = premium.get("token")
+        if type(token) is not int or token <= 0 or token in seen_tokens:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_TOKEN_INVALID_OR_DUPLICATE")
+        seen_tokens.add(token)
+        expiry_close = premium["expiry_close"]
+        expiry_date = _clock(expiry_close).astimezone(IST).date().isoformat()
+        if calendar_closes.get(expiry_date) != _clock(expiry_close):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EXPIRY_NOT_PINNED")
+        forward_row = forwards.get(expiry_close)
+        if forward_row is None or forward_row.get("kind") != "matched_forward_observation":
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EXACT_MATCHED_FORWARD_REQUIRED")
+        forward_evidence = forward_row.get("evidence")
+        rate = forward_row.get("rate")
+        if (
+            not isinstance(forward_evidence, dict)
+            or set(forward_evidence) != {"underlying", "forward", "source", "source_time", "received_at"}
+            or not isinstance(rate, dict)
+            or set(rate) != {"annual_rate", "convention", "source", "available_at"}
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_REFERENCE_SCHEMA_INVALID")
+        if forward_evidence["underlying"] != premium["underlying"]:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_FORWARD_UNDERLYING_MISMATCH")
+        forward = forward_evidence["forward"]
+        annual_rate = rate["annual_rate"]
+        if (
+            rate["convention"] != "annual_continuously_compounded"
+            or not isinstance(rate["source"], str)
+            or not rate["source"]
+            or _clock(rate["available_at"]) > as_of
+            or isinstance(annual_rate, bool)
+            or not isinstance(annual_rate, (int, float))
+            or not math.isfinite(float(annual_rate))
+            or abs(float(annual_rate)) > 1
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_RATE_EVIDENCE_INVALID")
+        source_time = _clock(premium["source_time"])
+        received_at = _clock(premium["received_at"])
+        forward_source_time = _clock(forward_evidence["source_time"])
+        forward_received_at = _clock(forward_evidence["received_at"])
+        try:
+            cm._fresh(source_time, received_at, as_of, float(policy["max_age_seconds"]))
+            cm._fresh(forward_source_time, forward_received_at, as_of, float(policy["max_age_seconds"]))
+        except (ValueError, TypeError) as exc:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_STALE_OR_UNORDERED_SOURCE") from exc
+        if (
+            isinstance(forward, bool)
+            or not isinstance(forward, (int, float))
+            or not math.isfinite(float(forward))
+            or float(forward) <= 0
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_FORWARD_INVALID")
+        years = (_clock(expiry_close) - as_of).total_seconds() / cm.YEAR_SECONDS
+        if years <= 0:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EXPIRY_NOT_AFTER_AS_OF")
+        bid, ask = premium["bid"], premium["ask"]
+        if (
+            isinstance(bid, bool) or not isinstance(bid, (int, float))
+            or isinstance(ask, bool) or not isinstance(ask, (int, float))
+            or not math.isfinite(float(bid)) or not math.isfinite(float(ask))
+            or bid <= 0 or ask <= 0 or ask < bid
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_TWO_SIDED_NON_CROSSED_MARK_REQUIRED")
+        strike = premium["strike"]
+        if (
+            isinstance(strike, bool) or not isinstance(strike, (int, float))
+            or not math.isfinite(float(strike)) or strike <= 0
+            or premium["option_type"] not in {"CE", "PE"}
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_CONTRACT_IDENTITY_INVALID")
+        mid = (float(bid) + float(ask)) / 2.0
+        try:
+            iv = cm.black76_iv(mid, float(forward), float(strike), years, float(annual_rate), premium["option_type"])
+            greeks = cm.black76_greeks(
+                float(forward), float(strike), years, float(annual_rate), iv, premium["option_type"]
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_BLACK76_INVERSION_FAILED") from exc
+        records.append({
+            "instrument_token": token,
+            "underlying": premium["underlying"],
+            "expiry": expiry_date,
+            "expiry_close": _clock(expiry_close).isoformat(),
+            "strike": float(strike),
+            "option_type": premium["option_type"],
+            "bid": float(bid),
+            "ask": float(ask),
+            "mid": mid,
+            "source_time": source_time.isoformat(),
+            "received_at": received_at.isoformat(),
+            "forward": float(forward),
+            "annual_rate": float(annual_rate),
+            "time_to_expiry_years_act_365": years,
+            "iv": iv,
+            **greeks,
+            "forward_reference_sha256": _sha(_canonical(forward_row)),
+            "rate_reference_sha256": _sha(_canonical(rate)),
+            "quality_status": "VALID",
+        })
+    if not records:
+        raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_EMPTY")
+    return {
+        "version": CONTRACT_ANALYTICS_VERSION,
+        "kernel": cm.VERSION,
+        "delta_convention": cm.DELTA_CONVENTION,
+        "time_basis": "ACT/365_FIXED",
+        "premium_selection": "TWO_SIDED_BID_ASK_MID",
+        "gamma_units": "discounted_d2_price_d_forward2",
+        "vega_units": "currency_per_1_volatility_percentage_point",
+        "theta_units": "currency_per_calendar_day",
+        "calendar_reference_sha256": _sha(_canonical(calendar)),
+        "as_of": as_of.isoformat(),
+        "record_count": len(records),
+        "records": records,
+        "decision_eligibility_asserted": False,
+    }
+
+
 def build_research_gold_black76_bundle(
     artifact: dict[str, Any],
     *,
@@ -295,6 +432,7 @@ def build_research_gold_black76_bundle(
     result = bundle_document.get("result")
     if not isinstance(result, dict) or result.get("decision_eligibility_asserted") is not False:
         raise ResearchGoldBlack76Rejected("BLACK76_SURFACE_RESULT_NOT_RESEARCH_ONLY")
+    contract_analytics = _build_contract_analytics(bundle_document["evidence"])
     evidence_pins = {
         "source_artifact_id": artifact["artifact_id"],
         "source_artifact_sha256": expected_source_sha256,
@@ -311,6 +449,7 @@ def build_research_gold_black76_bundle(
         "policy": policy,
         "bundle_sha256": surface_bundle.sha256(bundle),
         "bundle": bundle_document,
+        "contract_analytics": contract_analytics,
         "decision_eligibility_asserted": False,
     }
 
@@ -323,10 +462,17 @@ def replay_research_gold_black76_bundle(
     """Recompute the retained Black-76 bundle from its exact embedded evidence."""
     if (
         not isinstance(document, dict)
-        or set(document) != {
-            "version", "artifact_id", "evidence_pins", "policy",
-            "bundle_sha256", "bundle", "decision_eligibility_asserted",
-        }
+        or set(document) not in (
+            {
+                "version", "artifact_id", "evidence_pins", "policy",
+                "bundle_sha256", "bundle", "decision_eligibility_asserted",
+            },
+            {
+                "version", "artifact_id", "evidence_pins", "policy",
+                "bundle_sha256", "bundle", "contract_analytics",
+                "decision_eligibility_asserted",
+            },
+        )
         or document["version"] != VERSION
         or document["decision_eligibility_asserted"] is not False
         or not _pin(expected_sha256)
@@ -390,6 +536,16 @@ def replay_research_gold_black76_bundle(
         if isinstance(exc, ResearchGoldBlack76Rejected):
             raise
         raise ResearchGoldBlack76Rejected("BLACK76_BUNDLE_REPLAY_FAILED") from exc
+    contract_analytics = document.get("contract_analytics")
+    if contract_analytics is not None:
+        try:
+            expected_contract_analytics = _build_contract_analytics(evidence)
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            if isinstance(exc, ResearchGoldBlack76Rejected):
+                raise
+            raise ResearchGoldBlack76Rejected("BLACK76_CONTRACT_ANALYTICS_REPLAY_FAILED") from exc
+        if _canonical(contract_analytics) != _canonical(expected_contract_analytics):
+            raise ResearchGoldBlack76Rejected("BLACK76_CONTRACT_ANALYTICS_REPLAY_MISMATCH")
     identity = _canonical(
         [
             VERSION,
