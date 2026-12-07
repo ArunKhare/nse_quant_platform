@@ -152,15 +152,18 @@ def _is_native_research_gold_option_chain_head(
         return False
     rows = conn.execute(
         """
-        SELECT artifact_id
+        SELECT artifact_id, status
         FROM medallion_audit.research_gold_black76_schedule
         WHERE underlying=? AND artifact_id=?
-          AND status IN ('PUBLISHED', 'EXACT_RETRY')
         LIMIT 2
         """,
         [underlying, artifact_id],
     ).fetchall()
-    return len(rows) == 1 and rows[0][0] == artifact_id
+    return (
+        len(rows) == 1
+        and rows[0][0] == artifact_id
+        and rows[0][1] in {"PUBLISHED", "EXACT_RETRY"}
+    )
 
 
 
