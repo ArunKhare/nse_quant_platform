@@ -29,9 +29,9 @@ from nse_quant.data_platform.bronze import (
 )
 from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.medallion_capture_consumer import (
+    _is_native_research_gold_option_chain_head,
     MedallionCaptureConsumer,
     MedallionOwnerAlreadyRunning,
-    _is_native_research_gold_option_chain_head,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
