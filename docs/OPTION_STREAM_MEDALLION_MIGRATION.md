@@ -890,96 +890,72 @@ contracts and rollback capability remain retained; no API or runtime code is
 removed by this audit.
 
 
-## Native option-chain Silver-to-Gold calculation boundary — implementation audit (2026-12-06)
+## Native option-chain Silver-to-Gold calculation boundary — implementation update (2026-12-07)
 
-The native quote Silver projection is now sufficiently explicit to define the
-calculation input contract, but the reviewed repository does not yet contain a
-native quote-to-option-chain-Gold builder.
+The prior 2026-12-06 audit correctly identified the missing per-contract
+analytics and decision-context integration, but understated the existing
+native-source Gold path. The repository already has an owner-managed
+Research Gold Black-76 surface builder:
 
-`silver.native_option_quotes` stores the exact native source pins,
-capture/session identity, contract identity, spot, original LTP/bid/ask/volume/OI,
-exchange and trade clocks, quote receipt and capture receipt clocks. It has no
-IV, delta, gamma, vega or theta columns. This is intentional: native Silver is
-a source-observation projection, not an analytics dataset.
+- `MedallionCaptureConsumer._build_native_research_source_artifact` builds
+  a source artifact from exact native Bronze snapshots after verifying the
+  corresponding `silver.native_option_chain_snapshots` and
+  `silver.native_option_quotes` projection, including the Silver audit job.
+- `_publish_native_research_gold_black76_on_connection` resolves the exact
+  pinned calendar, matched-forward and frozen-rate artifacts and invokes
+  `research_gold_black76.build_research_gold_black76_bundle`.
+- The immutable artifact is written through
+  `research_gold_black76_store.publish_research_gold_black76` and scheduled
+  in `medallion_audit.research_gold_black76_schedule`.
+- The existing surface result contains IV30, IV90, call/put 25-delta metrics
+  and exact evidence hashes. It is not, by itself, a per-contract Greeks
+  dataset or a decision-context option-chain cohort.
 
-The existing `option_stream_gold.py` builder cannot be reused for this
-path. It reads `silver.option_stream_revisions` and
-`silver.option_stream_observations`, whose input contract already
-contains IV and Greeks from the enriched legacy option-stream payload. Its
-`option_chain_features@2` output therefore remains a compatibility
-projection, not a native calculation.
+### Per-contract Black-76 analytics
 
-The existing Black-76 components do not yet close this gap:
+The owner-managed Research Gold artifact now additionally contains
+`contract_analytics` version `native-black76-contract-analytics@1`.
+For each two-sided native quote, it uses the exact expiry calendar close,
+matched-forward observation and frozen-rate artifact already supplied to the
+surface build. It recalculates the bid/ask-mid implied volatility and Greeks
+with the canonical `constant_maturity_inputs` Black-76 kernel; no legacy
+IV/Greeks are read.
 
-- `constant_maturity_inputs.py` exposes Black-76 pricing, IV inversion
-  and undiscounted forward delta, and builds constant-maturity IV30/IV90 and
-  25-delta risk-reversal surface inputs. It does not define a complete
-  per-contract IV/Greek feature record.
-- `surface_evidence_bundle.py` replays the exact calendar, forward,
-  rate and premium evidence and returns the constant-maturity surface result.
-  That result contains surface metrics and reference IDs, not per-contract
-  gamma, vega and theta.
-- `research_gold_black76.py` consumes a separately versioned
-  `research_option_chain_observations@1` artifact with original quote
-  payloads. The reviewed native Silver projection does not currently publish
-  that Research Gold source artifact or a native-Silver-to-Research-Gold
-  binding.
-- `native_surface_recording.py` retains exact native snapshot pins and
-  the calendar/forward/rate artifacts used by an S2 surface. This is useful
-  reference evidence, but the S2 result itself is not a per-contract analytics
-  builder and must not be treated as one.
+Methodology contract:
 
-The existing Black-76 delta convention is explicitly
-`black76_undiscounted_forward_delta_v1`. No reviewed native quote Gold
-contract establishes compatible conventions for gamma, vega, theta, theta
-time basis, rate discounting, or units/scaling. Reusing legacy Greek columns or
-silently choosing conventions would create a new analytical definition without
-governance. A nearest/latest forward or rate lookup would also break the exact
-point-in-time reference contract.
+- Time to expiry: ACT/365 Fixed.
+- Premium: two-sided bid/ask midpoint; crossed, non-positive or unidentifiable
+  premiums are rejected.
+- Delta: existing `black76_undiscounted_forward_delta_v1` convention.
+- Gamma: discounted second derivative with respect to forward.
+- Vega: currency units per one volatility percentage point (0.01).
+- Theta: currency units per calendar day, holding forward, rate and volatility
+  fixed.
+- Each contract record includes exact forward/rate reference hashes, source
+  and receipt clocks, expiry close, contract identity and quality status.
+- Missing exact matched-forward/rate coverage, stale or unordered clocks,
+  invalid premiums and non-identifiable IV fail the build closed.
+- Artifact replay recomputes the contract analytics from the embedded
+  source-linked surface evidence and rejects mutated Greeks.
 
-### Required native Gold design before implementation
+The surface artifact remains immutable and research-only. This calculation
+does not set publication or decision eligibility to true.
 
-The native calculation path must be a distinct, versioned transformation
-whose inputs and outputs are explicit:
+### Remaining decision-context integration
 
-1. Select native Silver quote rows by exact immutable snapshot/revision pins;
-   require the source label `kite_live_option_chain:` and verify the
-   parent capture-session receipt and native Silver audit job.
-2. Bind each expiry to an exact NSE calendar close and an exact matched-forward
-   assessment/source record. Bind the session-frozen RBI rate artifact and its
-   freeze receipt. Persist the artifact hashes, assessment pins, source-record
-   IDs, methodology IDs and source/receipt clocks with the Gold revision.
-3. Recalculate IV and Greeks from accepted native bid/ask marks and those
-   exact reference inputs. The methodology must version the Black-76 kernel,
-   delta convention, gamma/vega units, theta time basis, premium selection,
-   stale/crossed-market policy and rejection/quarantine behavior.
-4. Preserve missing or invalid quote/reference inputs as explicit quality
-   outcomes; do not fill with spot, legacy IV/Greeks, nearest-expiry forwards,
-   latest reference rows or an unpinned rate.
-5. Publish immutable per-snapshot/per-expiry Gold revisions with deterministic
-   identity, source manifest hash, exact Bronze/Silver/reference pins and
-   successful audit lineage. Keep publication and decision eligibility false
-   until the downstream evidence policy explicitly admits the family.
-6. Give decision context a native-Gold reader contract and audit command that
-   is separate from the legacy `option_stream_gold` command. Do not
-   relabel legacy `gold.option_chain_feature_sets` rows as native
-   analytics or remove the current native-source lineage guard.
+The decision-context reader still consumes the legacy-shaped
+`gold.option_chain_feature_sets` / cohort contract and accepts only native
+`kite_live_option_chain:` source labels. The new Research Gold artifact is
+stored under its own immutable artifact contract and is not yet adapted into
+the decision-context option-chain member. Therefore the native option-chain
+decision-context cohort remains unavailable; do not relabel Research Gold
+surface artifacts as option-chain cohort builds or weaken the existing
+source-lineage guard.
 
-### Current disposition
-
-This is an implementation blocker, not a missing raw-data migration. Native
-Silver already preserves the required provider quote marks and source clocks.
-The missing pieces are the governed per-contract Greek methodology and an
-exact per-expiry reference binding from the retained reference assessments /
-session freeze into a new native Gold contract. The current S2 recording
-provides exact evidence for its own surface calculation, but the reviewed
-implementation does not expose a general native quote Gold transformation.
-
-Do not implement guessed Greek formulas, synthesize reference observations,
-promote the enriched legacy sidecar output, or weaken the decision-context
-source gate to make the option-chain cohort appear complete. Keep the native
-option-chain decision-context member unavailable until the versioned native
-Gold contract, exact reference binding, replay tests and decision-context
-reader are implemented and locally validated. This audit does not authorize
-migration, writer cutover, sidecar deletion, publication disablement or live
-trading.
+The next integration step is a separate decision-context reader for the
+Research Gold native contract, with exact artifact ID/hash, publication
+audit, source Silver/Bronze pins, reference artifact pins, market-as-of and
+knowledge-cutoff validation. Until that reader and its point-in-time cohort
+tests are complete, keep the option-chain member fail-closed. No decision
+eligibility, live trading, writer cutover, sidecar deletion or migration
+authorization is implied by this calculation.
