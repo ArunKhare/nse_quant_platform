@@ -319,14 +319,24 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
     if _has_symlink_component(path) or not path.is_dir():
         return {"family": family, "path": str(path), "status": "MISSING_OR_UNSAFE"}
     files = []
+    unreadable_files = []
     unstable = False
     for item in sorted(path.rglob("*")):
         if item.is_symlink():
             raise ValueError(f"ARTIFACT_ROOT_CONTAINS_SYMLINK:{item}")
         if item.is_file():
-            before = item.stat()
-            digest = _sha(item)
-            after = item.stat()
+            try:
+                before = item.stat()
+                digest = _sha(item)
+                after = item.stat()
+            except OSError as exc:
+                unreadable_files.append(
+                    {
+                        "relative_path": item.relative_to(path).as_posix(),
+                        "error": type(exc).__name__,
+                    }
+                )
+                continue
             unstable |= (
                 before.st_size != after.st_size
                 or before.st_mtime_ns != after.st_mtime_ns
@@ -338,10 +348,15 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
                     "sha256": digest,
                 }
             )
+    status = (
+        "BUSY_OR_UNREADABLE"
+        if unreadable_files
+        else "UNSTABLE_OBSERVATION" if unstable else "INSPECTED"
+    )
     return {
         "family": family,
         "path": str(path.resolve()),
-        "status": "UNSTABLE_OBSERVATION" if unstable else "INSPECTED",
+        "status": status,
         "owner": metadata.get("owner"),
         "writer": metadata.get("writer"),
         "readers": metadata.get("readers", []),
@@ -350,6 +365,7 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
         "file_count": len(files),
         "total_bytes": sum(item["size_bytes"] for item in files),
         "files": files,
+        "unreadable_files": unreadable_files,
     }
 
 
