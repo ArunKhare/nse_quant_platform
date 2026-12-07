@@ -229,9 +229,9 @@ class MedallionCaptureConsumer:
         if self.reference_silver_db != self.medallion_db:
             raise ValueError("REFERENCE_DATA_SILVER_MUST_USE_UNIFIED_MEDALLION_OWNER")
         if self.reference_silver_db == self.journal_root or self.journal_root in self.reference_silver_db.parents:
-            raise ValueError("Reference-data Silver database must be outside the capture journal root")
+            raise ValueError("Unified Medallion owner database must be outside the capture journal root")
         if self.reference_silver_db == self.manifest_root or self.manifest_root in self.reference_silver_db.parents:
-            raise ValueError("Reference-data Silver database must be outside ingestion manifests")
+            raise ValueError("Unified Medallion owner database must be outside ingestion manifests")
         self.actor = actor
         self.code_revision = code_revision
         self.poll_seconds = poll_seconds
@@ -4613,7 +4613,7 @@ class MedallionCaptureConsumer:
         return connection, publisher
 
     def run_forever(self) -> None:
-        """Hold both governed stores under the exclusive owner process lock."""
+        """Hold the unified Medallion store under the exclusive owner process lock."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
             silver: duckdb.DuckDBPyConnection | None = None
