@@ -76,11 +76,13 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
     )
     rbi_assessment = _assessment("risk_free_rate_proxy", "INR", [_row("rbi-91d-record")])
 
-    monkeypatch.setattr(
-        owner,
-        "acquire_and_normalize_nse_expiry_calendar",
-        lambda *_args, **_kwargs: {"assessment_pin": calendar_pin},
-    )
+    calendar_acquisition_calls = []
+
+    def acquire_calendar(*_args, **kwargs):
+        calendar_acquisition_calls.append(kwargs)
+        return {"assessment_pin": calendar_pin}
+
+    monkeypatch.setattr(owner, "acquire_and_normalize_nse_expiry_calendar", acquire_calendar)
     forward_acquisition_calls = []
 
     def acquire_forwards(*_args, **kwargs):
@@ -144,6 +146,8 @@ def test_owner_resolves_exact_source_records_and_persists_session_freeze(monkeyp
     )
 
     assert result["status"] == "SESSION_RATE_FROZEN"
+    assert calendar_acquisition_calls[0]["owner_managed"] is True
+    assert forward_acquisition_calls[0]["owner_managed"] is True
     assert result["calendar_source_record_id"] == "nse-calendar-record"
     assert result["forward_source_record_ids"] == {EXPIRY: "kite-forward-record"}
     assert result["rbi_source_record_id"] == "rbi-91d-record"
