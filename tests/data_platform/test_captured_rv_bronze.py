@@ -152,7 +152,11 @@ def test_captured_rv_retains_missing_measurement_as_missing_not_zero(tmp_path: P
             [SNAPSHOT_ID],
         ).fetchall()
         values = {row[0]: row[1:] for row in rows}
-        assert values["spot.latest_feature.rv_1m_30"] == (None, "MISSING", "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_UNPINNED")
+        assert values["spot.latest_feature.rv_1m_30"] == (
+            None,
+            "MISSING",
+            "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_UNPINNED",
+        )
         assert values["option_features.realized_vol"] == (
             0.0,
             "PRESENT",
