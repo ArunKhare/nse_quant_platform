@@ -227,4 +227,5 @@ def acquire_and_normalize_kite_matched_forwards(
         actor_id=actor_id,
         code_revision=code_revision,
         acquisition_id=acquisition_id,
+        owner_managed=owner_managed,
     )
