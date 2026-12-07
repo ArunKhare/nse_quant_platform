@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
+import scripts.migration.inventory_medallion_sources as inventory
 
 from scripts.migration.inventory_medallion_sources import (
     build_inventory,
@@ -317,10 +318,7 @@ def test_artifact_inventory_reports_locked_file_without_aborting(
     locked = root / "audit.duckdb"
     readable.write_text("{}", encoding="utf-8")
     locked.write_bytes(b"duckdb")
-    original_sha = __import__(
-        "scripts.migration.inventory_medallion_sources",
-        fromlist=["_sha"],
-    )._sha
+    original_sha = inventory._sha
 
     def sha_with_locked_file(path: Path) -> str:
         if path == locked:
