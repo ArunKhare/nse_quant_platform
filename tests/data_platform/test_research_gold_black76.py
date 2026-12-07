@@ -108,6 +108,7 @@ def _source_artifact(at: datetime, observations: list[dict[str, object]]) -> dic
                 "capture_event_id": f"{index + 10:064x}",
                 "envelope_hash": f"{index + 20:064x}",
                 "recording_fingerprint": f"{index + 30:064x}",
+                "expiry": expiry,
                 "silver_revision_id": f"{index + 40:064x}",
                 "silver_job_id": f"silver-job-{index}",
                 "instrument_tokens": sorted(tokens),
