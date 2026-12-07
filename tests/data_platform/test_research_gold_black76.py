@@ -128,6 +128,9 @@ def _source_artifact(at: datetime, observations: list[dict[str, object]]) -> dic
         "underlying": "NIFTY",
         "observations": observations,
         "source_pins": source_pins,
+        "source_quote_count": sum(len(item["instrument_tokens"]) for item in snapshots),
+        "included_quote_count": len(observations),
+        "excluded_quote_count": sum(len(item["instrument_tokens"]) for item in snapshots) - len(observations),
         "decision_eligibility_asserted": False,
     }
 
@@ -222,6 +225,8 @@ def test_native_contract_analytics_marks_incomplete_quote_coverage_partial():
     source["artifact_id"] = adapter._sha(
         adapter._canonical([adapter.SOURCE_VERSION, source["source_pins"]])
     )
+    source["source_quote_count"] += 1
+    source["excluded_quote_count"] += 1
     source_sha = adapter._sha(adapter._canonical(source))
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
