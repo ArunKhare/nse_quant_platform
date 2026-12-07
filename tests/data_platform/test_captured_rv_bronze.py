@@ -75,6 +75,7 @@ def test_captured_rv_preserves_exact_snapshot_and_distinct_measurements(tmp_path
             """,
             [receipt["capture_event_id"]],
         ).fetchone()
+        assert event is not None
         assert bytes(event[0]) == raw
         assert event[1] == receipt["source_sha256"]
         assert event[2:] == ("market_state_v1", "legacy_snapshot")
@@ -91,8 +92,9 @@ def test_captured_rv_preserves_exact_snapshot_and_distinct_measurements(tmp_path
         ).fetchall()
         assert len(rows) == 2
         by_name = {row[0]: row for row in rows}
-        spot = by_name["spot.latest_feature.rv_1m_30"]
-        option = by_name["option_features.realized_vol"]
+        spot = by_name.get("spot.latest_feature.rv_1m_30")
+        option = by_name.get("option_features.realized_vol")
+        assert spot is not None and option is not None
         assert spot[1] == pytest.approx(0.12)
         assert option[1] == pytest.approx(0.01)
         assert spot[2] == "PRESENT" and option[2] == "PRESENT"
