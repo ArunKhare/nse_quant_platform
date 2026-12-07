@@ -233,9 +233,30 @@ def _qualified(conn: Any, schema: str, table: str) -> str:
     return ".".join('"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table))
 
 
-def initialize_reference_data_silver(target: Any) -> None:
-    """Explicitly initialize a dedicated Silver database; never called by readers."""
-    if target.execute(
+def _validate_unified_owner_store(connection: Any) -> None:
+    required = {
+        ("bronze", "event_variants"),
+        ("medallion_audit", "jobs"),
+        ("medallion_audit", "job_events"),
+    }
+    present = {
+        (str(row[0]), str(row[1]))
+        for row in connection.execute(
+            "SELECT table_schema,table_name FROM information_schema.tables "
+            "WHERE table_catalog=current_database()"
+        ).fetchall()
+    }
+    if not required.issubset(present):
+        raise ValueError("REFERENCE_SILVER_UNIFIED_OWNER_STORE_REQUIRED")
+
+
+def initialize_reference_data_silver(
+    target: Any, *, owner_managed: bool = False
+) -> None:
+    """Initialize reference Silver in a dedicated store or the unified owner."""
+    if owner_managed:
+        _validate_unified_owner_store(target)
+    elif target.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() "
         "AND table_schema NOT IN ('silver','medallion_audit') LIMIT 1"
     ).fetchone():
@@ -375,17 +396,23 @@ def normalize_reference_data_batch(
     actor_id: str,
     code_revision: str,
     initialize: bool = False,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
     """Normalize one exact Bronze batch into append-only Silver assessments."""
     if not isinstance(normalizer, ReferenceDataNormalizer):
         raise ValueError("REFERENCE_SILVER_NORMALIZER_PROTOCOL_REQUIRED")
     if not actor_id.strip() or not re.fullmatch(r"[a-f0-9]{40}", code_revision):
         raise ValueError("REFERENCE_SILVER_EXECUTION_IDENTITY_REQUIRED")
-    base.separate(bronze, target)
-    base.readonly(bronze)
+    if owner_managed:
+        if bronze is not target:
+            raise ValueError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
+        _validate_unified_owner_store(target)
+    else:
+        base.separate(bronze, target)
+        base.readonly(bronze)
     if initialize:
-        initialize_reference_data_silver(target)
-    if target.execute(
+        initialize_reference_data_silver(target, owner_managed=owner_managed)
+    if not owner_managed and target.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() "
         "AND table_schema NOT IN ('silver','medallion_audit') LIMIT 1"
     ).fetchone():
@@ -519,15 +546,21 @@ def read_reference_data_silver(
     revision_id: str,
     expected_context_sha256: str,
     normalizer: ReferenceDataNormalizer,
+    owner_managed: bool = False,
 ) -> dict[str, Any]:
     """Revalidate exact Bronze source and normalizer output before returning Silver."""
     if not isinstance(normalizer, ReferenceDataNormalizer):
         raise ValueError("REFERENCE_SILVER_NORMALIZER_PROTOCOL_REQUIRED")
     if not base.pin(revision_id) or not base.pin(expected_context_sha256):
         raise ValueError("REFERENCE_SILVER_EXACT_PINS_REQUIRED")
-    base.separate(bronze, reader)
-    base.readonly(bronze)
-    base.readonly(reader)
+    if owner_managed:
+        if bronze is not reader:
+            raise ValueError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
+        _validate_unified_owner_store(reader)
+    else:
+        base.separate(bronze, reader)
+        base.readonly(bronze)
+        base.readonly(reader)
     reader.execute("BEGIN TRANSACTION")
     try:
         header = _read_header(reader, revision_id, expected_context_sha256)
