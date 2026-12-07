@@ -203,11 +203,7 @@ class MedallionCaptureConsumer:
             raise ValueError("Medallion owner actor and code revision are required")
         if poll_seconds <= 0:
             raise ValueError("Polling interval must be positive")
-        reference_path = (
-            reference_silver_db
-            if reference_silver_db is not None
-            else medallion_db.parent / "silver" / "reference_data.duckdb"
-        )
+        reference_path = medallion_db if reference_silver_db is None else reference_silver_db
         if (
             journal_root.is_symlink()
             or medallion_db.is_symlink()
@@ -230,8 +226,8 @@ class MedallionCaptureConsumer:
             raise ValueError("Captured-RV source root must not be a symlink")
         self.market_state_snapshot_root = snapshot_root.resolve()
         self.reference_silver_db = reference_path.resolve()
-        if self.reference_silver_db == self.medallion_db:
-            raise ValueError("Reference-data Silver database must be separate from the owner database")
+        if self.reference_silver_db != self.medallion_db:
+            raise ValueError("REFERENCE_DATA_SILVER_MUST_USE_UNIFIED_MEDALLION_OWNER")
         if self.reference_silver_db == self.journal_root or self.journal_root in self.reference_silver_db.parents:
             raise ValueError("Reference-data Silver database must be outside the capture journal root")
         if self.reference_silver_db == self.manifest_root or self.manifest_root in self.reference_silver_db.parents:
@@ -970,6 +966,9 @@ class MedallionCaptureConsumer:
             ledger = AuditLedger(conn)
             ledger.initialize()
             captured_rv_bronze.initialize(conn)
+            rbi_reference_pipeline.initialize_rbi_reference_silver(
+                conn, owner_managed=True
+            )
             if self.native_surface_underlyings:
                 initialize_native_surface(
                     conn,
@@ -1493,19 +1492,6 @@ class MedallionCaptureConsumer:
             finally:
                 if reader is not None:
                     reader.close()
-
-    def _open_reference_silver(self) -> duckdb.DuckDBPyConnection:
-        """Open and initialize the separate reference-data Silver database."""
-        self.reference_silver_db.parent.mkdir(parents=True, exist_ok=True)
-        if self.reference_silver_db.is_symlink():
-            raise ValueError("Reference-data Silver database must not be a symlink")
-        silver = duckdb.connect(str(self.reference_silver_db))
-        try:
-            rbi_reference_pipeline.initialize_rbi_reference_silver(silver)
-            return silver
-        except BaseException:
-            silver.close()
-            raise
 
     def _run_institutional_regime_gold_cycle(
         self,
@@ -2111,6 +2097,7 @@ class MedallionCaptureConsumer:
                 session_day=session_day,
                 actor_id=self.actor,
                 code_revision=self.code_revision,
+                owner_managed=True,
             )
             acquisition = result.get("acquisition")
             if isinstance(acquisition, dict) and "records" in acquisition:
@@ -2816,6 +2803,7 @@ class MedallionCaptureConsumer:
             cycle_id=cycle_id,
             session_freeze_at=freeze_clock,
             include_artifacts=True,
+            owner_managed=True,
         )
         artifacts_value = resolved.get("artifacts")
         if not isinstance(artifacts_value, dict) or set(artifacts_value) != {"calendar", "forward", "rate"}:
@@ -4445,7 +4433,7 @@ class MedallionCaptureConsumer:
         session = calendar.session_for_date(session_day, include_special=True)
         if session is None or not session.contains(captured_at.astimezone(IST)):
             return []
-        silver = self._open_reference_silver()
+        silver = conn
         outcomes: list[dict[str, object]] = []
         try:
             rbi_outcome = self._run_rbi_reference_data_cycle(conn, silver, now=captured_at)
@@ -4499,7 +4487,8 @@ class MedallionCaptureConsumer:
                         }
                     )
         finally:
-            silver.close()
+            if silver is not conn:
+                silver.close()
         return outcomes
 
     def run_once(self) -> list[dict[str, object]]:
@@ -4631,7 +4620,7 @@ class MedallionCaptureConsumer:
             quack_publisher: NativeSurfaceSnapshotPublisher | None = None
             try:
                 quack_connection, quack_publisher = self._open_native_surface_quack()
-                silver = self._open_reference_silver()
+                silver = conn
                 self._active_owner_connection = conn
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
@@ -4932,7 +4921,7 @@ class MedallionCaptureConsumer:
                             reported[outcome_identity] = rendered
                     time.sleep(self.poll_seconds)
             finally:
-                if silver is not None:
+                if silver is not None and silver is not conn:
                     silver.close()
                 if quack_connection is not None:
                     quack_connection.close()
@@ -5010,7 +4999,6 @@ def configured_consumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
         manifest_root=settings.root_path / "manifests" / "capture_ingestion",
-        reference_silver_db=settings.silver.root_path / "reference_data.duckdb",
         actor=actor,
         code_revision=code_revision,
         poll_seconds=poll_seconds,
