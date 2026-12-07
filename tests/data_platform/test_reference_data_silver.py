@@ -171,6 +171,71 @@ def test_reference_silver_normalizes_and_replays_exact_bronze_batch(tmp_path: Pa
     assert json.loads(bytes.fromhex(first["normalized_payload_hex"]))["annual_rate"] == 0.0625
 
 
+def test_reference_silver_can_normalize_and_replay_on_unified_owner_connection(
+    tmp_path: Path,
+) -> None:
+    conn = duckdb.connect(str(tmp_path / "medallion.duckdb"))
+    AuditLedger(conn).initialize()
+    BronzeEventStore(conn).initialize()
+    try:
+        receipt = _ingest(conn)
+        persisted = normalize_reference_data_batch(
+            conn,
+            conn,
+            batch_key=receipt["batch_key"],
+            manifest_sha256=receipt["manifest_sha256"],
+            normalizer=RateNormalizer(),
+            actor_id="medallion_store_owner",
+            code_revision="b" * 40,
+            initialize=True,
+            owner_managed=True,
+        )
+        replayed = read_reference_data_silver(
+            conn,
+            conn,
+            revision_id=persisted["revision_id"],
+            expected_context_sha256=persisted["context_sha256"],
+            normalizer=RateNormalizer(),
+            owner_managed=True,
+        )
+        assert replayed["source_verified"] is True
+        assert replayed["supersession_resolved"] is True
+        assert replayed["decision_eligibility_asserted"] is False
+        assert len(replayed["records"]) == 2
+        assert conn.execute(
+            "SELECT count(*) FROM silver.reference_data_assessments"
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM silver.reference_data_records"
+        ).fetchone() == (2,)
+    finally:
+        conn.close()
+
+
+def test_reference_silver_owner_mode_rejects_distinct_connections(tmp_path: Path) -> None:
+    bronze = duckdb.connect(str(tmp_path / "medallion.duckdb"))
+    silver = duckdb.connect(str(tmp_path / "other.duckdb"))
+    AuditLedger(bronze).initialize()
+    BronzeEventStore(bronze).initialize()
+    try:
+        with pytest.raises(
+            ValueError, match="REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED"
+        ):
+            normalize_reference_data_batch(
+                bronze,
+                silver,
+                batch_key="a" * 64,
+                manifest_sha256="b" * 64,
+                normalizer=RateNormalizer(),
+                actor_id="medallion_store_owner",
+                code_revision="b" * 40,
+                owner_managed=True,
+            )
+    finally:
+        silver.close()
+        bronze.close()
+
+
 def test_reference_silver_retains_quarantine_without_promoting_it(tmp_path: Path) -> None:
     bronze, bronze_path, silver_path = _connections(tmp_path)
     receipt = _ingest(bronze)
