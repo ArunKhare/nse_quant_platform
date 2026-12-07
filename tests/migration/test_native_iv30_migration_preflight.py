@@ -16,8 +16,8 @@ def _fixture(tmp_path: Path):
         "native_iv30_silver": tmp_path / "silver.duckdb",
         "black76_gold": tmp_path / "owner.duckdb",
     }
-    for family, path in stores.items():
-        path.write_bytes(family.encode())
+    for family, store_path in stores.items():
+        store_path.write_bytes(family.encode())
     entries = []
     for family in DEFAULT_REQUIRED:
         path: Path | None = stores.get(family)
