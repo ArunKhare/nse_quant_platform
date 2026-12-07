@@ -139,6 +139,17 @@ def _is_native_research_gold_option_chain_head(
     """Require an exact successful native Research Gold artifact for the option-chain pin."""
     if not underlying or not artifact_id:
         return False
+    schedule_exists = conn.execute(
+        """
+        SELECT 1
+        FROM information_schema.tables
+        WHERE table_schema='medallion_audit'
+          AND table_name='research_gold_black76_schedule'
+        LIMIT 1
+        """
+    ).fetchone()
+    if schedule_exists is None:
+        return False
     rows = conn.execute(
         """
         SELECT artifact_id
