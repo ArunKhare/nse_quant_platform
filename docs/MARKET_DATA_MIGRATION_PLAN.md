@@ -511,9 +511,13 @@ The existing enriched option-stream snapshot contract contains calculated IV/Gre
 - The decision-context option-chain member is source-gated to the native
   `kite_live_option_chain:` lineage. The enriched
   `kite_live_option_stream:` compatibility projection is rejected even when
-  its internal audit and hashes are valid. Until a native-source option-chain
-  Gold builder is available, the option-chain cohort remains unavailable;
-  do not use the enriched compatibility Gold as a fallback.
+  its internal audit and hashes are valid. An owner-managed Research Gold
+  Black-76 builder already calculates native-source IV30/IV90 surface metrics;
+  its artifact now also carries versioned per-contract IV/Greeks calculated
+  from exact native quote marks and pinned calendar/forward/frozen-rate
+  evidence. That Research Gold artifact is not yet adapted to the decision-
+  context option-chain cohort contract, so the cohort remains unavailable.
+  Do not use the enriched compatibility Gold as a fallback.
 
 ## 5. Target Medallion datasets
 
