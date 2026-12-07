@@ -67,6 +67,10 @@ class Normalizer:
         )
 
 
+class NormalizerV2(Normalizer):
+    version = "migration-fixture@2"
+
+
 def _ingest(database: Any) -> dict[str, Any]:
     registry = MarketDataProviderRegistry()
     registry.register(Provider())
@@ -110,35 +114,52 @@ def test_reference_silver_migration_preserves_exact_assessments_and_audit(tmp_pa
             code_revision="b" * 40,
             initialize=True,
         )
+        source_v2 = normalize_reference_data_batch(
+            source_bronze,
+            legacy,
+            batch_key=source_receipt["batch_key"],
+            manifest_sha256=source_receipt["manifest_sha256"],
+            normalizer=NormalizerV2(),
+            actor_id="migration-test",
+            code_revision="c" * 40,
+        )
         before = inventory_reference_data_silver(source_bronze, legacy, target)
         assert before["status"] == "READY"
-        assert before["missing_target_revision_count"] == 1
+        assert before["missing_target_revision_count"] == 2
 
         migrated = migrate_reference_data_silver(source_bronze, legacy, target)
         assert migrated["status"] == "MIGRATED"
-        assert migrated["inserted_assessment_count"] == 1
-        assert migrated["inserted_record_count"] == 1
-        assert migrated["inserted_audit_job_count"] == 1
-        assert migrated["inserted_audit_event_count"] == 3
+        assert migrated["inserted_assessment_count"] == 2
+        assert migrated["inserted_record_count"] == 2
+        assert migrated["inserted_audit_job_count"] == 2
+        assert migrated["inserted_audit_event_count"] == 6
 
-        target_assessment = target.execute(
+        target_assessments = target.execute(
             "SELECT revision_id,context,context_sha256,supersedes_json,first_job_id "
-            "FROM silver.reference_data_assessments"
-        ).fetchone()
-        legacy_assessment = legacy.execute(
+            "FROM silver.reference_data_assessments ORDER BY revision_id"
+        ).fetchall()
+        legacy_assessments = legacy.execute(
             "SELECT revision_id,context,context_sha256,supersedes_json,first_job_id "
-            "FROM silver.reference_data_assessments"
-        ).fetchone()
-        assert target_assessment == legacy_assessment
-        assert target.execute(
-            "SELECT record_bytes,record_sha256,source_observation_id "
-            "FROM silver.reference_data_records WHERE revision_id=?",
-            [source["revision_id"]],
-        ).fetchone() == legacy.execute(
-            "SELECT record_bytes,record_sha256,source_observation_id "
-            "FROM silver.reference_data_records WHERE revision_id=?",
-            [source["revision_id"]],
-        ).fetchone()
+            "FROM silver.reference_data_assessments ORDER BY revision_id"
+        ).fetchall()
+        assert target_assessments == legacy_assessments
+        assert source["revision_id"] != source_v2["revision_id"]
+        assert json.loads(
+            legacy.execute(
+                "SELECT supersedes_json FROM silver.reference_data_assessments WHERE revision_id=?",
+                [source_v2["revision_id"]],
+            ).fetchone()[0]
+        ) == [source["revision_id"]]
+        for revision_id in (source["revision_id"], source_v2["revision_id"]):
+            assert target.execute(
+                "SELECT record_bytes,record_sha256,source_observation_id "
+                "FROM silver.reference_data_records WHERE revision_id=?",
+                [revision_id],
+            ).fetchone() == legacy.execute(
+                "SELECT record_bytes,record_sha256,source_observation_id "
+                "FROM silver.reference_data_records WHERE revision_id=?",
+                [revision_id],
+            ).fetchone()
 
         retried = migrate_reference_data_silver(source_bronze, legacy, target)
         assert retried["exact_retry"] is True
