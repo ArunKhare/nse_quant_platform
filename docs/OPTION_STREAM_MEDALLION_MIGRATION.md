@@ -944,11 +944,13 @@ does not set publication or decision eligibility to true.
 ### Native Gold decision-context reader
 
 The decision-context option-chain member now has a separate native Research
-Gold reader path. The member build ID is the exact Research Gold artifact ID;
-the reader resolves its immutable schedule row and requires the exact artifact
-SHA-256. It replays the artifact, verifies the six-stage Research Gold
-publication audit, and checks the artifact valuation-as-of and recorded
-knowledge clocks against the context cutoffs.
+Gold reader path. After a successful native Gold build, the owner also advances
+`medallion_audit.option_chain_gold_schedule` to that exact Research Gold
+artifact ID and valuation-as-of clock. The member build ID is therefore the
+exact Research Gold artifact ID; the reader resolves its immutable schedule
+row and requires the exact artifact SHA-256. It replays the artifact, verifies
+the six-stage Research Gold publication audit, and checks the artifact
+valuation-as-of and recorded knowledge clocks against the context cutoffs.
 
 The reader also verifies every native source snapshot pin against
 `silver.native_option_chain_snapshots`, every token against
