@@ -199,6 +199,12 @@ def test_build_and_replay_research_gold_black76_surface():
     contract = result["contract_analytics"]
     assert contract["version"] == adapter.CONTRACT_ANALYTICS_VERSION
     assert contract["record_count"] == len(observations)
+    assert contract["source_quote_count"] == len(observations)
+    assert contract["included_quote_count"] == len(observations)
+    assert contract["excluded_quote_count"] == 0
+    assert contract["quality_status"] == "VALID"
+    assert contract["source_artifact_id"] == source["artifact_id"]
+    assert contract["source_pins"] == source["source_pins"]
     assert contract["decision_eligibility_asserted"] is False
     assert all(row["iv"] == pytest.approx(0.25, abs=1e-6) for row in contract["records"])
     assert all(row["quality_status"] == "VALID" for row in contract["records"])
