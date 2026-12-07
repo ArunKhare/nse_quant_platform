@@ -371,12 +371,18 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
         "unreadable_files": unreadable_files,
     }
     if family == "captured_rv":
-        result["source_contract_status"] = "SOURCE_IDENTIFIED_BRONZE_CODEC_PENDING"
+        result["source_contract_status"] = "IMPLEMENTED_AWAITING_QA"
         result["source_contract"] = {
+            "codec": "captured-rv-market-state-bronze@1",
+            "codec_module": "nse_quant.data_platform.captured_rv_bronze",
             "payload_schema": "market_state_v1",
             "producer": "kite_stream._market_state_payload",
+            "publisher": "market_state_publication.publish_market_state_snapshot",
             "source_artifact": "snapshots/*.json",
             "source_identity": ["snapshot_id", "filename", "sha256", "run_id"],
+            "raw_payload_target": "bronze.event_variants",
+            "measurement_target": "bronze.captured_rv_measurements",
+            "source_file_receipt_target": "bronze.captured_rv_source_files",
             "measurements": [
                 {
                     "field": "spot.latest_feature.rv_1m_30",
@@ -384,15 +390,18 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
                     "refreshed_at": "spot.latest_feature.refreshed_at",
                     "method": "30 one-minute log returns; sample standard deviation; annualized by sqrt(252*375)",
                     "calculation": "src/nse_quant/features/spot_features.py",
+                    "methodology_status": "IMPLEMENTATION_IDENTIFIED",
                 },
                 {
                     "field": "option_features.realized_vol",
                     "measurement_ts": "option_features.ts",
-                    "method": "20 one-minute simple percentage returns; sample standard deviation; annualized by sqrt(252)",
+                    "method": "simple percentage returns; sample standard deviation; annualized by sqrt(252)",
                     "calculation": "src/nse_quant/core/calculations.py via option feature builder",
+                    "methodology_status": "IMPLEMENTATION_IDENTIFIED_WINDOW_UNPINNED",
                 },
             ],
-            "bronze_target_status": "NOT_CONFIGURED",
+            "bronze_target_status": "UNIFIED_MEDALLION_BRONZE_CONFIGURED",
+            "silver_gold_projection": "NOT_IMPLEMENTED_BY_THIS_PRESERVATION_CONTRACT",
             "decision_eligibility_asserted": False,
         }
     return result
