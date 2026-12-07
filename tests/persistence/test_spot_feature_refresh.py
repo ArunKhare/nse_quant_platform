@@ -67,7 +67,11 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
         assert row[4] == pytest.approx(0.5)
         assert row[5] == pytest.approx(closes[-2] / closes[-62] - 1)
         assert row[6] is not None
-        assert row[7] == pytest.approx(0.5)
+        latest_hourly_closes = closes[-61:-1]
+        hourly_high = max(value + 0.1 for value in latest_hourly_closes)
+        hourly_low = min(value - 0.1 for value in latest_hourly_closes)
+        expected_hourly_range_position = (closes[-2] - hourly_low) / (hourly_high - hourly_low)
+        assert row[7] == pytest.approx(expected_hourly_range_position)
         assert (
             store.conn.execute(
                 """
