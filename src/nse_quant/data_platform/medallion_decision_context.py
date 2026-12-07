@@ -590,7 +590,7 @@ def _native_research_gold_option_chain_member(
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISMATCH")
         quote_rows = conn.execute(
             """
-            SELECT instrument_token, revision_id, source_label, snapshot_id,
+            SELECT instrument_token, source_label, snapshot_id,
                    publication_asserted, decision_eligibility_asserted
             FROM silver.native_option_quotes
             WHERE capture_event_id=? AND envelope_hash=?
@@ -602,11 +602,10 @@ def _native_research_gold_option_chain_member(
         if (
             [row[0] for row in quote_rows] != expected_tokens
             or any(
-                row[1] != silver_revision
-                or row[2] != source_label
-                or row[3] != snapshot_id
+                row[1] != source_label
+                or row[2] != snapshot_id
+                or row[3] is not False
                 or row[4] is not False
-                or row[5] is not False
                 for row in quote_rows
             )
         ):
