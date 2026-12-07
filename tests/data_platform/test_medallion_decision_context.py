@@ -138,7 +138,8 @@ def test_native_option_chain_member_rejects_missing_exact_silver_snapshot(
             job_id VARCHAR,
             publication_asserted BOOLEAN,
             decision_eligibility_asserted BOOLEAN,
-            source_payload BLOB
+            source_payload BLOB,
+            recorded_at TIMESTAMPTZ
         )
         """
     )
