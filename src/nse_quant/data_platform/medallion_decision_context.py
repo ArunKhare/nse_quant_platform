@@ -507,6 +507,10 @@ def _native_research_gold_option_chain_member(
     if (
         not isinstance(records, list)
         or not records
+        or analytics.get("quality_status") != "VALID"
+        or analytics.get("excluded_quote_count") != 0
+        or analytics.get("source_quote_count") != len(records)
+        or analytics.get("included_quote_count") != len(records)
         or analytics.get("record_count") != len(records)
         or analytics.get("kernel") != document["policy"].get("kernel")
     ):
