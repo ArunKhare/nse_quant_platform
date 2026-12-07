@@ -1,7 +1,11 @@
 import json
 import sqlite3
+import tempfile
 import threading
 import unittest
+from pathlib import Path
+
+import duckdb
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -10,6 +14,7 @@ from nse_quant.market_data.quack_snapshot_boundary import (
     MarketStateSnapshotUnavailable,
     QuackSnapshotSession,
     SnapshotPublisher,
+    _register_authorization_macro,
     read_market_state_snapshot,
     require_exact_market_state_snapshot,
     serve,
@@ -46,6 +51,27 @@ class PublisherTests(unittest.TestCase):
         ):
             publisher.publish(snapshot, **args)
         db.close()
+
+    def test_authorization_macro_registration_replaces_persisted_definition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "quack.duckdb"
+            connection = duckdb.connect(str(database))
+            _register_authorization_macro(connection, "SELECT 1")
+            connection.close()
+
+            # DuckDB catalog macros survive connection/process restarts.
+            connection = duckdb.connect(str(database))
+            try:
+                _register_authorization_macro(connection, "SELECT 2")
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT market_snapshot_authorize(1, 'SELECT 1'), "
+                        "market_snapshot_authorize(1, 'SELECT 2')"
+                    ).fetchone(),
+                    (False, True),
+                )
+            finally:
+                connection.close()
 
     def test_bad_port_does_not_start(self):
         with self.assertRaises(ValueError):
