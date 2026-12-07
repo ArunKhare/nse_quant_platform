@@ -98,7 +98,10 @@ def _evidence(at: datetime):
 def _source_artifact(at: datetime, observations: list[dict[str, object]]) -> dict[str, Any]:
     grouped: dict[str, list[int]] = {}
     for observation in observations:
-        grouped.setdefault(str(observation["expiry"]), []).append(int(observation["instrument_token"]))
+        instrument_token = observation["instrument_token"]
+        if type(instrument_token) is not int:
+            raise AssertionError("fixture instrument_token must be an integer")
+        grouped.setdefault(str(observation["expiry"]), []).append(instrument_token)
     snapshots = []
     for index, (expiry, tokens) in enumerate(sorted(grouped.items()), start=1):
         snapshots.append(
