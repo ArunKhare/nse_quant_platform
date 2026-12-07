@@ -43,6 +43,28 @@ def _canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+def _bronze_parity(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    """Compare source pins and payloads, excluding store-local audit clocks."""
+    scalar_fields = (
+        "version", "batch_key", "manifest_sha256", "source_label", "provider_id",
+        "dataset", "subject", "from_dt", "to_dt", "acquisition_id", "batch_fingerprint",
+    )
+    if any(left.get(field) != right.get(field) for field in scalar_fields):
+        return False
+    record_fields = (
+        "source_record_id", "capture_event_id", "envelope_hash", "payload_sha256",
+        "payload", "source_available_at", "received_at",
+    )
+    left_records = left.get("records")
+    right_records = right.get("records")
+    if not isinstance(left_records, tuple) or not isinstance(right_records, tuple):
+        return False
+    return len(left_records) == len(right_records) and all(
+        all(a.get(field) == b.get(field) for field in record_fields)
+        for a, b in zip(left_records, right_records, strict=True)
+    )
+
+
 def _assessment_rows(conn: Any) -> list[tuple[Any, ...]]:
     _required(conn, "silver", ASSESSMENTS, "REFERENCE_MIGRATION_ASSESSMENTS_MISSING")
     return conn.execute(
