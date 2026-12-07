@@ -1595,7 +1595,6 @@ def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_sessi
         ]
     finally:
         owner_conn.close()
-        silver.close()
 
 
 def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_path, monkeypatch):
