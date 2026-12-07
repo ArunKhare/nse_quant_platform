@@ -672,6 +672,8 @@ class MedallionCaptureConsumer:
                 )
             )
         recorded = sum(item["status"] == "RECORDED" for item in receipts)
+        if recorded == 0:
+            return None
         return {
             "family": "captured_rv",
             "status": "RECORDED" if recorded else "EXACT_RETRY",
