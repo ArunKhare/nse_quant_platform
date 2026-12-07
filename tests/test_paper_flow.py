@@ -73,9 +73,10 @@ def test_paper_flow_persists_full_lifecycle(tmp_path, seed_spot_features):
     seed_spot_features(store)
     broker = PaperBroker()
 
+    provider = SyntheticProvider()
     loop = DecisionLoop(
         store=store,
-        provider=SyntheticProvider(),
+        provider=provider,
         broker=broker,
         run_id="paper-flow-test",
         settings=get_settings(),
@@ -93,7 +94,9 @@ def test_paper_flow_persists_full_lifecycle(tmp_path, seed_spot_features):
         "gate_passed": True,
         "variance_risk_premium": 0.01,
     }
-    result = loop.run_once()
+    # Use a deterministic decision clock strictly after the synthetic market
+    # observation. This tests lifecycle persistence, not wall-clock ordering.
+    result = loop.run_once(as_of=provider.snapshot_ts + timedelta(seconds=1))
 
     assert result["status"] in {
         "no_proposal",
