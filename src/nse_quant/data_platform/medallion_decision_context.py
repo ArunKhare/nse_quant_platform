@@ -613,7 +613,7 @@ def _native_research_gold_option_chain_member(
             decoded_snapshot.get("underlying") != symbol
             or decoded_snapshot.get("expiry") != pin.get("expiry")
             or _clock(decoded_snapshot.get("ts"), "NATIVE_OPTION_SOURCE_PAYLOAD_TS")
-            != _clock(source_snapshot_ts, "NATIVE_OPTION_SOURCE_PAYLOAD_TS")
+            != source_snapshot_clock
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PAYLOAD_MISMATCH")
         quote_rows = conn.execute(
@@ -787,7 +787,7 @@ def _native_research_gold_option_chain_member(
         conn,
         job_id=gold_job_id,
         artifact_id=artifact_id,
-        artifact_sha256=expected_sha256,
+        artifact_sha256=artifact_receipt["artifact_sha256"],
         knowledge_cutoff=knowledge_cutoff,
         recorded_at=published_clock,
     )
@@ -806,7 +806,7 @@ def _native_research_gold_option_chain_member(
         _canonical(
             {
                 "artifact_id": artifact_id,
-                "artifact_sha256": expected_sha256,
+                "artifact_sha256": artifact_receipt["artifact_sha256"],
                 "source_artifact_id": analytics["source_artifact_id"],
                 "source_artifact_sha256": analytics["source_artifact_sha256"],
                 "source_pins": source_pins,
@@ -817,11 +817,11 @@ def _native_research_gold_option_chain_member(
     return {
         "build_id": artifact_id,
         "version": payload["version"],
-        "payload_sha256": expected_sha256,
+        "payload_sha256": artifact_receipt["artifact_sha256"],
         "source_manifest_sha256": source_manifest,
         "source_pins": {
             "research_gold_artifact_id": artifact_id,
-            "research_gold_artifact_sha256": expected_sha256,
+            "research_gold_artifact_sha256": artifact_receipt["artifact_sha256"],
             "source_artifact_id": analytics["source_artifact_id"],
             "source_artifact_sha256": analytics["source_artifact_sha256"],
             "native_snapshots": snapshot_pins,
