@@ -291,6 +291,9 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert contract["measurements"][1]["methodology_status"] == (
         "IMPLEMENTATION_IDENTIFIED_SOURCE_REVISION_AND_WINDOW_UNPINNED"
     )
+    assert contract["missing_value_policy"] == (
+        "NULL_WITH_EXPLICIT_MISSING_STATUS_ZERO_REMAINS_PRESENT"
+    )
     assert contract["decision_eligibility_asserted"] is False
 
 
