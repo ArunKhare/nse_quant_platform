@@ -83,7 +83,12 @@ def test_resampled_features_are_point_in_time_and_share_atr_definition() -> None
     assert features[14].available_ts == datetime(2026, 11, 2, 3, 45)
     assert features[14].atr is not None
     assert features[14].range_position == pytest.approx(
-        (100.0 + 224 * 0.1 - (100.0 + 224 * 0.1 - 1.0)) / 2.0
+        (
+            (100.0 + 224 * 0.1) - (100.0 + 210 * 0.1 - 1.0)
+        )
+        / (
+            (100.0 + 224 * 0.1 + 1.0) - (100.0 + 210 * 0.1 - 1.0)
+        )
     )
 
 
