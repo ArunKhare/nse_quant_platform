@@ -1728,9 +1728,7 @@ def test_captured_rv_snapshots_are_preserved_by_unified_medallion_owner_cycle(
         assert first["status"] == "RECORDED"
         assert first["source_file_count"] == 1
         assert first["recorded_count"] == 1
-        assert second is not None
-        assert second["status"] == "EXACT_RETRY"
-        assert second["already_recorded_count"] == 1
+        assert second is None
         stored = conn.execute(
             "SELECT payload FROM bronze.event_variants WHERE source=?",
             [captured_rv_bronze.SOURCE],
