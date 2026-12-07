@@ -1,7 +1,8 @@
 """Atomic point-in-time decision-context publication in the Medallion owner store.
 
 The bundle is a publication/read boundary, not a trading authorization. Every
-member is an exact immutable Gold build or exact option-chain feature revision.
+member is an exact immutable Gold build, Research Gold artifact, or retained
+legacy option-chain feature revision with independently verified lineage.
 """
 
 from __future__ import annotations
