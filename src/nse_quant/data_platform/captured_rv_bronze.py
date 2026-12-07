@@ -245,6 +245,26 @@ def initialize(conn: Any) -> None:
         )
         """
     )
+    expected_columns = {
+        "captured_rv_measurements": (
+            "snapshot_id", "capture_event_id", "envelope_hash", "measurement_name",
+            "measurement_value", "measurement_ts", "refreshed_at", "source_ts",
+            "published_at", "run_id", "method_id", "methodology_status",
+            "source_sha256", "first_job_id", "decision_eligibility_asserted",
+        ),
+        "captured_rv_source_files": (
+            "relative_path", "snapshot_id", "file_size_bytes", "file_mtime_ns",
+            "source_sha256", "capture_event_id", "envelope_hash", "first_job_id",
+            "imported_at",
+        ),
+    }
+    for table, expected in expected_columns.items():
+        actual = tuple(
+            str(row[0])
+            for row in conn.execute(f"DESCRIBE bronze.{table}").fetchall()
+        )
+        if actual != expected:
+            raise Rejected("CAPTURED_RV_BRONZE_SCHEMA_MISMATCH")
 
 
 def preserve_snapshot_file(
