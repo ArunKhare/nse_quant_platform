@@ -567,7 +567,7 @@ def _native_research_gold_option_chain_member(
             """
             SELECT revision_id, payload_hash, recording_fingerprint, source_label,
                    snapshot_ts, underlying, expiry, capture_session_id, job_id,
-                   publication_asserted, decision_eligibility_asserted, source_payload
+                   publication_asserted, decision_eligibility_asserted, source_payload, recorded_at
             FROM silver.native_option_chain_snapshots
             WHERE capture_event_id=? AND envelope_hash=?
             """,
@@ -588,6 +588,7 @@ def _native_research_gold_option_chain_member(
             publication_asserted,
             decision_eligibility_asserted,
             source_payload,
+            snapshot_recorded_at,
         ) = snapshot_rows[0]
         if (
             silver_revision != silver_revision_id
@@ -603,6 +604,7 @@ def _native_research_gold_option_chain_member(
             or decision_eligibility_asserted is not False
             or not isinstance(source_payload, (bytes, bytearray))
             or _sha(bytes(source_payload)) != snapshot_id
+            or _clock(snapshot_recorded_at, "NATIVE_OPTION_SILVER_SNAPSHOT_RECORDED_AT") > knowledge_cutoff
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_SNAPSHOT_MISMATCH")
         try:
@@ -621,7 +623,7 @@ def _native_research_gold_option_chain_member(
             SELECT source_ordinal, instrument_token, tradingsymbol, strike, option_type,
                    lot_size, ltp, bid, ask, volume, oi, exchange_ts, trade_ts,
                    quote_received_at, source_label, snapshot_id,
-                   publication_asserted, decision_eligibility_asserted
+                   publication_asserted, decision_eligibility_asserted, recorded_at
             FROM silver.native_option_quotes
             WHERE capture_event_id=? AND envelope_hash=?
             ORDER BY source_ordinal
@@ -669,6 +671,7 @@ def _native_research_gold_option_chain_member(
                 or row[15] != snapshot_id
                 or row[16] is not False
                 or row[17] is not False
+                or _clock(row[18], "NATIVE_OPTION_SILVER_QUOTE_RECORDED_AT") > knowledge_cutoff
             ):
                 raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_QUOTE_SOURCE_MISMATCH")
             silver_quotes_by_token[row[1]] = {
@@ -685,7 +688,7 @@ def _native_research_gold_option_chain_member(
         receipt_rows = conn.execute(
             """
             SELECT parent_job_id, job_id, lineage_sha256, source_snapshots,
-                   source_observations, publication_asserted, decision_eligibility_asserted
+                   source_observations, normalized_at, publication_asserted, decision_eligibility_asserted
             FROM silver.native_option_chain_session_receipts
             WHERE capture_session_id=?
             """,
@@ -699,6 +702,7 @@ def _native_research_gold_option_chain_member(
             lineage_sha256,
             source_snapshot_count,
             source_observation_count,
+            silver_normalized_at,
             receipt_publication,
             receipt_eligibility,
         ) = receipt_rows[0]
@@ -708,18 +712,21 @@ def _native_research_gold_option_chain_member(
             or source_snapshot_count < len(snapshot_pins)
             or type(source_observation_count) is not int
             or source_observation_count < expected_source_observation_count
+            or _clock(silver_normalized_at, "NATIVE_OPTION_SILVER_NORMALIZED_AT") > knowledge_cutoff
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SILVER_RECEIPT_COUNTS_INVALID")
         ingestion_receipts = conn.execute(
             """
-            SELECT ingestion_job_id
+            SELECT ingestion_job_id, ingested_at
             FROM medallion_audit.capture_session_receipts
             WHERE capture_session_id=?
             """,
             [capture_session_id],
         ).fetchall()
         if (
-            ingestion_receipts != [(parent_job_id,)]
+            len(ingestion_receipts) != 1
+            or ingestion_receipts[0][0] != parent_job_id
+            or _clock(ingestion_receipts[0][1], "NATIVE_OPTION_CAPTURE_INGESTED_AT") > knowledge_cutoff
             or receipt_publication is not False
             or receipt_eligibility is not False
         ):
