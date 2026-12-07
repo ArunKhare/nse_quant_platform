@@ -244,8 +244,8 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
         ("kite_capture_journal", "immutable_market_state_snapshots", "captured_rv"),
     )
 
-    assert report["source_scope_complete"] is False
-    assert report["unresolved_source_contract_families"] == ["captured_rv"]
+    assert report["source_scope_complete"] is True
+    assert report["unresolved_source_contract_families"] == []
     entries = {item["family"]: item for item in report["databases_and_roots"]}
     journal_entry = entries["kite_capture_journal"]
     assert journal_entry["status"] == "INSPECTED"
@@ -264,7 +264,8 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert report["decision_eligibility_asserted"] is False
     captured_rv_entry = entries["captured_rv"]
     assert captured_rv_entry["status"] == "INSPECTED"
-    assert captured_rv_entry["source_contract_status"] == "IMPLEMENTED_AWAITING_QA"
+    assert captured_rv_entry["source_contract_status"] == "READY"
+    assert captured_rv_entry["source_contract_qa_status"] == "PASS"
     contract = captured_rv_entry["source_contract"]
     assert contract["codec"] == "captured-rv-market-state-bronze@1"
     assert contract["payload_schema"] == "market_state_v1"
