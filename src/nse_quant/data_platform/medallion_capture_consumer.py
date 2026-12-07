@@ -115,6 +115,7 @@ from nse_quant.data_platform.research_gold_black76_store import (
     initialize_research_gold_black76_store,
     publish_research_gold_black76,
     retrieve_research_gold_black76,
+    retrieve_research_gold_black76_owner,
 )
 from nse_quant.market_data.native_surface_reference_providers import (
     KiteMatchedFuturesForwardProvider,
@@ -2474,6 +2475,31 @@ class MedallionCaptureConsumer:
             and schedule[0][1] == source_artifact["artifact_id"]
             and schedule[0][2] == source_digest
         ):
+            if schedule[0][0] in {"PUBLISHED", "EXACT_RETRY"}:
+                owner_receipt = retrieve_research_gold_black76_owner(
+                    conn,
+                    artifact_id=str(schedule[0][3]),
+                    expected_sha256=str(schedule[0][4]),
+                    as_of=datetime.now(UTC),
+                )
+                native_market_as_of = datetime.fromisoformat(
+                    str(owner_receipt["available_at"])
+                ).astimezone(UTC)
+                conn.execute(
+                    """
+                    INSERT INTO medallion_audit.option_chain_gold_schedule
+                        (underlying, feature_revision_id, market_as_of, recorded_at,
+                         last_status, last_error)
+                    VALUES (?, ?, ?, ?, 'PUBLISHED', NULL)
+                    ON CONFLICT (underlying) DO UPDATE SET
+                        feature_revision_id=excluded.feature_revision_id,
+                        market_as_of=excluded.market_as_of,
+                        recorded_at=excluded.recorded_at,
+                        last_status=excluded.last_status,
+                        last_error=NULL
+                    """,
+                    [underlying, schedule[0][3], native_market_as_of, datetime.now(UTC)],
+                )
             return {
                 "status": "ALREADY_" + str(schedule[0][0]),
                 "artifact_id": schedule[0][3],
