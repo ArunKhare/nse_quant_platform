@@ -1166,7 +1166,11 @@ def test_owner_black76_gold_schedule_is_durable_and_idempotent(tmp_path, monkeyp
 
         def build(_source, **kwargs):
             build_calls.append(kwargs)
-            return {"artifact_id": "c" * 64, "decision_eligibility_asserted": False}
+            return {
+                "artifact_id": "c" * 64,
+                "evidence_pins": {"snapshot_ts": kwargs["snapshot_ts"].isoformat()},
+                "decision_eligibility_asserted": False,
+            }
 
         def publish(_conn, document, **_kwargs):
             return {
