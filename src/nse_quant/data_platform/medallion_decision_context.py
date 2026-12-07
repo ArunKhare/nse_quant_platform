@@ -269,6 +269,63 @@ def _verify_job(
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_AUDIT_INVALID")
 
 
+def _verify_research_gold_job(
+    conn: Any,
+    *,
+    job_id: str,
+    artifact_id: str,
+    artifact_sha256: str,
+    knowledge_cutoff: datetime,
+    recorded_at: datetime,
+) -> None:
+    """Verify the six-stage immutable Research Gold publication audit."""
+    jobs = conn.execute(
+        """
+        SELECT command_name, actor_id, code_revision, created_at, scope_ref, config_hash
+        FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
+        """,
+        [job_id],
+    ).fetchall()
+    events = conn.execute(
+        """
+        SELECT event_index, state, recorded_at
+        FROM medallion_audit.job_events
+        WHERE job_id=? ORDER BY event_index
+        """,
+        [job_id],
+    ).fetchall()
+    expected_states = [
+        (1, "PLANNED"),
+        (2, "RUNNING"),
+        (3, "STAGED"),
+        (4, "VALIDATED"),
+        (5, "PUBLISHED"),
+        (6, "SUCCEEDED"),
+    ]
+    if (
+        len(jobs) != 1
+        or jobs[0][0] != research_gold_black76_store.BUILD_COMMAND
+        or not isinstance(jobs[0][1], str)
+        or not jobs[0][1]
+        or not isinstance(jobs[0][2], str)
+        or len(jobs[0][2]) != 40
+        or any(char not in "0123456789abcdef" for char in jobs[0][2])
+        or jobs[0][4] != artifact_id
+        or jobs[0][5] != artifact_sha256
+        or [(row[0], row[1]) for row in events] != expected_states
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_INVALID")
+    clocks = [jobs[0][3], *(row[2] for row in events), recorded_at]
+    if any(
+        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
+        for value in clocks
+    ):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_CLOCK_INVALID")
+    normalized = [value.astimezone(UTC) for value in clocks]
+    if normalized != sorted(normalized) or any(value > knowledge_cutoff for value in normalized):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_CUTOFF_INVALID")
+
+
 def _option_chain_feature_member(
     conn: Any,
     *,
@@ -598,13 +655,13 @@ def _native_research_gold_option_chain_member(
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_QUOTE_AFTER_AS_OF")
 
     gold_job_id = artifact_receipt["job_id"]
-    _verify_job(
+    _verify_research_gold_job(
         conn,
         job_id=gold_job_id,
-        expected_command=research_gold_black76_store.BUILD_COMMAND,
+        artifact_id=artifact_id,
+        artifact_sha256=expected_sha256,
         knowledge_cutoff=knowledge_cutoff,
-        expected_scope=artifact_id,
-        expected_config_hash=expected_sha256,
+        recorded_at=published_clock,
     )
     payload = {
         "version": "native-option-chain-contract-analytics@1",
