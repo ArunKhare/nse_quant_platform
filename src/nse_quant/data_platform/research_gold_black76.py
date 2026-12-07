@@ -170,7 +170,7 @@ def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
     forwards = {row["expiry_close"]: row for row in evidence["forwards"]}
     if len(forwards) != len(evidence["forwards"]):
         raise ResearchGoldBlack76Rejected("DUPLICATE_CONTRACT_FORWARD_REFERENCE")
-    records = []
+    records: list[dict[str, Any]] = []
     seen_tokens: set[int] = set()
     for premium in evidence["premiums"]:
         token = premium.get("token")
@@ -193,8 +193,12 @@ def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
             or set(rate) != {"annual_rate", "convention", "source", "available_at"}
         ):
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_REFERENCE_SCHEMA_INVALID")
-        if forward_evidence["underlying"] != premium["underlying"]:
-            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_FORWARD_UNDERLYING_MISMATCH")
+        if (
+            forward_evidence["underlying"] != premium["underlying"]
+            or not isinstance(forward_evidence["source"], str)
+            or not forward_evidence["source"]
+        ):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_FORWARD_IDENTITY_MISMATCH")
         forward = forward_evidence["forward"]
         annual_rate = rate["annual_rate"]
         if (
@@ -217,6 +221,8 @@ def _build_contract_analytics(evidence: dict[str, Any]) -> dict[str, Any]:
             cm._fresh(forward_source_time, forward_received_at, as_of, float(policy["max_age_seconds"]))
         except (ValueError, TypeError) as exc:
             raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_STALE_OR_UNORDERED_SOURCE") from exc
+        if abs((source_time - forward_source_time).total_seconds()) > float(policy["max_source_gap_seconds"]):
+            raise ResearchGoldBlack76Rejected("CONTRACT_ANALYTICS_QUOTE_FORWARD_SOURCE_GAP")
         if (
             isinstance(forward, bool)
             or not isinstance(forward, (int, float))
