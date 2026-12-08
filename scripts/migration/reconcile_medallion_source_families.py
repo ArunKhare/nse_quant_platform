@@ -61,10 +61,6 @@ def main(argv: list[str] | None = None) -> int:
     resolved_owner = owner_path.resolve()
     # Option-stream Silver may already be owned by the unified database. All
     # other source stores remain distinct and are reconciled independently.
-    unique_sources = [
-        path for path in resolved
-        if path != resolved_owner or path is owner_path.resolve()
-    ]
     normalized_unique = [
         path for index, path in enumerate(resolved)
         if index != 1 or path != resolved_owner
