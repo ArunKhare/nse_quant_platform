@@ -120,6 +120,33 @@ def _capture_historical_candle_session(journal_root: Path, name: str) -> Path:
     return journal_root / name
 
 
+def _capture_historical_daily_candle_session(journal_root: Path, name: str) -> Path:
+    capture_provider_candles(
+        journal_root=journal_root,
+        session_id=name,
+        candles=[
+            {
+                "date": datetime(2026, 11, 30),
+                "open": 100.0,
+                "high": 102.0,
+                "low": 99.0,
+                "close": 101.0,
+                "volume": 1250,
+                "oi": 0,
+                "symbol": "NIFTY",
+                "interval": "day",
+                "instrument_token": 256265,
+            }
+        ],
+        symbol="NIFTY",
+        instrument_token=256265,
+        actor_id="kite_stream",
+        code_revision="capture-test-revision",
+        interval="day",
+    )
+    return journal_root / name
+
+
 def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
     root = tmp_path / "medallion"
     return MedallionCaptureConsumer(
@@ -1685,3 +1712,32 @@ def test_option_chain_schedule_recovers_from_legacy_unpublished_ambiguity(tmp_pa
     finally:
         conn.close()
 
+
+
+
+def test_consumer_normalizes_kite_daily_candles_into_separate_silver_dataset(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    _capture_historical_daily_candle_session(journal_root, "daily-candle-session")
+    consumer = _consumer(tmp_path, journal_root)
+
+    outcomes = consumer.run_once()
+    result = next(item for item in outcomes if item.get("session_id") == "daily-candle-session")
+    silver = result["silver"]
+    assert silver["status"] == "NORMALIZED"
+    assert silver["candles"] == 1
+    assert silver["decision_eligibility_asserted"] is False
+
+    conn = duckdb.connect(str(tmp_path / "medallion" / "medallion.duckdb"), read_only=True)
+    try:
+        row = conn.execute(
+            'SELECT symbol, instrument_token, "interval", open, high, low, close, volume, oi, '
+            'source, origin_kind, publication_asserted, decision_eligibility_asserted '
+            'FROM "silver"."market_candles_1d"'
+        ).fetchone()
+        assert row == (
+            "NIFTY", 256265, "day", 100.0, 102.0, 99.0, 101.0, 1250, 0,
+            "kite_rest_historical", "historical_import", False, False,
+        )
+    finally:
+        conn.close()
