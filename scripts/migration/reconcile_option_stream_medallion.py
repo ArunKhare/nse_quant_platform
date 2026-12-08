@@ -75,11 +75,20 @@ def _validate_event_integrity(
     if payload_hash != payload_digest:
         raise ValueError(f"BRONZE_PAYLOAD_HASH_INVALID:{capture_event_id}")
     expected_event_id = _sha(
-        _json_bytes([source, capture_session_id, source_record_id])
+        json.dumps(
+            [source, capture_session_id, source_record_id],
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
     )
     if capture_event_id != expected_event_id:
         raise ValueError(f"BRONZE_CAPTURE_EVENT_ID_INVALID:{capture_event_id}")
-    expected_envelope = {
+    try:
+        envelope = json.loads(envelope_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"BRONZE_ENVELOPE_JSON_INVALID:{capture_event_id}") from exc
+    expected_fields = {
         "envelope_version": 1,
         "source": source,
         "capture_session_id": capture_session_id,
@@ -89,13 +98,16 @@ def _validate_event_integrity(
         "payload_format": payload_format,
         "origin_kind": origin_kind,
         "exchange_ts": _instant(exchange_ts),
-        "provider_event_id": None,
-        "instrument_ref": None,
     }
-    expected_json = json.dumps(
-        expected_envelope, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
-    if envelope_json != expected_json:
+    if (
+        not isinstance(envelope, dict)
+        or any(envelope.get(key) != value for key, value in expected_fields.items())
+        or "provider_event_id" not in envelope
+        or "instrument_ref" not in envelope
+        or json.dumps(
+            envelope, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ) != envelope_json
+    ):
         raise ValueError(f"BRONZE_ENVELOPE_CONTENT_INVALID:{capture_event_id}")
     if envelope_hash != _sha(envelope_json.encode("utf-8")):
         raise ValueError(f"BRONZE_ENVELOPE_HASH_INVALID:{capture_event_id}")
@@ -173,8 +185,8 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
             """,
             [LIVE_SOURCE, LIVE_FORMAT, HISTORICAL_SOURCE, HISTORICAL_FORMAT],
         ).fetchall()
-    batch_keys = {str(row[16]) for row in rows}
-    _verify_batch_fingerprints(conn, batch_keys, label="SOURCE")
+        batch_keys = {str(row[16]) for row in rows}
+        _verify_batch_fingerprints(conn, batch_keys, label="SOURCE")
     inventory: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         key = (str(row[0]), str(row[1]))
