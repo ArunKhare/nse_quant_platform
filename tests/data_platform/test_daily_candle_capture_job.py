@@ -43,7 +43,7 @@ def test_daily_capture_splits_large_backfill_into_non_overlapping_inclusive_wind
     provider = _Provider()
 
     batches = _fetch_range(
-        provider,  # type: ignore[arg-type]
+        provider,
         symbol="NIFTY",
         start_date=date(2026, 1, 1),
         end_date=date(2026, 4, 1),
@@ -77,7 +77,7 @@ def test_daily_capture_rejects_mixed_provider_instrument_identity() -> None:
 
     with pytest.raises(ValueError, match="DAILY_CANDLE_PROVIDER_IDENTITY_MISMATCH"):
         _fetch_range(
-            MixedProvider(),  # type: ignore[arg-type]
+            MixedProvider(),
             symbol="NIFTY",
             start_date=date(2026, 12, 7),
             end_date=date(2026, 12, 8),
