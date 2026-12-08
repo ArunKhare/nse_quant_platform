@@ -208,7 +208,7 @@ def normalize_historical_daily_candle_session(
                     [row[0], row[1]],
                 ).fetchone()
                 if existing is not None:
-                    if existing[0] != row[4] or existing[1] != row[2]:
+                    if existing[0] != row[4]:
                         raise HistoricalDailyCandleRejected("MEDALLION_MARKET_CANDLE_1D_IMMUTABLE_CONFLICT")
                     continue
                 conn.execute(
