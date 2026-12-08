@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from nse_quant.market_data.kite_stream import IST
-from scripts.capture_daily_candles import _capture_range
+from nse_quant.core.constants import IST
+from scripts.capture_daily_candles import _fetch_range
 
 
 class _Provider:
@@ -39,34 +39,17 @@ class _Provider:
         ]
 
 
-class _Capture:
-    def __init__(self) -> None:
-        self.batches: list[tuple[list[dict[str, Any]], str, int]] = []
-
-    def submit_candles(
-        self,
-        candles: list[dict[str, Any]],
-        *,
-        symbol: str,
-        instrument_token: int,
-    ) -> int:
-        self.batches.append((candles, symbol, instrument_token))
-        return len(candles)
-
-
 def test_daily_capture_splits_large_backfill_into_non_overlapping_inclusive_windows() -> None:
     provider = _Provider()
-    capture = _Capture()
 
-    count = _capture_range(
+    batches = _fetch_range(
         provider,  # type: ignore[arg-type]
         symbol="NIFTY",
         start_date=date(2026, 1, 1),
         end_date=date(2026, 4, 1),
-        capture=capture,  # type: ignore[arg-type]
     )
 
-    assert count == 2
+    assert len(batches) == 2
     assert len(provider.calls) == 2
     assert provider.calls[0] == (
         datetime(2026, 1, 1, tzinfo=IST),
@@ -76,7 +59,7 @@ def test_daily_capture_splits_large_backfill_into_non_overlapping_inclusive_wind
         datetime(2026, 4, 1, tzinfo=IST),
         datetime(2026, 4, 1, 23, 59, 59, tzinfo=IST),
     )
-    assert [batch[2] for batch in capture.batches] == [256265, 256265]
+    assert [batch[1] for batch in batches] == [256265, 256265]
 
 
 def test_daily_capture_rejects_mixed_provider_instrument_identity() -> None:
@@ -93,10 +76,9 @@ def test_daily_capture_rejects_mixed_provider_instrument_identity() -> None:
             return rows
 
     with pytest.raises(ValueError, match="DAILY_CANDLE_PROVIDER_IDENTITY_MISMATCH"):
-        _capture_range(
+        _fetch_range(
             MixedProvider(),  # type: ignore[arg-type]
             symbol="NIFTY",
             start_date=date(2026, 12, 7),
             end_date=date(2026, 12, 8),
-            capture=_Capture(),  # type: ignore[arg-type]
         )
