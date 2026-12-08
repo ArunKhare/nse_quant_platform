@@ -268,7 +268,10 @@ def _daily_bars(
             or source_document.get("instrument_token") != instrument_token
             or source_document.get("interval") != "day"
             or source_document.get("volume") != volume
-            or any(not math.isfinite(value) or value <= 0 for value in values)
+            or any(
+                not math.isfinite(value) or value <= 0
+                for value in (open_value, high_value, low_value, close_value)
+            )
             or high_value < max(open_value, close_value, low_value)
             or low_value > min(open_value, close_value, high_value)
             or source_document.get("open") != opened
