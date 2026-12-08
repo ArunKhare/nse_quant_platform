@@ -43,7 +43,6 @@ python scripts/migration/reconcile_legacy_spot_candles.py `
   --legacy-db data/nse_quant.duckdb `
   --medallion-db data/medallion/medallion.duckdb `
   --interval-map 1m=1m `
-  --interval-map day=1d `
   --output reports/legacy-spot-candle-reconciliation.json
 ```
 
