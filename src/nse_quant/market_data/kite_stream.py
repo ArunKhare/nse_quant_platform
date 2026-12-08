@@ -874,8 +874,11 @@ def main() -> int:
                         )
                         payload_hash = hashlib.sha256(payload).hexdigest()
                         previous_hash = chunk_seen_timestamps.get(candle_ts)
-                        if previous_hash is None and previous_chunk_boundary is not None:
-                            if candle_ts == previous_chunk_boundary[0]:
+                        if (
+                            previous_hash is None
+                            and previous_chunk_boundary is not None
+                            and candle_ts == previous_chunk_boundary[0]
+                        ):
                                 previous_hash = previous_chunk_boundary[1]
                         if previous_hash is not None:
                             if previous_hash != payload_hash:
