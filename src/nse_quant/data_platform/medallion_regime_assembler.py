@@ -5,12 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_india_vix_history, native_surface_recording
+from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.research.institutional_regime_price_action_v5 import (
     DailyBar,
     InstitutionalRegimePriceActionSettings,
@@ -20,7 +21,6 @@ from nse_quant.research.institutional_regime_v5 import DailyValue, PriceDiagnost
 
 IST = ZoneInfo("Asia/Kolkata")
 DAILY_BAR_COUNT = 268
-DAILY_MINUTES = 375
 RR25_HISTORY_COUNT = 40
 VIX_HISTORY_COUNT = 120
 MAX_SURFACE_RECORDS = 1_000
@@ -165,24 +165,25 @@ def _daily_bars(
     as_of: datetime,
     calendar: NSETradingCalendar,
 ) -> tuple[list[DailyBar], str]:
+    """Read independently fetched Kite daily candles; never synthesize them from 1m."""
     local_day = as_of.astimezone(IST).date()
     start_day = local_day - timedelta(days=900)
     instrument_tokens = conn.execute(
         """
         SELECT DISTINCT instrument_token
-        FROM "silver"."market_candles_1m"
-        WHERE symbol = ? AND "interval" = '1m'
+        FROM "silver"."market_candles_1d"
+        WHERE symbol = ? AND "interval" = 'day'
           AND source = 'kite_rest_historical'
           AND origin_kind = 'historical_import'
           AND candle_ts < ? AND recorded_at <= ?
           AND candle_ts >= ?
         ORDER BY instrument_token
         """,
-        [underlying, as_of, as_of, datetime.combine(start_day, time.min, tzinfo=IST)],
+        [underlying, as_of, as_of, datetime.combine(start_day, datetime.min.time(), tzinfo=IST)],
     ).fetchall()
     if len(instrument_tokens) != 1:
         reason = (
-            "canonical_historical_1m_candles_unavailable"
+            "kite_daily_candles_unavailable"
             if not instrument_tokens
             else "daily_candle_instrument_identity_ambiguous"
         )
@@ -192,27 +193,77 @@ def _daily_bars(
         """
         SELECT source_observation_id, revision_id, payload_hash, envelope_hash,
                candle_ts, open, high, low, close, volume, recorded_at,
-               publication_asserted, decision_eligibility_asserted
-        FROM "silver"."market_candles_1m"
-        WHERE symbol = ? AND "interval" = '1m'
+               publication_asserted, decision_eligibility_asserted, source_payload
+        FROM "silver"."market_candles_1d"
+        WHERE symbol = ? AND instrument_token = ? AND "interval" = 'day'
           AND source = 'kite_rest_historical'
           AND origin_kind = 'historical_import'
           AND candle_ts < ? AND recorded_at <= ?
           AND candle_ts >= ?
         ORDER BY candle_ts, recorded_at, revision_id
         """,
-        [underlying, as_of, as_of, datetime.combine(start_day, time.min, tzinfo=IST)],
+        [underlying, instrument_token, as_of, as_of,
+         datetime.combine(start_day, datetime.min.time(), tzinfo=IST)],
     ).fetchall()
     if not rows:
-        raise RegimeSourceUnavailable("canonical_historical_1m_candles_unavailable")
-    revisions: dict[datetime, list[tuple[Any, ...]]] = defaultdict(list)
+        raise RegimeSourceUnavailable("kite_daily_candles_unavailable")
+
+    revisions: dict[date, list[tuple[Any, ...]]] = defaultdict(list)
     for row in rows:
-        stamp = _aware(row[4], "daily_candle_timestamp_invalid")
-        revisions[stamp].append(row)
-    selected: dict[datetime, tuple[Any, ...]] = {}
-    for stamp, variants in revisions.items():
-        if any(row[11] is not False or row[12] is not False for row in variants):
-            raise RegimeSourceUnavailable("daily_candle_eligibility_flags_invalid")
+        (
+            source_id, revision_id, payload_hash, envelope_hash, candle_ts,
+            opened, high, low, close, volume, recorded_at, published, eligible, payload_value,
+        ) = row
+        if (
+            any(not isinstance(value, str) or len(value) != 64 for value in
+                (source_id, revision_id, payload_hash, envelope_hash))
+            or not isinstance(candle_ts, datetime) or candle_ts.tzinfo is None
+            or not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None
+            or published is not False or eligible is not False
+            or type(volume) is not int or volume < 0
+            or not isinstance(payload_value, (bytes, bytearray))
+            or hashlib.sha256(bytes(payload_value)).hexdigest() != payload_hash
+        ):
+            raise RegimeSourceUnavailable("daily_candle_source_lineage_invalid")
+        stamp = _aware(candle_ts, "daily_candle_timestamp_invalid")
+        recorded = _aware(recorded_at, "daily_candle_recorded_at_invalid")
+        if stamp >= as_of or recorded > as_of:
+            raise RegimeSourceUnavailable("daily_candle_point_in_time_invalid")
+        try:
+            source_document = json.loads(bytes(payload_value))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RegimeSourceUnavailable("daily_candle_source_payload_invalid") from exc
+        source_timestamp = (
+            normalize_kite_rest_timestamp(source_document.get("date"), field="date")
+            if isinstance(source_document, dict) else None
+        )
+        try:
+            values = tuple(float(value) for value in (opened, high, low, close))
+        except (TypeError, ValueError) as exc:
+            raise RegimeSourceUnavailable("daily_candle_ohlc_invalid") from exc
+        open_value, high_value, low_value, close_value = values
+        if (
+            not isinstance(source_document, dict)
+            or source_timestamp is None
+            or source_timestamp.astimezone(UTC) != stamp
+            or source_document.get("symbol") != underlying
+            or source_document.get("instrument_token") != instrument_token
+            or source_document.get("interval") != "day"
+            or source_document.get("volume") != volume
+            or any(not math.isfinite(value) or value <= 0 for value in values)
+            or high_value < max(open_value, close_value, low_value)
+            or low_value > min(open_value, close_value, high_value)
+            or source_document.get("open") != opened
+            or source_document.get("high") != high
+            or source_document.get("low") != low
+            or source_document.get("close") != close
+        ):
+            raise RegimeSourceUnavailable("daily_candle_source_projection_mismatch")
+        session_date = stamp.astimezone(IST).date()
+        revisions[session_date].append(row)
+
+    selected: dict[date, tuple[Any, ...]] = {}
+    for session_date, variants in revisions.items():
         latest_recorded = max(_aware(row[10], "daily_candle_recorded_at_invalid") for row in variants)
         latest = [
             row for row in variants
@@ -220,67 +271,54 @@ def _daily_bars(
         ]
         if len({str(row[2]) for row in latest}) != 1:
             raise RegimeSourceUnavailable("daily_candle_same_revision_clock_conflict")
-        selected[stamp] = max(latest, key=lambda row: str(row[1]))
+        if len({row[4] for row in latest}) != 1:
+            raise RegimeSourceUnavailable("daily_candle_session_timestamp_conflict")
+        selected[session_date] = max(latest, key=lambda row: str(row[1]))
 
     sessions = calendar.sessions_between(start_day, local_day - timedelta(days=1))
+    if len(sessions) < DAILY_BAR_COUNT:
+        raise RegimeSourceUnavailable("insufficient_governed_daily_sessions")
+    chosen_sessions = sessions[-DAILY_BAR_COUNT:]
     complete: list[tuple[DailyBar, str]] = []
-    for session in sessions:
-        open_at = datetime.combine(session.session_date, session.open_time, tzinfo=IST)
-        close_at = datetime.combine(session.session_date, session.close_time, tzinfo=IST)
-        expected = [
-            open_at + timedelta(minutes=offset)
-            for offset in range(int((close_at - open_at).total_seconds() // 60))
-        ]
-        if len(expected) != DAILY_MINUTES:
-            continue
-        actual = [selected.get(stamp.astimezone(UTC)) for stamp in expected]
-        if any(row is None for row in actual):
-            continue
-        candles = [row for row in actual if row is not None]
+    for session in chosen_sessions:
+        row = selected.get(session.session_date)
+        if row is None:
+            raise RegimeSourceUnavailable("daily_candle_session_gap_in_history")
         bar = DailyBar(
             trade_date=session.session_date,
-            open=float(candles[0][5]),
-            high=max(float(row[6]) for row in candles),
-            low=min(float(row[7]) for row in candles),
-            close=float(candles[-1][8]),
-            volume=float(sum(int(row[9]) for row in candles)),
+            open=float(row[5]),
+            high=float(row[6]),
+            low=float(row[7]),
+            close=float(row[8]),
+            volume=float(row[9]),
         )
         session_manifest = [
-            [
-                str(row[0]), str(row[1]), str(row[2]), str(row[3]),
-                row[4].isoformat(), _aware(row[10], "daily_candle_recorded_at_invalid").isoformat(),
-                bool(row[11]), bool(row[12]),
-            ]
-            for row in candles
+            str(row[0]), str(row[1]), str(row[2]), str(row[3]),
+            _aware(row[4], "daily_candle_timestamp_invalid").isoformat(),
+            _aware(row[10], "daily_candle_recorded_at_invalid").isoformat(),
+            bool(row[11]), bool(row[12]),
         ]
         complete.append((bar, _sha(session_manifest)))
-    if len(complete) < DAILY_BAR_COUNT or len(sessions) < DAILY_BAR_COUNT:
+    if len(complete) != DAILY_BAR_COUNT:
         raise RegimeSourceUnavailable("insufficient_complete_daily_candle_sessions")
-    # The final 268 governed sessions must all be present. Skipping an
-    # incomplete session would make the classifier's two-close confirmation
-    # and rolling windows span non-consecutive observations.
-    expected_dates = [session.session_date for session in sessions[-DAILY_BAR_COUNT:]]
-    chosen = complete[-DAILY_BAR_COUNT:]
-    if [bar.trade_date for bar, _digest in chosen] != expected_dates:
-        raise RegimeSourceUnavailable("daily_candle_session_gap_in_history")
-    # Never roll back to an older complete day when the latest session has
-    # an interior data gap.
-    expected_latest = sessions[-1].session_date
-    if chosen[-1][0].trade_date != expected_latest:
+    if complete[-1][0].trade_date != chosen_sessions[-1].session_date:
         raise RegimeSourceUnavailable("latest_daily_candle_session_incomplete")
     manifest = _sha(
         {
+            "source": "kite_rest_historical",
+            "origin_kind": "historical_import",
+            "interval": "day",
             "underlying": underlying,
             "as_of": as_of.isoformat(),
             "daily_bar_count": DAILY_BAR_COUNT,
             "instrument_token": instrument_token,
             "sessions": [
                 {"trade_date": bar.trade_date.isoformat(), "source_sha256": digest}
-                for bar, digest in chosen
+                for bar, digest in complete
             ],
         }
     )
-    return [bar for bar, _digest in chosen], manifest
+    return [bar for bar, _digest in complete], manifest
 
 
 def _price_diagnostics(bars: list[DailyBar]) -> tuple[PriceDiagnostics, PriceDiagnostics]:
