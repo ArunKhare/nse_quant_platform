@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from scripts.migration.reconcile_option_stream_analytics import (
     _revision_set_differences,
+    _uses_unified_silver,
 )
 
 
@@ -33,3 +36,16 @@ def test_revision_set_parity_reports_unified_only_and_source_only_rows() -> None
         "target_only_gold_revisions": ["gold-target-only"],
         "source_only_gold_revisions": ["gold-source-only"],
     }
+
+
+
+def test_unified_owner_can_be_the_option_stream_silver_source() -> None:
+    owner = Path("data/medallion/medallion.duckdb")
+
+    assert _uses_unified_silver(owner, owner)
+    assert _uses_unified_silver(
+        Path("data/medallion/../medallion/medallion.duckdb"), owner
+    ) is True
+    assert not _uses_unified_silver(
+        Path("data/medallion/silver/option_stream.duckdb"), owner
+    )
