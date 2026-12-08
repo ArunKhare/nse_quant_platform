@@ -633,9 +633,12 @@ interval-specific Bronze capture sessions and Silver datasets:
   `silver.market_candles_1d`. They are not replaced by 1m aggregation for
   institutional-regime daily price-action history.
 
-The capture runner enforces Kite's 60-calendar-day 1m history window and
-fetches daily history independently in bounded requests (900 calendar days by
-default when a 1m warm-up range is supplied). Only completed bars are journaled.
+The capture runner chunks the requested 1m range into Kite's maximum
+60-calendar-day request windows (this is a per-request limit, not the total
+historical retention period) and fetches daily history independently in
+requests of up to 2,000 calendar days (900 calendar days by default when a 1m
+warm-up range is supplied). Historical requests are paced below three per
+second. Only completed bars are journaled.
 The Medallion owner is the sole Bronze/Silver writer; the Kite capture process
 writes sealed journals, not the owner database. Source sessions, payloads,
 instrument references, clocks and hashes remain independently auditable.
