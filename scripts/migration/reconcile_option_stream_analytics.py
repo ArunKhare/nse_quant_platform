@@ -1,4 +1,4 @@
-"""Read-only semantic replay parity for legacy option-stream Silver/Gold sidecars."""
+"""Read-only option-stream Silver/Gold lineage and semantic parity reconciliation."""
 
 from __future__ import annotations
 
