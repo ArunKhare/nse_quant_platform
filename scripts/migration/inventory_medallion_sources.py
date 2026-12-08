@@ -44,6 +44,25 @@ TIME_COLUMNS = (
 
 LEGACY_SOURCE_CONTRACTS = (
     {
+        "family": "legacy_option_stream_sql_source",
+        "source_table": "main.option_stream",
+        "producer_module": "option_stream_history_migration",
+        "payload_format": "legacy-option-stream-snapshot@1",
+        "origin_kind": "historical_import",
+        "classification": "ENRICHED_LEGACY_SNAPSHOT_NOT_NATIVE_PROVIDER_PAYLOAD",
+        "calculated_fields_policy": "RETAINED_AUDIT_ONLY_RECOMPUTE_IN_MEDALLION",
+        "bronze_target_status": "EXPLICIT_STAGING_DATABASE_ARGUMENT_REQUIRED",
+    },
+    {
+        "family": "legacy_spot_candles_sql_source",
+        "source_table": "main.spot_candles",
+        "producer_module": "legacy_spot_candles_bronze",
+        "payload_format": "legacy-spot-candles-snapshot@1",
+        "origin_kind": "legacy_snapshot",
+        "classification": "RETAINED_LEGACY_CANDLE_SNAPSHOT_NOT_NATIVE_MARKET_TRUTH",
+        "bronze_target_status": "EXPLICIT_TARGET_DATABASE_REQUIRED",
+    },
+    {
         "family": "legacy_daily_rv_bronze",
         "source_table": "main.daily_rv_observations",
         "producer_module": "legacy_daily_rv_bronze",
