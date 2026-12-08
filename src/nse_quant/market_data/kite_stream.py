@@ -819,6 +819,7 @@ def main() -> int:
                 cursor = range_start
                 interval_fetched = 0
                 interval_journaled = 0
+                interval_timestamps: list[datetime] = []
                 seen_timestamps: dict[datetime, str] = {}
                 while cursor < range_end:
                     chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
@@ -867,10 +868,13 @@ def main() -> int:
                         completed_timestamps.append(candle_ts)
                         if interval == "1m" and candle_ts >= hash_window_start:
                             provider_candle_payload_hashes[candle_ts] = payload_hash
+                    interval_timestamps.extend(completed_timestamps)
                     capture_session = (
                         historical_candle_capture if interval == "1m"
                         else historical_daily_candle_capture
                     )
+                    if args.capture_only and capture_session is None:
+                        raise RuntimeError(f"MEDALLION_{interval.upper()}_CANDLE_CAPTURE_UNAVAILABLE")
                     if completed_candles and capture_session is not None:
                         interval_journaled += capture_session.submit_candles(
                             completed_candles,
@@ -891,8 +895,8 @@ def main() -> int:
                         )
                     cursor = chunk_end
                 if interval == "1m":
-                    if completed_timestamps:
-                        last_provider_candle_ts = max(completed_timestamps)
+                    if interval_timestamps:
+                        last_provider_candle_ts = max(interval_timestamps)
                     historical_candle_capture_status = {
                         "status": "JOURNALED" if interval_journaled else "NO_COMPLETED_CANDLES",
                         "interval": interval,
