@@ -197,6 +197,7 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
             payload_format=str(row[8]), origin_kind=str(row[9]),
             envelope_json=str(row[10]), payload=bytes(row[11]), payload_hash=str(row[2]),
         )
+        payload_hash = _sha(bytes(row[11]))
         record = {
             "capture_event_id": row[0],
             "envelope_hash": row[1],
@@ -290,7 +291,6 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
             payload_format=str(row[8]), origin_kind=str(row[9]),
             envelope_json=str(row[10]), payload=bytes(row[11]), payload_hash=str(row[2]),
         )
-        payload_hash = _sha(bytes(row[11]))
         target[key] = {
             "capture_event_id": row[0],
             "envelope_hash": row[1],
