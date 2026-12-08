@@ -97,7 +97,7 @@ The source files are never opened writable. A changed source hash, missing audit
 
 ### 2.3 Cross-family reconciliation
 
-`scripts/migration/reconcile_medallion_source_families.py` combines the read-only option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity, and native IV30 source/target reconciliation. It compares exact Bronze event/envelope/payload identities and migration receipts, verifies source clocks and audit jobs, compares legacy/unified option-stream Silver observations and Gold feature values (excluding only target-specific audit job IDs and wall-clock recording timestamps), and requires bidirectional equality of Silver revision and Gold feature-set revision identities, including no target-only revisions or target Gold orphans. It also verifies native IV30 recording fingerprints and old/new S2 surface replay results.
+`scripts/migration/reconcile_medallion_source_families.py` combines the read-only option-stream Bronze reconciliation, option-stream Silver/Gold semantic parity, and native IV30 source/target reconciliation. It recomputes Bronze capture-event IDs, canonical envelope contents and envelope hashes from the persisted fields, verifies payload hashes and reconstructs each touched ingest-batch fingerprint from its immutable input artifact and ordered event identities, checks migration receipts and source clocks, compares option-stream Silver observations and Gold feature values (excluding only target-specific audit job IDs and wall-clock recording timestamps), and requires bidirectional equality of Silver revision and Gold feature-set revision identities, including no target-only revisions or target Gold orphans. It also verifies native IV30 recording fingerprints and old/new S2 surface replay results.
 
 ```powershell
 uv run python scripts/migration/reconcile_medallion_source_families.py `
@@ -111,7 +111,7 @@ uv run python scripts/migration/reconcile_medallion_source_families.py `
   --output .\data\reports\md02-source-family-reconciliation.json
 ```
 
-The first `--option-stream-source-bronze-db` argument must be the legacy live enriched option-stream Bronze paired with the supplied Silver/Gold sidecars; additional Bronze arguments (for example the historical import sidecar) are included in Bronze-only reconciliation. The analytics parity command checks every Silver revision against that first live Bronze database and the supplied legacy Silver/Gold stores.
+The first `--option-stream-source-bronze-db` argument must be the live enriched option-stream Bronze paired with the selected Silver/Gold evidence; additional Bronze arguments (for example the historical import sidecar) are included in Bronze-only reconciliation. If `silver.option_stream_revisions` is already in the unified owner, pass the owner database as `--option-stream-source-silver-db`. In that mode the analytics check verifies owner Silver audit/lineage against the live Bronze source and compares the retained Gold sidecar against unified Gold; it does not claim an independent legacy-Silver replay. If a genuine legacy Silver sidecar still exists, pass that distinct file instead to obtain legacy-to-unified Silver semantic parity.
 
 A PASS requires all supplied option-stream source events and native IV30 source observations/recordings to have exact target counterparts and accepted receipts. A partial source list is not full inventory acceptance. All supplied source databases must remain unchanged; compare the inventory and reconciliation report hashes and retain the JSON reports as migration evidence.
 
@@ -189,7 +189,7 @@ Run on the supported Windows environment from the repository root:
 
 ```powershell
 uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_legacy_daily_rv_bronze_native.py tests/data_platform/test_legacy_daily_rv_observations_bronze.py tests/data_platform/test_legacy_underlying_iv_observations_bronze.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py -q
-uv run ruff check src/nse_quant/analytics/constant_maturity_inputs.py src/nse_quant/data_platform/research_gold_black76.py src/nse_quant/data_platform/research_gold_black76_store.py src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/research_gold_black76_quack.py src/nse_quant/data_platform/native_iv30_migration.py src/nse_quant/data_platform/medallion_native_option_chain_bronze.py scripts/migration/inventory_medallion_sources.py scripts/migration/migrate_native_iv30_sidecars_to_medallion.py scripts/migration/reconcile_medallion_source_families.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/accept_medallion_migration.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py
+uv run ruff check scripts/migration/reconcile_option_stream_medallion.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/reconcile_medallion_source_families.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/migration/test_option_stream_analytics_reconciliation.py src/nse_quant/analytics/constant_maturity_inputs.py src/nse_quant/data_platform/research_gold_black76.py src/nse_quant/data_platform/research_gold_black76_store.py src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/research_gold_black76_quack.py src/nse_quant/data_platform/native_iv30_migration.py src/nse_quant/data_platform/medallion_native_option_chain_bronze.py scripts/migration/inventory_medallion_sources.py scripts/migration/migrate_native_iv30_sidecars_to_medallion.py scripts/migration/reconcile_medallion_source_families.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/accept_medallion_migration.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py
 uv run mypy
 uv run pytest -q
 git diff --check
@@ -212,3 +212,31 @@ completed implementation scope:
 7. The three legacy RV/IV families (`legacy_daily_rv_bronze`, `legacy_daily_rv_observations_bronze`, `legacy_underlying_iv_observations_bronze`) are explicitly classified. Preserve their `legacy_snapshot` origin and limitations, or retain/quarantine them with a documented disposition. They must not be relabelled as native provider RV/IV truth or made decision-eligible. Any promotion into unified Bronze requires a separately reviewed adapter and exact source-target replay contract.
 
 No sidecar is deleted or redirected by these tools. `sidecar_retirement_authorized=false`, `writer_cutover_authorized=false` and `decision_eligibility_asserted=false` remain invariant. The separate MD-01 soak/backup acceptance and MD-03 Gold/publication work are not silently closed by MD-02.
+
+
+### Option-stream reconciliation verification corrections (2026-12-08)
+
+The Bronze reconciliation now independently recomputes the capture-event
+identity, validates canonical envelope JSON against persisted event fields,
+recomputes the envelope SHA-256 and payload SHA-256, and verifies each touched
+ingest-batch fingerprint against its immutable input artifact and ordered
+first-write event identities. Batches whose full event identity set cannot be
+reconstructed (for example, batches containing exact retries that are not
+represented in first-write event rows) fail closed rather than receiving a
+false PASS.
+
+The analytics reconciliation now supports the configured layout in which
+option-stream Silver is already in the unified owner database. In this mode it
+uses the owner connection for Silver audit/lineage validation and compares
+source Gold against unified Gold. This is explicitly reported as
+`OWNER_SELF_AUDIT_AND_BRONZE_LINEAGE`, not independent legacy Silver parity.
+A distinct retained Silver sidecar continues to use the full
+`LEGACY_TO_UNIFIED_SEMANTIC_PARITY` path. The combined source-family runner
+allows only this one source/owner alias; all other source databases remain
+distinct.
+
+Focused tests were added for event/envelope integrity, batch fingerprint
+recomputation and unified-owner Silver path resolution. These tests and the
+full Windows QA suite must be executed in the operator environment before
+the code changes are considered verified. These changes do not authorize
+sidecar retirement, writer cutover or decision eligibility.
