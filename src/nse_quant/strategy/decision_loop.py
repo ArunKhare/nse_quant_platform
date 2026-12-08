@@ -833,7 +833,13 @@ class DecisionLoop:
             }
 
         snapshot = snapshots[0]
-        if snapshot.ts.astimezone(UTC) > decision_ts:
+        # An explicit as_of is a replay boundary and must reject any snapshot
+        # published after it. In a live cycle, however, the chain is acquired
+        # after run_once starts; comparing its timestamp with the cycle-start
+        # clock would reject every normally timestamped provider response.
+        # For live calls, validate against wall-clock time at acquisition.
+        snapshot_time_reference = decision_ts if as_of is not None else datetime.now(UTC)
+        if snapshot.ts.astimezone(UTC) > snapshot_time_reference:
             return {
                 "status": "future_chain_snapshot",
                 "symbol": symbol,
