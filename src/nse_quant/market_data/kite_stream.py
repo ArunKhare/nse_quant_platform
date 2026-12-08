@@ -821,7 +821,8 @@ def main() -> int:
                 while cursor < range_end:
                     chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
                     if last_historical_request_at is not None:
-                        wait_seconds = HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS - (time.monotonic() - last_historical_request_at)
+                        elapsed = time.monotonic() - last_historical_request_at
+                        wait_seconds = HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS - elapsed
                         if wait_seconds > 0:
                             time.sleep(wait_seconds)
                     last_historical_request_at = time.monotonic()
