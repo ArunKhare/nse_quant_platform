@@ -1934,6 +1934,35 @@ class DecisionLoop:
                 reason="regime_not_in_configured_allowlist",
             )
 
+        if isinstance(regime_policy, dict) and regime_policy.get("selection_status") == "STALE":
+            # A stale research selection may use bounded static profile limits,
+            # but only after the canonical regime and profile allowlist checks
+            # above and after validating the stale policy's canonical keys.
+            fallback_policy = {**regime_policy, "selection_status": "READY"}
+            fallback_rejection = canonical_risk_rejection(current_regime, fallback_policy)
+            if fallback_rejection is None:
+                configured_limits = self.settings.get_effective_risk_settings("iron_condor_monitor")
+                return RegimeRiskLimits(
+                    regime=current_regime,
+                    allowed=True,
+                    max_lots_per_order=int(configured_limits.max_lots_per_order),
+                    max_open_positions=int(configured_limits.max_open_positions),
+                    max_notional_exposure=float(configured_limits.max_notional_exposure),
+                    max_portfolio_vega=float(configured_limits.max_portfolio_vega),
+                    max_daily_loss=float(configured_limits.max_daily_loss),
+                    reason="STATIC_CONFIGURED_FALLBACK",
+                )
+            return RegimeRiskLimits(
+                regime=current_regime,
+                allowed=False,
+                max_lots_per_order=0,
+                max_open_positions=0,
+                max_notional_exposure=0.0,
+                max_portfolio_vega=0.0,
+                max_daily_loss=0.0,
+                reason=fallback_rejection,
+            )
+
         if (
             not isinstance(regime_policy, dict)
             or regime_policy.get("selection_status") != "READY"
