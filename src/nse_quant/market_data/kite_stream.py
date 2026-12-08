@@ -37,8 +37,6 @@ from nse_quant.data_platform.live_option_stream_bronze import (
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
-HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS = 0.34
-
 from ..core.settings import get_settings
 from ..core.trading_calendar import NSETradingCalendar
 from ..features.feature_store import FeatureStore
@@ -64,6 +62,8 @@ from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, 
 from ..ops.paper_loop_lock import OperationalProcessLock
 from ..ops.redis_heartbeat import RedisProcessHeartbeatWorker
 from ..persistence.store_factory import open_market_data_store
+
+HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS = 0.34
 
 
 class _CaptureIntakeSubmitter(Protocol):
@@ -879,7 +879,7 @@ def main() -> int:
                             and previous_chunk_boundary is not None
                             and candle_ts == previous_chunk_boundary[0]
                         ):
-                                previous_hash = previous_chunk_boundary[1]
+                            previous_hash = previous_chunk_boundary[1]
                         if previous_hash is not None:
                             if previous_hash != payload_hash:
                                 raise ValueError("KITE_HISTORICAL_CANDLE_CHUNK_BOUNDARY_CONFLICT")
