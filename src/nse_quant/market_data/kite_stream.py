@@ -42,6 +42,8 @@ from ..features.feature_store import FeatureStore
 from ..market_data.decision_event_transport import DecisionEventPublisher
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
+
+HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS = 0.34
 from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,
@@ -819,7 +821,7 @@ def main() -> int:
                 while cursor < range_end:
                     chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
                     if last_historical_request_at is not None:
-                        wait_seconds = 0.34 - (time.monotonic() - last_historical_request_at)
+                        wait_seconds = HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS - (time.monotonic() - last_historical_request_at)
                         if wait_seconds > 0:
                             time.sleep(wait_seconds)
                     last_historical_request_at = time.monotonic()
