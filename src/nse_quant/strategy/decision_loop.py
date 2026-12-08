@@ -1934,7 +1934,6 @@ class DecisionLoop:
                 reason="regime_not_in_configured_allowlist",
             )
 
-        configured_limits = self.settings.get_effective_risk_settings("iron_condor_monitor")
         if (
             not isinstance(regime_policy, dict)
             or regime_policy.get("selection_status") != "READY"
