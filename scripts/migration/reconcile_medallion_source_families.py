@@ -42,19 +42,37 @@ def main(argv: list[str] | None = None) -> int:
     option_bronze_paths = list(
         dict.fromkeys(path.resolve() for path in raw_option_bronze_paths)
     )
+    source_silver_path = args.option_stream_source_silver_db.expanduser()
+    source_gold_path = args.option_stream_source_gold_db.expanduser()
+    native_bronze_path = args.native_iv30_source_bronze_db.expanduser()
+    native_silver_path = args.native_iv30_source_silver_db.expanduser()
+    owner_path = args.owner_db.expanduser()
     sources = [
         *option_bronze_paths,
-        args.option_stream_source_silver_db.expanduser(),
-        args.option_stream_source_gold_db.expanduser(),
-        args.native_iv30_source_bronze_db.expanduser(),
-        args.native_iv30_source_silver_db.expanduser(),
-        args.owner_db.expanduser(),
+        source_silver_path,
+        source_gold_path,
+        native_bronze_path,
+        native_silver_path,
+        owner_path,
     ]
     if any(path.is_symlink() or not path.is_file() for path in sources):
         parser.error("Every source and owner database must exist as a regular non-symlink file")
     resolved = [path.resolve() for path in sources]
-    if len(set(resolved)) != len(resolved):
-        parser.error("Every source database and the unified owner database must be distinct")
+    resolved_owner = owner_path.resolve()
+    # Option-stream Silver may already be owned by the unified database. All
+    # other source stores remain distinct and are reconciled independently.
+    unique_sources = [
+        path for path in resolved
+        if path != resolved_owner or path is owner_path.resolve()
+    ]
+    normalized_unique = [
+        path for index, path in enumerate(resolved)
+        if index != 1 or path != resolved_owner
+    ]
+    if len(set(normalized_unique)) != len(normalized_unique):
+        parser.error(
+            "Source databases must be distinct; option-stream Silver may equal --owner-db"
+        )
     output = args.output.expanduser()
     if output.is_symlink() or output.resolve() in set(resolved):
         parser.error("Output must be a separate non-symlink path")
