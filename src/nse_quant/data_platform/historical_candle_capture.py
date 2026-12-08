@@ -12,8 +12,9 @@ import json
 import time
 from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 import duckdb
 
