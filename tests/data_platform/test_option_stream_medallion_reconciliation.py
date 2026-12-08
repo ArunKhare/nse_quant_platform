@@ -4,10 +4,10 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
-from typing import Any
 
 from scripts.migration import reconcile_option_stream_medallion as reconciliation
 
