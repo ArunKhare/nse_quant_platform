@@ -23,6 +23,7 @@ from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     encode_historical_candle,
+    iter_historical_candle_ranges,
 )
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
@@ -813,7 +814,6 @@ def main() -> int:
             last_historical_request_at: float | None = None
             for interval, (range_start, range_end) in warmup_ranges.items():
                 max_chunk_days = 60 if interval == "1m" else 2000
-                cursor = range_start
                 interval_fetched = 0
                 interval_journaled = 0
                 chunk_count = 0
@@ -822,8 +822,11 @@ def main() -> int:
                 first_interval_timestamp: datetime | None = None
                 latest_interval_timestamp: datetime | None = None
                 previous_chunk_boundary: tuple[datetime, str] | None = None
-                while cursor < range_end:
-                    chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
+                for cursor, chunk_end in iter_historical_candle_ranges(
+                    range_start,
+                    range_end,
+                    max_days=max_chunk_days,
+                ):
                     chunk_count += 1
                     if last_historical_request_at is not None:
                         elapsed = time.monotonic() - last_historical_request_at
@@ -921,7 +924,6 @@ def main() -> int:
                             f"{cursor.isoformat()} -> {chunk_end.isoformat()}: "
                             f"fetched={len(candles)} persisted={persisted}"
                         )
-                    cursor = chunk_end
                 if interval == "1m":
                     if latest_interval_timestamp is not None:
                         last_provider_candle_ts = latest_interval_timestamp
