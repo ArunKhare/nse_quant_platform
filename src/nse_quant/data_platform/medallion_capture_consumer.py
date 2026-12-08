@@ -70,6 +70,9 @@ from nse_quant.data_platform.medallion_market_candles import (
     initialize_market_candles_silver,
     normalize_historical_candle_session,
 )
+from nse_quant.data_platform.medallion_market_daily_candles import (
+    normalize_historical_daily_candle_session,
+)
 from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     initialize_multi_timeframe_gold,
@@ -522,13 +525,35 @@ class MedallionCaptureConsumer:
                     code_revision=self.code_revision,
                 )
             elif conflicts[0] == 0 and session_source == "kite_rest_historical":
-                silver_result = normalize_historical_candle_session(
-                    conn,
-                    capture_session_id=session_id,
-                    parent_job_id=parent,
-                    actor_id=self.actor,
-                    code_revision=self.code_revision,
-                )
+                intervals = {
+                    row[0]
+                    for row in conn.execute(
+                        """
+                        SELECT DISTINCT json_extract_string(CAST(payload AS VARCHAR), '$.interval')
+                        FROM "bronze"."event_variants"
+                        WHERE capture_session_id=? AND source=?
+                        """,
+                        [session_id, session_source],
+                    ).fetchall()
+                }
+                if intervals == {"1m"}:
+                    silver_result = normalize_historical_candle_session(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=parent,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                    )
+                elif intervals == {"day"}:
+                    silver_result = normalize_historical_daily_candle_session(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=parent,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                    )
+                else:
+                    raise CaptureFailure("HISTORICAL_CANDLE_SESSION_INTERVAL_MIXED_OR_UNSUPPORTED")
             result: dict[str, object] = {
                 "status": status,
                 "session_id": session_id,
