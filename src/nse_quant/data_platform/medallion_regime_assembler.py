@@ -289,6 +289,8 @@ def _daily_bars(
 
     selected: dict[date, tuple[Any, ...]] = {}
     for session_date, variants in revisions.items():
+        if len({row[4] for row in variants}) != 1:
+            raise RegimeSourceUnavailable("daily_candle_session_timestamp_conflict")
         latest_recorded = max(_aware(row[10], "daily_candle_recorded_at_invalid") for row in variants)
         latest = [
             row for row in variants
