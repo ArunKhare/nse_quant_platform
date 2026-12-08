@@ -37,6 +37,8 @@ from nse_quant.data_platform.live_option_stream_bronze import (
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
+HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS = 0.34
+
 from ..core.settings import get_settings
 from ..core.trading_calendar import NSETradingCalendar
 from ..features.feature_store import FeatureStore
@@ -44,7 +46,6 @@ from ..market_data.decision_event_transport import DecisionEventPublisher
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
 
-HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS = 0.34
 from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,
