@@ -106,19 +106,24 @@ def reconcile(legacy_path: Path, medallion_path: Path,
             if missing_columns:
                 raise ValueError(f"TARGET_SCHEMA_MISMATCH:{table}:{missing_columns!r}")
             query = f"""
-                WITH target_rows AS (
-                    SELECT instrument_token, symbol, "interval", candle_ts,
-                           open, high, low, close, volume, oi,
+                WITH legacy_rows AS (
+                    SELECT * FROM legacy_db.main.spot_candles WHERE "interval"=?
+                ),
+                legacy_instruments AS (
+                    SELECT DISTINCT instrument_token FROM legacy_rows
+                ),
+                target_rows AS (
+                    SELECT t.instrument_token, t.symbol, t."interval", t.candle_ts,
+                           t.open, t.high, t.low, t.close, t.volume, t.oi,
                            count(*) OVER (
-                             PARTITION BY instrument_token, "interval", candle_ts
+                             PARTITION BY t.instrument_token, t."interval", t.candle_ts
                            ) AS revision_count
-                    FROM {table} WHERE "interval"=?
+                    FROM {table} t
+                    JOIN legacy_instruments i USING (instrument_token)
+                    WHERE t."interval"=?
                 ),
                 unique_target AS (
                     SELECT * FROM target_rows WHERE revision_count=1
-                ),
-                legacy_rows AS (
-                    SELECT * FROM legacy_db.main.spot_candles WHERE "interval"=?
                 )
                 SELECT
                   (SELECT count(*) FROM legacy_rows),
@@ -151,7 +156,7 @@ def reconcile(legacy_path: Path, medallion_path: Path,
                     ON l.instrument_token=t.instrument_token AND l.ts=t.candle_ts
                     WHERE l.instrument_token IS NULL)
             """
-            row = conn.execute(query, [target_interval, legacy_interval]).fetchone()
+            row = conn.execute(query, [legacy_interval, target_interval]).fetchone()
             (legacy_count, target_count, ambiguous, key_matches, exact, mismatches,
              missing, target_only) = row
             status = "PASS" if not any((ambiguous, mismatches, missing, target_only)) \
