@@ -76,7 +76,8 @@ fallback for the institutional-regime daily source.
   total-history limit. The runner fetches the requested 1m range in consecutive
   60-day chunks, subject to instrument-specific historical availability.
 - Daily history is requested independently and can be fetched in chunks of up
-  to 2,000 calendar days per request.
+  to 2,000 calendar days per request. Daily requests use exchange-local
+  date-only bounds; minute requests retain exchange-local date-time bounds.
 - Historical requests are paced below three requests per second to stay within
   Kite's documented/community-published historical API rate guidance.
 - When `--warmup-from` and `--warmup-to` are supplied without daily range
