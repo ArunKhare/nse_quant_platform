@@ -76,3 +76,65 @@ def test_capture_provider_candles_writes_audited_historical_session(tmp_path: Pa
     assert record["origin_kind"] == "historical_import"
     assert record["payload_format"] == PAYLOAD_FORMAT
     assert record["instrument_ref"] == "NSE:NIFTY:256265:1m"
+
+
+
+def test_encode_preserves_provider_daily_candle_identity_and_ist_timestamp():
+    candle = {
+        "date": datetime(2026, 11, 30),
+        "open": 100.0,
+        "high": 102.0,
+        "low": 99.0,
+        "close": 101.0,
+        "volume": 1250,
+        "oi": 0,
+        "symbol": "NIFTY",
+        "interval": "day",
+        "instrument_token": 256265,
+    }
+    payload, exchange_ts, instrument_ref = encode_historical_candle(
+        candle,
+        expected_symbol="NIFTY",
+        expected_instrument_token=256265,
+        expected_interval="day",
+    )
+    decoded = json.loads(payload)
+    assert decoded["interval"] == "day"
+    assert decoded["close"] == 101.0
+    assert instrument_ref == "NSE:NIFTY:256265:day"
+    assert exchange_ts.tzinfo is not None
+
+
+def test_capture_provider_daily_candles_writes_separate_interval_session(tmp_path: Path):
+    candle = {
+        "date": datetime(2026, 11, 30),
+        "open": 100.0,
+        "high": 102.0,
+        "low": 99.0,
+        "close": 101.0,
+        "volume": 1250,
+        "oi": 0,
+        "symbol": "NIFTY",
+        "interval": "day",
+        "instrument_token": 256265,
+    }
+    result = capture_provider_candles(
+        journal_root=tmp_path / "journals",
+        session_id="historical-daily-session-1",
+        candles=[candle],
+        symbol="NIFTY",
+        instrument_token=256265,
+        actor_id="kite_stream",
+        code_revision="test-revision",
+        interval="day",
+    )
+    assert result["status"] == "CLOSED"
+    assert result["record_count"] == 1
+    session = tmp_path / "journals" / "historical-daily-session-1"
+    segments = verify_sealed_session(session)
+    assert len(segments) == 1
+    record = json.loads(segments[0].path.read_text().splitlines()[0])
+    assert record["source"] == "kite_rest_historical"
+    assert record["origin_kind"] == "historical_import"
+    assert record["instrument_ref"] == "NSE:NIFTY:256265:day"
+    assert json.loads(record["payload"])["interval"] == "day"
