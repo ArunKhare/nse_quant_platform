@@ -16,17 +16,17 @@ def _fixture(tmp_path: Path):
         "native_iv30_silver": tmp_path / "silver.duckdb",
         "black76_gold": tmp_path / "owner.duckdb",
     }
-    for family, path in stores.items():
-        path.write_bytes(family.encode())
+    for family, store_path in stores.items():
+        store_path.write_bytes(family.encode())
     entries = []
     for family in DEFAULT_REQUIRED:
-        path = stores.get(family)
-        if path is None:
+        candidate_path = stores.get(family)
+        if candidate_path is None:
             entries.append({"family": family, "path": str(tmp_path / family),
                             "status": "NO_SOURCE_ROWS_CONFIRMED", "writer_lock_status": "NOT_APPLICABLE"})
         else:
-            entries.append({"family": family, "path": str(path.resolve()), "status": "INSPECTED",
-                            "file_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            entries.append({"family": family, "path": str(candidate_path.resolve()), "status": "INSPECTED",
+                            "file_sha256": hashlib.sha256(candidate_path.read_bytes()).hexdigest(),
                             "writer_lock_status": "NOT_HELD"})
     report = {
         "schema_version": "medallion-source-inventory@1",
