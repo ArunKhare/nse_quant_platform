@@ -84,7 +84,7 @@ def test_reconciliation_fails_closed_on_missing_canonical_dataset(tmp_path: Path
     legacy, owner = _databases(tmp_path)
     with duckdb.connect(str(owner)) as conn:
         conn.execute("DROP TABLE silver.market_candles_1m")
-    with pytest.raises(ValueError, match="TARGET_SCHEMA_MISMATCH"):
+    with pytest.raises(ValueError, match="TARGET_DATASET_NOT_FOUND"):
         reconcile(legacy, owner, {"1minute": "1m"})
 
 
