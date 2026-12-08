@@ -566,12 +566,6 @@ def main() -> int:
         if daily_warmup_from is None and warmup_to is not None:
             daily_warmup_to = warmup_to
             daily_warmup_from = daily_warmup_to - timedelta(days=900)
-        if warmup_from is not None and warmup_to is not None:
-            latest_1m_start = datetime.now(warmup_to.tzinfo) - timedelta(days=60)
-            if warmup_from < latest_1m_start:
-                raise ValueError(
-                    "KITE_1M_HISTORICAL_RETENTION_LIMIT_60_DAYS; use daily warm-up for longer history"
-                )
         warmup_requested = warmup_from is not None or daily_warmup_from is not None
 
         is_index = candidate.underlying in set(settings.market_data.index_symbols)
@@ -814,6 +808,7 @@ def main() -> int:
                 warmup_ranges["1m"] = (warmup_from, warmup_to)
             if daily_warmup_from is not None and daily_warmup_to is not None:
                 warmup_ranges["day"] = (daily_warmup_from, daily_warmup_to)
+            last_historical_request_at: float | None = None
             for interval, (range_start, range_end) in warmup_ranges.items():
                 max_chunk_days = 60 if interval == "1m" else 2000
                 cursor = range_start
@@ -823,6 +818,11 @@ def main() -> int:
                 seen_timestamps: dict[datetime, str] = {}
                 while cursor < range_end:
                     chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
+                    if last_historical_request_at is not None:
+                        wait_seconds = 0.34 - (time.monotonic() - last_historical_request_at)
+                        if wait_seconds > 0:
+                            time.sleep(wait_seconds)
+                    last_historical_request_at = time.monotonic()
                     candles = historical_provider.get_historical_candles(
                         symbol=provider.underlying,
                         interval=interval,
