@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_india_vix_history, native_surface_recording
+from nse_quant.data_platform.medallion_market_daily_candles import VERSION as DAILY_CANDLE_SILVER_VERSION
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.research.institutional_regime_price_action_v5 import (
     DailyBar,
@@ -268,6 +269,21 @@ def _daily_bars(
             or source_document.get("close") != close
         ):
             raise RegimeSourceUnavailable("daily_candle_source_projection_mismatch")
+        expected_source_id = _sha(
+            [
+                "kite_rest_historical",
+                "NSE",
+                underlying,
+                instrument_token,
+                "day",
+                stamp.isoformat(),
+            ]
+        )
+        expected_revision_id = _sha(
+            [DAILY_CANDLE_SILVER_VERSION, expected_source_id, payload_hash]
+        )
+        if source_id != expected_source_id or revision_id != expected_revision_id:
+            raise RegimeSourceUnavailable("daily_candle_source_identity_mismatch")
         session_date = stamp.astimezone(IST).date()
         revisions[session_date].append(row)
 
