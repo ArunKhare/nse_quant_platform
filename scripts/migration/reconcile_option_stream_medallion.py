@@ -47,6 +47,112 @@ def _json_bytes(value: object) -> bytes:
     ).encode("utf-8")
 
 
+
+def _instant(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not hasattr(value, "tzinfo") or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("BRONZE_TIMESTAMP_NOT_TIMEZONE_AWARE")
+    return value.astimezone(UTC).isoformat()
+
+
+def _validate_event_integrity(
+    *,
+    capture_event_id: str,
+    envelope_hash: str,
+    source: str,
+    capture_session_id: str,
+    source_record_id: str,
+    received_at: Any,
+    exchange_ts: Any,
+    payload_format: str,
+    origin_kind: str,
+    envelope_json: str,
+    payload: bytes,
+    payload_hash: str,
+) -> None:
+    payload_digest = _sha(payload)
+    if payload_hash != payload_digest:
+        raise ValueError(f"BRONZE_PAYLOAD_HASH_INVALID:{capture_event_id}")
+    expected_event_id = _sha(
+        _json_bytes([source, capture_session_id, source_record_id])
+    )
+    if capture_event_id != expected_event_id:
+        raise ValueError(f"BRONZE_CAPTURE_EVENT_ID_INVALID:{capture_event_id}")
+    expected_envelope = {
+        "envelope_version": 1,
+        "source": source,
+        "capture_session_id": capture_session_id,
+        "source_record_id": source_record_id,
+        "received_at": _instant(received_at),
+        "payload_hash": payload_digest,
+        "payload_format": payload_format,
+        "origin_kind": origin_kind,
+        "exchange_ts": _instant(exchange_ts),
+        "provider_event_id": None,
+        "instrument_ref": None,
+    }
+    expected_json = json.dumps(
+        expected_envelope, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    if envelope_json != expected_json:
+        raise ValueError(f"BRONZE_ENVELOPE_CONTENT_INVALID:{capture_event_id}")
+    if envelope_hash != _sha(envelope_json.encode("utf-8")):
+        raise ValueError(f"BRONZE_ENVELOPE_HASH_INVALID:{capture_event_id}")
+
+
+def _verify_batch_fingerprints(
+    conn: duckdb.DuckDBPyConnection, batch_keys: set[str], *, label: str
+) -> None:
+    for batch_key in sorted(batch_keys):
+        batch = conn.execute(
+            """
+            SELECT batch_fingerprint, input_file_hash, input_events,
+                   inserted_variants, exact_retries, conflict_variants
+            FROM bronze.ingest_batches WHERE batch_key=?
+            """,
+            [batch_key],
+        ).fetchone()
+        if batch is None:
+            raise ValueError(f"{label}_BATCH_MISSING:{batch_key}")
+        artifact = conn.execute(
+            "SELECT artifact_bytes FROM bronze.input_artifacts WHERE artifact_hash=?",
+            [batch[1]],
+        ).fetchone()
+        if artifact is None:
+            raise ValueError(f"{label}_BATCH_ARTIFACT_MISSING:{batch_key}")
+        artifact_bytes = bytes(artifact[0])
+        artifact_hash = _sha(artifact_bytes)
+        if artifact_hash != batch[1]:
+            raise ValueError(f"{label}_BATCH_ARTIFACT_HASH_INVALID:{batch_key}")
+        event_rows = conn.execute(
+            """
+            SELECT capture_event_id, envelope_hash
+            FROM bronze.event_variants
+            WHERE first_batch_key=?
+            ORDER BY ingest_sequence, capture_event_id, envelope_hash
+            """,
+            [batch_key],
+        ).fetchall()
+        if int(batch[2]) != len(event_rows):
+            raise ValueError(f"{label}_BATCH_EVENT_SET_INCOMPLETE:{batch_key}")
+        if int(batch[3]) + int(batch[4]) + int(batch[5]) != int(batch[2]):
+            raise ValueError(f"{label}_BATCH_ACCOUNTING_INVALID:{batch_key}")
+        expected = _sha(
+            json.dumps(
+                {
+                    "input_file_hash": artifact_hash,
+                    "events": [(row[0], row[1]) for row in event_rows],
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("utf-8")
+        )
+        if expected != batch[0]:
+            raise ValueError(f"{label}_BATCH_FINGERPRINT_INVALID:{batch_key}")
+
+
 def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError(f"OPTION_STREAM_SOURCE_BRONZE_NOT_FOUND:{path}")
@@ -67,12 +173,19 @@ def _read_inventory(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
             """,
             [LIVE_SOURCE, LIVE_FORMAT, HISTORICAL_SOURCE, HISTORICAL_FORMAT],
         ).fetchall()
+    batch_keys = {str(row[16]) for row in rows}
+    _verify_batch_fingerprints(conn, batch_keys, label="SOURCE")
     inventory: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         key = (str(row[0]), str(row[1]))
+        _validate_event_integrity(
+            capture_event_id=str(row[0]), envelope_hash=str(row[1]),
+            source=str(row[3]), capture_session_id=str(row[4]),
+            source_record_id=str(row[5]), received_at=row[6], exchange_ts=row[7],
+            payload_format=str(row[8]), origin_kind=str(row[9]),
+            envelope_json=str(row[10]), payload=bytes(row[11]), payload_hash=str(row[2]),
+        )
         payload_hash = _sha(bytes(row[11]))
-        if row[2] != payload_hash:
-            raise ValueError(f"SOURCE_BRONZE_PAYLOAD_HASH_INVALID:{key[0]}:{key[1]}")
         record = {
             "capture_event_id": row[0],
             "envelope_hash": row[1],
@@ -120,6 +233,10 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
             """,
             [LIVE_SOURCE, LIVE_FORMAT, HISTORICAL_SOURCE, HISTORICAL_FORMAT],
         ).fetchall()
+        target_batch_keys = {
+            str(row[16]) for row in rows
+        }
+        _verify_batch_fingerprints(conn, target_batch_keys, label="TARGET")
         receipts: dict[tuple[str, str], dict[str, Any]] = {}
         for table in (
             "option_stream_bronze_migrations",
@@ -155,9 +272,14 @@ def _read_target(path: Path) -> tuple[dict[tuple[str, str], dict[str, Any]], dic
     target: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
         key = (str(row[0]), str(row[1]))
+        _validate_event_integrity(
+            capture_event_id=str(row[0]), envelope_hash=str(row[1]),
+            source=str(row[3]), capture_session_id=str(row[4]),
+            source_record_id=str(row[5]), received_at=row[6], exchange_ts=row[7],
+            payload_format=str(row[8]), origin_kind=str(row[9]),
+            envelope_json=str(row[10]), payload=bytes(row[11]), payload_hash=str(row[2]),
+        )
         payload_hash = _sha(bytes(row[11]))
-        if row[2] != payload_hash:
-            raise ValueError(f"UNIFIED_BRONZE_PAYLOAD_HASH_INVALID:{key[0]}:{key[1]}")
         target[key] = {
             "capture_event_id": row[0],
             "envelope_hash": row[1],
