@@ -191,7 +191,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--legacy-db", type=Path, required=True)
     parser.add_argument("--medallion-db", type=Path, required=True)
-    parser.add_argument("--interval-map", action="append", default=[], metavar="LEGACY=1m|1d")
+    parser.add_argument("--interval-map", action="append", default=[], metavar="LEGACY=1m")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = reconcile(args.legacy_db, args.medallion_db,
