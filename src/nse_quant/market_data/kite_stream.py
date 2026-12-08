@@ -816,10 +816,15 @@ def main() -> int:
                 cursor = range_start
                 interval_fetched = 0
                 interval_journaled = 0
+                chunk_count = 0
+                empty_chunks = 0
+                chunks_without_completed_bars = 0
+                first_interval_timestamp: datetime | None = None
                 latest_interval_timestamp: datetime | None = None
                 previous_chunk_boundary: tuple[datetime, str] | None = None
                 while cursor < range_end:
                     chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
+                    chunk_count += 1
                     if last_historical_request_at is not None:
                         elapsed = time.monotonic() - last_historical_request_at
                         wait_seconds = HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS - elapsed
@@ -833,6 +838,8 @@ def main() -> int:
                         to_dt=chunk_end.astimezone(IST),
                     )
                     interval_fetched += len(candles)
+                    if not candles:
+                        empty_chunks += 1
                     completed_candles: list[dict[str, Any]] = []
                     completed_timestamps: list[datetime] = []
                     chunk_seen_timestamps: dict[datetime, str] = {}
@@ -876,9 +883,14 @@ def main() -> int:
                         if interval == "1m" and candle_ts >= hash_window_start:
                             provider_candle_payload_hashes[candle_ts] = payload_hash
                     if completed_timestamps:
+                        first_in_chunk = min(completed_timestamps)
                         latest_in_chunk = max(completed_timestamps)
+                        if first_interval_timestamp is None or first_in_chunk < first_interval_timestamp:
+                            first_interval_timestamp = first_in_chunk
                         if latest_interval_timestamp is None or latest_in_chunk > latest_interval_timestamp:
                             latest_interval_timestamp = latest_in_chunk
+                    else:
+                        chunks_without_completed_bars += 1
                     if chunk_seen_timestamps:
                         boundary_timestamp = max(chunk_seen_timestamps)
                         previous_chunk_boundary = (
@@ -916,7 +928,21 @@ def main() -> int:
                     historical_candle_capture_status = {
                         "status": "JOURNALED" if interval_journaled else "NO_COMPLETED_CANDLES",
                         "interval": interval,
+                        "requested_from": range_start.isoformat(),
+                        "requested_to": range_end.isoformat(),
+                        "chunks_requested": chunk_count,
+                        "empty_chunks": empty_chunks,
+                        "chunks_without_completed_bars": chunks_without_completed_bars,
                         "fetched": interval_fetched,
+                        "warmup_journaled": interval_journaled,
+                        "first_candle_at": (
+                            first_interval_timestamp.isoformat()
+                            if first_interval_timestamp is not None else None
+                        ),
+                        "last_candle_at": (
+                            latest_interval_timestamp.isoformat()
+                            if latest_interval_timestamp is not None else None
+                        ),
                         "submitted": historical_candle_capture.submitted_count
                         if historical_candle_capture is not None else 0,
                         "decision_eligibility_asserted": False,
@@ -925,7 +951,21 @@ def main() -> int:
                     historical_daily_candle_capture_status = {
                         "status": "JOURNALED" if interval_journaled else "NO_COMPLETED_CANDLES",
                         "interval": interval,
+                        "requested_from": range_start.isoformat(),
+                        "requested_to": range_end.isoformat(),
+                        "chunks_requested": chunk_count,
+                        "empty_chunks": empty_chunks,
+                        "chunks_without_completed_bars": chunks_without_completed_bars,
                         "fetched": interval_fetched,
+                        "warmup_journaled": interval_journaled,
+                        "first_candle_at": (
+                            first_interval_timestamp.isoformat()
+                            if first_interval_timestamp is not None else None
+                        ),
+                        "last_candle_at": (
+                            latest_interval_timestamp.isoformat()
+                            if latest_interval_timestamp is not None else None
+                        ),
                         "submitted": historical_daily_candle_capture.submitted_count
                         if historical_daily_candle_capture is not None else 0,
                         "decision_eligibility_asserted": False,
@@ -1445,6 +1485,7 @@ def main() -> int:
                         candle_capture_clean = False
                         print("Historical candle capture shutdown failed:", type(exc).__name__)
                     historical_candle_capture_status = {
+                        **historical_candle_capture_status,
                         "status": "CLOSED" if candle_capture_clean else "FAILED",
                         "session_id": historical_candle_capture.session_id,
                         "submitted": historical_candle_capture.submitted_count,
@@ -1461,6 +1502,7 @@ def main() -> int:
                         daily_capture_clean = False
                         print("Historical daily candle capture shutdown failed:", type(exc).__name__)
                     historical_daily_candle_capture_status = {
+                        **historical_daily_candle_capture_status,
                         "status": "CLOSED" if daily_capture_clean else "FAILED",
                         "session_id": historical_daily_candle_capture.session_id,
                         "submitted": historical_daily_candle_capture.submitted_count,
