@@ -11,9 +11,9 @@ import hashlib
 import json
 import time
 from contextlib import suppress
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import duckdb
 
@@ -24,6 +24,30 @@ from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 PAYLOAD_FORMAT = "kite_historical_candle_json@1"
 SOURCE = "kite_rest_historical"
 ORIGIN_KIND = "historical_import"
+
+
+def iter_historical_candle_ranges(
+    start: datetime,
+    end: datetime,
+    *,
+    max_days: int,
+) -> Iterator[tuple[datetime, datetime]]:
+    """Yield contiguous, non-overlapping request windows within the provider limit."""
+    if (
+        start.tzinfo is None
+        or start.utcoffset() is None
+        or end.tzinfo is None
+        or end.utcoffset() is None
+        or end <= start
+        or type(max_days) is not int
+        or max_days <= 0
+    ):
+        raise ValueError("HISTORICAL_CANDLE_RANGE_INVALID")
+    cursor = start
+    while cursor < end:
+        chunk_end = min(cursor + timedelta(days=max_days), end)
+        yield cursor, chunk_end
+        cursor = chunk_end
 
 
 def _json_default(value: object) -> str:
