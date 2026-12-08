@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from datetime import datetime
 from pathlib import Path
@@ -137,4 +138,4 @@ def test_capture_provider_daily_candles_writes_separate_interval_session(tmp_pat
     assert record["source"] == "kite_rest_historical"
     assert record["origin_kind"] == "historical_import"
     assert record["instrument_ref"] == "NSE:NIFTY:256265:day"
-    assert json.loads(record["payload"])["interval"] == "day"
+    assert json.loads(base64.b64decode(record["payload_base64"]))["interval"] == "day"
