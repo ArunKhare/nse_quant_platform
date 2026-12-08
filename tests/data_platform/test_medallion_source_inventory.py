@@ -272,6 +272,23 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     contracts = {
         item["family"]: item for item in legacy["legacy_source_contracts"]
     }
+    option_stream = contracts["legacy_option_stream_sql_source"]
+    assert option_stream["source_table"] == "main.option_stream"
+    assert option_stream["source_table_status"] == "INSPECTED"
+    assert option_stream["source_tables_observed"][0]["row_count"] == 0
+    assert option_stream["payload_format"] == "legacy-option-stream-snapshot@1"
+    assert option_stream["origin_kind"] == "historical_import"
+    assert option_stream["calculated_fields_policy"] == (
+        "RETAINED_AUDIT_ONLY_RECOMPUTE_IN_MEDALLION"
+    )
+
+    spot_candles = contracts["legacy_spot_candles_sql_source"]
+    assert spot_candles["source_table"] == "main.spot_candles"
+    assert spot_candles["source_table_status"] == "INSPECTED"
+    assert spot_candles["source_tables_observed"][0]["row_count"] == 0
+    assert spot_candles["payload_format"] == "legacy-spot-candles-snapshot@1"
+    assert spot_candles["origin_kind"] == "legacy_snapshot"
+
     iv = contracts["legacy_underlying_iv_observations_bronze"]
     assert iv["source_table"] == "main.underlying_iv_observations"
     assert iv["source_table_status"] == "INSPECTED"
