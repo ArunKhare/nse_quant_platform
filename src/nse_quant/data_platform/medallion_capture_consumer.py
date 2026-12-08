@@ -525,26 +525,17 @@ class MedallionCaptureConsumer:
                     code_revision=self.code_revision,
                 )
             elif conflicts[0] == 0 and session_source == "kite_rest_historical":
+                candle_payloads = conn.execute(
+                    'SELECT payload FROM "bronze"."event_variants" '
+                    "WHERE capture_session_id=? AND source=? AND payload_format=? "
+                    "ORDER BY ingest_sequence",
+                    [session_id, session_source, "kite_historical_candle_json@1"],
+                ).fetchall()
                 intervals = {
-                    row[0]
-                    for row in conn.execute(
-                        """
-                        SELECT DISTINCT json_extract_string(decode(payload), '$.interval')
-                        FROM "bronze"."event_variants"
-                        WHERE capture_session_id=? AND source=?
-                        """,
-                        [session_id, session_source],
-                    ).fetchall()
+                    json.loads(bytes(row[0])).get("interval")
+                    for row in candle_payloads
                 }
-                if intervals == {"1m"}:
-                    silver_result = normalize_historical_candle_session(
-                        conn,
-                        capture_session_id=session_id,
-                        parent_job_id=parent,
-                        actor_id=self.actor,
-                        code_revision=self.code_revision,
-                    )
-                elif intervals == {"day"}:
+                if intervals == {"day"}:
                     silver_result = normalize_historical_daily_candle_session(
                         conn,
                         capture_session_id=session_id,
@@ -552,8 +543,16 @@ class MedallionCaptureConsumer:
                         actor_id=self.actor,
                         code_revision=self.code_revision,
                     )
+                elif intervals == {"1m"}:
+                    silver_result = normalize_historical_candle_session(
+                        conn,
+                        capture_session_id=session_id,
+                        parent_job_id=parent,
+                        actor_id=self.actor,
+                        code_revision=self.code_revision,
+                    )
                 else:
-                    raise CaptureFailure("HISTORICAL_CANDLE_SESSION_INTERVAL_MIXED_OR_UNSUPPORTED")
+                    raise ValueError("MEDALLION_HISTORICAL_CANDLE_SESSION_INTERVAL_MIXED_OR_UNSUPPORTED")
             result: dict[str, object] = {
                 "status": status,
                 "session_id": session_id,
@@ -3034,32 +3033,6 @@ class MedallionCaptureConsumer:
             previous_is_unpublished_failure = (
                 previous is not None and previous[0] is None and not previous_source_ids
             )
-            previous_head_id = previous[0] if previous is not None else None
-            previous_native_gold = (
-                conn.execute(
-                    """
-                    SELECT 1 FROM medallion_audit.research_gold_black76_schedule
-                    WHERE underlying=? AND artifact_id=?
-                      AND status IN ('PUBLISHED', 'EXACT_RETRY')
-                    LIMIT 1
-                    """,
-                    [symbol, previous_head_id],
-                ).fetchone()
-                if isinstance(previous_head_id, str)
-                else None
-            )
-            if previous_native_gold is not None and isinstance(previous_head_id, str):
-                outcomes.append(
-                    {
-                        "family": "option_chain",
-                        "symbol": symbol,
-                        "status": "NATIVE_RESEARCH_GOLD_HEAD_PRESERVED",
-                        "cohort_id": previous_head_id,
-                        "feature_revision_id": previous_head_id,
-                        "decision_eligibility_asserted": False,
-                    }
-                )
-                continue
             if previous is not None and previous[1] is not None:
                 if previous[1] > newest_market:
                     outcomes.append(

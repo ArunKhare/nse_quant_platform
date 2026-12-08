@@ -833,7 +833,13 @@ class DecisionLoop:
             }
 
         snapshot = snapshots[0]
-        if snapshot.ts.astimezone(UTC) > decision_ts:
+        # An explicit as_of is a replay boundary and must reject any snapshot
+        # published after it. In a live cycle, however, the chain is acquired
+        # after run_once starts; comparing its timestamp with the cycle-start
+        # clock would reject every normally timestamped provider response.
+        # For live calls, validate against wall-clock time at acquisition.
+        snapshot_time_reference = decision_ts if as_of is not None else datetime.now(UTC)
+        if snapshot.ts.astimezone(UTC) > snapshot_time_reference:
             return {
                 "status": "future_chain_snapshot",
                 "symbol": symbol,
@@ -1581,7 +1587,9 @@ class DecisionLoop:
             leg_position.unrealized_pnl = leg_pnl
             unrealized_pnl += leg_pnl
 
-        strategy_position.current_price = remaining_credit
+        # Exit thresholds use non-negative strategy premium marks; signed leg cash
+        # flows remain reflected in the P&L aggregation above.
+        strategy_position.current_price = abs(remaining_credit)
         strategy_position.unrealized_pnl = unrealized_pnl
         leg_pnl_total = sum(leg_position.unrealized_pnl for leg_position in leg_positions)
         if abs(leg_pnl_total - strategy_position.unrealized_pnl) > 0.01:
@@ -1932,7 +1940,35 @@ class DecisionLoop:
                 reason="regime_not_in_configured_allowlist",
             )
 
-        configured_limits = self.settings.get_effective_risk_settings("iron_condor_monitor")
+        if isinstance(regime_policy, dict) and regime_policy.get("selection_status") == "STALE":
+            # A stale research selection may use bounded static profile limits,
+            # but only after the canonical regime and profile allowlist checks
+            # above and after validating the stale policy's canonical keys.
+            fallback_policy = {**regime_policy, "selection_status": "READY"}
+            fallback_rejection = canonical_risk_rejection(current_regime, fallback_policy)
+            if fallback_rejection is None:
+                configured_limits = self.settings.get_effective_risk_settings("iron_condor_monitor")
+                return RegimeRiskLimits(
+                    regime=current_regime,
+                    allowed=True,
+                    max_lots_per_order=int(configured_limits.max_lots_per_order),
+                    max_open_positions=int(configured_limits.max_open_positions),
+                    max_notional_exposure=float(configured_limits.max_notional_exposure),
+                    max_portfolio_vega=float(configured_limits.max_portfolio_vega),
+                    max_daily_loss=float(configured_limits.max_daily_loss),
+                    reason="STATIC_CONFIGURED_FALLBACK",
+                )
+            return RegimeRiskLimits(
+                regime=current_regime,
+                allowed=False,
+                max_lots_per_order=0,
+                max_open_positions=0,
+                max_notional_exposure=0.0,
+                max_portfolio_vega=0.0,
+                max_daily_loss=0.0,
+                reason=fallback_rejection,
+            )
+
         if (
             not isinstance(regime_policy, dict)
             or regime_policy.get("selection_status") != "READY"
@@ -1940,13 +1976,13 @@ class DecisionLoop:
         ):
             return RegimeRiskLimits(
                 regime=current_regime,
-                allowed=True,
-                max_lots_per_order=configured_limits.max_lots_per_order,
-                max_open_positions=configured_limits.max_open_positions,
-                max_notional_exposure=configured_limits.max_notional_exposure,
-                max_portfolio_vega=configured_limits.max_portfolio_vega,
-                max_daily_loss=configured_limits.max_daily_loss,
-                reason="STATIC_CONFIGURED_FALLBACK",
+                allowed=False,
+                max_lots_per_order=0,
+                max_open_positions=0,
+                max_notional_exposure=0.0,
+                max_portfolio_vega=0.0,
+                max_daily_loss=0.0,
+                reason="policy_not_ready",
             )
 
         rejection = canonical_risk_rejection(current_regime, regime_policy)

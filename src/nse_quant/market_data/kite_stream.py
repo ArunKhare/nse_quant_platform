@@ -43,7 +43,6 @@ from ..features.feature_store import FeatureStore
 from ..market_data.decision_event_transport import DecisionEventPublisher
 from ..market_data.kite_provider import KiteMarketDataProvider
 from ..market_data.kite_timestamps import normalize_kite_rest_timestamp
-
 from ..market_data.market_state_history import publish_market_state_history
 from ..market_data.market_state_publication import (
     atomic_write_json,

@@ -20,15 +20,15 @@ from nse_quant.data_platform import (
 )
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
-from nse_quant.data_platform.medallion_option_chain_cohort import (
-    OptionChainCohortRejected,
-    assemble_option_chain_cohort,
-)
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     COMMAND as MULTI_TIMEFRAME_COMMAND,
 )
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     read_multi_timeframe_gold,
+)
+from nse_quant.data_platform.medallion_option_chain_cohort import (
+    OptionChainCohortRejected,
+    assemble_option_chain_cohort,
 )
 from nse_quant.data_platform.medallion_spot_features_gold import (
     COMMAND as SPOT_FEATURES_COMMAND,
@@ -758,16 +758,16 @@ def _native_research_gold_option_chain_member(
 
     seen_tokens: set[int] = set()
     for record in records:
-        if (
-            not isinstance(record, dict)
-            or record.get("underlying") != symbol
-            or record.get("quality_status") != "VALID"
-        ):
+        if not isinstance(record, dict):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_LINEAGE_INVALID")
         token = record.get("instrument_token")
         if type(token) is not int or token <= 0 or token in seen_tokens:
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_TOKEN_INVALID")
-        if record.get("source_snapshot_pins") != token_to_pin.get(token):
+        if (
+            record.get("underlying") != symbol
+            or record.get("quality_status") != "VALID"
+            or record.get("source_snapshot_pins") != token_to_pin.get(token)
+        ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_LINEAGE_INVALID")
         seen_tokens.add(token)
         token_quote = silver_quotes_by_token.get(token)
@@ -940,7 +940,7 @@ def _option_chain_member(
     market_as_of: datetime,
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
-    """Verify native Research Gold first, retaining legacy exact-pin compatibility."""
+    """Resolve native Black-76 artifacts or the current Medallion option-chain cohort."""
     native_schedule_table = conn.execute(
         """
         SELECT 1 FROM information_schema.tables
@@ -954,8 +954,7 @@ def _option_chain_member(
             """
             SELECT source_snapshot_ts, artifact_sha256
             FROM medallion_audit.research_gold_black76_schedule
-            WHERE underlying=? AND artifact_id=?
-              AND status IN ('PUBLISHED', 'EXACT_RETRY')
+            WHERE underlying=? AND artifact_id=? AND status IN ('PUBLISHED', 'EXACT_RETRY')
             LIMIT 2
             """,
             [symbol, feature_revision_id],
@@ -975,6 +974,9 @@ def _option_chain_member(
         )
     if native_schedule:
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
+    # A schedule can rotate while immutable native artifacts remain addressable
+    # by ID. This lookup is native Research Gold only; it is not a legacy-table
+    # fallback and must treat an uninitialized artifact store as absent.
     if research_gold_black76_store.research_gold_black76_artifact_exists_owner(
         conn,
         artifact_id=feature_revision_id,
@@ -988,7 +990,6 @@ def _option_chain_member(
             market_as_of=market_as_of,
             knowledge_cutoff=knowledge_cutoff,
         )
-
     schedule_table = conn.execute(
         """
         SELECT 1 FROM information_schema.tables

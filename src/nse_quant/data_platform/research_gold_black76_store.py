@@ -326,6 +326,17 @@ def research_gold_black76_artifact_exists_owner(
     """Check whether an exact immutable artifact ID exists in the owner store."""
     if not black76._pin(artifact_id):
         return False
+    catalog = _catalog_name(gold)
+    table_exists = gold.execute(
+        """
+        SELECT 1 FROM information_schema.tables
+        WHERE table_catalog=? AND table_schema='gold' AND table_name=?
+        LIMIT 1
+        """,
+        [catalog, TABLE_NAME],
+    ).fetchone()
+    if table_exists is None:
+        return False
     rows = gold.execute(
         f"SELECT 1 FROM {_table(gold)} WHERE artifact_id=? LIMIT 2",
         [artifact_id],
