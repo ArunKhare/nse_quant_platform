@@ -169,6 +169,12 @@ def _daily_bars(
 ) -> tuple[list[DailyBar], str]:
     """Read independently fetched Kite daily candles; never synthesize them from 1m."""
     local_day = as_of.astimezone(IST).date()
+    today_session = calendar.session_for_date(local_day)
+    end_day = (
+        local_day
+        if today_session is not None and today_session.closes_at.astimezone(UTC) < as_of
+        else local_day - timedelta(days=1)
+    )
     start_day = local_day - timedelta(days=900)
     table_exists = conn.execute(
         """
@@ -304,7 +310,7 @@ def _daily_bars(
             raise RegimeSourceUnavailable("daily_candle_session_timestamp_conflict")
         selected[session_date] = max(latest, key=lambda row: str(row[1]))
 
-    sessions = calendar.sessions_between(start_day, local_day - timedelta(days=1))
+    sessions = calendar.sessions_between(start_day, end_day)
     if len(sessions) < DAILY_BAR_COUNT:
         raise RegimeSourceUnavailable("insufficient_governed_daily_sessions")
     chosen_sessions = sessions[-DAILY_BAR_COUNT:]
