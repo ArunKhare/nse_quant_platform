@@ -94,7 +94,7 @@ Example capture-only warm-up requesting all available history from a broad 2015
 start date (the actual earliest returned candle depends on the instrument):
 
 ```powershell
-python -m nse_quant.market_data.kite_stream --capture-only --warmup-from 2015-01-01T00:00:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30 --daily-warmup-from 2015-01-01T00:00:00+05:30 --daily-warmup-to 2026-12-08T15:30:00+05:30
+python -m nse_quant.market_data.kite_stream --capture-only --seconds 60 --warmup-from 2015-01-01T00:00:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30 --daily-warmup-from 2015-01-01T00:00:00+05:30 --daily-warmup-to 2026-12-08T15:30:00+05:30
 ```
 
 For a shorter daily warm-up, omit the daily flags; the runner defaults to 900
