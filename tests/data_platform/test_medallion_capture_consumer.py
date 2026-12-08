@@ -1213,6 +1213,14 @@ def test_owner_black76_gold_schedule_is_durable_and_idempotent(tmp_path, monkeyp
             build,
         )
         monkeypatch.setattr(consumer_module, "publish_research_gold_black76", publish)
+        monkeypatch.setattr(
+            consumer_module,
+            "retrieve_research_gold_black76_owner",
+            lambda *_args, **_kwargs: {
+                "available_at": "2026-11-30T10:00:30+00:00",
+                "decision_eligibility_asserted": False,
+            },
+        )
         cohort = {
             "as_of": "2026-11-30T10:00:00+00:00",
             "pins": [],
