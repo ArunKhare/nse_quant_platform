@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -191,7 +192,10 @@ def reconcile_option_stream_analytics(
     if any(path.is_symlink() or not path.is_file() for path in paths):
         raise ValueError("OPTION_STREAM_PARITY_DATABASE_MISSING_OR_UNSAFE")
     resolved = tuple(path.resolve() for path in paths)
-    if len(set(resolved)) != 4:
+    if resolved[0] in {resolved[2], resolved[3]} or resolved[2] == resolved[3]:
+        raise ValueError("OPTION_STREAM_PARITY_BRONZE_GOLD_OWNER_PATH_CONFLICT")
+    unified_silver = resolved[1] == resolved[3]
+    if not unified_silver and len(set(resolved)) != 4:
         raise ValueError("OPTION_STREAM_PARITY_DATABASES_MUST_BE_DISTINCT")
     source_hashes = [_sha_file(path) for path in resolved[:3]]
     missing_silver: list[str] = []
@@ -199,12 +203,23 @@ def reconcile_option_stream_analytics(
     silver_mismatches: list[str] = []
     missing_gold: list[str] = []
     gold_mismatches: list[str] = []
-    with (
-        duckdb.connect(str(resolved[0]), read_only=True) as source_bronze,
-        duckdb.connect(str(resolved[1]), read_only=True) as source_silver,
-        duckdb.connect(str(resolved[2]), read_only=True) as source_gold,
-        duckdb.connect(str(resolved[3]), read_only=True) as owner,
-    ):
+    with ExitStack() as stack:
+        source_bronze = stack.enter_context(
+            duckdb.connect(str(resolved[0]), read_only=True)
+        )
+        source_gold = stack.enter_context(
+            duckdb.connect(str(resolved[2]), read_only=True)
+        )
+        owner = stack.enter_context(
+            duckdb.connect(str(resolved[3]), read_only=True)
+        )
+        source_silver = (
+            owner
+            if unified_silver
+            else stack.enter_context(
+                duckdb.connect(str(resolved[1]), read_only=True)
+            )
+        )
         BronzeEventStore(source_bronze).verify_target()
         BronzeEventStore(owner).verify_target()
         revisions = _revision_rows(source_silver)
@@ -376,6 +391,14 @@ def reconcile_option_stream_analytics(
         "schema_version": "option-stream-silver-gold-reconciliation@1",
         "source_bronze_database_sha256": source_hashes[0],
         "source_silver_database_sha256": source_hashes[1],
+        "source_silver_storage_layout": (
+            "UNIFIED_OWNER" if unified_silver else "LEGACY_SIDECAR"
+        ),
+        "silver_comparison_mode": (
+            "OWNER_SELF_AUDIT_AND_BRONZE_LINEAGE"
+            if unified_silver
+            else "LEGACY_TO_UNIFIED_SEMANTIC_PARITY"
+        ),
         "source_gold_database_sha256": source_hashes[2],
         "source_live_bronze_candidate_count": len(source_candidates),
         "source_silver_revision_count": len(revisions),
