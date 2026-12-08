@@ -170,7 +170,10 @@ def normalize_historical_daily_candle_session(
         high_price = _number(candle.get("high"), "high")
         low_price = _number(candle.get("low"), "low")
         close_price = _number(candle.get("close"), "close")
-        if high_price < max(open_price, close_price, low_price) or low_price > min(open_price, close_price, high_price):
+        if (
+            high_price < max(open_price, close_price, low_price)
+            or low_price > min(open_price, close_price, high_price)
+        ):
             raise HistoricalDailyCandleRejected("MEDALLION_MARKET_CANDLE_1D_OHLC_INCONSISTENT")
         volume = candle.get("volume")
         oi = candle.get("oi")
