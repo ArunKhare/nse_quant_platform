@@ -361,6 +361,32 @@ They are **not** reshaped into `native-option-chain-snapshot@1`.
 
 The native option-chain codec requires a strict snapshot schema that legacy `option_stream` rows do not reliably satisfy. Forcing legacy rows into that format would misrepresent their provenance and structure.
 
+## Legacy SQL source inventory classification
+
+The read-only source inventory declares the legacy SQL tables separately from
+the existing Bronze sidecars:
+
+- `main.option_stream` is staged as
+  `legacy-option-stream-snapshot@1` with
+  `origin_kind='historical_import'`. It is an enriched legacy snapshot:
+  stored IV/Greeks remain historical audit fields and are not canonical
+  analytics. Medallion calculations must be recomputed from approved source
+  observations.
+- `main.spot_candles` is identified as
+  `legacy-spot-candles-snapshot@1` with
+  `origin_kind='legacy_snapshot'`. The existing whole-table preservation
+  codec is bounded to 1,000 rows and therefore is not a migration mechanism
+  for a larger retained table. Do not run it against an oversized source or
+  split the table into arbitrary chunks without a separately reviewed,
+  deterministic chunk-manifest contract.
+
+Inventory visibility does not imply migration acceptance. The legacy candle
+lineage must first be reconciled against canonical Kite historical 1m and
+daily Silver observations. Any unmatched intervals or rows require an explicit
+source/provenance decision; they must not be silently imported as native
+market truth. Neither inventory contract authorizes source deletion, writer
+cutover, sidecar retirement or decision eligibility.
+
 ## Migration flow
 
 ```text
