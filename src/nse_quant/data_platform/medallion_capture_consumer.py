@@ -529,7 +529,7 @@ class MedallionCaptureConsumer:
                     row[0]
                     for row in conn.execute(
                         """
-                        SELECT DISTINCT json_extract_string(CAST(payload AS VARCHAR), '$.interval')
+                        SELECT DISTINCT json_extract_string(decode(payload), '$.interval')
                         FROM "bronze"."event_variants"
                         WHERE capture_session_id=? AND source=?
                         """,
