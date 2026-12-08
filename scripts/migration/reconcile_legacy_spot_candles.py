@@ -157,6 +157,8 @@ def reconcile(legacy_path: Path, medallion_path: Path,
                     WHERE l.instrument_token IS NULL)
             """
             row = conn.execute(query, [legacy_interval, target_interval]).fetchone()
+            if row is None:
+                raise RuntimeError("CANDLE_RECONCILIATION_AGGREGATE_RETURNED_NO_ROW")
             (legacy_count, target_count, ambiguous, key_matches, exact, mismatches,
              missing, target_only) = row
             status = "PASS" if not any((ambiguous, mismatches, missing, target_only)) \
