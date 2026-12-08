@@ -169,6 +169,14 @@ def _daily_bars(
     """Read independently fetched Kite daily candles; never synthesize them from 1m."""
     local_day = as_of.astimezone(IST).date()
     start_day = local_day - timedelta(days=900)
+    table_exists = conn.execute(
+        """
+        SELECT count(*) FROM information_schema.tables
+        WHERE table_schema='silver' AND table_name='market_candles_1d'
+        """
+    ).fetchone()
+    if table_exists is None or table_exists[0] != 1:
+        raise RegimeSourceUnavailable("kite_daily_candles_unavailable")
     instrument_tokens = conn.execute(
         """
         SELECT DISTINCT instrument_token
