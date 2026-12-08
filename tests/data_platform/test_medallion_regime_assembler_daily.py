@@ -24,7 +24,13 @@ def _sha(value: bytes) -> str:
 def _seed_daily_source(conn, *, as_of: datetime, omit_latest: bool = False):
     calendar = NSETradingCalendar()
     local_day = as_of.astimezone(IST).date()
-    sessions = calendar.sessions_between(local_day - timedelta(days=900), local_day - timedelta(days=1))
+    today_session = calendar.session_for_date(local_day)
+    end_day = (
+        local_day
+        if today_session is not None and today_session.closes_at.astimezone(UTC) < as_of
+        else local_day - timedelta(days=1)
+    )
+    sessions = calendar.sessions_between(local_day - timedelta(days=900), end_day)
     chosen = sessions[-DAILY_BAR_COUNT:]
     conn.execute('CREATE SCHEMA silver')
     conn.execute(
