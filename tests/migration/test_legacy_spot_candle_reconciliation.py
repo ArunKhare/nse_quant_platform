@@ -72,8 +72,7 @@ def test_reconciliation_reports_value_mismatch_and_unmapped_intervals(tmp_path: 
 
 
 def test_interval_mapping_rejects_implicit_or_unsupported_mapping() -> None:
-    with pytest.raises(ValueError, match="AT_LEAST_ONE_EXPLICIT"):
-        parse_interval_map([])
+    assert parse_interval_map([]) == {}
     with pytest.raises(ValueError, match="INVALID"):
         parse_interval_map(["15minute=15m"])
     assert parse_interval_map(["1minute=1m"]) == {"1minute": "1m"}
@@ -85,3 +84,12 @@ def test_reconciliation_fails_closed_on_missing_canonical_dataset(tmp_path: Path
         conn.execute("DROP TABLE silver.market_candles_1m")
     with pytest.raises(ValueError, match="TARGET_SCHEMA_MISMATCH"):
         reconcile(legacy, owner, {"1minute": "1m"})
+
+
+def test_inventory_only_run_reports_intervals_without_inventing_mapping(tmp_path: Path) -> None:
+    legacy, owner = _databases(tmp_path)
+    report = reconcile(legacy, owner, {})
+    assert report["status"] == "REVIEW_REQUIRED"
+    assert report["legacy_interval_inventory"][0]["interval"] == "1minute"
+    assert report["unmapped_intervals"] == ["1minute"]
+    assert report["reconciliation"] == []
