@@ -181,6 +181,12 @@ def _revision_set_differences(
     }
 
 
+
+def _uses_unified_silver(source_silver_path: Path, owner_db_path: Path) -> bool:
+    """Return whether the Silver source is the unified owner database."""
+    return source_silver_path.expanduser().resolve() == owner_db_path.expanduser().resolve()
+
+
 def reconcile_option_stream_analytics(
     source_bronze_path: Path,
     source_silver_path: Path,
@@ -194,7 +200,7 @@ def reconcile_option_stream_analytics(
     resolved = tuple(path.resolve() for path in paths)
     if resolved[0] in {resolved[2], resolved[3]} or resolved[2] == resolved[3]:
         raise ValueError("OPTION_STREAM_PARITY_BRONZE_GOLD_OWNER_PATH_CONFLICT")
-    unified_silver = resolved[1] == resolved[3]
+    unified_silver = _uses_unified_silver(source_silver_path, owner_db_path)
     if not unified_silver and len(set(resolved)) != 4:
         raise ValueError("OPTION_STREAM_PARITY_DATABASES_MUST_BE_DISTINCT")
     source_hashes = [_sha_file(path) for path in resolved[:3]]
