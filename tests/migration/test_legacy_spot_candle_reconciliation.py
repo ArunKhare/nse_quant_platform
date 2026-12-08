@@ -57,7 +57,9 @@ def test_exact_legacy_candle_reconciliation_passes_without_mutation(tmp_path: Pa
     assert result["legacy_unmatched_count"] == 0
     assert result["canonical_unmatched_count"] == 0
     with duckdb.connect(str(legacy), read_only=True) as conn:
-        assert conn.execute("SELECT count(*) FROM spot_candles").fetchone()[0] == 1
+        row = conn.execute("SELECT count(*) FROM spot_candles").fetchone()
+        assert row is not None
+        assert row[0] == 1
 
 
 def test_reconciliation_reports_value_mismatch_and_unmapped_intervals(tmp_path: Path) -> None:
