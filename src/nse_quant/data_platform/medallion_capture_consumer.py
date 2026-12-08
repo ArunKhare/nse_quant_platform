@@ -3048,7 +3048,7 @@ class MedallionCaptureConsumer:
                 if isinstance(previous_head_id, str)
                 else None
             )
-            if previous_native_gold is not None:
+            if previous_native_gold is not None and isinstance(previous_head_id, str):
                 outcomes.append(
                     {
                         "family": "option_chain",
