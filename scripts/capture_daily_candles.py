@@ -20,7 +20,7 @@ from nse_quant.data_platform.historical_candle_capture import (
 )
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
-from nse_quant.market_data.live_option_stream_bronze import resolve_code_revision
+from nse_quant.data_platform.live_option_stream_bronze import resolve_code_revision
 
 
 def _parse_date(value: str, *, field: str) -> date:
