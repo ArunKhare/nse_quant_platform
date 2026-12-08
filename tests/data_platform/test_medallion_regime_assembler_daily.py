@@ -14,6 +14,7 @@ from nse_quant.data_platform.medallion_regime_assembler import (
     RegimeSourceUnavailable,
     _daily_bars,
 )
+from nse_quant.data_platform.medallion_market_daily_candles import VERSION as DAILY_CANDLE_SILVER_VERSION
 
 
 def _sha(value: bytes) -> str:
@@ -55,7 +56,9 @@ def _seed_daily_source(conn, *, as_of: datetime, omit_latest: bool = False):
     for index, session in enumerate(chosen):
         if omit_latest and index == len(chosen) - 1:
             continue
-        candle_ts = datetime.combine(session.session_date, datetime.min.time(), tzinfo=IST)
+        candle_ts = datetime.combine(
+            session.session_date, datetime.min.time(), tzinfo=IST
+        ).astimezone(UTC)
         recorded_at = datetime.combine(session.session_date, datetime.strptime("16:00", "%H:%M").time(), tzinfo=IST)
         opened = 100.0 + index
         high = opened + 3.0
@@ -78,11 +81,24 @@ def _seed_daily_source(conn, *, as_of: datetime, omit_latest: bool = False):
             sort_keys=True,
             separators=(",", ":"),
         ).encode()
+        payload_hash = _sha(payload)
+        source_id = _sha(
+            json.dumps(
+                ["kite_rest_historical", "NSE", "NIFTY", 256265, "day", candle_ts.isoformat()],
+                separators=(",", ":"),
+            ).encode()
+        )
+        revision_id = _sha(
+            json.dumps(
+                [DAILY_CANDLE_SILVER_VERSION, source_id, payload_hash],
+                separators=(",", ":"),
+            ).encode()
+        )
         rows.append(
             (
-                _sha(f"observation-{index}".encode()),
-                _sha(f"revision-{index}".encode()),
-                _sha(payload),
+                source_id,
+                revision_id,
+                payload_hash,
                 _sha(f"envelope-{index}".encode()),
                 "NIFTY",
                 256265,
