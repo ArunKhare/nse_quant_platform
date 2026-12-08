@@ -828,8 +828,8 @@ def main() -> int:
                     candles = historical_provider.get_historical_candles(
                         symbol=provider.underlying,
                         interval=interval,
-                        from_dt=cursor,
-                        to_dt=chunk_end,
+                        from_dt=cursor.astimezone(IST),
+                        to_dt=chunk_end.astimezone(IST),
                     )
                     interval_fetched += len(candles)
                     completed_candles: list[dict[str, Any]] = []
