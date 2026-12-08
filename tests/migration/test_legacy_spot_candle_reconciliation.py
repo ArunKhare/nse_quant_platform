@@ -93,3 +93,24 @@ def test_inventory_only_run_reports_intervals_without_inventing_mapping(tmp_path
     assert report["legacy_interval_inventory"][0]["interval"] == "1minute"
     assert report["unmapped_intervals"] == ["1minute"]
     assert report["reconciliation"] == []
+
+
+def test_unrelated_canonical_instruments_do_not_create_target_only_differences(
+    tmp_path: Path,
+) -> None:
+    legacy, owner = _databases(tmp_path)
+    with duckdb.connect(str(owner)) as conn:
+        conn.execute(
+            "INSERT INTO silver.market_candles_1m "
+            "SELECT source_observation_id || '-other', revision_id || '-other', "
+            "capture_event_id || '-other', envelope_hash, payload_hash, capture_session_id, "
+            "source_record_id, source, origin_kind, symbol, 999, \"interval\", candle_ts, "
+            "open, high, low, close, volume, oi, source_payload, source_revision, received_at, "
+            "normalized_at, recorded_at, job_id, publication_asserted, "
+            "decision_eligibility_asserted FROM silver.market_candles_1m "
+            "WHERE instrument_token=123"
+        )
+    report = reconcile(legacy, owner, {"1minute": "1m"})
+    assert report["status"] == "PASS"
+    assert report["reconciliation"][0]["canonical_row_count"] == 1
+    assert report["reconciliation"][0]["canonical_unmatched_count"] == 0
