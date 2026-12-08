@@ -14,8 +14,7 @@ LEGACY_COLUMNS = (
     ("ts", "TIMESTAMP WITH TIME ZONE"), ("open", "DOUBLE"), ("high", "DOUBLE"),
     ("low", "DOUBLE"), ("close", "DOUBLE"), ("volume", "BIGINT"), ("oi", "BIGINT"),
 )
-TARGETS = {"1m": ("silver.market_candles_1m", "1m"),
-           "1d": ("silver.market_candles_1d", "day")}
+TARGETS = {"1m": ("silver.market_candles_1m", "1m")}
 TARGET_TYPES = {
     "instrument_token": "BIGINT", "symbol": "VARCHAR", "interval": "VARCHAR",
     "candle_ts": "TIMESTAMP WITH TIME ZONE", "open": "DOUBLE", "high": "DOUBLE",
@@ -99,6 +98,8 @@ def reconcile(legacy_path: Path, medallion_path: Path,
         for legacy_interval, canonical_interval in sorted(interval_map.items()):
             table, target_interval = TARGETS[canonical_interval]
             observed = _columns(conn, table)
+            if not observed:
+                raise ValueError(f"TARGET_DATASET_NOT_FOUND:{table}")
             missing_columns = {
                 name: kind for name, kind in TARGET_TYPES.items()
                 if observed.get(name) != kind
