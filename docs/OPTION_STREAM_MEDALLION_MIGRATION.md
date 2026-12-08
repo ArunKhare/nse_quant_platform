@@ -974,3 +974,25 @@ evidence policy and operator acceptance remain separate gates.
 
 No migration, writer cutover, sidecar deletion or live trading is authorized
 by the native Gold reader.
+
+
+## Option-stream reconciliation verification — 2026-12-08
+
+The read-only Bronze reconciliation now recomputes capture-event identity,
+checks canonical envelope content against the persisted event fields, verifies
+envelope and payload hashes, and independently reconstructs touched ingest
+batch fingerprints from the immutable input artifact and ordered first-write
+event identities. If exact-retry events prevent reconstruction of the complete
+batch event list from first-write rows, reconciliation fails closed.
+
+The Silver/Gold parity command now supports the configured unified-owner
+Silver layout. Pass `--source-silver-db` / `--option-stream-source-silver-db`
+as the unified owner database when `silver.option_stream_revisions` is
+already stored there. This mode validates the owner's Silver audit and
+Bronze lineage and compares the retained Gold sidecar against unified Gold;
+it is explicitly not independent legacy Silver replay. A genuine, distinct
+legacy Silver sidecar continues to use full legacy-to-unified semantic parity.
+
+These checks remain read-only and do not authorize sidecar retirement, writer
+cutover, decision eligibility or live trading. Focused tests were added but
+must be executed in the operator's Windows environment before acceptance.
