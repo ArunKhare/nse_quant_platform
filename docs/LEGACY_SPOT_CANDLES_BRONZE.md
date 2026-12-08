@@ -23,3 +23,23 @@ No natural key is invented. `ts` remains the stored composite-key aware SQL inst
 The public reader verifies the original envelope, source/session scope, complete artifact, original batch, scoped job, and exact audit history. Current legacy SQL equality remains separate from retained native replay.
 
 This package does not recover overwritten history or original provider bytes, interpret OHLCV, volume, or open interest, prove market truth, replay candle execution, assert availability or economic validity, publish research, or grant decision eligibility.
+
+
+## Read-only reconciliation preflight
+
+The retained SQL table may exceed the bounded whole-table snapshot codec. Before changing that codec or designing a chunked immutable artifact, compare the legacy rows with canonical provider-captured Silver candles. Run `scripts/migration/reconcile_legacy_spot_candles.py` against the actual legacy database and unified Medallion owner database.
+
+The operator must explicitly map each legacy interval to a supported canonical interval. Only canonical `1m` and `1d` datasets are supported by this preflight; daily Silver stores the provider interval as `day`. Do not infer mappings for 5m/15m/30m/60m bars or aggregate them during reconciliation.
+
+```powershell
+python scripts/migration/reconcile_legacy_spot_candles.py `
+  --legacy-db data/nse_quant.duckdb `
+  --medallion-db data/medallion/medallion.duckdb `
+  --interval-map 1minute=1m `
+  --interval-map day=1d `
+  --output reports/legacy-spot-candle-reconciliation.json
+```
+
+Replace the example legacy interval labels with the exact values reported by the source inventory. The command opens both databases read-only, requires the exact legacy ten-column schema, checks the required canonical Silver columns, and compares the composite key `(instrument_token, interval mapping, timestamp)` plus symbol, OHLC, volume, and OI. Multiple canonical revisions for one market key are reported as ambiguous; no revision is selected as a winner. Intervals without explicit mappings remain unresolved and prevent an overall PASS.
+
+A PASS establishes exact retained-row parity only for the explicitly mapped intervals and inspected database snapshots. It does not prove source availability semantics, recover overwritten history, validate economic market truth, authorize a migration, establish rollback acceptance, authorize writer cutover, or permit legacy retirement. The command performs no database writes. Preserve source and owner stores until separate migration, parity, backup/restore, rollback, and consumer-acceptance gates are approved.
