@@ -68,8 +68,6 @@ def parse_interval_map(values: list[str]) -> dict[str, str]:
         if not legacy or canonical not in TARGETS or legacy in mapping:
             raise ValueError("INTERVAL_MAP_INVALID_OR_DUPLICATED")
         mapping[legacy] = canonical
-    if not mapping:
-        raise ValueError("AT_LEAST_ONE_EXPLICIT_INTERVAL_MAP_REQUIRED")
     return mapping
 
 
