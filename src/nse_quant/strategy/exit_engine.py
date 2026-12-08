@@ -75,7 +75,7 @@ class ExitEngine:
         details["days_to_expiry"] = days_to_expiry
         details["holding_days"] = holding_days
         details["time_stop_days"] = exit_settings.time_stop_days
-        if holding_days >= exit_settings.time_stop_days:
+        if 0 < days_to_expiry <= exit_settings.time_stop_days:
             triggered.append(ExitReason.TIME_STOP)
 
         if (
