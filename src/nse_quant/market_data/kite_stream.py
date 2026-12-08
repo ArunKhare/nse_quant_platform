@@ -814,8 +814,8 @@ def main() -> int:
                 cursor = range_start
                 interval_fetched = 0
                 interval_journaled = 0
-                interval_timestamps: list[datetime] = []
-                seen_timestamps: dict[datetime, str] = {}
+                latest_interval_timestamp: datetime | None = None
+                previous_chunk_boundary: tuple[datetime, str] | None = None
                 while cursor < range_end:
                     chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
                     if last_historical_request_at is not None:
@@ -832,6 +832,7 @@ def main() -> int:
                     interval_fetched += len(candles)
                     completed_candles: list[dict[str, Any]] = []
                     completed_timestamps: list[datetime] = []
+                    chunk_seen_timestamps: dict[datetime, str] = {}
                     now_utc = datetime.now(UTC)
                     completed_cutoff = (
                         datetime.now(IST).replace(second=0, microsecond=0) - timedelta(minutes=1)
@@ -858,17 +859,29 @@ def main() -> int:
                             expected_interval=interval,
                         )
                         payload_hash = hashlib.sha256(payload).hexdigest()
-                        previous_hash = seen_timestamps.get(candle_ts)
+                        previous_hash = chunk_seen_timestamps.get(candle_ts)
+                        if previous_hash is None and previous_chunk_boundary is not None:
+                            if candle_ts == previous_chunk_boundary[0]:
+                                previous_hash = previous_chunk_boundary[1]
                         if previous_hash is not None:
                             if previous_hash != payload_hash:
                                 raise ValueError("KITE_HISTORICAL_CANDLE_CHUNK_BOUNDARY_CONFLICT")
                             continue
-                        seen_timestamps[candle_ts] = payload_hash
+                        chunk_seen_timestamps[candle_ts] = payload_hash
                         completed_candles.append(item)
                         completed_timestamps.append(candle_ts)
                         if interval == "1m" and candle_ts >= hash_window_start:
                             provider_candle_payload_hashes[candle_ts] = payload_hash
-                    interval_timestamps.extend(completed_timestamps)
+                    if completed_timestamps:
+                        latest_in_chunk = max(completed_timestamps)
+                        if latest_interval_timestamp is None or latest_in_chunk > latest_interval_timestamp:
+                            latest_interval_timestamp = latest_in_chunk
+                    if chunk_seen_timestamps:
+                        boundary_timestamp = max(chunk_seen_timestamps)
+                        previous_chunk_boundary = (
+                            boundary_timestamp,
+                            chunk_seen_timestamps[boundary_timestamp],
+                        )
                     capture_session = (
                         historical_candle_capture if interval == "1m"
                         else historical_daily_candle_capture
@@ -895,8 +908,8 @@ def main() -> int:
                         )
                     cursor = chunk_end
                 if interval == "1m":
-                    if interval_timestamps:
-                        last_provider_candle_ts = max(interval_timestamps)
+                    if latest_interval_timestamp is not None:
+                        last_provider_candle_ts = latest_interval_timestamp
                     historical_candle_capture_status = {
                         "status": "JOURNALED" if interval_journaled else "NO_COMPLETED_CANDLES",
                         "interval": interval,
