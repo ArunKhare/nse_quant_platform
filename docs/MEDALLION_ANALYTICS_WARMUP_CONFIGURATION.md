@@ -92,7 +92,7 @@ Example capture-only warm-up (1m range must remain inside Kite's 60-day window;
 daily history defaults to 900 days):
 
 ```powershell
-python -m nse_quant.market_data.kite_stream --capture-only --warmup-from 2026-10-09T09:15:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30
+python -m nse_quant.market_data.kite_stream --capture-only --warmup-from 2026-10-10T09:15:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30
 ```
 
 For an independently selected daily range, supply both daily flags. Never
