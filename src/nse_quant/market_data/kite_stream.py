@@ -518,6 +518,8 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=120)
     parser.add_argument("--warmup-from", default=None)
     parser.add_argument("--warmup-to", default=None)
+    parser.add_argument("--daily-warmup-from", default=None)
+    parser.add_argument("--daily-warmup-to", default=None)
     parser.add_argument("--candle-poll-seconds", type=int, default=60)
     parser.add_argument(
         "--capture-only",
@@ -543,12 +545,34 @@ def main() -> int:
         candidate = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
         warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
         warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
+        daily_warmup_from = (
+            datetime.fromisoformat(args.daily_warmup_from) if args.daily_warmup_from else None
+        )
+        daily_warmup_to = (
+            datetime.fromisoformat(args.daily_warmup_to) if args.daily_warmup_to else None
+        )
         if (warmup_from is None) != (warmup_to is None):
             raise ValueError("--warmup-from and --warmup-to must be supplied together")
-        if (warmup_from is not None and warmup_to is not None) and (
-            warmup_from.tzinfo is None or warmup_to.tzinfo is None or warmup_to <= warmup_from
+        if (daily_warmup_from is None) != (daily_warmup_to is None):
+            raise ValueError("--daily-warmup-from and --daily-warmup-to must be supplied together")
+        for label, start, end in (
+            ("1m", warmup_from, warmup_to),
+            ("daily", daily_warmup_from, daily_warmup_to),
         ):
-            raise ValueError("warm-up range must be increasing and timezone-aware")
+            if start is not None and end is not None and (
+                start.tzinfo is None or end.tzinfo is None or end <= start
+            ):
+                raise ValueError(f"{label} warm-up range must be increasing and timezone-aware")
+        if daily_warmup_from is None and warmup_to is not None:
+            daily_warmup_to = warmup_to
+            daily_warmup_from = daily_warmup_to - timedelta(days=900)
+        if warmup_from is not None and warmup_to is not None:
+            latest_1m_start = datetime.now(warmup_to.tzinfo) - timedelta(days=60)
+            if warmup_from < latest_1m_start:
+                raise ValueError(
+                    "KITE_1M_HISTORICAL_RETENTION_LIMIT_60_DAYS; use daily warm-up for longer history"
+                )
+        warmup_requested = warmup_from is not None or daily_warmup_from is not None
 
         is_index = candidate.underlying in set(settings.market_data.index_symbols)
         asset_class = "index" if is_index else "equity"
@@ -560,11 +584,9 @@ def main() -> int:
         required_capabilities.append(
             ProviderRequest(asset_class, "historical_ohlcv", "historical", "1m")
         )
-        if warmup_from is not None and not args.capture_only:
-            required_capabilities.extend(
-                ProviderRequest(asset_class, "historical_ohlcv", "historical", interval)
-                for interval in settings.market_data.candle_intervals
-                if interval != "1m"
+        if daily_warmup_from is not None:
+            required_capabilities.append(
+                ProviderRequest(asset_class, "historical_ohlcv", "historical", "day")
             )
         registry = MarketDataProviderRegistry()
         registry.register(candidate)
@@ -682,6 +704,14 @@ def main() -> int:
         "status": "DISABLED" if not medallion_capture_enabled else "UNAVAILABLE",
         "decision_eligibility_asserted": False,
     }
+    historical_daily_candle_capture: ProviderCandleCaptureSession | None = None
+    historical_daily_candle_capture_status: dict[str, Any] = {
+        "status": (
+            "NOT_REQUESTED" if daily_warmup_from is None
+            else ("PENDING" if medallion_capture_enabled else "UNAVAILABLE")
+        ),
+        "decision_eligibility_asserted": False,
+    }
     last_provider_candle_ts: datetime | None = None
     provider_candle_payload_hashes: dict[datetime, str] = {}
     if medallion_capture_enabled and medallion_code_revision is not None:
@@ -704,6 +734,32 @@ def main() -> int:
                 "decision_eligibility_asserted": False,
             }
             print("Provider 1m candle capture unavailable:", type(exc).__name__)
+
+    if (
+        daily_warmup_from is not None
+        and medallion_capture_enabled
+        and medallion_code_revision is not None
+    ):
+        try:
+            historical_daily_candle_capture = ProviderCandleCaptureSession(
+                journal_root=settings.medallion.bronze.root_path / "journals",
+                session_id=f"{run_id}-historical-day",
+                actor_id="kite_stream",
+                code_revision=medallion_code_revision,
+                interval="day",
+            )
+            historical_daily_candle_capture_status = {
+                "status": "RUNNING",
+                "session_id": historical_daily_candle_capture.session_id,
+                "decision_eligibility_asserted": False,
+            }
+        except Exception as exc:  # noqa: BLE001
+            historical_daily_candle_capture_status = {
+                "status": "UNAVAILABLE",
+                "reason": type(exc).__name__,
+                "decision_eligibility_asserted": False,
+            }
+            print("Provider daily candle capture unavailable:", type(exc).__name__)
 
     pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
@@ -752,66 +808,113 @@ def main() -> int:
         lock = threading.Lock()
         connected = threading.Event()
 
-        if historical_provider is not None and warmup_from is not None and warmup_to is not None:
-            for interval in settings.market_data.candle_intervals:
-                if args.capture_only and interval != "1m":
-                    continue
-                candles = historical_provider.get_historical_candles(
-                    symbol=provider.underlying,
-                    interval=interval,
-                    from_dt=warmup_from,
-                    to_dt=warmup_to,
-                )
-                if candles:
-                    if interval == "1m" and historical_candle_capture is not None:
-                        completed_cutoff = (
-                            datetime.now(IST).replace(second=0, microsecond=0) - timedelta(minutes=1)
-                        ).astimezone(UTC)
-                        completed_candles: list[dict[str, Any]] = []
-                        completed_timestamps: list[datetime] = []
-                        hash_window_start = completed_cutoff - timedelta(minutes=10)
-                        for item in candles:
-                            candle_ts = normalize_kite_rest_timestamp(item.get("date"), field="date")
-                            if candle_ts is None or candle_ts > completed_cutoff:
+        if historical_provider is not None and warmup_requested:
+            warmup_ranges: dict[str, tuple[datetime, datetime]] = {}
+            if warmup_from is not None and warmup_to is not None:
+                warmup_ranges["1m"] = (warmup_from, warmup_to)
+            if daily_warmup_from is not None and daily_warmup_to is not None:
+                warmup_ranges["day"] = (daily_warmup_from, daily_warmup_to)
+            for interval, (range_start, range_end) in warmup_ranges.items():
+                max_chunk_days = 60 if interval == "1m" else 2000
+                cursor = range_start
+                interval_fetched = 0
+                interval_journaled = 0
+                seen_timestamps: dict[datetime, str] = {}
+                while cursor < range_end:
+                    chunk_end = min(cursor + timedelta(days=max_chunk_days), range_end)
+                    candles = historical_provider.get_historical_candles(
+                        symbol=provider.underlying,
+                        interval=interval,
+                        from_dt=cursor,
+                        to_dt=chunk_end,
+                    )
+                    interval_fetched += len(candles)
+                    completed_candles: list[dict[str, Any]] = []
+                    completed_timestamps: list[datetime] = []
+                    now_utc = datetime.now(UTC)
+                    completed_cutoff = (
+                        datetime.now(IST).replace(second=0, microsecond=0) - timedelta(minutes=1)
+                    ).astimezone(UTC)
+                    hash_window_start = completed_cutoff - timedelta(minutes=10)
+                    for item in candles:
+                        candle_ts = normalize_kite_rest_timestamp(item.get("date"), field="date")
+                        if candle_ts is None:
+                            continue
+                        if interval == "1m":
+                            if candle_ts > completed_cutoff:
                                 continue
-                            completed_candles.append(item)
-                            completed_timestamps.append(candle_ts)
-                            if candle_ts >= hash_window_start:
-                                payload, _, _ = encode_historical_candle(
-                                    item,
-                                    expected_symbol=provider.underlying,
-                                    expected_instrument_token=spot_token,
-                                )
-                                provider_candle_payload_hashes[candle_ts] = hashlib.sha256(payload).hexdigest()
-                        if completed_candles:
-                            submitted = historical_candle_capture.submit_candles(
-                                completed_candles,
-                                symbol=provider.underlying,
-                                instrument_token=spot_token,
+                        else:
+                            session = trading_calendar.session_for_date(
+                                candle_ts.astimezone(IST).date(),
+                                include_special=True,
                             )
-                            last_provider_candle_ts = max(completed_timestamps)
-                            historical_candle_capture_status["submitted"] = (
-                                historical_candle_capture.submitted_count
-                            )
-                            print(f"Journaled completed provider 1m candles: {submitted}")
-                    if store is not None:
+                            if session is None or session.closes_at.astimezone(UTC) >= now_utc:
+                                continue
+                        payload, _, _ = encode_historical_candle(
+                            item,
+                            expected_symbol=provider.underlying,
+                            expected_instrument_token=spot_token,
+                            expected_interval=interval,
+                        )
+                        payload_hash = hashlib.sha256(payload).hexdigest()
+                        previous_hash = seen_timestamps.get(candle_ts)
+                        if previous_hash is not None:
+                            if previous_hash != payload_hash:
+                                raise ValueError("KITE_HISTORICAL_CANDLE_CHUNK_BOUNDARY_CONFLICT")
+                            continue
+                        seen_timestamps[candle_ts] = payload_hash
+                        completed_candles.append(item)
+                        completed_timestamps.append(candle_ts)
+                        if interval == "1m" and candle_ts >= hash_window_start:
+                            provider_candle_payload_hashes[candle_ts] = payload_hash
+                    capture_session = (
+                        historical_candle_capture if interval == "1m"
+                        else historical_daily_candle_capture
+                    )
+                    if completed_candles and capture_session is not None:
+                        interval_journaled += capture_session.submit_candles(
+                            completed_candles,
+                            symbol=provider.underlying,
+                            instrument_token=spot_token,
+                        )
+                    if store is not None and completed_candles:
                         persisted = store.write_spot_candles(
-                            candles=candles,
+                            candles=completed_candles,
                             symbol=provider.underlying,
                             instrument_token=spot_token,
                             interval=interval,
                         )
-                        print(f"Warm-up {provider.underlying} {interval}: fetched={len(candles)} persisted={persisted}")
-                    else:
-                        journaled_count = (
-                            historical_candle_capture.submitted_count
-                            if historical_candle_capture is not None
-                            else 0
-                        )
                         print(
-                            f"Capture-only warm-up {provider.underlying} {interval}: "
-                            f"journaled={journaled_count}"
+                            f"Warm-up {provider.underlying} {interval} "
+                            f"{cursor.isoformat()} -> {chunk_end.isoformat()}: "
+                            f"fetched={len(candles)} persisted={persisted}"
                         )
+                    cursor = chunk_end
+                if interval == "1m":
+                    if completed_timestamps:
+                        last_provider_candle_ts = max(completed_timestamps)
+                    historical_candle_capture_status = {
+                        "status": "JOURNALED" if interval_journaled else "NO_COMPLETED_CANDLES",
+                        "interval": interval,
+                        "fetched": interval_fetched,
+                        "submitted": historical_candle_capture.submitted_count
+                        if historical_candle_capture is not None else 0,
+                        "decision_eligibility_asserted": False,
+                    }
+                else:
+                    historical_daily_candle_capture_status = {
+                        "status": "JOURNALED" if interval_journaled else "NO_COMPLETED_CANDLES",
+                        "interval": interval,
+                        "fetched": interval_fetched,
+                        "submitted": historical_daily_candle_capture.submitted_count
+                        if historical_daily_candle_capture is not None else 0,
+                        "decision_eligibility_asserted": False,
+                    }
+                if store is None:
+                    print(
+                        f"Capture-only warm-up {provider.underlying} {interval}: "
+                        f"fetched={interval_fetched} journaled={interval_journaled}"
+                    )
             if store is not None:
                 store.refresh_latest_spot_feature(
                     symbol=provider.underlying,
@@ -1222,6 +1325,7 @@ def main() -> int:
                     "medallion_option_stream": medallion_status,
                     "medallion_native_option_chain": native_medallion_status,
                     "provider_candles_1m": historical_candle_capture_status,
+                    "provider_candles_1d": historical_daily_candle_capture_status,
                     "capture_intake": (
                         {
                             "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
@@ -1267,6 +1371,7 @@ def main() -> int:
                         "option_stream": medallion_status,
                         "native_option_chain": native_medallion_status,
                         "provider_candles_1m": historical_candle_capture_status,
+                        "provider_candles_1d": historical_daily_candle_capture_status,
                         "capture_intake": (
                             {
                                 "status": "DEGRADED" if capture_intake_worker.failed else "RUNNING",
@@ -1325,6 +1430,22 @@ def main() -> int:
                         "submitted": historical_candle_capture.submitted_count,
                         "durable": historical_candle_capture.durable_count,
                         "last_error": historical_candle_capture.last_error,
+                        "decision_eligibility_asserted": False,
+                    }
+                if historical_daily_candle_capture is not None:
+                    try:
+                        daily_capture_clean = historical_daily_candle_capture.close(
+                            clean=stream_final_status == "stopped"
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        daily_capture_clean = False
+                        print("Historical daily candle capture shutdown failed:", type(exc).__name__)
+                    historical_daily_candle_capture_status = {
+                        "status": "CLOSED" if daily_capture_clean else "FAILED",
+                        "session_id": historical_daily_candle_capture.session_id,
+                        "submitted": historical_daily_candle_capture.submitted_count,
+                        "durable": historical_daily_candle_capture.durable_count,
+                        "last_error": historical_daily_candle_capture.last_error,
                         "decision_eligibility_asserted": False,
                     }
             finally:
