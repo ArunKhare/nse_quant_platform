@@ -75,6 +75,8 @@ def test_interval_mapping_rejects_implicit_or_unsupported_mapping() -> None:
     assert parse_interval_map([]) == {}
     with pytest.raises(ValueError, match="INVALID"):
         parse_interval_map(["15minute=15m"])
+    with pytest.raises(ValueError, match="INVALID"):
+        parse_interval_map(["day=1d"])
     assert parse_interval_map(["1minute=1m"]) == {"1minute": "1m"}
 
 
