@@ -151,7 +151,7 @@ def test_historical_candle_ranges_cover_full_history_in_provider_sized_chunks():
 
     assert chunks[0][0] == start
     assert chunks[-1][1] == end
-    assert all(right[0] == left[1] for left, right in zip(chunks, chunks[1:]))
+    assert all(right[0] == left[1] for left, right in zip(chunks, chunks[1:], strict=False))
     assert all(right - left <= timedelta(days=60) for left, right in chunks)
     assert len(chunks) > 60
 
