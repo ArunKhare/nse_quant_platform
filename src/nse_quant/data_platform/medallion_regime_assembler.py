@@ -248,10 +248,12 @@ def _daily_bars(
             if isinstance(source_document, dict) else None
         )
         try:
-            values = tuple(float(value) for value in (opened, high, low, close))
+            open_value = float(opened)
+            high_value = float(high)
+            low_value = float(low)
+            close_value = float(close)
         except (TypeError, ValueError) as exc:
             raise RegimeSourceUnavailable("daily_candle_ohlc_invalid") from exc
-        open_value, high_value, low_value, close_value = values
         if (
             not isinstance(source_document, dict)
             or source_timestamp is None
