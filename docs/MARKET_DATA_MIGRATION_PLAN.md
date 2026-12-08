@@ -619,6 +619,32 @@ Migration is performed from closed, verified source snapshots into a new/staged 
 4. Verify intake journal identity, ordering, durability, retry and recovery semantics.
 5. Keep the staged target unavailable to paper-loop and dashboard consumers.
 
+### 2.1 Canonical Kite candle lineage
+
+The canonical historical candle source is Kite REST, with two separate
+interval-specific Bronze capture sessions and Silver datasets:
+
+- 1m observations normalize to `silver.market_candles_1m` and are the only
+  canonical intraday candle input.
+- 15m, 60m (1h) and 4h bars are derived from validated 1m observations using
+  the governed NSE-session-anchored resampler. These intervals are not fetched
+  independently as canonical source data.
+- Daily observations are fetched independently from Kite and normalize to
+  `silver.market_candles_1d`. They are not replaced by 1m aggregation for
+  institutional-regime daily price-action history.
+
+The capture runner enforces Kite's 60-calendar-day 1m history window and
+fetches daily history independently in bounded requests (900 calendar days by
+default when a 1m warm-up range is supplied). Only completed bars are journaled.
+The Medallion owner is the sole Bronze/Silver writer; the Kite capture process
+writes sealed journals, not the owner database. Source sessions, payloads,
+instrument references, clocks and hashes remain independently auditable.
+
+The institutional-regime daily manifest pins the exact daily Silver revisions.
+Missing consecutive daily sessions block the regime build; the assembler does
+not fall back to resampling 1m history. Capture completion is not Silver
+completion, Gold publication, warm-up readiness or decision eligibility.
+
 ### Phase 2 — Import historical source observations
 
 1. Read source snapshots read-only.
