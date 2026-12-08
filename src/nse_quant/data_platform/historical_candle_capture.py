@@ -32,7 +32,7 @@ def iter_historical_candle_ranges(
     *,
     max_days: int,
 ) -> Iterator[tuple[datetime, datetime]]:
-    """Yield contiguous, non-overlapping request windows within the provider limit."""
+    """Yield contiguous request windows within the provider limit; APIs may repeat endpoints."""
     if (
         start.tzinfo is None
         or start.utcoffset() is None
