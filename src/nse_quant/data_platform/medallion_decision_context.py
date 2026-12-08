@@ -20,15 +20,15 @@ from nse_quant.data_platform import (
 )
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
-from nse_quant.data_platform.medallion_option_chain_cohort import (
-    OptionChainCohortRejected,
-    assemble_option_chain_cohort,
-)
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     COMMAND as MULTI_TIMEFRAME_COMMAND,
 )
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     read_multi_timeframe_gold,
+)
+from nse_quant.data_platform.medallion_option_chain_cohort import (
+    OptionChainCohortRejected,
+    assemble_option_chain_cohort,
 )
 from nse_quant.data_platform.medallion_spot_features_gold import (
     COMMAND as SPOT_FEATURES_COMMAND,
@@ -758,16 +758,17 @@ def _native_research_gold_option_chain_member(
 
     seen_tokens: set[int] = set()
     for record in records:
-        if (
-            not isinstance(record, dict)
-            or record.get("underlying") != symbol
-            or record.get("quality_status") != "VALID"
-            or record.get("source_snapshot_pins") != token_to_pin.get(record.get("instrument_token"))
-        ):
+        if not isinstance(record, dict):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_LINEAGE_INVALID")
         token = record.get("instrument_token")
         if type(token) is not int or token <= 0 or token in seen_tokens:
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_TOKEN_INVALID")
+        if (
+            record.get("underlying") != symbol
+            or record.get("quality_status") != "VALID"
+            or record.get("source_snapshot_pins") != token_to_pin.get(token)
+        ):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_RECORD_LINEAGE_INVALID")
         seen_tokens.add(token)
         token_quote = silver_quotes_by_token.get(token)
         if token_quote is None:
