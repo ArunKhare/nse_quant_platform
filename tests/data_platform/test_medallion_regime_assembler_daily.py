@@ -9,12 +9,12 @@ import pytest
 
 from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform.medallion_market_daily_candles import VERSION as DAILY_CANDLE_SILVER_VERSION
 from nse_quant.data_platform.medallion_regime_assembler import (
     DAILY_BAR_COUNT,
     RegimeSourceUnavailable,
     _daily_bars,
 )
-from nse_quant.data_platform.medallion_market_daily_candles import VERSION as DAILY_CANDLE_SILVER_VERSION
 
 
 def _sha(value: bytes) -> str:
