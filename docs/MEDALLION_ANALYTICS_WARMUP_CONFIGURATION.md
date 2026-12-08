@@ -46,6 +46,59 @@ NSE session.
 This is a current processing-scope rule, not a claim of timeless instrument
 identity, historical validity, publication or decision eligibility.
 
+## Canonical candle warm-up contract
+
+The canonical candle inputs are deliberately limited to two independently
+captured Kite intervals:
+
+- `1m` — provider historical candles captured into Bronze and normalized to
+  `silver.market_candles_1m`. This is the only intraday source interval.
+- `day` — provider daily candles captured in a separate sealed session and
+  normalized to `silver.market_candles_1d`. Daily bars are never synthesized
+  from 1m bars for the institutional-regime daily price-action input.
+
+The governed NSE-session resampler derives 15m, 60m (1h) and 4h bars from the
+validated 1m source. It anchors buckets to the exchange session open, rejects
+missing/duplicate/conflicting source minutes, and never emits truncated
+higher-timeframe buckets. Do not fetch 15m, 60m or 4h independently as canonical
+sources.
+
+The institutional-regime assembler consumes the exact Kite daily observations
+from `silver.market_candles_1d`, pins their source revisions in
+`daily_candle_manifest`, and fails closed when any of the required consecutive
+daily sessions is absent. The existing 1m-derived daily aggregates remain
+separate inputs for intraday-derived spot-feature calculations; they are not a
+fallback for the institutional-regime daily source.
+
+### Kite acquisition bounds
+
+- Kite 1m history is limited to the most recent 60 calendar days. The capture
+  runner rejects a requested 1m start outside that retention window; it does
+  not claim to recover older 1m observations.
+- Daily history is requested independently and can be fetched in chunks of up
+  to 2,000 calendar days per request.
+- When `--warmup-from` and `--warmup-to` are supplied without daily range
+  flags, the runner also requests 900 calendar days of daily history ending at
+  `--warmup-to`. This is intended to cover the 268 consecutive sessions
+  required by institutional-regime price-action history.
+- Daily range can be controlled independently with
+  `--daily-warmup-from` and `--daily-warmup-to`.
+- Only completed 1m bars and completed NSE daily sessions are journaled.
+- Each interval is captured in its own sealed journal session and normalized by
+  the single Medallion owner. Capture acknowledgements do not imply Silver
+  completion, Gold publication or decision eligibility.
+
+Example capture-only warm-up (1m range must remain inside Kite's 60-day window;
+daily history defaults to 900 days):
+
+```powershell
+python -m nse_quant.market_data.kite_stream --capture-only --warmup-from 2026-10-09T09:15:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30
+```
+
+For an independently selected daily range, supply both daily flags. Never
+extend the 1m range to obtain more daily history; the two source intervals have
+different provider retention limits.
+
 ## Runtime behavior
 
 - Registry reconciliation occurs at owner startup and after successful
