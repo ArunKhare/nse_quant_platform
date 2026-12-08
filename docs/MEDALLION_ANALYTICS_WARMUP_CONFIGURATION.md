@@ -72,11 +72,13 @@ fallback for the institutional-regime daily source.
 
 ### Kite acquisition bounds
 
-- Kite 1m history is limited to the most recent 60 calendar days. The capture
-  runner rejects a requested 1m start outside that retention window; it does
-  not claim to recover older 1m observations.
+- Kite minute history supports up to 60 calendar days per request, not a 60-day
+  total-history limit. The runner fetches the requested 1m range in consecutive
+  60-day chunks, subject to instrument-specific historical availability.
 - Daily history is requested independently and can be fetched in chunks of up
   to 2,000 calendar days per request.
+- Historical requests are paced below three requests per second to stay within
+  Kite's documented/community-published historical API rate guidance.
 - When `--warmup-from` and `--warmup-to` are supplied without daily range
   flags, the runner also requests 900 calendar days of daily history ending at
   `--warmup-to`. This is intended to cover the 268 consecutive sessions
@@ -88,16 +90,17 @@ fallback for the institutional-regime daily source.
   the single Medallion owner. Capture acknowledgements do not imply Silver
   completion, Gold publication or decision eligibility.
 
-Example capture-only warm-up (1m range must remain inside Kite's 60-day window;
-daily history defaults to 900 days):
+Example capture-only warm-up requesting all available history from a broad 2015
+start date (the actual earliest returned candle depends on the instrument):
 
 ```powershell
-python -m nse_quant.market_data.kite_stream --capture-only --warmup-from 2026-10-10T09:15:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30
+python -m nse_quant.market_data.kite_stream --capture-only --warmup-from 2015-01-01T00:00:00+05:30 --warmup-to 2026-12-08T15:30:00+05:30 --daily-warmup-from 2015-01-01T00:00:00+05:30 --daily-warmup-to 2026-12-08T15:30:00+05:30
 ```
 
-For an independently selected daily range, supply both daily flags. Never
-extend the 1m range to obtain more daily history; the two source intervals have
-different provider retention limits.
+For a shorter daily warm-up, omit the daily flags; the runner defaults to 900
+calendar days ending at `--warmup-to`. For a different daily range, supply both
+daily flags. The two intervals have different maximum request windows, so they
+are chunked independently.
 
 ## Runtime behavior
 
