@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 
 from nse_quant.core.models import IntradayShape, MarketFeatures
-from nse_quant.data_platform import legacy_feature_snapshots as legacy_codec
 from nse_quant.features.feature_store import FeatureStore
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
@@ -136,9 +135,35 @@ def test_market_history_reads_respect_as_of_cutoff(tmp_path):
         store.close()
 
 
+LEGACY_FEATURE_SNAPSHOT_SCHEMA = (
+    ("feature_id", "VARCHAR"),
+    ("ts", "TIMESTAMPTZ"),
+    ("run_id", "VARCHAR"),
+    ("underlying", "VARCHAR"),
+    ("expiry", "DATE"),
+    ("spot", "DOUBLE"),
+    ("atm_iv", "DOUBLE"),
+    ("iv_rank", "DOUBLE"),
+    ("iv_percentile", "DOUBLE"),
+    ("realized_vol", "DOUBLE"),
+    ("iv_rv_spread", "DOUBLE"),
+    ("pcr", "DOUBLE"),
+    ("total_call_oi", "BIGINT"),
+    ("total_put_oi", "BIGINT"),
+    ("max_pain", "DOUBLE"),
+    ("liquidity_score", "DOUBLE"),
+    ("regime", "VARCHAR"),
+    ("short_momentum", "DOUBLE"),
+    ("straddle_price", "DOUBLE"),
+    ("expected_move_pct", "DOUBLE"),
+    ("expected_move_points", "DOUBLE"),
+    ("diagnostics", "JSON"),
+)
+
+
 def _legacy_feature_store(tmp_path):
     conn = duckdb.connect(str(tmp_path / "legacy-features.duckdb"))
-    columns = ", ".join(f'"{name}" {kind}' for name, kind in legacy_codec.SCHEMA)
+    columns = ", ".join(f'"{name}" {kind}' for name, kind in LEGACY_FEATURE_SNAPSHOT_SCHEMA)
     conn.execute(f"CREATE TABLE feature_snapshots ({columns}, PRIMARY KEY (feature_id))")
     return conn, FeatureStore(conn)
 
