@@ -1723,7 +1723,7 @@ def test_consumer_normalizes_kite_daily_candles_into_separate_silver_dataset(tmp
 
     outcomes = consumer.run_once()
     result = next(item for item in outcomes if item.get("session_id") == "daily-candle-session")
-    silver = result["silver"]
+    silver = cast(dict[str, object], result["silver"])
     assert silver["status"] == "NORMALIZED"
     assert silver["candles"] == 1
     assert silver["decision_eligibility_asserted"] is False
