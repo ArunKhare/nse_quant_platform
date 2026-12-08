@@ -20,15 +20,15 @@ from nse_quant.data_platform import (
 )
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.medallion_har_rv_gold import read_har_rv_gold
-from nse_quant.data_platform.medallion_option_chain_cohort import (
-    OptionChainCohortRejected,
-    assemble_option_chain_cohort,
-)
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     COMMAND as MULTI_TIMEFRAME_COMMAND,
 )
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     read_multi_timeframe_gold,
+)
+from nse_quant.data_platform.medallion_option_chain_cohort import (
+    OptionChainCohortRejected,
+    assemble_option_chain_cohort,
 )
 from nse_quant.data_platform.medallion_spot_features_gold import (
     COMMAND as SPOT_FEATURES_COMMAND,
@@ -329,10 +329,7 @@ def _verify_research_gold_job(
         recorded_at,
         *event_clocks[2:],
     ]
-    if any(
-        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
-        for value in clocks
-    ):
+    if any(not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None for value in clocks):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_CLOCK_INVALID")
     normalized = [value.astimezone(UTC) for value in clocks]
     if normalized != sorted(normalized) or any(value > knowledge_cutoff for value in normalized):
@@ -512,9 +509,8 @@ def _native_research_gold_option_chain_member(
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PINS_INVALID")
     source_snapshot_clock = _clock(source_pins.get("source_as_of"), "NATIVE_OPTION_SOURCE_AS_OF")
-    if (
-        source_snapshot_ts is not None
-        and source_snapshot_clock != _clock(source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF")
+    if source_snapshot_ts is not None and source_snapshot_clock != _clock(
+        source_snapshot_ts, "NATIVE_OPTION_SCHEDULE_SOURCE_AS_OF"
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_SOURCE_AS_OF_MISMATCH")
     market_clock = _clock(pins.get("snapshot_ts"), "NATIVE_OPTION_VALUATION_AS_OF")
@@ -597,8 +593,7 @@ def _native_research_gold_option_chain_member(
             or source_label != pin.get("source_label")
             or snapshot_underlying != symbol
             or str(expiry_value) != pin.get("expiry")
-            or _clock(snapshot_clock_value, "NATIVE_OPTION_SILVER_SNAPSHOT_TS")
-            != source_snapshot_clock
+            or _clock(snapshot_clock_value, "NATIVE_OPTION_SILVER_SNAPSHOT_TS") != source_snapshot_clock
             or silver_job != silver_job_id
             or publication_asserted is not False
             or decision_eligibility_asserted is not False
@@ -614,8 +609,7 @@ def _native_research_gold_option_chain_member(
         if (
             decoded_snapshot.get("underlying") != symbol
             or decoded_snapshot.get("expiry") != pin.get("expiry")
-            or _clock(decoded_snapshot.get("ts"), "NATIVE_OPTION_SOURCE_PAYLOAD_TS")
-            != source_snapshot_clock
+            or _clock(decoded_snapshot.get("ts"), "NATIVE_OPTION_SOURCE_PAYLOAD_TS") != source_snapshot_clock
         ):
             raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SOURCE_PAYLOAD_MISMATCH")
         quote_rows = conn.execute(
@@ -780,11 +774,9 @@ def _native_research_gold_option_chain_member(
             or record.get("strike") != token_quote["strike"]
             or record.get("option_type") != token_quote["option_type"]
             or record.get("expiry") != token_quote["expiry"]
-            or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT")
-            != token_quote["received_at"]
+            or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT") != token_quote["received_at"]
             or expected_source_time is None
-            or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME")
-            != expected_source_time
+            or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") != expected_source_time
             or _clock(record.get("source_time"), "NATIVE_OPTION_QUOTE_SOURCE_TIME") > market_clock
             or _clock(record.get("received_at"), "NATIVE_OPTION_QUOTE_RECEIVED_AT") > market_clock
         ):
@@ -1028,6 +1020,7 @@ def _option_chain_member(
         market_as_of=market_as_of,
         knowledge_cutoff=knowledge_cutoff,
     )
+
 
 def _gold_member(
     conn: Any,
@@ -1483,11 +1476,14 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
         or document.get("knowledge_cutoff") != _clock(knowledge, "KNOWLEDGE_CUTOFF").isoformat()
         or document.get("feature_set_version") != feature_set
         or document.get("member_manifest_sha256") != manifest
-        or (document.get("freshness_assessment") is not None and (
-            not isinstance(document.get("freshness_assessment"), dict)
-            or document["freshness_assessment"].get("decision_eligibility_asserted") is not False
-            or not _pin(document["freshness_assessment"].get("policy_sha256"))
-        ))
+        or (
+            document.get("freshness_assessment") is not None
+            and (
+                not isinstance(document.get("freshness_assessment"), dict)
+                or document["freshness_assessment"].get("decision_eligibility_asserted") is not False
+                or not _pin(document["freshness_assessment"].get("policy_sha256"))
+            )
+        )
         or document.get("publication_asserted") is not True
         or document.get("decision_eligibility_asserted") is not False
         or set(document.get("members", {})) != set(MEMBER_KEYS)
@@ -1517,9 +1513,9 @@ def read(conn: Any, *, bundle_id: str) -> dict[str, Any]:
     }
     if _canonical(payload_manifest) != members_raw:
         raise DecisionContextRejected("DECISION_CONTEXT_MEMBER_MANIFEST_MISMATCH")
-    _validate_freshness_assessment(document.get("freshness_assessment"), {
-        family: str(members[family].get("build_id")) for family in MEMBER_KEYS
-    })
+    _validate_freshness_assessment(
+        document.get("freshness_assessment"), {family: str(members[family].get("build_id")) for family in MEMBER_KEYS}
+    )
     if document.get("evidence") is not None:
         try:
             medallion_evidence_registry.verify_bundle_evidence(
@@ -1640,11 +1636,7 @@ def replay(
     document = stored["payload"]
     member_build_ids = {family: str(document["members"][family]["build_id"]) for family in MEMBER_KEYS}
     evidence_document = document.get("evidence")
-    evidence_policy = (
-        evidence_document.get("policy_snapshot")
-        if isinstance(evidence_document, dict)
-        else None
-    )
+    evidence_policy = evidence_document.get("policy_snapshot") if isinstance(evidence_document, dict) else None
     if isinstance(evidence_policy, dict) and isinstance(evidence_document, dict):
         policy_impact = evidence_document.get("policy_impact")
         if isinstance(policy_impact, dict):
@@ -1696,13 +1688,20 @@ def verify_member(
     knowledge = _clock(knowledge_cutoff, "COVERAGE_KNOWLEDGE_CUTOFF")
     if family == "option_chain":
         member = _option_chain_member(
-            conn, feature_revision_id=build_id, symbol=symbol,
-            market_as_of=market, knowledge_cutoff=knowledge,
+            conn,
+            feature_revision_id=build_id,
+            symbol=symbol,
+            market_as_of=market,
+            knowledge_cutoff=knowledge,
         )
     elif family in MEMBER_KEYS:
         member = _gold_member(
-            conn, family=family, build_id=build_id, symbol=symbol,
-            instrument_token=instrument_token, market_as_of=market,
+            conn,
+            family=family,
+            build_id=build_id,
+            symbol=symbol,
+            instrument_token=instrument_token,
+            market_as_of=market,
             knowledge_cutoff=knowledge,
         )
     else:
@@ -1716,9 +1715,7 @@ def verify_member(
         if isinstance(features, dict):
             for timeframe, item in features.items():
                 if isinstance(timeframe, str) and isinstance(item, dict) and item.get("latest_bucket_end") is not None:
-                    timeframe_market_as_of[timeframe] = _iso(
-                        item["latest_bucket_end"], "MULTI_TIMEFRAME_BUCKET_END"
-                    )
+                    timeframe_market_as_of[timeframe] = _iso(item["latest_bucket_end"], "MULTI_TIMEFRAME_BUCKET_END")
     return {
         "family": family,
         "build_id": build_id,

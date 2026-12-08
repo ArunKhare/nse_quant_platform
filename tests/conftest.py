@@ -79,7 +79,7 @@ def cap_duckdb_resources():
 
     def bounded_connect(*args, **kwargs):
         config = dict(kwargs.get("config") or {})
-        config.setdefault("memory_limit", "10000MB")
+        # config.setdefault("memory_limit", "15000MB")
         config.setdefault("threads", 1)
         kwargs["config"] = config
         return original_connect(*args, **kwargs)
