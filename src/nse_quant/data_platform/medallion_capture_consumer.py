@@ -520,35 +520,35 @@ class MedallionCaptureConsumer:
                     segment, future = pending.popleft()
                     raw, events = future.result()
                     segment_plan = {
-                    "session_id": session_id,
-                    "segment": segment.path.name,
-                    "sha256": segment.sha256,
-                }
-                segment_bytes = json.dumps(segment_plan, sort_keys=True, separators=(",", ":")).encode()
-                manifests.put(segment_bytes)
-                child = ledger.plan_job(
-                    command_name="medallion.ingest_kite_segment@1",
-                    actor_id=self.actor,
-                    scope_ref="sha256:" + hashlib.sha256(segment_bytes).hexdigest(),
-                    code_revision=self.code_revision,
-                    parent_job_id=parent,
-                    config_hash=_INGEST_CONFIG_HASH,
-                )
-                with ledger.execution(child):
-                    batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
-                    receipt = store.append_batch(
-                        events,
-                        batch_key=batch_key,
-                        input_artifact=raw,
-                        job_id=child,
-                    )
-                    item: dict[str, object] = {
-                        "child_job_id": child,
+                        "session_id": session_id,
                         "segment": segment.path.name,
-                        "receipt": asdict(receipt),
+                        "sha256": segment.sha256,
                     }
-                    receipts.append(item)
-                    manifests.put(json.dumps(item, sort_keys=True, separators=(",", ":")).encode())
+                    segment_bytes = json.dumps(segment_plan, sort_keys=True, separators=(",", ":")).encode()
+                    manifests.put(segment_bytes)
+                    child = ledger.plan_job(
+                        command_name="medallion.ingest_kite_segment@1",
+                        actor_id=self.actor,
+                        scope_ref="sha256:" + hashlib.sha256(segment_bytes).hexdigest(),
+                        code_revision=self.code_revision,
+                        parent_job_id=parent,
+                        config_hash=_INGEST_CONFIG_HASH,
+                    )
+                    with ledger.execution(child):
+                        batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+                        receipt = store.append_batch(
+                            events,
+                            batch_key=batch_key,
+                            input_artifact=raw,
+                            job_id=child,
+                        )
+                        item: dict[str, object] = {
+                            "child_job_id": child,
+                            "segment": segment.path.name,
+                            "receipt": asdict(receipt),
+                        }
+                        receipts.append(item)
+                        manifests.put(json.dumps(item, sort_keys=True, separators=(",", ":")).encode())
             table = qualified_bronze_name(conn, "event_variants")
             conflicts = conn.execute(
                 f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
