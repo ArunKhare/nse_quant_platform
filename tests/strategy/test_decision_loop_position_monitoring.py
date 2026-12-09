@@ -261,9 +261,9 @@ def test_iv_contraction_does_not_force_close_short_vega_iron_condor(entry_snapsh
     assert evaluation.selected_reason is None
 
 
-def test_iron_condor_time_stop_triggers_at_21_dte(entry_snapshots):
+def test_iron_condor_time_stop_triggers_after_21_holding_days(entry_snapshots):
     proposal = entry_snapshots["proposal"].model_copy(deep=True)
-    # Isolate the DTE boundary from the independent portfolio P&L exits.
+    # Isolate the elapsed holding-day boundary from independent portfolio P&L exits.
     proposal.target_price = None
     proposal.stop_loss_price = None
     as_of = datetime.combine(proposal.expiry - timedelta(days=21), datetime.min.time(), tzinfo=UTC)
@@ -272,7 +272,7 @@ def test_iron_condor_time_stop_triggers_at_21_dte(entry_snapshots):
         strategy=proposal.strategy,
         underlying=proposal.underlying,
         expiry=proposal.expiry,
-        opened_at=as_of - timedelta(days=10),
+        opened_at=as_of - timedelta(days=21),
         entry_price=proposal.entry_limit_price,
         current_price=proposal.entry_limit_price * 0.75,
     )
@@ -290,6 +290,7 @@ def test_iron_condor_time_stop_triggers_at_21_dte(entry_snapshots):
 
     assert evaluation.selected_reason == ExitReason.TIME_STOP
     assert evaluation.details["days_to_expiry"] == 21
+    assert evaluation.details["holding_days"] == 21
 
 
 def test_exit_engine_runs_on_next_cycle_after_fill(

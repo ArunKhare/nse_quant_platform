@@ -7,6 +7,9 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from nse_quant.data_platform.audited_decision_run_silver import (
+    initialize_audited_decision_run_silver,
+)
 from nse_quant.data_platform.audited_decision_reconciliation_silver import (
     initialize_audited_decision_reconciliation_silver,
     reconciliation_context,
@@ -136,17 +139,23 @@ def targets(tmp_path: Path):
         duckdb.connect(str(decision_path)) as decision_target,
         duckdb.connect(str(reconciliation_path)) as reconciliation_target,
     ):
+        initialize_audited_decision_run_silver(decision_target)
         initialize_audited_decision_reconciliation_silver(reconciliation_target)
         yield decision_target, reconciliation_target
 
 
-def test_runs_reconciles_persists_and_replays(targets) -> None:
+def test_runs_reconciles_persists_and_replays(targets, tmp_path: Path) -> None:
     decision_target, reconciliation_target = targets
     request = _request()
     coverage = _coverage()
 
-    # Compute the expected reconciliation context from the actual run result.
-    preliminary = run_native_iron_condor_decision(decision_target, request=request)
+    # Review the exact context for the same run ID on an isolated preview
+    # store. The production target remains untouched until the reviewed
+    # pipeline invocation below.
+    preview_path = tmp_path / "native-decision-run-preview.duckdb"
+    with duckdb.connect(str(preview_path)) as preview_target:
+        initialize_audited_decision_run_silver(preview_target)
+        preliminary = run_native_iron_condor_decision(preview_target, request=request)
     revisions = {item["stage"]: item["revision_id"] for item in preliminary["recording"]["stages"]}
     fingerprints = {item["stage"]: item["recording_fingerprint"] for item in preliminary["recording"]["stages"]}
     stages = tuple(item["stage"] for item in preliminary["recording"]["stages"])
@@ -159,15 +168,6 @@ def test_runs_reconciles_persists_and_replays(targets) -> None:
     )
     expected_context = reconciliation_context(reconciliation)
 
-    # A duplicate run is intentionally expected to fail; use a fresh run ID for
-    # the end-to-end assertion.
-    request = NativeDecisionRunRequest(
-        run_id="pipeline-run-2",
-        actor_id=request.actor_id,
-        code_revision=request.code_revision,
-        strategy_bundle=request.strategy_bundle,
-        portfolio_risk_bundle=request.portfolio_risk_bundle,
-    )
     result = run_and_reconcile_native_iron_condor_decision(
         decision_target,
         reconciliation_target,

@@ -406,7 +406,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
             "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'normalize.option_stream_silver@2'"
         ).fetchone() == (1,)
         assert medallion_reader.execute(
-            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'build.option_chain_features@1'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name = 'build.option_chain_features@2'"
         ).fetchone() == (1,)
 
     # A restarted owner sees the durable Silver/Gold identities and performs no
@@ -432,7 +432,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         sidecar_gold_path,
         medallion_root / "medallion.duckdb",
     )
-    assert parity["status"] == "PASS"
+    assert parity["status"] == "PASS", parity
     assert parity["source_silver_revision_count"] == 1
     assert not parity["silver_replay_mismatches"]
     assert not parity["gold_replay_mismatches"]

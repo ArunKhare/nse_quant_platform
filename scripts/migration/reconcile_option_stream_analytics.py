@@ -11,7 +11,10 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform.bronze import BronzeEventStore
-from nse_quant.data_platform.option_stream_gold import _verify_silver_audit
+from nse_quant.data_platform.option_stream_gold import (
+    COMMAND as OPTION_STREAM_GOLD_COMMAND,
+    _verify_silver_audit,
+)
 from scripts.migration.build_option_stream_silver import (
     live_bronze_snapshot_ids,
     read_bronze_payload,
@@ -103,7 +106,7 @@ def _gold_job_verified(
     return (
         jobs
         == [(
-            "build.option_chain_features@1",
+            OPTION_STREAM_GOLD_COMMAND,
             "sha256:" + feature_revision_id,
             feature_context_sha256,
             None,
