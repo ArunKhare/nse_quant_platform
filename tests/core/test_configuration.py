@@ -177,3 +177,31 @@ def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp
     settings = load_settings(configured)
 
     assert settings.runtime.stale_seconds == 84
+
+
+def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text(
+        "medallion:\\n  ingestion:\\n    segment_prepare_workers: 3\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS", "4")
+
+    settings = load_settings(configured)
+
+    assert settings.medallion.ingestion.segment_prepare_workers == 4
+
+    for invalid in (0, 9, True, 2.5):
+        with pytest.raises(ValueError):
+            Settings.model_validate(
+                {"medallion": {"ingestion": {"segment_prepare_workers": invalid}}}
+            )
+
+
+def test_medallion_ingestion_worker_setting_defaults_to_two() -> None:
+    settings = Settings.model_validate({})
+
+    assert settings.medallion.ingestion.segment_prepare_workers == 2
