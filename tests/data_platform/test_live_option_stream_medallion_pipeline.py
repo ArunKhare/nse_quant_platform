@@ -432,7 +432,7 @@ def test_option_stream_silver_and_gold_run_inside_existing_medallion_owner(tmp_p
         sidecar_gold_path,
         medallion_root / "medallion.duckdb",
     )
-    assert parity["status"] == "PASS"
+    assert parity["status"] == "PASS", parity
     assert parity["source_silver_revision_count"] == 1
     assert not parity["silver_replay_mismatches"]
     assert not parity["gold_replay_mismatches"]
