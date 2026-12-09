@@ -7,6 +7,9 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from nse_quant.data_platform.audited_decision_run_silver import (
+    initialize_audited_decision_run_silver,
+)
 from nse_quant.data_platform.audited_decision_reconciliation_silver import (
     initialize_audited_decision_reconciliation_silver,
     reconciliation_context,
@@ -136,6 +139,7 @@ def targets(tmp_path: Path):
         duckdb.connect(str(decision_path)) as decision_target,
         duckdb.connect(str(reconciliation_path)) as reconciliation_target,
     ):
+        initialize_audited_decision_run_silver(decision_target)
         initialize_audited_decision_reconciliation_silver(reconciliation_target)
         yield decision_target, reconciliation_target
 
