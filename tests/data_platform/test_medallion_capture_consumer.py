@@ -243,8 +243,10 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
         return original_append(self, events, **kwargs)
 
     monkeypatch.setattr(BronzeEventStore, "append_batch", fail_second_segment)
-    with pytest.raises(OSError, match="second-segment"):
-        consumer.run_once()
+    interrupted = consumer.run_once()
+    failure = next(item for item in interrupted if item.get("session_id") == "recoverable-session")
+    assert failure["status"] == "INGESTION_FAILED"
+    assert failure["error_type"] == "OSError"
 
     db_path = tmp_path / "medallion" / "medallion.duckdb"
     conn = duckdb.connect(str(db_path), read_only=True)
