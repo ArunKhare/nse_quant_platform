@@ -147,7 +147,12 @@ def _capture_historical_daily_candle_session(journal_root: Path, name: str) -> P
     return journal_root / name
 
 
-def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
+def _consumer(
+    tmp_path: Path,
+    journal_root: Path,
+    *,
+    segment_prepare_workers: int = 2,
+) -> MedallionCaptureConsumer:
     root = tmp_path / "medallion"
     return MedallionCaptureConsumer(
         journal_root=journal_root,
@@ -156,7 +161,17 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
         actor="medallion_store_owner",
         code_revision="c" * 40,
         poll_seconds=0.01,
+        segment_prepare_workers=segment_prepare_workers,
     )
+
+
+def test_segment_prepare_worker_count_is_applied_to_consumer(tmp_path: Path) -> None:
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir(parents=True)
+
+    consumer = _consumer(tmp_path, journal_root, segment_prepare_workers=4)
+
+    assert consumer.segment_prepare_workers == 4
 
 
 def test_consumer_ingests_clean_audited_sessions_once_and_skips_others(tmp_path):
