@@ -526,7 +526,7 @@ class MedallionCaptureConsumer:
                 )
             elif conflicts[0] == 0 and session_source == "kite_rest_historical":
                 interval_rows = conn.execute(
-                    """SELECT DISTINCT json_extract_string(payload::VARCHAR, '$.interval')
+                    """SELECT DISTINCT json_extract_string(decode(payload), '$.interval')
                     FROM "bronze"."event_variants"
                     WHERE capture_session_id=? AND source=? AND payload_format=?""",
                     [session_id, session_source, "kite_historical_candle_json@1"],
