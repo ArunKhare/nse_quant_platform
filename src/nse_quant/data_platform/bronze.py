@@ -293,13 +293,21 @@ class BronzeEventStore:
                     )
                 elif bytes(artifact[0]) != input_artifact:
                     raise ValueError("Stored input artifact does not match its hash")
+                event_ids = list(dict.fromkeys(event.capture_event_id for event in events))
+                existing_rows = self.conn.execute(
+                    f"""SELECT capture_event_id, envelope_hash
+                    FROM {variants_table}
+                    WHERE capture_event_id IN (SELECT unnest(?))""",
+                    [event_ids],
+                ).fetchall()
+                variants_by_event: dict[str, set[str]] = {}
+                for capture_event_id, envelope_hash in existing_rows:
+                    variants_by_event.setdefault(capture_event_id, set()).add(envelope_hash)
+
                 inserted = retries = conflicts = 0
                 for event in events:
-                    variants = self.conn.execute(
-                        f"SELECT envelope_hash FROM {variants_table} WHERE capture_event_id = ?",
-                        [event.capture_event_id],
-                    ).fetchall()
-                    if any(row[0] == event.envelope_hash for row in variants):
+                    variants = variants_by_event.setdefault(event.capture_event_id, set())
+                    if event.envelope_hash in variants:
                         retries += 1
                         continue
                     conflicts += int(bool(variants))
@@ -330,6 +338,7 @@ class BronzeEventStore:
                         ],
                     )
                     inserted += 1
+                    variants.add(event.envelope_hash)
                 sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {variants_table}").fetchone()
                 last = sequence[0] if sequence is not None else None
                 self.conn.execute(
