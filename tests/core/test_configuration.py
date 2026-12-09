@@ -185,7 +185,7 @@ def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
 ) -> None:
     configured = tmp_path / "deployment.yaml"
     configured.write_text(
-        "medallion:\\n  ingestion:\\n    segment_prepare_workers: 3\\n",
+        "medallion:\n  ingestion:\n    segment_prepare_workers: 3\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS", "4")
