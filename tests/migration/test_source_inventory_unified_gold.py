@@ -48,6 +48,10 @@ def test_option_stream_silver_and_gold_resolve_to_unified_owner_db(monkeypatch) 
     assert configured["reference_data_silver_sidecar"] == (
         silver_root / "reference_data.duckdb"
     )
+    assert configured["native_iv30_silver"] == owner_db
+    assert configured["native_iv30_silver_sidecar"] == (
+        silver_root / "native_iv30" / "surface_silver.duckdb"
+    )
     assert configured["option_stream_gold"] != (
         gold_root / "option_stream" / "option_stream_gold.duckdb"
     )

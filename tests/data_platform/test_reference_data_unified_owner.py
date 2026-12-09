@@ -13,6 +13,7 @@ def test_reference_data_silver_initializes_inside_unified_medallion_owner(tmp_pa
         conn.execute("CREATE SCHEMA bronze")
         conn.execute("CREATE SCHEMA gold")
         conn.execute("CREATE SCHEMA silver")
+        conn.execute("CREATE SCHEMA medallion_audit")
         initialize_reference_data_silver(conn, allow_shared_catalog=True)
         tables = {
             (row[0], row[1])

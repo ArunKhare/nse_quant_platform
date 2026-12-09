@@ -77,7 +77,7 @@ def _load_and_validate_inventory(
 
     expected_paths = {
         "native_iv30_bronze": source_bronze,
-        "native_iv30_silver": source_silver,
+        "native_iv30_silver_sidecar": source_silver,
         "black76_gold": owner_db,
     }
     for family, expected_path in expected_paths.items():

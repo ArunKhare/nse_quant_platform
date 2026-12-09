@@ -25,6 +25,7 @@ DEFAULT_REQUIRED = (
     "option_stream_gold",
     "native_iv30_bronze",
     "native_iv30_silver",
+    "native_iv30_silver_sidecar",
     "black76_gold",
     "kite_capture_journal",
     "immutable_market_state_snapshots",
@@ -121,7 +122,10 @@ def configured_database_specs() -> list[tuple[str, Path]]:
         # target: its absence is expected after the unified-store migration.
         ("option_stream_gold", owner_db),
         ("native_iv30_bronze", native_bronze),
-        ("native_iv30_silver", native_silver),
+        # Canonical native IV30 Silver lives in the unified owner.
+        ("native_iv30_silver", owner_db),
+        # Former dedicated S2 Silver catalog remains an explicit source family.
+        ("native_iv30_silver_sidecar", native_silver),
         ("black76_gold", owner_db),
         # Reference-data Silver is owned by the unified Medallion database.
         ("reference_data", owner_db),
