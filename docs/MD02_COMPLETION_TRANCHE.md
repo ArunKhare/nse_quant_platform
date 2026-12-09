@@ -19,7 +19,7 @@ Do not migrate calculated option-stream IV/Greeks as pristine native observation
 
 `scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, audit job counts by command/state, contract/registry table names, and operator-declared owner, writer, readers and writer-lock status. Every required family must include all four ownership fields; use an explicit `readers=none` when no reader exists and a truthful lock state such as `NOT_HELD`, `HELD` or `NOT_APPLICABLE`. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared, inspected and has complete ownership metadata. Ownership and lock state are operator-declared, not inferred from database metadata.
 
-Default required family keys: `legacy_market_data`, `operational_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver`, `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `black76_gold`, `kite_capture_journal`, `immutable_market_state_snapshots`, `captured_rv`, `legacy_daily_rv_bronze`, `legacy_daily_rv_observations_bronze`, `legacy_underlying_iv_observations_bronze`, `reference_data`, `decisions`, `paper_orders`, `other_analytics`.
+Default required family keys: `legacy_market_data`, `operational_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver`, `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `native_iv30_silver_sidecar`, `black76_gold`, `kite_capture_journal`, `immutable_market_state_snapshots`, `captured_rv`, `legacy_daily_rv_bronze`, `legacy_daily_rv_observations_bronze`, `legacy_underlying_iv_observations_bronze`, `reference_data`, `reference_data_silver_sidecar`, `decisions`, `paper_orders`, `other_analytics`.
 
 The three retained legacy RV/IV Bronze families are inventoried separately from native provider observations. Their `legacy_snapshot` origin and explicit limitations must be preserved; inventory does not authorize importing them as native RV/IV truth or making them decision-eligible. `kite_capture_journal` and immutable market-state snapshots are artifact roots and must be supplied with `--artifact-root` using their actual resolved locations.
 
@@ -42,13 +42,20 @@ uv run python scripts/migration/inventory_medallion_sources.py `
   --output .\data\reports\md02-source-inventory.json
 ```
 
-`--discover-configured` resolves the legacy monolith, operational stores (honoring `TRADING_DATA_ROOT`), option-stream live Bronze/Silver/Gold, native IV30 Bronze/Silver, the unified Medallion database and the known reference-data location from active settings. Historical option-stream staging, immutable market-state artifacts, captured-RV sources and other analytics sidecars remain explicit inputs. A manually supplied `--database FAMILY=PATH` overrides the configured path for that family.
+`--discover-configured` resolves the legacy monolith, operational stores (honoring `TRADING_DATA_ROOT`), option-stream live Bronze/Silver/Gold, native IV30 Bronze, unified native IV30 Silver, the former native IV30 Silver sidecar, unified reference-data Silver, the former reference-data Silver sidecar and the unified Medallion database from active settings. Historical option-stream staging, immutable market-state artifacts, captured-RV sources and other analytics sidecars remain explicit inputs. A manually supplied `--database FAMILY=PATH` overrides the configured path for that family.
 
 If the configured legacy database is genuinely absent after checking the resolved data root and all configured readers/writers, pass `--confirmed-absent-family legacy_market_data` and `--confirmed-absent-family other_analytics` because both logical families resolve to the same legacy database path. The report records `NO_SOURCE_ROWS_CONFIRMED`; a missing path without this explicit operator confirmation remains unresolved. An existing empty database is inventoried normally with zero row counts.
 
 The command intentionally does not guess paths or claim that one inventory is exhaustive. Repeat `--owner`, `--writer`, `--readers` and `--writer-lock-status` for every declared family; the single metadata example above is not by itself a complete inventory. If a family is stored in a shared database, declare its physical path under each logical family key and document the table subset/ownership in the operator evidence. Add additional `--required-family` entries for any discovered family not covered by the defaults.
 
 ### 2.2 Native IV30 Bronze/Silver sidecar migration
+
+The inventory distinguishes the canonical `native_iv30_silver` dataset in the
+unified owner from the former `native_iv30_silver_sidecar` migration source.
+The migration CLI validates the latter family against the explicit source path;
+the owner family is inspected independently. A missing sidecar remains an
+unresolved source until the operator confirms it is absent after checking all
+configured roots and readers.
 
 `src/nse_quant/data_platform/native_iv30_migration.py` and `scripts/migration/migrate_native_iv30_sidecars_to_medallion.py` migrate the dedicated native snapshot Bronze and `silver.s2_surface_variants` into the existing unified owner database.
 

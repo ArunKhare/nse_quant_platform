@@ -1551,7 +1551,7 @@ def test_one_shot_owner_runs_rbi_native_reference_and_surface_recording_in_sessi
 
     consumer.trading_calendar = cast(Any, Calendar())
     silver = duckdb.connect(":memory:")
-    monkeypatch.setattr(consumer, "_open_reference_silver", lambda: silver)
+    monkeypatch.setattr(consumer, "_open_reference_silver", lambda _owner_connection=None: silver)
     calls: list[str] = []
 
     def rbi(_conn, _silver, *, now):
