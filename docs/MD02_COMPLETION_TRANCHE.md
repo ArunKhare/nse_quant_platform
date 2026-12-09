@@ -115,7 +115,21 @@ The first `--option-stream-source-bronze-db` argument must be the live enriched 
 
 A PASS requires all supplied option-stream source events and native IV30 source observations/recordings to have exact target counterparts and accepted receipts. A partial source list is not full inventory acceptance. All supplied source databases must remain unchanged; compare the inventory and reconciliation report hashes and retain the JSON reports as migration evidence.
 
-### 2.4 Retained legacy RV/IV Bronze families
+### 2.4 Reference-data Silver consolidation
+
+The runtime reference-data Silver catalog is the `silver` schema in the unified
+`medallion.duckdb` owner. The former `reference_data.duckdb` path remains an
+explicit inventory/migration source (`reference_data_silver_sidecar`); it is
+not opened by the configured owner. RBI, NSE expiry-calendar and Kite
+matched-forward assessments must be written through the single Medallion owner
+connection, preserving assessment revisions, source pins, effective clocks and
+session-freeze lineage. The shared-catalog normalizer requires Bronze and Silver
+operations to use the same owner connection; it does not open a second writer.
+Existing non-empty sidecar contents must be reconciled and migrated with exact
+source/audit receipts before retirement. An empty sidecar is not evidence that
+provider adapters or reference assessments are complete.
+
+### 2.5 Retained legacy RV/IV Bronze families
 
 The inventory separately requires `legacy_daily_rv_bronze`,
 `legacy_daily_rv_observations_bronze` and
@@ -134,7 +148,7 @@ an exact source-to-target replay test. The `captured_rv` family is inventoried
 independently; if it contains actual live-stream captured RV, its units, window,
 as-of clocks, calculation identity and source lineage must be reviewed before
 an import adapter is approved.
-### 2.5 MD2-03 through MD2-06 acceptance runner
+### 2.6 MD2-03 through MD2-06 acceptance runner
 
 The implementation tranche is complete; the remaining acceptance work is split
 into four independently reported gates. The runner consumes the SHA-256-verified

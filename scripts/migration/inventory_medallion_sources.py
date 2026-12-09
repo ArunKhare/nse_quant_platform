@@ -33,6 +33,7 @@ DEFAULT_REQUIRED = (
     "legacy_daily_rv_observations_bronze",
     "legacy_underlying_iv_observations_bronze",
     "reference_data",
+    "reference_data_silver_sidecar",
     "decisions",
     "paper_orders",
     "other_analytics",
@@ -122,8 +123,11 @@ def configured_database_specs() -> list[tuple[str, Path]]:
         ("native_iv30_bronze", native_bronze),
         ("native_iv30_silver", native_silver),
         ("black76_gold", owner_db),
+        # Reference-data Silver is owned by the unified Medallion database.
+        ("reference_data", owner_db),
+        # Retain the former dedicated catalog as an explicit migration source.
         (
-            "reference_data",
+            "reference_data_silver_sidecar",
             Path(settings.medallion.silver.root_path).expanduser() / "reference_data.duckdb",
         ),
         (

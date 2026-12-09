@@ -233,9 +233,21 @@ def _qualified(conn: Any, schema: str, table: str) -> str:
     return ".".join('"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table))
 
 
-def initialize_reference_data_silver(target: Any) -> None:
-    """Explicitly initialize a dedicated Silver database; never called by readers."""
-    if target.execute(
+def initialize_reference_data_silver(
+    target: Any, *, allow_shared_catalog: bool = False
+) -> None:
+    """Initialize reference Silver in a dedicated catalog or the unified owner."""
+    if allow_shared_catalog:
+        schemas = {
+            str(row[0])
+            for row in target.execute(
+                "SELECT schema_name FROM information_schema.schemata "
+                "WHERE catalog_name=current_database()"
+            ).fetchall()
+        }
+        if not {"bronze", "silver", "gold", "medallion_audit"}.issubset(schemas):
+            raise ValueError("REFERENCE_SILVER_UNIFIED_OWNER_SCHEMA_REQUIRED")
+    elif target.execute(
         "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() "
         "AND table_schema NOT IN ('silver','medallion_audit') LIMIT 1"
     ).fetchone():
@@ -375,21 +387,27 @@ def normalize_reference_data_batch(
     actor_id: str,
     code_revision: str,
     initialize: bool = False,
+    allow_shared_catalog: bool = False,
 ) -> dict[str, Any]:
     """Normalize one exact Bronze batch into append-only Silver assessments."""
     if not isinstance(normalizer, ReferenceDataNormalizer):
         raise ValueError("REFERENCE_SILVER_NORMALIZER_PROTOCOL_REQUIRED")
     if not actor_id.strip() or not re.fullmatch(r"[a-f0-9]{40}", code_revision):
         raise ValueError("REFERENCE_SILVER_EXECUTION_IDENTITY_REQUIRED")
-    base.separate(bronze, target)
-    base.readonly(bronze)
-    if initialize:
-        initialize_reference_data_silver(target)
-    if target.execute(
-        "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() "
-        "AND table_schema NOT IN ('silver','medallion_audit') LIMIT 1"
-    ).fetchone():
-        raise ValueError("REFERENCE_SILVER_DEDICATED_DATABASE_REQUIRED")
+    if allow_shared_catalog:
+        if bronze is not target:
+            raise ValueError("REFERENCE_SILVER_SHARED_OWNER_CONNECTION_REQUIRED")
+        initialize_reference_data_silver(target, allow_shared_catalog=True)
+    else:
+        base.separate(bronze, target)
+        base.readonly(bronze)
+        if initialize:
+            initialize_reference_data_silver(target)
+        if target.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_catalog=current_database() "
+            "AND table_schema NOT IN ('silver','medallion_audit') LIMIT 1"
+        ).fetchone():
+            raise ValueError("REFERENCE_SILVER_DEDICATED_DATABASE_REQUIRED")
     source = read_reference_data_batch(
         bronze, batch_key=batch_key, expected_manifest_sha256=manifest_sha256
     )

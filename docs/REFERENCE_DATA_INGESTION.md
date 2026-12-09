@@ -98,9 +98,12 @@ It owns decoding and semantic validation and must return exactly one ordered
 - Aware effective-time bounds and unique record-key/effective-from pairs
 - Exact normalizer identity/version and complete source-payload hash lineage
 
-Each assessment is immutable and audited in a dedicated Silver database. A new
-normalizer version creates a new revision and supersedes prior assessments for
-the same Bronze batch and normalizer identity. A changed result under the same
+Each assessment is immutable and audited in Silver. The normalizer supports both
+a dedicated Silver catalog and the unified Medallion owner catalog. In unified
+mode, Bronze verification and Silver append use the same owner connection, so a
+second writer is not opened against `medallion.duckdb`. A new normalizer version
+creates a new revision and supersedes prior assessments for the same Bronze
+batch and normalizer identity. A changed result under the same
 normalizer version is rejected. The reader resolves supersession before returning
 records, replays the exact Bronze batch and the exact normalizer version, and
 requires complete normalized-byte equality.
@@ -110,11 +113,12 @@ Each dataset still needs a reviewed normalizer, semantic quality rules and sourc
 authority policy. No provider is selected by this implementation. No Silver
 assessment asserts research/decision eligibility or publication.
 
-The Silver assessment snapshot and the Bronze replay are separate database
-transactions. They provide exact lineage and deterministic recomputation, not
-an atomic cross-database snapshot or a global lock against concurrent appends.
-Callers must use owner-managed connections/snapshots consistent with the
-platform's one-writer-per-store contract.
+In dedicated-catalog mode, the Silver assessment snapshot and Bronze replay are
+separate database transactions and require owner-managed source snapshots. In
+unified-owner mode, the Bronze read and Silver append share the Medallion owner
+connection and its single-writer lock. This preserves exact lineage and
+idempotent revision semantics without opening a second writer against the same
+DuckDB file.
 
 
 ## Native surface dataset-specific normalizers

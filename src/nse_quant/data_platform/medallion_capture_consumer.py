@@ -170,11 +170,7 @@ class MedallionCaptureConsumer:
             raise ValueError("Medallion owner actor and code revision are required")
         if poll_seconds <= 0:
             raise ValueError("Polling interval must be positive")
-        reference_path = (
-            reference_silver_db
-            if reference_silver_db is not None
-            else medallion_db.parent / "silver" / "reference_data.duckdb"
-        )
+        reference_path = reference_silver_db if reference_silver_db is not None else medallion_db
         if (
             journal_root.is_symlink()
             or medallion_db.is_symlink()
@@ -189,8 +185,6 @@ class MedallionCaptureConsumer:
             raise ValueError("Decision-context relay root must not be a symlink")
         self.manifest_root = manifest_root.resolve()
         self.reference_silver_db = reference_path.resolve()
-        if self.reference_silver_db == self.medallion_db:
-            raise ValueError("Reference-data Silver database must be separate from the owner database")
         if self.reference_silver_db == self.journal_root or self.journal_root in self.reference_silver_db.parents:
             raise ValueError("Reference-data Silver database must be outside the capture journal root")
         if self.reference_silver_db == self.manifest_root or self.manifest_root in self.reference_silver_db.parents:
@@ -1499,8 +1493,17 @@ class MedallionCaptureConsumer:
                 if reader is not None:
                     reader.close()
 
-    def _open_reference_silver(self) -> duckdb.DuckDBPyConnection:
-        """Open and initialize the separate reference-data Silver database."""
+    def _open_reference_silver(
+        self, owner_connection: duckdb.DuckDBPyConnection | None = None
+    ) -> duckdb.DuckDBPyConnection:
+        """Use unified owner Silver, retaining compatibility for explicit old sidecars."""
+        if self.reference_silver_db == self.medallion_db:
+            if owner_connection is None:
+                raise RuntimeError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
+            rbi_reference_pipeline.initialize_rbi_reference_silver(
+                owner_connection, allow_shared_catalog=True
+            )
+            return owner_connection
         self.reference_silver_db.parent.mkdir(parents=True, exist_ok=True)
         if self.reference_silver_db.is_symlink():
             raise ValueError("Reference-data Silver database must not be a symlink")
@@ -4640,7 +4643,7 @@ class MedallionCaptureConsumer:
         session = calendar.session_for_date(session_day, include_special=True)
         if session is None or not session.contains(captured_at.astimezone(IST)):
             return []
-        silver = self._open_reference_silver()
+        silver = self._open_reference_silver(conn)
         outcomes: list[dict[str, object]] = []
         try:
             rbi_outcome = self._run_rbi_reference_data_cycle(conn, silver, now=captured_at)
@@ -4694,7 +4697,8 @@ class MedallionCaptureConsumer:
                         }
                     )
         finally:
-            silver.close()
+            if silver is not conn:
+                silver.close()
         return outcomes
 
     def run_once(self) -> list[dict[str, object]]:
@@ -4811,7 +4815,7 @@ class MedallionCaptureConsumer:
                         threads=quack_settings.threads,
                         token=token,
                     )
-                silver = self._open_reference_silver()
+                silver = self._open_reference_silver(conn)
                 self._active_owner_connection = conn
                 manifests = ManifestStore(self.manifest_root)
                 reported: dict[str, str] = {}
@@ -5098,7 +5102,7 @@ class MedallionCaptureConsumer:
                             reported[outcome_identity] = rendered
                     time.sleep(self.poll_seconds)
             finally:
-                if silver is not None:
+                if silver is not None and silver is not conn:
                     silver.close()
                 conn.close()
 
@@ -5174,7 +5178,7 @@ def configured_consumer(
         journal_root=settings.bronze.root_path / "journals",
         medallion_db=settings.root_path / "medallion.duckdb",
         manifest_root=settings.root_path / "manifests" / "capture_ingestion",
-        reference_silver_db=settings.silver.root_path / "reference_data.duckdb",
+        reference_silver_db=settings.root_path / "medallion.duckdb",
         actor=actor,
         code_revision=code_revision,
         poll_seconds=poll_seconds,
