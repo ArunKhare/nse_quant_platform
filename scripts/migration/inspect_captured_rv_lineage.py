@@ -104,7 +104,8 @@ def inspect_captured_rv_lineage(owner_db: Path, snapshot_root: Path) -> dict[str
         stat_after = path.stat()
         source_sha_after = _sha_file(path)
         if (
-            (stat_before.st_size, stat_before.st_mtime_ns) != (stat_after.st_size, stat_after.st_mtime_ns)
+            (stat_before.st_size, stat_before.st_mtime_ns)
+            != (stat_after.st_size, stat_after.st_mtime_ns)
             or source_sha != source_sha_after
         ):
             unstable.append(path.relative_to(snapshot_root).as_posix())
@@ -119,10 +120,14 @@ def inspect_captured_rv_lineage(owner_db: Path, snapshot_root: Path) -> dict[str
                 "snapshot_id": document.get("snapshot_id") if isinstance(document, dict) else None,
                 "run_id": document.get("run_id") if isinstance(document, dict) else None,
                 "source_ts": document.get("source_ts") if isinstance(document, dict) else None,
-                "published_at": document.get("published_at") if isinstance(document, dict) else None,
+                "published_at": (
+                    document.get("published_at") if isinstance(document, dict) else None
+                ),
                 "complete": document.get("complete") if isinstance(document, dict) else None,
                 "decision_eligibility_asserted": (
-                    document.get("decision_eligibility_asserted") if isinstance(document, dict) else None
+                    document.get("decision_eligibility_asserted")
+                    if isinstance(document, dict)
+                    else None
                 ),
                 "rv_fields": fields,
                 "status": "INSPECTED",
@@ -176,12 +181,23 @@ def main(argv: list[str] | None = None) -> int:
     output = args.output.expanduser()
     if output.is_symlink() or output.resolve() in {args.owner_db.expanduser().resolve()}:
         parser.error("Output must be a separate non-symlink file")
-    report = inspect_captured_rv_lineage(args.owner_db.expanduser(), args.snapshot_root.expanduser())
+    report = inspect_captured_rv_lineage(
+        args.owner_db.expanduser(), args.snapshot_root.expanduser()
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     temporary.replace(output)
-    print(json.dumps({key: report[key] for key in ("status", "audit_job_count", "snapshot_file_count", "rv_field_shapes", "malformed_snapshots", "unstable_snapshots", "import_authorized")}, sort_keys=True))
+    summary_keys = (
+        "status",
+        "audit_job_count",
+        "snapshot_file_count",
+        "rv_field_shapes",
+        "malformed_snapshots",
+        "unstable_snapshots",
+        "import_authorized",
+    )
+    print(json.dumps({key: report[key] for key in summary_keys}, sort_keys=True))
     return 0 if report["status"] == "INSPECTED" else 2
 
 

@@ -20,7 +20,8 @@ def test_inspector_reports_captured_rv_job_and_field_shapes_without_import(tmp_p
         )
         conn.execute(
             "CREATE TABLE medallion_audit.job_events ("
-            "job_id VARCHAR,event_index INTEGER,state VARCHAR,recorded_at TIMESTAMP,reason_code VARCHAR)"
+            "job_id VARCHAR,event_index INTEGER,state VARCHAR,recorded_at TIMESTAMP,"
+            "reason_code VARCHAR)"
         )
         conn.execute(
             "INSERT INTO medallion_audit.jobs VALUES "
