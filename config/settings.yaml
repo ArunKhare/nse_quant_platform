@@ -287,6 +287,8 @@ native_surface_quack:
 medallion:
   enabled: true
   root_path: data/medallion
+  ingestion:
+    segment_prepare_workers: 2
   bronze:
     enabled: true
     root_path: data/medallion/bronze
