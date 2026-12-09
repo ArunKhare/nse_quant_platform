@@ -525,16 +525,13 @@ class MedallionCaptureConsumer:
                     code_revision=self.code_revision,
                 )
             elif conflicts[0] == 0 and session_source == "kite_rest_historical":
-                candle_payloads = conn.execute(
-                    'SELECT payload FROM "bronze"."event_variants" '
-                    "WHERE capture_session_id=? AND source=? AND payload_format=? "
-                    "ORDER BY ingest_sequence",
+                interval_rows = conn.execute(
+                    """SELECT DISTINCT json_extract_string(payload::VARCHAR, '$.interval')
+                    FROM "bronze"."event_variants"
+                    WHERE capture_session_id=? AND source=? AND payload_format=?""",
                     [session_id, session_source, "kite_historical_candle_json@1"],
                 ).fetchall()
-                intervals = {
-                    json.loads(bytes(row[0])).get("interval")
-                    for row in candle_payloads
-                }
+                intervals = {row[0] for row in interval_rows}
                 if intervals == {"day"}:
                     silver_result = normalize_historical_daily_candle_session(
                         conn,
@@ -710,7 +707,22 @@ class MedallionCaptureConsumer:
                     }
                 )
                 continue
-            outcome = self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
+            try:
+                outcome = self._ingest_session(conn, store, ledger, manifests, session_dir, segments)
+            except Exception as exc:
+                # A failed session may have committed earlier segment batches.
+                # Keep its deterministic batch identities for replay, but do
+                # not let one large/backlogged session starve later sessions.
+                outcomes.append(
+                    {
+                        "status": "INGESTION_FAILED",
+                        "session_id": session_id,
+                        "error_type": type(exc).__name__,
+                        "reason": str(exc)[:512],
+                        "decision_eligibility_asserted": False,
+                    }
+                )
+                continue
             native_silver = self._normalize_native_option_chain_silver(
                 conn,
                 capture_session_id=session_id,
