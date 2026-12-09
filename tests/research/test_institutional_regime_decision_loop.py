@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from nse_quant.core.settings import InstitutionalRegimeSettings
 from nse_quant.research.evidence_plugins.base import EvidencePlugin
 from nse_quant.research.institutional_regime_decision_loop import (
     build_institutional_regime_plugin,
@@ -9,8 +10,7 @@ from nse_quant.research.institutional_regime_decision_loop import (
 )
 
 
-class _Settings:
-    pass
+_Settings = InstitutionalRegimeSettings
 
 
 class _Store:
