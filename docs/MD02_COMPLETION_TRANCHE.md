@@ -136,7 +136,32 @@ Existing non-empty sidecar contents must be reconciled and migrated with exact
 source/audit receipts before retirement. An empty sidecar is not evidence that
 provider adapters or reference assessments are complete.
 
-### 2.5 Retained legacy RV/IV Bronze families
+### 2.5 Captured-RV source lineage inspection
+
+`scripts/migration/inspect_captured_rv_lineage.py` performs a read-only join of
+`ingest.captured_rv_market_state_snapshot@1` audit jobs with immutable JSON
+market-state snapshots. It reports job IDs/state histories, source file hashes,
+snapshot clocks and candidate RV field paths/types. It does not import values,
+assert source authority, or grant decision eligibility. This is deliberate:
+the field mapping, units, measurement window, methodology identity, capture
+receipt pins and source-to-job relationship must be reviewed from the actual
+snapshot payloads before a Bronze importer can be safely enabled.
+
+Run it against the operator's current data root:
+
+```powershell
+uv run python scripts/migration/inspect_captured_rv_lineage.py \\
+  --owner-db .\\data\\medallion\\medallion.duckdb \\
+  --snapshot-root .\\data\\market_state \\
+  --output .\\data\\reports\\captured-rv-lineage.json
+```
+
+The report always sets `import_authorized=false` and
+`decision_eligibility_asserted=false`. A successful inspection is not RV
+migration acceptance; do not populate `bronze.captured_rv_measurements` until
+an explicit field-level mapping and receipt-backed importer are reviewed.
+
+### 2.6 Retained legacy RV/IV Bronze families
 
 The inventory separately requires `legacy_daily_rv_bronze`,
 `legacy_daily_rv_observations_bronze` and
@@ -155,7 +180,7 @@ an exact source-to-target replay test. The `captured_rv` family is inventoried
 independently; if it contains actual live-stream captured RV, its units, window,
 as-of clocks, calculation identity and source lineage must be reviewed before
 an import adapter is approved.
-### 2.6 MD2-03 through MD2-06 acceptance runner
+### 2.7 MD2-03 through MD2-06 acceptance runner
 
 The implementation tranche is complete; the remaining acceptance work is split
 into four independently reported gates. The runner consumes the SHA-256-verified
