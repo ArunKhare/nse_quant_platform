@@ -130,7 +130,7 @@ def _recover_unassessed_rbi_batches(
             actor_id=actor_id,
             code_revision=code_revision,
             initialize=False,
-            allow_shared_catalog=True,
+            allow_shared_catalog=bronze is silver,
         )
         if result.get("decision_eligibility_asserted") is not False:
             raise ValueError("RBI_REFERENCE_SILVER_ELIGIBILITY_MUST_REMAIN_FALSE")
@@ -228,7 +228,7 @@ def acquire_and_normalize_rbi_reference(
         actor_id=actor_id,
         code_revision=code_revision,
         initialize=False,
-        allow_shared_catalog=True,
+        allow_shared_catalog=bronze is silver,
     )
     if silver_result.get("decision_eligibility_asserted") is not False:
         raise ValueError("RBI_REFERENCE_SILVER_ELIGIBILITY_MUST_REMAIN_FALSE")

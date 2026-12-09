@@ -102,7 +102,11 @@ def inspect_captured_rv_lineage(owner_db: Path, snapshot_root: Path) -> dict[str
             malformed.append(path.relative_to(snapshot_root).as_posix())
             continue
         stat_after = path.stat()
-        if (stat_before.st_size, stat_before.st_mtime_ns) != (stat_after.st_size, stat_after.st_mtime_ns):
+        source_sha_after = _sha_file(path)
+        if (
+            (stat_before.st_size, stat_before.st_mtime_ns) != (stat_after.st_size, stat_after.st_mtime_ns)
+            or source_sha != source_sha_after
+        ):
             unstable.append(path.relative_to(snapshot_root).as_posix())
         fields = _rv_fields(document)
         for item in fields:
@@ -145,7 +149,7 @@ def inspect_captured_rv_lineage(owner_db: Path, snapshot_root: Path) -> dict[str
         "snapshot_root": str(snapshot_root.resolve()),
         "audit_job_count": len(job_documents),
         "jobs": job_documents,
-        "snapshot_file_count": len(snapshots),
+        "snapshot_file_count": len(snapshots) + len(malformed),
         "snapshots": snapshots,
         "rv_field_shapes": [
             {"path": path, "value_type": value_type, "snapshot_count": count}
@@ -175,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
     report = inspect_captured_rv_lineage(args.owner_db.expanduser(), args.snapshot_root.expanduser())
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
-    temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\\n", encoding="utf-8")
+    temporary.write_text(json.dumps(report, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     temporary.replace(output)
     print(json.dumps({key: report[key] for key in ("status", "audit_job_count", "snapshot_file_count", "rv_field_shapes", "malformed_snapshots", "unstable_snapshots", "import_authorized")}, sort_keys=True))
     return 0 if report["status"] == "INSPECTED" else 2
