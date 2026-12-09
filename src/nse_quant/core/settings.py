@@ -630,6 +630,12 @@ class MedallionLayerSettings(BaseModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
 
+class MedallionIngestionSettings(BaseModel):
+    """Bounded CPU/I/O preparation parallelism; DuckDB writes remain serialized."""
+
+    segment_prepare_workers: int = Field(default=2, ge=1, le=8, strict=True)
+
+
 class MedallionBronzeSettings(MedallionLayerSettings):
     max_payload_bytes: int = Field(default=262_144, ge=1)
     require_original_first_write: bool = True
@@ -916,6 +922,7 @@ class NativeSurfaceReferenceSettings(BaseModel):
 class MedallionSettings(BaseModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
+    ingestion: MedallionIngestionSettings = Field(default_factory=MedallionIngestionSettings)
     bronze: MedallionBronzeSettings = Field(default_factory=MedallionBronzeSettings)
     silver: MedallionSilverSettings = Field(default_factory=MedallionSilverSettings)
     gold: MedallionGoldSettings = Field(default_factory=MedallionGoldSettings)
