@@ -11,7 +11,9 @@ import hashlib
 import json
 import os
 import time
+from collections import deque
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -162,6 +164,7 @@ class MedallionCaptureConsumer:
         decision_context_relay_retention_settings: MedallionDecisionContextRelayRetentionSettings | None = None,
         decision_context_evidence_policy: dict[str, object] | None = None,
         decision_context_underlyings: tuple[str, ...] = (),
+        segment_prepare_workers: int = 2,
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -195,6 +198,9 @@ class MedallionCaptureConsumer:
         self.actor = actor
         self.code_revision = code_revision
         self.poll_seconds = poll_seconds
+        if type(segment_prepare_workers) is not int or not 1 <= segment_prepare_workers <= 8:
+            raise ValueError("Segment preparation workers must be between 1 and 8")
+        self.segment_prepare_workers = segment_prepare_workers
         self.warmup_settings = warmup_settings
         self.vrp_minimum_by_underlying = dict(vrp_minimum_by_underlying or {})
         if any(
@@ -374,6 +380,34 @@ class MedallionCaptureConsumer:
                 ):
                     raise CaptureFailure("Native option-chain source envelope mismatch")
 
+    @staticmethod
+    def _prepare_segment_events(
+        segment: VerifiedSegment,
+        *,
+        session_id: str,
+        first_sequence: int,
+        expected_source: str,
+        expected_origin: str,
+    ) -> tuple[bytes, tuple[BronzeEvent, ...]]:
+        """Read, checksum, parse and validate one sealed segment off the writer thread."""
+        if segment.path.is_symlink():
+            raise CaptureFailure("Capture segment became a symlink after verification")
+        with segment.path.open("rb") as handle:
+            raw = handle.read(8_388_609)
+        if len(raw) > 8_388_608 or hashlib.sha256(raw).hexdigest() != segment.sha256:
+            raise CaptureFailure("Capture segment changed after verification")
+        events = parse_events(raw)
+        if len(events) != segment.records:
+            raise CaptureFailure("Capture segment record count changed")
+        MedallionCaptureConsumer._validate_segment_events(
+            events,
+            session_id=session_id,
+            first_sequence=first_sequence,
+            expected_source=expected_source,
+            expected_origin=expected_origin,
+        )
+        return raw, events
+
     def _register_contract(self, ledger: AuditLedger) -> None:
         ledger.register_contract(
             DatasetContract(
@@ -456,26 +490,36 @@ class MedallionCaptureConsumer:
         )
         receipts: list[dict[str, object]] = []
         with ledger.execution(parent):
-            first_sequence = 1
-            for segment in segments:
-                if segment.path.is_symlink():
-                    raise CaptureFailure("Capture segment became a symlink after verification")
-                with segment.path.open("rb") as handle:
-                    raw = handle.read(8_388_609)
-                if len(raw) > 8_388_608 or hashlib.sha256(raw).hexdigest() != segment.sha256:
-                    raise CaptureFailure("Capture segment changed after verification")
-                events = parse_events(raw)
-                if len(events) != segment.records:
-                    raise CaptureFailure("Capture segment record count changed")
-                self._validate_segment_events(
-                    events,
-                    session_id=session_id,
-                    first_sequence=first_sequence,
-                    expected_source=session_source,
-                    expected_origin=session_origin,
-                )
-                first_sequence += len(events)
-                segment_plan = {
+            # Prepare at most N immutable segments concurrently. Futures are
+            # consumed in journal order, so the single DuckDB writer preserves
+            # deterministic batch ordering and never shares its connection.
+            pending: deque[tuple[VerifiedSegment, Future[tuple[bytes, tuple[BronzeEvent, ...]]]]] = deque()
+            next_segment = 0
+            first_sequences: list[int] = []
+            sequence = 1
+            for item in segments:
+                first_sequences.append(sequence)
+                sequence += item.records
+            with ThreadPoolExecutor(
+                max_workers=self.segment_prepare_workers,
+                thread_name_prefix="medallion-segment-prepare",
+            ) as executor:
+                while next_segment < len(segments) or pending:
+                    while next_segment < len(segments) and len(pending) < self.segment_prepare_workers:
+                        segment = segments[next_segment]
+                        future = executor.submit(
+                            self._prepare_segment_events,
+                            segment,
+                            session_id=session_id,
+                            first_sequence=first_sequences[next_segment],
+                            expected_source=session_source,
+                            expected_origin=session_origin,
+                        )
+                        pending.append((segment, future))
+                        next_segment += 1
+                    segment, future = pending.popleft()
+                    raw, events = future.result()
+                    segment_plan = {
                     "session_id": session_id,
                     "segment": segment.path.name,
                     "sha256": segment.sha256,
