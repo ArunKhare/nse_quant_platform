@@ -9,7 +9,6 @@ from nse_quant.research.institutional_regime_decision_loop import (
     register_institutional_regime,
 )
 
-
 _Settings = InstitutionalRegimeSettings
 
 

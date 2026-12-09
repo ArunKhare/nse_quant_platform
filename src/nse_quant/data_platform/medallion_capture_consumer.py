@@ -542,13 +542,13 @@ class MedallionCaptureConsumer:
                             input_artifact=raw,
                             job_id=child,
                         )
-                        item: dict[str, object] = {
+                        session_item: dict[str, object] = {
                             "child_job_id": child,
                             "segment": segment.path.name,
                             "receipt": asdict(receipt),
                         }
-                        receipts.append(item)
-                        manifests.put(json.dumps(item, sort_keys=True, separators=(",", ":")).encode())
+                        receipts.append(session_item)
+                        manifests.put(json.dumps(session_item, sort_keys=True, separators=(",", ":")).encode())
             table = qualified_bronze_name(conn, "event_variants")
             conflicts = conn.execute(
                 f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
@@ -2562,9 +2562,7 @@ class MedallionCaptureConsumer:
                     expected_sha256=str(schedule[0][4]),
                     as_of=datetime.now(UTC),
                 )
-                native_market_as_of = datetime.fromisoformat(
-                    str(owner_receipt["available_at"])
-                ).astimezone(UTC)
+                native_market_as_of = datetime.fromisoformat(str(owner_receipt["available_at"])).astimezone(UTC)
                 conn.execute(
                     """
                     INSERT INTO medallion_audit.option_chain_gold_schedule
@@ -2645,9 +2643,7 @@ class MedallionCaptureConsumer:
                     completed_at,
                 ],
             )
-            native_market_as_of = datetime.fromisoformat(
-                str(candidate["evidence_pins"]["snapshot_ts"])
-            ).astimezone(UTC)
+            native_market_as_of = datetime.fromisoformat(str(candidate["evidence_pins"]["snapshot_ts"])).astimezone(UTC)
             conn.execute(
                 """
                 INSERT INTO medallion_audit.option_chain_gold_schedule
@@ -3017,8 +3013,7 @@ class MedallionCaptureConsumer:
             for item in newest:
                 by_expiry.setdefault(item[3], []).append(item)
             duplicate_expiries = sorted(
-                expiry for expiry, revisions in by_expiry.items()
-                if len({item[0] for item in revisions}) > 1
+                expiry for expiry, revisions in by_expiry.items() if len({item[0] for item in revisions}) > 1
             )
             recorded_at = max(item[2] for item in newest)
             cohort_id: str | None = None
@@ -3028,9 +3023,7 @@ class MedallionCaptureConsumer:
                 error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY:" + ",".join(duplicate_expiries)
             else:
                 invalid = sorted(
-                    (expiry, revisions[0][4])
-                    for expiry, revisions in by_expiry.items()
-                    if revisions[0][4] != "VALID"
+                    (expiry, revisions[0][4]) for expiry, revisions in by_expiry.items() if revisions[0][4] != "VALID"
                 )
                 if invalid:
                     status = "BLOCKED"
@@ -3050,9 +3043,7 @@ class MedallionCaptureConsumer:
                         if isinstance(source_pins, dict):
                             raw_source_ids = source_pins.get("source_feature_revision_ids")
                             if isinstance(raw_source_ids, list):
-                                cohort_source_ids = {
-                                    value for value in raw_source_ids if isinstance(value, str)
-                                }
+                                cohort_source_ids = {value for value in raw_source_ids if isinstance(value, str)}
                         recorded_at = max(recorded_at, cohort["published_at"])
                         status = "PUBLISHED"
                         error = None
@@ -3080,15 +3071,11 @@ class MedallionCaptureConsumer:
                 except (TypeError, json.JSONDecodeError):
                     previous_source_ids_raw = []
                 if isinstance(previous_source_ids_raw, list):
-                    previous_source_ids = {
-                        value for value in previous_source_ids_raw if isinstance(value, str)
-                    }
+                    previous_source_ids = {value for value in previous_source_ids_raw if isinstance(value, str)}
             # Failed legacy schedule rows have no cohort identity or source pins.
             # They are retryable state, not a published head that can conflict
             # with a newly verified cohort at the same market timestamp.
-            previous_is_unpublished_failure = (
-                previous is not None and previous[0] is None and not previous_source_ids
-            )
+            previous_is_unpublished_failure = previous is not None and previous[0] is None and not previous_source_ids
             if previous is not None and previous[1] is not None:
                 if previous[1] > newest_market:
                     outcomes.append(

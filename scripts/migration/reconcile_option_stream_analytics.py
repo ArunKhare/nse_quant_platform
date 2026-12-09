@@ -13,6 +13,8 @@ import duckdb
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.option_stream_gold import (
     COMMAND as OPTION_STREAM_GOLD_COMMAND,
+)
+from nse_quant.data_platform.option_stream_gold import (
     _verify_silver_audit,
 )
 from scripts.migration.build_option_stream_silver import (
@@ -94,26 +96,21 @@ def _gold_job_verified(
     job_id: str,
 ) -> bool:
     jobs = conn.execute(
-        "SELECT command_name, scope_ref, config_hash, parent_job_id "
-        "FROM medallion_audit.jobs WHERE job_id=?",
+        "SELECT command_name, scope_ref, config_hash, parent_job_id FROM medallion_audit.jobs WHERE job_id=?",
         [job_id],
     ).fetchall()
     history = conn.execute(
-        "SELECT event_index, state FROM medallion_audit.job_events "
-        "WHERE job_id=? ORDER BY event_index",
+        "SELECT event_index, state FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index",
         [job_id],
     ).fetchall()
-    return (
-        jobs
-        == [(
+    return jobs == [
+        (
             OPTION_STREAM_GOLD_COMMAND,
             "sha256:" + feature_revision_id,
             feature_context_sha256,
             None,
-        )]
-        and [(row[0], row[1]) for row in history]
-        == [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
-    )
+        )
+    ] and [(row[0], row[1]) for row in history] == [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
 
 
 def _normalized_feature(raw: Any) -> dict[str, Any]:
@@ -128,16 +125,13 @@ def _normalized_feature(raw: Any) -> dict[str, Any]:
 
 def _revision_rows(conn: Any) -> list[tuple[Any, ...]]:
     columns = ", ".join(REVISION_COLUMNS) + ", recorded_at, job_id"
-    return conn.execute(
-        f"SELECT {columns} FROM silver.option_stream_revisions ORDER BY revision_id"
-    ).fetchall()
+    return conn.execute(f"SELECT {columns} FROM silver.option_stream_revisions ORDER BY revision_id").fetchall()
 
 
 def _observations(conn: Any, revision_id: str) -> list[tuple[Any, ...]]:
     columns = ", ".join(OBSERVATION_COLUMNS)
     return conn.execute(
-        f"SELECT {columns} FROM silver.option_stream_observations "
-        "WHERE revision_id=? ORDER BY source_ordinal",
+        f"SELECT {columns} FROM silver.option_stream_observations WHERE revision_id=? ORDER BY source_ordinal",
         [revision_id],
     ).fetchall()
 
@@ -184,7 +178,6 @@ def _revision_set_differences(
     }
 
 
-
 def _uses_unified_silver(source_silver_path: Path, owner_db_path: Path) -> bool:
     """Return whether the Silver source is the unified owner database."""
     return source_silver_path.expanduser().resolve() == owner_db_path.expanduser().resolve()
@@ -213,39 +206,34 @@ def reconcile_option_stream_analytics(
     missing_gold: list[str] = []
     gold_mismatches: list[str] = []
     with ExitStack() as stack:
-        source_bronze = stack.enter_context(
-            duckdb.connect(str(resolved[0]), read_only=True)
-        )
-        source_gold = stack.enter_context(
-            duckdb.connect(str(resolved[2]), read_only=True)
-        )
-        owner = stack.enter_context(
-            duckdb.connect(str(resolved[3]), read_only=True)
-        )
+        source_bronze = stack.enter_context(duckdb.connect(str(resolved[0]), read_only=True))
+        source_gold = stack.enter_context(duckdb.connect(str(resolved[2]), read_only=True))
+        owner = stack.enter_context(duckdb.connect(str(resolved[3]), read_only=True))
         source_silver = (
-            owner
-            if unified_silver
-            else stack.enter_context(
-                duckdb.connect(str(resolved[1]), read_only=True)
-            )
+            owner if unified_silver else stack.enter_context(duckdb.connect(str(resolved[1]), read_only=True))
         )
         BronzeEventStore(source_bronze).verify_target()
         BronzeEventStore(owner).verify_target()
         revisions = _revision_rows(source_silver)
         target_revisions = {row[0]: row for row in _revision_rows(owner)}
-        revision_pins = {
-            (row[5], row[1], row[2], row[3], row[4])
-            for row in revisions
-        }
+        revision_pins = {(row[5], row[1], row[2], row[3], row[4]) for row in revisions}
         source_candidates = live_bronze_snapshot_ids(source_bronze)
         for pins in source_candidates:
             if tuple(pins) not in revision_pins:
                 missing_source_silver.append(":".join(pins))
         for revision in revisions:
             (
-                revision_id, snapshot_id, capture_event_id, envelope_hash,
-                recording_fingerprint, source_label, context_sha256,
-                observation_count, _quarantined_count, _recorded_at, source_job_id,
+                revision_id,
+                snapshot_id,
+                capture_event_id,
+                envelope_hash,
+                recording_fingerprint,
+                source_label,
+                context_sha256,
+                observation_count,
+                _quarantined_count,
+                _recorded_at,
+                source_job_id,
             ) = revision
             if not isinstance(source_job_id, str) or not _silver_job_verified(
                 source_silver,
@@ -271,9 +259,7 @@ def reconcile_option_stream_analytics(
             if target_revision is None:
                 missing_silver.append(revision_id)
                 continue
-            if tuple(target_revision[: len(REVISION_COLUMNS)]) != tuple(
-                revision[: len(REVISION_COLUMNS)]
-            ):
+            if tuple(target_revision[: len(REVISION_COLUMNS)]) != tuple(revision[: len(REVISION_COLUMNS)]):
                 silver_mismatches.append(revision_id)
                 continue
             source_observations = _observations(source_silver, revision_id)
@@ -347,30 +333,20 @@ def reconcile_option_stream_analytics(
                 continue
             source_features = _feature_observations(source_gold, source_feature_id)
             target_features = _feature_observations(owner, target_feature_id)
-            if (
-                len(source_features) != len(target_features)
-                or [
-                    (row[0], _normalized_feature(row[1])) for row in source_features
-                ]
-                != [
-                    (row[0], _normalized_feature(row[1])) for row in target_features
-                ]
-            ):
+            if len(source_features) != len(target_features) or [
+                (row[0], _normalized_feature(row[1])) for row in source_features
+            ] != [(row[0], _normalized_feature(row[1])) for row in target_features]:
                 gold_mismatches.append(f"{revision_id}:FEATURES")
 
         source_revision_ids = {str(row[0]) for row in revisions}
         target_revision_ids = {str(row[0]) for row in target_revisions.values()}
         source_gold_revision_ids = {
             str(row[0])
-            for row in source_gold.execute(
-                "SELECT silver_revision_id FROM gold.option_chain_feature_sets"
-            ).fetchall()
+            for row in source_gold.execute("SELECT silver_revision_id FROM gold.option_chain_feature_sets").fetchall()
         }
         target_gold_revision_ids = {
             str(row[0])
-            for row in owner.execute(
-                "SELECT silver_revision_id FROM gold.option_chain_feature_sets"
-            ).fetchall()
+            for row in owner.execute("SELECT silver_revision_id FROM gold.option_chain_feature_sets").fetchall()
         }
         source_gold_orphans = len(source_gold_revision_ids - source_revision_ids)
         target_gold_orphans = len(target_gold_revision_ids - target_revision_ids)
@@ -380,10 +356,7 @@ def reconcile_option_stream_analytics(
             source_gold_revision_ids,
             target_gold_revision_ids,
         )
-    source_stable = all(
-        _sha_file(path) == digest
-        for path, digest in zip(resolved[:3], source_hashes, strict=True)
-    )
+    source_stable = all(_sha_file(path) == digest for path, digest in zip(resolved[:3], source_hashes, strict=True))
     complete = (
         source_stable
         and bool(revisions)
@@ -400,13 +373,9 @@ def reconcile_option_stream_analytics(
         "schema_version": "option-stream-silver-gold-reconciliation@1",
         "source_bronze_database_sha256": source_hashes[0],
         "source_silver_database_sha256": source_hashes[1],
-        "source_silver_storage_layout": (
-            "UNIFIED_OWNER" if unified_silver else "LEGACY_SIDECAR"
-        ),
+        "source_silver_storage_layout": ("UNIFIED_OWNER" if unified_silver else "LEGACY_SIDECAR"),
         "silver_comparison_mode": (
-            "OWNER_SELF_AUDIT_AND_BRONZE_LINEAGE"
-            if unified_silver
-            else "LEGACY_TO_UNIFIED_SEMANTIC_PARITY"
+            "OWNER_SELF_AUDIT_AND_BRONZE_LINEAGE" if unified_silver else "LEGACY_TO_UNIFIED_SEMANTIC_PARITY"
         ),
         "source_gold_database_sha256": source_hashes[2],
         "source_live_bronze_candidate_count": len(source_candidates),
