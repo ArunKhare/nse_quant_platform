@@ -263,7 +263,7 @@ def test_iv_contraction_does_not_force_close_short_vega_iron_condor(entry_snapsh
 
 def test_iron_condor_time_stop_triggers_after_21_holding_days(entry_snapshots):
     proposal = entry_snapshots["proposal"].model_copy(deep=True)
-    # Isolate the DTE boundary from the independent portfolio P&L exits.
+    # Isolate the elapsed holding-day boundary from independent portfolio P&L exits.
     proposal.target_price = None
     proposal.stop_loss_price = None
     as_of = datetime.combine(proposal.expiry - timedelta(days=21), datetime.min.time(), tzinfo=UTC)
