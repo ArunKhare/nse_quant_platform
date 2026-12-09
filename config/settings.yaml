@@ -288,7 +288,7 @@ medallion:
   enabled: true
   root_path: data/medallion
   ingestion:
-    segment_prepare_workers: 2
+    segment_prepare_workers: 4
   bronze:
     enabled: true
     root_path: data/medallion/bronze
