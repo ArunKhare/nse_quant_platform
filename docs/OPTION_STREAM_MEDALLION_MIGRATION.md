@@ -113,6 +113,28 @@ full QA in the operator's Windows environment. Historical-import Bronze
 records, full sidecar parity and source-writer cutover remain separate gates.
 
 
+## Bounded parallel capture-segment preparation
+
+The unified Medallion owner retains exclusive ownership of the DuckDB write
+connection. Capture-segment preparation is parallelized inside that owner with
+a bounded thread pool (default two workers, configurable from one to eight).
+Workers perform only sealed-file verification, bounded reads, JSONL parsing
+and source-envelope validation. They never open or use the Medallion DuckDB
+connection and never write Bronze or Silver.
+
+Prepared segments are consumed in journal order by the owner thread. At most
+the configured worker count of segment payloads is in flight, and each segment
+is appended through the existing single-writer transaction and deterministic
+batch identity. This preserves replay ordering and failure isolation while
+overlapping file I/O and CPU preparation. The worker count is a tuning
+parameter, not a promise of linear throughput scaling; benchmark peak RSS,
+segment throughput and retry behavior before increasing it.
+
+The initial production default is two preparation workers. A value of one
+retains sequential preparation. The maximum accepted setting is eight to
+prevent unbounded per-owner concurrency. Provider acquisition concurrency is
+separate and remains governed by the existing provider-specific controls.
+
 ## Target live capture route
 
 ```text
