@@ -5191,6 +5191,7 @@ def configured_consumer(
         actor=actor,
         code_revision=code_revision,
         poll_seconds=poll_seconds,
+        segment_prepare_workers=settings.ingestion.segment_prepare_workers,
         warmup_settings=settings.warmup,
         decision_context_freshness_settings=settings.decision_context_freshness,
         decision_context_relay_retention_settings=settings.decision_context_relay_retention,
