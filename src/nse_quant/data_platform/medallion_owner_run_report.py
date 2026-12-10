@@ -34,6 +34,8 @@ _WARNING_STATUSES = {
     "SILVER_RETRY_PENDING",
     "CAPTURE_AUDIT_NOT_SUCCEEDED",
 }
+
+
 def _walk_status_records(value: Any):
     if isinstance(value, dict):
         if isinstance(value.get("status"), str):
@@ -135,9 +137,9 @@ def build_run_summary(
     segment_count = sum_numeric("segment_count")
     if segment_count == 0:
         segment_count = sum(
-            len(record["receipts"])
+            len(receipts)
             for record in _walk_dicts(records)
-            if isinstance(record.get("receipts"), list)
+            if isinstance(receipts := record.get("receipts"), list)
         )
     return {
         "schema_version": 1,
