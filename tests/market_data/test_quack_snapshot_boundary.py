@@ -2,10 +2,10 @@ import json
 import sqlite3
 import threading
 import unittest
-
-import duckdb
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+
+import duckdb
 
 from nse_quant.market_data.quack_snapshot_boundary import (
     AUTHORIZED_QUACK_READ_SQL,
@@ -94,9 +94,7 @@ class PublisherTests(unittest.TestCase):
             token="B" * 43,
             service="native_surface_iv30",
         )
-        macro_statements = [
-            item for item in connection.statements if item.startswith("CREATE OR REPLACE MACRO ")
-        ]
+        macro_statements = [item for item in connection.statements if item.startswith("CREATE OR REPLACE MACRO ")]
         self.assertEqual(len(macro_statements), 3)
         self.assertTrue(all(QUACK_AUTHORIZATION_MACRO in item for item in macro_statements))
         self.assertTrue(all("market_state_snapshot_slot" in item for item in macro_statements))
@@ -211,7 +209,6 @@ class PublisherTests(unittest.TestCase):
             session.execute("SELECT 1")
 
 
-
 class MarketStateQuackTests(unittest.TestCase):
     @staticmethod
     def payload(now: datetime, snapshot_id: str = "snapshot-one") -> dict:
@@ -271,8 +268,7 @@ class MarketStateQuackTests(unittest.TestCase):
     def test_market_state_reader_rejects_stale_or_ineligible_payload(self):
         db = sqlite3.connect(":memory:")
         db.execute(
-            "CREATE TABLE market_state_snapshot_slot "
-            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+            "CREATE TABLE market_state_snapshot_slot (slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
         )
         now = datetime.now(UTC)
         stale = self.payload(now - timedelta(seconds=10))
