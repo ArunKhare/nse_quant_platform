@@ -30,9 +30,6 @@ DEFAULT_REQUIRED = (
     "kite_capture_journal",
     "immutable_market_state_snapshots",
     "captured_rv",
-    "legacy_daily_rv_bronze",
-    "legacy_daily_rv_observations_bronze",
-    "legacy_underlying_iv_observations_bronze",
     "reference_data",
     "reference_data_silver_sidecar",
     "decisions",
@@ -42,9 +39,6 @@ DEFAULT_REQUIRED = (
 LOGICAL_TABLE_FAMILY_SCOPES = {
     # Logical source families inside legacy_market_data; these are not Bronze migrations.
     "option_stream_historical_bronze": ("main.option_stream", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
-    "legacy_daily_rv_bronze": ("main.daily_rv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
-    "legacy_daily_rv_observations_bronze": ("main.daily_rv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
-    "legacy_underlying_iv_observations_bronze": ("main.underlying_iv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
 }
 TIME_COLUMNS = (
     "event_ts", "exchange_ts", "received_at", "recorded_at", "created_at",
@@ -72,15 +66,17 @@ LEGACY_SOURCE_CONTRACTS = (
         "bronze_target_status": "EXPLICIT_TARGET_DATABASE_REQUIRED",
     },
     {
-        "family": "legacy_daily_rv_bronze",
+        "family": "legacy_daily_rv_excluded",
         "source_table": "main.daily_rv_observations",
         "producer_module": "legacy_daily_rv_bronze",
         "payload_format": "legacy-daily-rv-snapshot@1",
         "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+        "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
+        "target_migration_required": False,
+        "bronze_target_status": "EXCLUDED_FROM_TARGET_MIGRATION",
     },
     {
-        "family": "legacy_daily_rv_observations_bronze",
+        "family": "legacy_daily_rv_observations_excluded",
         "source_table": "main.daily_rv_observations",
         "producer_module": "legacy_daily_rv_observations_bronze",
         "payload_format": "legacy-daily-rv-observations-snapshot@1",
@@ -88,7 +84,7 @@ LEGACY_SOURCE_CONTRACTS = (
         "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
     },
     {
-        "family": "legacy_underlying_iv_observations_bronze",
+        "family": "legacy_underlying_iv_excluded",
         "source_table": "main.underlying_iv_observations",
         "producer_module": "legacy_underlying_iv_bronze",
         "payload_format": "legacy-underlying-iv-snapshot@1",
