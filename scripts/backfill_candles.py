@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta
 
-from scripts.capture_historical_candles import capture_historical_candles
+from scripts.capture_historical_candles import _exchange_datetime, capture_historical_candles
 
 
 def parse_args() -> argparse.Namespace:
@@ -20,10 +20,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--from", dest="from_dt", required=True)
     parser.add_argument("--to", dest="to_dt", required=True)
     return parser.parse_args()
-
-
-def parse_datetime(value: str) -> datetime:
-    return datetime.fromisoformat(value)
 
 
 def chunk_bounds(
@@ -50,8 +46,8 @@ def main() -> int:
     results = capture_historical_candles(
         symbols=[args.symbol],
         intervals=[args.interval],
-        start=parse_datetime(args.from_dt),
-        end=parse_datetime(args.to_dt),
+        start=_exchange_datetime(args.from_dt),
+        end=_exchange_datetime(args.to_dt, end_of_day=True),
     )
     for result in results:
         print(result)
