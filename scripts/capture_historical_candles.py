@@ -29,8 +29,10 @@ from nse_quant.market_data.provider_registry import (
 )
 
 
-def _exchange_datetime(value: str) -> datetime:
+def _exchange_datetime(value: str, *, end_of_day: bool = False) -> datetime:
     parsed = datetime.fromisoformat(value)
+    if len(value) == 10 and end_of_day:
+        parsed = parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
     return parsed.replace(tzinfo=IST) if parsed.tzinfo is None else parsed.astimezone(IST)
 
 
@@ -166,7 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         symbols=args.symbol,
         intervals=intervals,
         start=_exchange_datetime(args.from_dt),
-        end=_exchange_datetime(args.to_dt),
+        end=_exchange_datetime(args.to_dt, end_of_day=True),
     )
     print(json.dumps(results, sort_keys=True, default=str))
     return 0
