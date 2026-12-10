@@ -384,7 +384,7 @@ class KiteAcquisitionSettings(StrictSettingsModel):
     def parse_integer_overrides(cls, value: object) -> object:
         if type(value) is str:
             if re.fullmatch(r"[0-9]+", value) is None:
-                raise ValueError("kite acquisition integer settings must be canonical positive integers")
+                raise ValueError("kite acquisition integer settings must be canonical integer strings")
             value = int(value)
         if type(value) is not int:
             raise ValueError("kite acquisition integer settings must be integers")
