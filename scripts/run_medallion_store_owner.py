@@ -212,10 +212,30 @@ def main(argv: list[str] | None = None) -> int:
         )
         heartbeat_thread.start()
         consumer.run_forever()
-        return 0
+        summary = persist_report()
+        return 2 if summary["status"] in {"PARTIAL", "FAILED"} else 0
     except KeyboardInterrupt:
         print(json.dumps({"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}), flush=True)
-        persist_report("INTERRUPTED", error_type="KeyboardInterrupt", error="Owner process interrupted by operator")
+        try:
+            persist_report(
+                "INTERRUPTED",
+                error_type="KeyboardInterrupt",
+                error="Owner process interrupted by operator",
+            )
+        except Exception as report_exc:
+            print(
+                json.dumps(
+                    {
+                        "event": "OWNER_REPORT_FAILED",
+                        "timestamp": _utc_now(),
+                        "error_type": type(report_exc).__name__,
+                        "reason": str(report_exc)[:1024],
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
         return 130
     except Exception as exc:
         print(
