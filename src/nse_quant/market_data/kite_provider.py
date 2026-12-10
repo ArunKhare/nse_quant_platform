@@ -288,7 +288,7 @@ class KiteMarketDataProvider:
             chunk_end_exclusive = min(cursor + timedelta(days=max_days), end_exclusive)
             request_end = chunk_end_exclusive - timedelta(microseconds=1)
             if interval == "day":
-                # Kite's daily endpoint expects date-only bounds; minute requests need exchange-local clocks.
+                # Daily bounds are date-only; minute requests use exchange-local clocks.
                 from_date: str | datetime = cursor.date().isoformat()
                 to_date: str | datetime = request_end.date().isoformat()
             else:
