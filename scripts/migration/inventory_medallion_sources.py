@@ -564,6 +564,10 @@ def main(argv: list[str] | None = None) -> int:
                 [part.strip() for part in str(value).split(",") if part.strip()]
                 if key == "readers" else str(value)
             )
+    # Logical aliases inherit physical-store ownership unless explicitly
+    # overridden. This avoids inventing separate owners for tables in one DB.
+    for family in LOGICAL_TABLE_FAMILY_SCOPES:
+        metadata.setdefault(family, dict(metadata.get("legacy_market_data", {})))
     database_paths = list(args.database)
     artifact_paths = list(args.artifact_root)
     explicit_families = {
