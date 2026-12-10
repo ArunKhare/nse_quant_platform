@@ -17,9 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from nse_quant.data_platform.bronze import BronzeEvent
-from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
+from nse_quant.data_platform.medallion_capture_consumer import (
+    CAPTURED_RV_MAX_SNAPSHOT_BYTES,
+    configured_consumer,
+)
 
-MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = CAPTURED_RV_MAX_SNAPSHOT_BYTES
 MAX_BATCH_ARTIFACT_BYTES = 16 * 1024 * 1024
 METHOD_ID = (
     "DuckDBStore.refresh_latest_spot_feature@1;"
