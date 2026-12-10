@@ -66,6 +66,7 @@ class CalibrationObservation:
     change20: float
     sma20_slope: float
     realized_variance: float
+    nifty_close: float | None = None
 
 
 def _finite(value: float) -> bool:
@@ -154,6 +155,8 @@ def _validate_observations(rows: list[CalibrationObservation]) -> str | None:
         )
         if not all(_finite(value) for value in values):
             return "non_finite_calibration_input"
+        if row.nifty_close is not None and (not _finite(row.nifty_close) or row.nifty_close <= 0):
+            return "invalid_nifty_close"
         if not 0 <= row.ivp <= 100 or not 0 <= row.adx14 <= 100:
             return "invalid_ivp_or_adx_range"
         if not 0 <= row.plus_di14 <= 100 or not 0 <= row.minus_di14 <= 100:
@@ -172,6 +175,8 @@ def _fold_report(
     test: list[CalibrationObservation],
     *,
     fold_id: int,
+    all_observations: list[CalibrationObservation],
+    benchmark_closes: list[tuple[date, float]] | None,
 ) -> dict[str, Any]:
     train_ivp = [row.ivp for row in train]
     train_term = [row.iv30_minus_iv90 for row in train]
@@ -293,6 +298,64 @@ def _fold_report(
             }
         )
 
+    # Preserve missing closes as explicit session slots. Dropping them would
+    # compress the benchmark calendar and incorrectly bridge a missing session.
+    if benchmark_closes is not None:
+        benchmark: list[tuple[date, float | None]] = [
+            (session, close) for session, close in benchmark_closes
+        ]
+    else:
+        benchmark = [(row.session, row.nifty_close) for row in all_observations]
+    benchmark_index = {session: index for index, (session, _close) in enumerate(benchmark)}
+    forward_return_rows: dict[str, list[float]] = {str(horizon): [] for horizon in (1, 5, 10, 21)}
+    forward_return_unavailable: dict[str, int] = {
+        str(horizon): 0 for horizon in (1, 5, 10, 21)
+    }
+    for observation in test:
+        start_index = benchmark_index.get(observation.session)
+        for horizon in (1, 5, 10, 21):
+            key = str(horizon)
+            if start_index is None or start_index + horizon >= len(benchmark):
+                forward_return_unavailable[key] += 1
+                continue
+            start_close = benchmark[start_index][1]
+            end_close = benchmark[start_index + horizon][1]
+            if (
+                start_close is None
+                or end_close is None
+                or not _finite(start_close)
+                or not _finite(end_close)
+                or start_close <= 0
+                or end_close <= 0
+            ):
+                forward_return_unavailable[key] += 1
+                continue
+            forward_return_rows[key].append(end_close / start_close - 1.0)
+
+    nifty_forward_returns: dict[str, Any] = {}
+    for horizon_key, values in forward_return_rows.items():
+        ordered = sorted(values)
+        count = len(ordered)
+        median = (
+            ordered[count // 2]
+            if count % 2
+            else (ordered[count // 2 - 1] + ordered[count // 2]) / 2.0
+        ) if count else None
+        nifty_forward_returns[horizon_key] = {
+            "horizon_sessions": int(horizon_key),
+            "available": count > 0,
+            "observations": count,
+            "unavailable_observations": forward_return_unavailable[horizon_key],
+            "mean_return": sum(values) / count if count else None,
+            "median_return": median,
+            "positive_return_fraction": (
+                sum(value > 0 for value in values) / count if count else None
+            ),
+            "return_unit": "decimal_fraction",
+            "benchmark": "NIFTY",
+            "label_only": True,
+        }
+
     return {
         "fold_id": fold_id,
         "train": {
@@ -337,6 +400,7 @@ def _fold_report(
             "training_error_calibration": har_calibration,
             "out_of_sample_forecast": har_oos,
         },
+        "nifty_forward_returns": nifty_forward_returns,
     }
 
 
@@ -348,6 +412,7 @@ def build_institutional_regime_calibration_report(
     training_sessions: int = DEFAULT_TRAINING_SESSIONS,
     test_sessions: int = DEFAULT_TEST_SESSIONS,
     step_sessions: int = DEFAULT_STEP_SESSIONS,
+    benchmark_closes: list[tuple[date, float]] | None = None,
 ) -> dict[str, Any]:
     """Build a chronological rolling-window report; thresholds remain unchanged."""
     report: dict[str, Any] = {
@@ -382,25 +447,63 @@ def build_institutional_regime_calibration_report(
         invalid = "calibration_underlying_must_be_NIFTY"
     if training_sessions < max(HAR_TRAINING_WINDOW + 22, 324) or test_sessions < 21 or step_sessions < test_sessions:
         invalid = "invalid_fold_configuration"
+    benchmark_index: dict[date, int] = {}
+    if benchmark_closes is not None:
+        benchmark_sessions = [item[0] for item in benchmark_closes]
+        if (
+            not benchmark_closes
+            or benchmark_sessions != sorted(set(benchmark_sessions))
+            or any(not _finite(close) or close <= 0 for _session, close in benchmark_closes)
+        ):
+            invalid = "invalid_nifty_benchmark_session_series"
+        else:
+            benchmark_index = {
+                session: index for index, (session, _close) in enumerate(benchmark_closes)
+            }
+            if any(row.session not in benchmark_index for row in observations):
+                invalid = "calibration_session_missing_from_nifty_benchmark"
     if invalid:
         report["status"] = "INSUFFICIENT_OR_INVALID_EVIDENCE"
         report["reason"] = invalid
         return report
 
     folds: list[dict[str, Any]] = []
-    start = 0
-    while start + training_sessions + test_sessions <= len(observations):
-        train_start = start
-        test_start = start + training_sessions
-        test_end = test_start + test_sessions
-        folds.append(
-            _fold_report(
-                observations[train_start:test_start],
-                observations[test_start:test_end],
-                fold_id=len(folds),
+    segments: list[list[CalibrationObservation]] = []
+    if benchmark_closes is None:
+        segments = [observations]
+    else:
+        current_segment: list[CalibrationObservation] = []
+        previous_benchmark_index: int | None = None
+        for observation in observations:
+            current_index = benchmark_index[observation.session]
+            if (
+                previous_benchmark_index is not None
+                and current_index != previous_benchmark_index + 1
+            ):
+                if current_segment:
+                    segments.append(current_segment)
+                current_segment = []
+            current_segment.append(observation)
+            previous_benchmark_index = current_index
+        if current_segment:
+            segments.append(current_segment)
+
+    for segment in segments:
+        start = 0
+        while start + training_sessions + test_sessions <= len(segment):
+            train_start = start
+            test_start = start + training_sessions
+            test_end = test_start + test_sessions
+            folds.append(
+                _fold_report(
+                    segment[train_start:test_start],
+                    segment[test_start:test_end],
+                    fold_id=len(folds),
+                    all_observations=observations,
+                    benchmark_closes=benchmark_closes,
+                )
             )
-        )
-        start += step_sessions
+            start += step_sessions
 
     if not folds:
         report["status"] = "INSUFFICIENT_OR_INVALID_EVIDENCE"
@@ -497,6 +600,7 @@ def render_calibration_report_markdown(report: dict[str, Any]) -> str:
                 f"- Threshold stability: `{fold['threshold_stability']}`",
                 f"- Out-of-sample state distributions: `{fold['out_of_sample_state_distributions']}`",
                 f"- HAR-RV: `{fold['har_rv']}`",
+                f"- NIFTY forward returns (outcome labels): `{fold['nifty_forward_returns']}`",
                 "",
             ]
         )

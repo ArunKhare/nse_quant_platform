@@ -115,6 +115,99 @@ unaudited capture sessions are not ingested. This owner currently performs
 Bronze intake only; it does not imply Silver/Gold readiness, publication,
 decision eligibility or production cutover.
 
+
+## Storage layout and ownership
+
+This section is the operational path inventory for the current Medallion implementation.
+Paths below are expressed relative to the repository data root unless otherwise stated.
+With the standard local configuration, `TRADING_DATA_ROOT=data` and
+`medallion.root_path=data/medallion`; resolve configured roots from the effective
+runtime settings before operating on a deployment with overrides.
+
+### Canonical Medallion owner
+
+| Path | Purpose and ownership | Current disposition |
+|---|---|---|
+| `data/medallion/medallion.duckdb` | Unified analytical database. The `MedallionCaptureConsumer` owns writes to governed Bronze, Silver and Gold schemas on this connection. | Current target database. |
+| `data/medallion/manifests/capture_ingestion` | Content-addressed manifests, ingestion plans and receipts created by the Medallion capture owner. Configured as `settings.root_path / "manifests" / "capture_ingestion"`. | Active ingestion evidence. |
+| `data/medallion/bronze/journals` | Durable capture intake root. Live and historical provider capture sessions are written here; the Medallion owner consumes eligible closed, sealed and acknowledged sessions. | Active intake boundary; it is a journal/session tree, not a DuckDB database. |
+| `data/medallion/bronze`, `data/medallion/silver`, `data/medallion/gold` | Configured layer roots. Individual workflows may still use separate files under these roots; a configured Gold root does not imply that the owner writes a separate Gold DuckDB file. | Configuration roots, not a promise of one database per layer. |
+
+The current owner is configured with the unified database at
+`settings.root_path / "medallion.duckdb"`. Option-stream Silver/Gold builders
+and owner-managed native/research Gold publication operate on that unified
+connection. Do not infer a separate active Gold database solely from the
+existence of `settings.gold.root_path` or a `gold` directory.
+
+### Transitional sidecar stores
+
+| Path | Purpose and ownership | Current disposition |
+|---|---|---|
+| `data/medallion/bronze/option_stream/option_stream_bronze.duckdb` | Existing enriched live option-stream Bronze source. The unified owner opens it read-only and migrates source events with audit lineage into unified Bronze. | Transitional source; retain read-only until source/target, Silver/Gold replay, backup/restore and rollback acceptance pass. |
+| `data/medallion/bronze/native_iv30/option_chain_bronze.duckdb` | Dedicated native raw option-chain Bronze sidecar, still constructed by the dedicated native IV30 store owner. The live capture path also submits native snapshot evidence through the durable journal into unified Bronze. | Transitional duplicate recording path; reconcile exact events and audit provenance before retiring its writer or file. |
+| `data/medallion/silver/native_iv30/surface_silver.duckdb` | Dedicated native IV30 surface Silver sidecar used by the transitional native IV30 store implementation. | Transitional; reconcile exact surface records and consumers before retirement. |
+| `data/medallion/medallion.duckdb` (`silver.reference_data_assessments`, `silver.reference_data_records`) | Unified reference-data Silver for RBI, NSE expiry-calendar and Kite matched-forward assessments, written through the Medallion owner connection. | Canonical runtime target. |
+| `data/medallion/silver/reference_data.duckdb` | Former dedicated reference-data Silver catalog. | Transitional migration source only; inventory as `reference_data_silver_sidecar`, reconcile before retirement. |
+
+The native IV30 and option-stream source stores are not interchangeable:
+native raw option-chain observations preserve quote marks and source clocks,
+whereas the enriched option-stream contract contains legacy calculated IV/Greeks.
+Preserve each source contract and its provenance during reconciliation.
+
+### Legacy market-state publication
+
+The market-state root is resolved by the Kite stream path as the parent of
+`settings.medallion.root_path`, followed by `market_state`. For the standard
+`data/medallion` root, this resolves to `data/market_state`.
+
+| Path | Purpose and ownership | Current disposition |
+|---|---|---|
+| `data/market_state/history/manifests` | Immutable history manifests and dataset/file references written by `publish_market_state_history`. | Legacy publication/replay surface; keep until consumers, parity and rollback are accepted. |
+| `data/market_state/history/artifacts` | Partitioned Parquet history artifacts referenced by those manifests. | Legacy publication/replay surface; do not delete independently of its manifests and readers. |
+| `data/market_state/history/latest.json` | Pointer to the latest immutable history manifest. | Part of the same legacy publication contract. |
+| `data/market_state/snapshots` and `data/market_state/latest.json` | Immutable JSON market-state snapshots and latest pointer. | Legacy publication surface; retirement requires the same consumer and rollback gates. |
+
+The Kite stream still invokes the market-state history and snapshot publishers.
+This publication is not the canonical Medallion Bronze/Silver/Gold storage path.
+The supported non-replay paper-loop path uses receipt-confirmed Medallion decision
+context, but replay and compatibility surfaces remain. Do not remove the legacy
+writer, Quack publication or history artifacts until every external and internal
+consumer has an explicit disposition and migration parity/rollback acceptance
+has been recorded. Historical Parquet may contain legacy calculated features,
+regimes and RV projections; these are not canonical current Gold inputs.
+
+### Operational status output
+
+| Path | Purpose and ownership | Current disposition |
+|---|---|---|
+| `data/market_data/latest_stream.json` | Latest Kite stream status output written by `kite_stream` (connection state, tick/expiry coverage and run status). | Operational heartbeat/status file, not market-data Bronze and not a Silver/Gold dataset. Retain while operational monitoring consumes it. |
+
+### Operational rules
+
+- Resolve every path from the effective runtime configuration; do not assume
+  that a developer's local `data` root matches another deployment.
+- Do not treat a directory root, DuckDB file, journal tree, JSON pointer,
+  Parquet artifact set or operational status file as equivalent storage units.
+- Keep the unified Medallion owner as the sole writer of
+  `medallion.duckdb`. Do not run transitional sidecar workers concurrently
+  with the unified owner where they would write overlapping Silver/Gold data.
+- Do not delete or stop writing a transitional source solely because its data
+  appears in unified Bronze. Require exact source/target identity and payload
+  reconciliation, downstream Silver/Gold replay parity where applicable,
+  backup/restore verification, consumer disposition and explicit rollback
+  acceptance.
+- The presence of files or matching row counts is inventory evidence only;
+  it does not prove semantic parity, decision eligibility or retirement
+  authorization.
+
+### Related architecture and migration references
+
+- `docs/architecture/medallion-implementation.md` — layer and native IV30 store implementation details.
+- `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` — option-stream/native-chain migration, legacy market-state publication and source reconciliation gates.
+- `docs/MARKET_DATA_MIGRATION_PLAN.md` — complete source inventory, migration and retirement acceptance.
+- `docs/MD01_OPERATIONAL_ACCEPTANCE.md` — capture/owner backup and restore acceptance.
+- `docs/OPERATIONS.md` — operator-facing stream status file.
+
 ## Daily operations
 
 1. Confirm kill switch is clear.

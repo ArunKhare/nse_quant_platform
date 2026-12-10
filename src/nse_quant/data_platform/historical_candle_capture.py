@@ -1,4 +1,4 @@
-"""Durable capture of provider-returned historical one-minute candles.
+"""Durable capture of provider-returned historical 1m and daily candles.
 
 Kite REST returns decoded candle records rather than raw response bytes. This
 module preserves a deterministic JSON representation of each returned record
@@ -10,8 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Iterator
 from contextlib import suppress
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,30 @@ SOURCE = "kite_rest_historical"
 ORIGIN_KIND = "historical_import"
 
 
+def iter_historical_candle_ranges(
+    start: datetime,
+    end: datetime,
+    *,
+    max_days: int,
+) -> Iterator[tuple[datetime, datetime]]:
+    """Yield contiguous request windows within the provider limit; APIs may repeat endpoints."""
+    if (
+        start.tzinfo is None
+        or start.utcoffset() is None
+        or end.tzinfo is None
+        or end.utcoffset() is None
+        or end <= start
+        or type(max_days) is not int
+        or max_days <= 0
+    ):
+        raise ValueError("HISTORICAL_CANDLE_RANGE_INVALID")
+    cursor = start
+    while cursor < end:
+        chunk_end = min(cursor + timedelta(days=max_days), end)
+        yield cursor, chunk_end
+        cursor = chunk_end
+
+
 def _json_default(value: object) -> str:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
@@ -37,6 +62,7 @@ def encode_historical_candle(
     *,
     expected_symbol: str,
     expected_instrument_token: int,
+    expected_interval: str = "1m",
 ) -> tuple[bytes, datetime, str]:
     """Encode one decoded Kite candle and return bytes, exchange time, instrument ref."""
     if not isinstance(candle, dict):
@@ -44,7 +70,12 @@ def encode_historical_candle(
     symbol = candle.get("symbol")
     token = candle.get("instrument_token")
     interval = candle.get("interval")
-    if symbol != expected_symbol or token != expected_instrument_token or interval != "1m":
+    if (
+        symbol != expected_symbol
+        or token != expected_instrument_token
+        or interval != expected_interval
+        or expected_interval not in {"1m", "day"}
+    ):
         raise ValueError("HISTORICAL_CANDLE_SOURCE_IDENTITY_MISMATCH")
     candle_ts = normalize_kite_rest_timestamp(candle.get("date"), field="date")
     if candle_ts is None:
@@ -58,12 +89,12 @@ def encode_historical_candle(
     ).encode("utf-8")
     if not 0 < len(payload) <= 1_048_576:
         raise ValueError("HISTORICAL_CANDLE_PAYLOAD_SIZE_INVALID")
-    instrument_ref = f"NSE:{expected_symbol}:{expected_instrument_token}:1m"
+    instrument_ref = f"NSE:{expected_symbol}:{expected_instrument_token}:{expected_interval}"
     return payload, candle_ts, instrument_ref
 
 
 class ProviderCandleCaptureSession:
-    """One audited historical-candle journal session owned by kite_stream."""
+    """One audited, single-interval historical-candle journal session owned by kite_stream."""
 
     def __init__(
         self,
@@ -72,7 +103,10 @@ class ProviderCandleCaptureSession:
         session_id: str,
         actor_id: str,
         code_revision: str,
+        interval: str = "1m",
     ) -> None:
+        if interval not in {"1m", "day"}:
+            raise ValueError("HISTORICAL_CANDLE_INTERVAL_UNSUPPORTED")
         if not all(
             isinstance(value, str) and value.strip()
             for value in (session_id, actor_id, code_revision)
@@ -89,7 +123,7 @@ class ProviderCandleCaptureSession:
         self._ledger = AuditLedger(self._audit_conn)
         self._ledger.initialize()
         config = hashlib.sha256(
-            (PAYLOAD_FORMAT + ";provider=kite;interval=1m;origin=historical_import").encode()
+            (PAYLOAD_FORMAT + f";provider=kite;interval={interval};origin=historical_import").encode()
         ).hexdigest()
         self.job_id = self._ledger.plan_job(
             command_name="capture.kite_source_observations@1",
@@ -100,6 +134,7 @@ class ProviderCandleCaptureSession:
         )
         self._ledger.transition(self.job_id, JobState.RUNNING)
         self.session_id = session_id
+        self.interval = interval
         self.directory = journal.directory
         self._worker = RawFrameJournalWorker(journal, audit_job_id=self.job_id)
         self._closed = False
@@ -143,6 +178,7 @@ class ProviderCandleCaptureSession:
                 candle,
                 expected_symbol=symbol,
                 expected_instrument_token=instrument_token,
+                expected_interval=self.interval,
             )
             if not self._worker.submit_observation(
                 payload,
@@ -187,6 +223,7 @@ def capture_provider_candles(
     instrument_token: int,
     actor_id: str,
     code_revision: str,
+    interval: str = "1m",
 ) -> dict[str, object]:
     """One-shot wrapper for importing a finite historical candle batch."""
     if not candles:
@@ -196,6 +233,7 @@ def capture_provider_candles(
         session_id=session_id,
         actor_id=actor_id,
         code_revision=code_revision,
+        interval=interval,
     )
     try:
         submitted = session.submit_candles(

@@ -15,16 +15,6 @@ from nse_quant.data_platform.runtime_settings import (
     medallion_root_path,
 )
 
-# def test_live_medallion_requires_explicit_enablement():
-#     with pytest.raises(ValueError):
-#         MedallionSettings(
-#             execution=MedallionExecutionSettings(
-#                 mode="live",
-#                 live_enabled=False,
-#             ),
-#             admission=MedallionAdmissionSettings(),
-#         )
-
 
 def test_medallion_settings_load_from_yaml():
     settings = load_settings()
@@ -48,7 +38,76 @@ def test_runtime_accessors_use_medallion_settings():
     assert expansion_underlyings() == ["NIFTY", "BANKNIFTY"]
 
 
-def test_invalid_live_medallion_execution_is_rejected():
+@pytest.mark.parametrize(
+    "execution",
+    [
+        {"mode": "live", "live_enabled": False},
+        {"mode": "live", "live_enabled": True},
+        {"mode": "paper", "live_enabled": True},
+    ],
+)
+def test_invalid_live_medallion_execution_is_rejected(execution):
+    from nse_quant.core.settings import MedallionExecutionSettings, MedallionSettings
+
+    with pytest.raises(ValueError, match="Live Medallion execution is prohibited"):
+        MedallionSettings(execution=MedallionExecutionSettings(**execution))
+
+
+
+def test_medallion_evidence_policy_defaults_and_rejects_incomplete_roles() -> None:
+    from nse_quant.core.settings import MedallionEvidencePolicySettings
+
+    policy = load_settings().medallion.evidence_policy
+    assert policy.enabled is True
+    assert policy.family_roles["vrp"] == "hard_gate"
+    assert policy.family_roles["har_rv"] == "observation"
+
+    with pytest.raises(ValueError, match="must assign one supported role"):
+        MedallionEvidencePolicySettings(family_roles={"spot_features": "hard_gate"})
+    with pytest.raises(ValueError):
+        MedallionEvidencePolicySettings(
+            family_roles={
+                "spot_features": ["hard_gate"],
+                "multi_timeframe": "confirmation",
+                "har_rv": "observation",
+                "vrp": "hard_gate",
+                "institutional_regime": "hard_gate",
+                "option_chain": "observation",
+            }
+        )
+
+def test_decision_context_relay_retention_defaults_to_disabled_and_is_configurable():
+    from nse_quant.core.settings import MedallionDecisionContextRelayRetentionSettings
+
+    settings = load_settings()
+    policy = settings.medallion.decision_context_relay_retention
+    assert policy.enabled is False
+    assert policy.hot_retention_days == 30
+    assert policy.max_events_per_cycle == 100
+    assert policy.interval_seconds == 3600
+
+    enabled = MedallionDecisionContextRelayRetentionSettings(
+        enabled=True,
+        hot_retention_days=45,
+        max_events_per_cycle=25,
+        interval_seconds=900,
+    )
+    assert enabled.enabled is True
+    assert enabled.hot_retention_days == 45
+    assert enabled.max_events_per_cycle == 25
+    assert enabled.interval_seconds == 900
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"hot_retention_days": 0},
+        {"max_events_per_cycle": 0},
+        {"max_events_per_cycle": 1001},
+    ],
+)
+def test_invalid_decision_context_relay_retention_settings_are_rejected(values):
+    from nse_quant.core.settings import MedallionDecisionContextRelayRetentionSettings
 
     with pytest.raises(ValueError):
-        load_settings(Path("config/settings.yaml")).model_copy(update={})
+        MedallionDecisionContextRelayRetentionSettings(**values)

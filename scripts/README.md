@@ -12,7 +12,7 @@ cd /c/Projects/nse_quant_platform
 
 | Script | Purpose | How to run |
 |---|---|---|
-| `run_paper_loop.py` | Consumes validated published market-state snapshots, evaluates gates, creates proposals, and writes only decisions/paper orders. It does not capture market data. | `python scripts/run_paper_loop.py` |
+| `run_paper_loop.py` | Consumes receipt-confirmed Medallion decision context in the supported non-replay path, evaluates gates, and writes only decisions/paper orders. It does not consume legacy market-state snapshots or capture market data. | `python scripts/run_paper_loop.py` |
 | `loop_status.py` | Summarizes the latest loop cycle: features, regime, gates, proposal, orders, positions, exits, and expected-move diagnostics. | `python scripts/loop_status.py` |
 | `iv_progress.py` | Reports IV-history, IV-RV alignment, and feature availability. | `python scripts/iv_progress.py` |
 | `check_iv_capture.py` | Checks whether IV observations are being captured. | `python scripts/check_iv_capture.py` |
@@ -24,34 +24,30 @@ The mandatory iron-condor VRP gate consumes native Black-76 IV30 only when an ex
 
 ### Capture and paper-loop startup
 
-Run the capture owner separately. It owns the market-data database and publishes the current capture snapshot plus bounded Parquet history:
+The supported non-replay paper loop consumes receipt-confirmed Medallion decision
+context through the decision-context relay/cache. It does not wait for or read a
+`market_state_v1` file snapshot, legacy Parquet history, or the legacy
+market-state Quack slot. It also requires the configured operational decision
+and paper-order stores and remains paper-only; current context eligibility is
+fail-closed.
 
-```bash
-python -m nse_quant.market_data.kite_stream --seconds 3600
-```
+The Kite capture process remains the provider capture owner. Its default
+transitional mode still opens the existing operational market-data store and
+publishes legacy market-state JSON/Parquet artifacts. The explicit
+`--capture-only` mode bypasses that store and the legacy publication path, but
+must not be treated as completion of the source migration: captured-RV
+production/lineage, full capture parity, external publication consumers and
+operational rollback acceptance remain open. Do not change deployment mode or
+retire the transitional writer based on this script reference alone.
 
-Once a fresh, complete `market_state_v1` snapshot is available, start the paper loop in another terminal:
-
-```bash
-python scripts/run_paper_loop.py --seconds 3600
-```
-
-Start the independent option-stream Medallion worker in its own terminal as well:
-
-```powershell
-uv run python scripts/run_option_stream_medallion.py
-```
-
-The worker reads the dedicated option-stream Bronze database and writes only
-the dedicated Silver and Gold databases. It does not connect to Kite or open
-`market_data.duckdb`. It polls every five seconds and processes up to 100
-unbuilt Bronze snapshots per poll. Use `--once` for a one-batch run or
-`--poll-seconds 10` to change the polling cadence. The worker may be started
-before the first Bronze file exists; it waits for the capture owner to create
-it. The current Gold feature set is analytical only and is not a
-decision-eligible paper-loop input.
-
-The paper loop reads only the published snapshot/history contract. It owns `decisions.duckdb` and `paper_orders.duckdb`; it must not be used as a capture or historical warm-up process. Supply `--warmup-from` / `--warmup-to` to the capture owner, not the paper loop.
+The unified `MedallionCaptureConsumer` / store-owner path is the target writer
+for consumed capture sessions. Do not start the standalone
+`scripts/run_option_stream_medallion.py` sidecar worker concurrently with the
+unified owner; its dedicated Silver/Gold stores are transitional rollback
+artifacts. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
+`docs/MD02_COMPLETION_TRANCHE.md` for source-specific migration and acceptance
+gates. No command in this section authorizes a migration, writer cutover,
+publication disablement, or sidecar deletion.
 
 ### Isolated replay testing
 
@@ -135,5 +131,5 @@ python scripts/loop_status.py --config config/settings.test.yaml
 - `run_paper_loop.py` uses `PaperBroker`; it does not place live Kite orders.
 - Live trading remains blocked while `trading_enabled` is `false`.
 - Use `--allow-out-of-hours` and `--allow-stale-features` only with isolated replay inputs.
-- The live paper loop always requires a fresh, complete published market-state snapshot; no stale-snapshot override or live-market-data fallback exists.
+- The supported non-replay paper loop requires fresh receipt-confirmed Medallion decision context; it does not fall back to legacy market-state snapshots or live market data.
 - Keep production `config/settings.yaml` conservative; use `config/settings.test.yaml` for relaxed test thresholds.

@@ -67,21 +67,16 @@ class ExitEngine:
                 triggered.append(ExitReason.TARGET_PROFIT)
 
         exit_settings = self.exit_settings
-        entry_price = strategy_position.entry_price
-
-        if entry_price > 0 and current_price is not None:
-            decay_pct = ((entry_price - current_price) / entry_price) * 100
-            details["premium_decay_pct"] = decay_pct
-
-            if decay_pct >= exit_settings.theta_decay_target_pct:
-                triggered.append(ExitReason.THETA_DECAY_TARGET)
-
-        if (
-            features.atm_iv is not None
-            and features.iv_rank is not None
-            and features.iv_rank < exit_settings.iv_collapse_pct
-        ):
-            triggered.append(ExitReason.IV_COLLAPSE)
+        days_to_expiry = (proposal.expiry - features.ts.astimezone(UTC).date()).days
+        holding_days = max(
+            (features.ts.astimezone(UTC).date() - strategy_position.opened_at.astimezone(UTC).date()).days,
+            0,
+        )
+        details["days_to_expiry"] = days_to_expiry
+        details["holding_days"] = holding_days
+        details["time_stop_days"] = exit_settings.time_stop_days
+        if holding_days >= exit_settings.time_stop_days:
+            triggered.append(ExitReason.TIME_STOP)
 
         if (
             features.expected_move_points is not None

@@ -67,7 +67,8 @@ def test_live_spot_feature_refresh_uses_shared_resampled_higher_timeframes(tmp_p
         assert row[4] == pytest.approx(0.5)
         assert row[5] == pytest.approx(closes[-2] / closes[-62] - 1)
         assert row[6] is not None
-        assert row[7] == pytest.approx(0.5)
+        # The 60m bucket spans four rising 15m blocks (range 1.7; close 1.6 above low).
+        assert row[7] == pytest.approx(16 / 17)
         assert (
             store.conn.execute(
                 """

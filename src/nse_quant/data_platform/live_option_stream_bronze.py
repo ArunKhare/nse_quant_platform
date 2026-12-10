@@ -1,8 +1,9 @@
-"""Live option-stream Bronze capture owned by the Kite market-data process.
+"""Live enriched option-stream Bronze capture owned by the Kite process.
 
-The operational option_stream remains the low-latency source for current state.
-This module snapshots the exact persisted capture batch into a separate,
-append-only Bronze database. It never opens or mutates market_data.duckdb.
+The capture rows are built from the in-memory, timestamped provider batch.
+Calculated IV/Greeks remain explicitly derived fields in this legacy enriched
+contract; native raw option-chain snapshots use a separate Bronze contract.
+This module writes only the dedicated append-only Bronze database.
 """
 
 from __future__ import annotations
@@ -125,6 +126,62 @@ def _snapshot_payload(
     if len(payload) > 16_777_216:
         raise ValueError("OPTION_STREAM_SNAPSHOT_BYTE_BOUND")
     return source_label, payload
+
+
+def build_live_option_stream_capture_rows(
+    *,
+    snapshots: list[Any],
+    ticks: dict[int, dict[str, Any]],
+) -> list[tuple[date, list[dict[str, Any]]]]:
+    """Build the legacy enriched option-stream contract from the in-memory capture batch.
+
+    This deliberately performs no database reads. The caller must refresh quote
+    marks/analytics before invoking it; IV/Greeks remain derived fields and are
+    not relabelled as raw provider observations.
+    """
+    grouped: dict[date, list[dict[str, Any]]] = {}
+    for snapshot in snapshots:
+        if (
+            not isinstance(snapshot.ts, datetime)
+            or snapshot.ts.tzinfo is None
+            or snapshot.ts.utcoffset() is None
+        ):
+            raise ValueError("OPTION_STREAM_AWARE_CAPTURE_TIMESTAMP_REQUIRED")
+        expiry = snapshot.expiry
+        if isinstance(expiry, datetime):
+            expiry = expiry.date()
+        if not isinstance(expiry, date):
+            raise ValueError("LIVE_OPTION_STREAM_EXPIRY_REQUIRED")
+        for quote in snapshot.quotes:
+            instrument = quote.instrument
+            token = instrument.instrument_token
+            tick = ticks.get(token, {})
+            grouped.setdefault(expiry, []).append(
+                {
+                    "ts": snapshot.ts,
+                    "underlying": snapshot.underlying,
+                    "expiry": expiry,
+                    "strike": instrument.strike,
+                    "option_type": instrument.option_type.value,
+                    "tradingsymbol": instrument.tradingsymbol,
+                    "instrument_token": token,
+                    "lot_size": instrument.lot_size,
+                    "spot": snapshot.spot,
+                    "ltp": tick.get("ltp", quote.ltp),
+                    "bid": tick.get("bid", quote.bid),
+                    "ask": tick.get("ask", quote.ask),
+                    "volume": tick.get("volume", quote.volume),
+                    "oi": tick.get("oi", quote.oi),
+                    "iv": quote.iv,
+                    "delta": quote.delta,
+                    "gamma": quote.gamma,
+                    "vega": quote.vega,
+                    "theta": quote.theta,
+                    "quote_status": "ready" if tick else "missing",
+                    "payload_json": json.dumps(tick, default=str),
+                }
+            )
+    return sorted(grouped.items(), key=lambda item: item[0])
 
 
 def preserve_live_option_stream_snapshots(

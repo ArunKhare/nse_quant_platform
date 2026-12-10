@@ -95,22 +95,84 @@ def _evidence(at: datetime):
     return calendar, forwards, rates, observations
 
 
+def _source_artifact(at: datetime, observations: list[dict[str, object]]) -> dict[str, Any]:
+    grouped: dict[str, list[int]] = {}
+    for observation in observations:
+        token = observation["instrument_token"]
+        if type(token) is not int:
+            raise AssertionError("fixture instrument_token must be an integer")
+        grouped.setdefault(str(observation["expiry"]), []).append(token)
+    snapshots = []
+    for index, (expiry, tokens) in enumerate(sorted(grouped.items()), start=1):
+        snapshots.append(
+            {
+                "source_label": "kite_live_option_chain:fixture",
+                "snapshot_id": f"{index:064x}",
+                "capture_event_id": f"{index + 10:064x}",
+                "envelope_hash": f"{index + 20:064x}",
+                "recording_fingerprint": f"{index + 30:064x}",
+                "expiry": expiry,
+                "silver_revision_id": f"{index + 40:064x}",
+                "silver_job_id": f"silver-job-{index}",
+                "instrument_tokens": sorted(tokens),
+            }
+        )
+    source_pins = {
+        "version": "native-option-chain-snapshot@1",
+        "underlying": "NIFTY",
+        "source_as_of": at.isoformat(),
+        "snapshots": snapshots,
+    }
+    artifact_id = adapter._sha(adapter._canonical([adapter.SOURCE_VERSION, source_pins]))
+    return {
+        "version": adapter.SOURCE_VERSION,
+        "artifact_id": artifact_id,
+        "available_at": at.isoformat(),
+        "underlying": "NIFTY",
+        "observations": observations,
+        "source_pins": source_pins,
+        "source_quote_count": sum(len(item["instrument_tokens"]) for item in snapshots),
+        "included_quote_count": len(observations),
+        "excluded_quote_count": sum(len(item["instrument_tokens"]) for item in snapshots) - len(observations),
+        "decision_eligibility_asserted": False,
+    }
+
+
 def _wrapped(kind, data):
     raw = canonical({"kind": kind, "data": data})
     return raw, adapter._sha(raw)
 
 
+def test_black76_contract_greeks_match_finite_difference_sensitivities():
+    forward, strike, years, rate, volatility = 22000.0, 22100.0, 0.25, 0.05, 0.24
+    greeks = cm.black76_greeks(forward, strike, years, rate, volatility, "CE")
+    step_forward = 0.5
+    gamma_fd = (
+        cm.black76_price(forward + step_forward, strike, years, rate, volatility, "CE")
+        - 2 * cm.black76_price(forward, strike, years, rate, volatility, "CE")
+        + cm.black76_price(forward - step_forward, strike, years, rate, volatility, "CE")
+    ) / (step_forward * step_forward)
+    assert greeks["gamma"] == pytest.approx(gamma_fd, rel=1e-5)
+
+    step_volatility = 1e-4
+    vega_fd = (
+        cm.black76_price(forward, strike, years, rate, volatility + step_volatility, "CE")
+        - cm.black76_price(forward, strike, years, rate, volatility - step_volatility, "CE")
+    ) / (2 * step_volatility) / 100
+    assert greeks["vega_per_vol_point"] == pytest.approx(vega_fd, rel=1e-6)
+
+    step_years = 1 / 365
+    theta_fd = (
+        cm.black76_price(forward, strike, years - step_years, rate, volatility, "CE")
+        - cm.black76_price(forward, strike, years + step_years, rate, volatility, "CE")
+    ) / 2
+    assert greeks["theta_per_calendar_day"] == pytest.approx(theta_fd, rel=2e-5)
+
+
 def test_build_and_replay_research_gold_black76_surface():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     source_sha = adapter._sha(adapter._canonical(source))
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
@@ -137,9 +199,145 @@ def test_build_and_replay_research_gold_black76_surface():
         result,
         expected_sha256=adapter._sha(adapter._canonical(result)),
     )
-    assert replay["iv30"]["iv"] == pytest.approx(0.25)
-    assert replay["iv90"]["iv"] == pytest.approx(0.25)
+    assert replay["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
+    assert replay["iv90"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert replay["rr25"] == pytest.approx(0.0, abs=1e-8)
+    contract = result["contract_analytics"]
+    assert contract["version"] == adapter.CONTRACT_ANALYTICS_VERSION
+    assert contract["record_count"] == len(observations)
+    assert contract["source_quote_count"] == len(observations)
+    assert contract["included_quote_count"] == len(observations)
+    assert contract["excluded_quote_count"] == 0
+    assert contract["quality_status"] == "VALID"
+    assert contract["source_artifact_id"] == source["artifact_id"]
+    assert contract["source_pins"] == source["source_pins"]
+    assert contract["decision_eligibility_asserted"] is False
+    assert all(row["iv"] == pytest.approx(0.25, abs=1e-6) for row in contract["records"])
+    assert all(row["quality_status"] == "VALID" for row in contract["records"])
+    assert contract["records"][0]["vega_per_vol_point"] > 0
+    assert contract["records"][0]["gamma"] > 0
+    assert result["decision_eligibility_asserted"] is False
+
+
+def test_native_contract_analytics_marks_incomplete_quote_coverage_partial():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = _source_artifact(at, observations)
+    source["source_pins"]["snapshots"][0]["instrument_tokens"].append(999999)
+    source["source_pins"]["snapshots"][0]["instrument_tokens"].sort()
+    source["artifact_id"] = adapter._sha(
+        adapter._canonical([adapter.SOURCE_VERSION, source["source_pins"]])
+    )
+    source["source_quote_count"] += 1
+    source["excluded_quote_count"] += 1
+    source_sha = adapter._sha(adapter._canonical(source))
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    candidate = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    analytics = candidate["contract_analytics"]
+    assert analytics["quality_status"] == "PARTIAL"
+    assert analytics["source_quote_count"] == len(observations) + 1
+    assert analytics["included_quote_count"] == len(observations)
+    assert analytics["excluded_quote_count"] == 1
+    adapter.replay_research_gold_black76_bundle(
+        candidate,
+        expected_sha256=adapter._sha(adapter._canonical(candidate)),
+    )
+
+
+def test_research_gold_black76_replay_rejects_mutated_contract_greeks():
+    at = datetime(2026, 11, 24, tzinfo=UTC)
+    calendar, forwards, rates, observations = _evidence(at)
+    source = _source_artifact(at, observations)
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    candidate = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=adapter._sha(adapter._canonical(source)),
+        snapshot_ts=at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    mutated = json.loads(json.dumps(candidate))
+    mutated["contract_analytics"]["records"][0]["gamma"] *= 2
+    with pytest.raises(adapter.ResearchGoldBlack76Rejected, match="CONTRACT_ANALYTICS_REPLAY_MISMATCH"):
+        adapter.replay_research_gold_black76_bundle(
+            mutated,
+            expected_sha256=adapter._sha(adapter._canonical(mutated)),
+        )
+    mutated_source = json.loads(json.dumps(candidate))
+    mutated_source["contract_analytics"]["source_artifact_id"] = "c" * 64
+    with pytest.raises(adapter.ResearchGoldBlack76Rejected, match="CONTRACT_ANALYTICS_SOURCE_PIN_MISMATCH"):
+        adapter.replay_research_gold_black76_bundle(
+            mutated_source,
+            expected_sha256=adapter._sha(adapter._canonical(mutated_source)),
+        )
+
+
+def test_research_gold_black76_accepts_causal_source_snapshot_before_valuation_as_of():
+    source_at = datetime(2026, 11, 24, 10, 0, tzinfo=UTC)
+    valuation_at = source_at + timedelta(seconds=15)
+    calendar, forwards, rates, observations = _evidence(source_at)
+    source = _source_artifact(source_at, observations)
+    source_sha = adapter._sha(adapter._canonical(source))
+    cal_raw, cal_sha = _wrapped("calendar", calendar)
+    fwd_raw, fwd_sha = _wrapped("forward", forwards)
+    rate_raw, rate_sha = _wrapped("rate", rates)
+    result = adapter.build_research_gold_black76_bundle(
+        source,
+        expected_source_sha256=source_sha,
+        snapshot_ts=valuation_at,
+        calendar_artifact=cal_raw,
+        calendar_sha256=cal_sha,
+        forward_artifact=fwd_raw,
+        forward_sha256=fwd_sha,
+        rate_artifact=rate_raw,
+        rate_sha256=rate_sha,
+        policy={
+            "as_of": valuation_at.isoformat(),
+            "max_age_seconds": 300,
+            "max_source_gap_seconds": 30,
+            "kernel": cm.VERSION,
+            "delta": cm.DELTA_CONVENTION,
+        },
+    )
+    assert result["bundle"]["result"]["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
+    assert result["evidence_pins"]["snapshot_ts"] == valuation_at.isoformat()
+    replayed = adapter.replay_research_gold_black76_bundle(
+        result,
+        expected_sha256=adapter._sha(adapter._canonical(result)),
+    )
+    assert replayed["iv30"]["iv"] == pytest.approx(0.25, abs=1e-6)
     assert result["decision_eligibility_asserted"] is False
 
 
@@ -150,14 +348,7 @@ def test_research_gold_black76_rejects_missing_original_quote_clock():
     quote["exchange_ts"] = None
     quote["trade_ts"] = None
     observations[0]["payload_json"] = json.dumps(quote, sort_keys=True, separators=(",", ":"))
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -185,14 +376,7 @@ def test_research_gold_black76_rejects_missing_original_quote_clock():
 def test_research_gold_black76_rejects_rehashed_bundle_mutation():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -225,14 +409,7 @@ def test_research_gold_black76_rejects_rehashed_bundle_mutation():
 def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path):
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     source_sha = adapter._sha(adapter._canonical(source))
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
@@ -277,6 +454,21 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
         code_revision="b" * 40,
     )
     assert retry["status"] == "EXACT_RETRY"
+    owner_read = store.retrieve_research_gold_black76_owner(
+        gold,
+        artifact_id=receipt["artifact_id"],
+        expected_sha256=receipt["artifact_sha256"],
+        as_of=at,
+    )
+    assert owner_read["job_id"]
+    assert owner_read["recorded_at"] is not None
+    assert owner_read["artifact"]["contract_analytics"]["record_count"] == len(observations)
+    by_id_read = store.retrieve_research_gold_black76_by_id_owner(
+        gold,
+        artifact_id=receipt["artifact_id"],
+        as_of=at,
+    )
+    assert by_id_read["artifact_sha256"] == receipt["artifact_sha256"]
     gold.close()
 
     reader = duckdb.connect(str(gold_path), read_only=True)
@@ -319,14 +511,7 @@ def test_research_gold_black76_store_publish_retrieve_and_exact_replay(tmp_path)
 def test_research_gold_black76_rejects_source_not_available_at_snapshot():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": (at + timedelta(seconds=1)).isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at + timedelta(seconds=1), observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -357,14 +542,7 @@ def test_research_gold_black76_rejects_source_not_available_at_snapshot():
 def _black76_receipt_for_quack():
     at = datetime(2026, 11, 24, tzinfo=UTC)
     calendar, forwards, rates, observations = _evidence(at)
-    source = {
-        "version": "research_option_chain_observations@1",
-        "artifact_id": "a" * 64,
-        "underlying": "NIFTY",
-        "available_at": at.isoformat(),
-        "decision_eligibility_asserted": False,
-        "observations": observations,
-    }
+    source = _source_artifact(at, observations)
     cal_raw, cal_sha = _wrapped("calendar", calendar)
     fwd_raw, fwd_sha = _wrapped("forward", forwards)
     rate_raw, rate_sha = _wrapped("rate", rates)
@@ -401,6 +579,7 @@ def test_research_black76_quack_publish_and_reader_revalidation():
     receipt = _black76_receipt_for_quack()
     artifact, raw = quack.validate_research_black76_receipt(receipt)
     assert artifact["decision_eligibility_asserted"] is False
+    assert artifact["contract_analytics"]["record_count"] > 0
     assert raw == adapter._canonical(receipt)
     connection = duckdb.connect(":memory:")
     publisher = quack.ResearchBlack76SnapshotPublisher(connection)

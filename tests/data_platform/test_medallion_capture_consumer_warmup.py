@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
 import duckdb
 
+from nse_quant.core.constants import IST
 from nse_quant.core.settings import (
-    MedallionWarmupInstrumentSettings,
     MedallionWarmupPolicySettings,
     MedallionWarmupSettings,
 )
@@ -19,12 +19,18 @@ from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureC
 
 
 def _capture_one_candle(journal_root: Path) -> None:
+    calendar = NSETradingCalendar()
+    now = datetime.now(UTC)
+    local_day = now.astimezone(IST).date()
+    sessions = calendar.sessions_between(local_day - timedelta(days=60), local_day)
+    session = [item for item in sessions if item.closes_at.astimezone(UTC) <= now][-1]
+    candle_time = session.opens_at.replace(hour=10, minute=0)
     capture_provider_candles(
         journal_root=journal_root,
         session_id="warmup-source-session",
         candles=[
             {
-                "date": datetime(2026, 11, 30, 10, 0),
+                "date": candle_time,
                 "open": 100.0,
                 "high": 102.0,
                 "low": 99.0,
@@ -48,10 +54,6 @@ def _warmup_settings(*, enabled: bool = True) -> MedallionWarmupSettings:
         enabled=enabled,
         evaluation_interval_seconds=3600,
         max_instruments_per_cycle=1,
-        instruments=[
-            MedallionWarmupInstrumentSettings(symbol="NIFTY", instrument_token=256265),
-            MedallionWarmupInstrumentSettings(symbol="RELIANCE", instrument_token=738561),
-        ],
         policies=[
             MedallionWarmupPolicySettings(
                 policy_id="har-rv-nifty-test",
@@ -88,7 +90,7 @@ def _consumer(
         medallion_db=root / "medallion.duckdb",
         manifest_root=root / "manifests" / "capture_ingestion",
         actor="medallion_store_owner",
-        code_revision="warmup-test-owner",
+        code_revision="a" * 40,
         poll_seconds=0.01,
         warmup_settings=warmup_settings,
         trading_calendar=NSETradingCalendar(),
@@ -119,14 +121,26 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
             'SELECT last_status FROM "analytics_warmup"."runtime_schedule" WHERE instrument_symbol = \'NIFTY\''
         ).fetchone() == ("WARMUP_EVALUATED",)
         assert conn.execute('SELECT count(*) FROM "analytics_warmup"."checkpoints"').fetchone() == (0,)
+        assert conn.execute(
+            'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule"'
+        ).fetchall() == [("NIFTY", "INCOMPLETE_SOURCE_COVERAGE")]
     finally:
         conn.close()
 
-    # A fresh owner instance reads the persisted cadence and does not repeat
-    # the same instrument immediately after a process restart.
+    # Only admitted current-session inputs define the dynamic scope. The old
+    # manually configured RELIANCE entry is not promoted by configuration.
     second = _consumer(root, journal_root, warmup_settings=_warmup_settings()).run_once()
     second_warmups = [item for item in second if item.get("instrument") is not None]
-    assert [item["instrument"] for item in second_warmups] == ["RELIANCE"]
+    assert second_warmups == []
+
+    conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
+    try:
+        assert conn.execute(
+            'SELECT symbol, last_status FROM "medallion_audit"."har_rv_gold_schedule" '
+            'ORDER BY symbol'
+        ).fetchall() == [("NIFTY", "INCOMPLETE_SOURCE_COVERAGE")]
+    finally:
+        conn.close()
 
 
 def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:

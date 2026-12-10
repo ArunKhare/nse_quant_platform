@@ -190,6 +190,20 @@ DECISIONS_DDL = (
         payload_json JSON, PRIMARY KEY (run_id, ts, plugin_name)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS decision_context_inbox (
+        event_id VARCHAR PRIMARY KEY,
+        bundle_id VARCHAR NOT NULL UNIQUE,
+        symbol VARCHAR NOT NULL,
+        publication_seq BIGINT NOT NULL,
+        payload_sha256 VARCHAR NOT NULL,
+        payload_json JSON NOT NULL,
+        received_at TIMESTAMPTZ NOT NULL,
+        receiver_id VARCHAR NOT NULL,
+        decision_eligibility_asserted BOOLEAN NOT NULL
+            CHECK (decision_eligibility_asserted = FALSE)
+    )
+    """,
 )
 
 PAPER_ORDERS_DDL = (

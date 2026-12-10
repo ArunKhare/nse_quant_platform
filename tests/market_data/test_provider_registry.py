@@ -129,6 +129,8 @@ def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.M
     assert registry.select("kite", ProviderRequest("index", "spot_quote", "snapshot")) is adapter
     assert registry.select("kite", ProviderRequest("equity", "historical_ohlcv", "historical", "5m")) is adapter
     assert registry.select("kite", ProviderRequest("index_options", "option_chain_snapshot", "snapshot")) is adapter
+    assert registry.select("kite", ProviderRequest("index", "spot_quote", "streaming")) is adapter
+    assert registry.select("kite", ProviderRequest("equity_options", "option_quote", "streaming")) is adapter
     with pytest.raises(UnsupportedProviderCapability):
         registry.select("kite", ProviderRequest("equity_options", "option_chain_snapshot", "historical"))
     with pytest.raises(UnsupportedProviderCapability):

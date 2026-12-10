@@ -51,6 +51,7 @@ def _tables(store) -> set[str]:
                 "risk_decisions",
                 "decision_evidence",
                 "evidence_snapshots",
+                "decision_context_inbox",
             },
         ),
         (
@@ -99,6 +100,7 @@ def test_operational_factory_initializes_only_owned_tables(tmp_path, opener, exp
                 "risk_decisions",
                 "decision_evidence",
                 "evidence_snapshots",
+                "decision_context_inbox",
             },
         ),
         (
@@ -219,6 +221,7 @@ def test_operational_schema_initialization_is_idempotent(tmp_path):
                 "risk_decisions",
                 "decision_evidence",
                 "evidence_snapshots",
+                "decision_context_inbox",
             }
         finally:
             store.close()

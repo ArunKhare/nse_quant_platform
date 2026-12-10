@@ -9,16 +9,19 @@ from nse_quant.core.models import (
     ExitReason,
     Instrument,
     LegPosition,
+    MarketFeatures,
     OptionType,
     OrderSide,
     StrategyPosition,
     StrategyPositionStatus,
 )
+from nse_quant.core.settings import get_settings
 from nse_quant.market_data.replay_provider import (
     ReplayMarketDataProvider,
 )
 from nse_quant.persistence.repositories import PositionRepository
 from nse_quant.strategy.canonical_risk_context import canonical_risk_rejection
+from nse_quant.strategy.exit_engine import ExitEngine
 
 
 def _allow_vrp_for_downstream_test(loop):
@@ -130,7 +133,7 @@ def test_new_entry_blocked_at_max_open_positions(
     loop.settings.research.enforce_regime_policy = False
     loop.settings.research.enforce_strategy_eligibility = False
     # This test verifies position-capacity enforcement, not exits.
-    # Prevent IV_COLLAPSE or any other exit from freeing capacity.
+    # Prevent any exit from freeing capacity in this position-capacity test.
     monkeypatch.setattr(
         loop.exit_engine,
         "evaluate",
@@ -227,71 +230,67 @@ def test_ready_policy_allows_matching_canonical_regime() -> None:
     assert canonical_risk_rejection(current_regime, policy) is None
 
 
-def test_position_closes_on_iv_collapse(
-    decision_loop_environment,
-    entry_snapshots,
-    snapshot_factory,
-    _seed_candles,
-    test_store,
-):
-    _seed_candles(test_store, 256265, "NIFTY", 60, "1m")
-    _seed_candles(test_store, 256265, "NIFTY", 60, "15m")
-    _seed_candles(test_store, 256265, "NIFTY", 60, "60m")
-
-    initial = snapshot_factory(
-        spot=23000.0,
-        call_price=120.0,
-        put_price=115.0,
-    )
-    collapsed = snapshot_factory(
-        spot=23000.0,
-        call_price=40.0,
-        put_price=35.0,
-        ts=initial.ts + timedelta(seconds=1),
-    )
-
+def test_iv_contraction_does_not_force_close_short_vega_iron_condor(entry_snapshots):
     proposal = entry_snapshots["proposal"].model_copy(deep=True)
-
-    # Keep the synthetic proposal's instruments aligned with its actual quotes.
-    for leg in proposal.legs:
-        matches = [
-            quote.instrument
-            for quote in initial.quotes
-            if (
-                quote.instrument.underlying == leg.instrument.underlying
-                and quote.instrument.expiry == leg.instrument.expiry
-                and quote.instrument.strike == leg.instrument.strike
-                and quote.instrument.option_type == leg.instrument.option_type
-            )
-        ]
-        assert len(matches) == 1
-        leg.instrument = matches[0].model_copy(deep=True)
-
-    provider = ReplayMarketDataProvider([initial, collapsed])
-    loop = decision_loop_environment.build_loop(
-        provider,
-        proposal=proposal,
-        approve_regime_risk=True,
+    # Isolate the IV signal from the independent portfolio P&L exits.
+    proposal.target_price = None
+    proposal.stop_loss_price = None
+    as_of = datetime.combine(proposal.expiry - timedelta(days=22), datetime.min.time(), tzinfo=UTC)
+    position = StrategyPosition(
+        proposal_id=proposal.proposal_id,
+        strategy=proposal.strategy,
+        underlying=proposal.underlying,
+        expiry=proposal.expiry,
+        opened_at=as_of,
+        entry_price=proposal.entry_limit_price,
+        current_price=proposal.entry_limit_price * 0.75,
     )
-    _allow_vrp_for_downstream_test(loop)
-    loop.settings.research.enforce_strategy_eligibility = False
-    loop.settings.research.enforce_feature_availability = False
-    loop.settings.research.enforce_regime_policy = False
+    features = MarketFeatures(
+        ts=as_of,
+        underlying=proposal.underlying,
+        spot=23000.0,
+        expiry=proposal.expiry,
+        atm_iv=0.10,
+        iv_rank=0.0,
+    )
+    engine = ExitEngine(get_settings().get_effective_exit_settings("iron_condor_monitor"))
 
-    # Isolate IV collapse from the existing competing theta-decay exit.
-    loop.exit_engine.exit_settings.theta_decay_target_pct = 10_000
+    evaluation = engine.evaluate(proposal, position, [], features)
 
-    first = loop.run_once()
-    assert first["status"] == "paper_filled"
-    assert first.get("exit_reason") is None
-    position_id = first["strategy_position_id"]
+    assert ExitReason.IV_COLLAPSE not in evaluation.triggered_reasons
+    assert evaluation.selected_reason is None
 
-    result = loop.run_once()
-    outcomes = [outcome for outcome in result["position_outcomes"] if outcome["strategy_position_id"] == position_id]
 
-    assert len(outcomes) == 1
-    assert outcomes[0]["status"] == "closed"
-    assert outcomes[0]["selected_exit_reason"] == ExitReason.IV_COLLAPSE
+def test_iron_condor_time_stop_triggers_after_21_holding_days(entry_snapshots):
+    proposal = entry_snapshots["proposal"].model_copy(deep=True)
+    # Isolate the elapsed holding-day boundary from independent portfolio P&L exits.
+    proposal.target_price = None
+    proposal.stop_loss_price = None
+    as_of = datetime.combine(proposal.expiry - timedelta(days=21), datetime.min.time(), tzinfo=UTC)
+    position = StrategyPosition(
+        proposal_id=proposal.proposal_id,
+        strategy=proposal.strategy,
+        underlying=proposal.underlying,
+        expiry=proposal.expiry,
+        opened_at=as_of - timedelta(days=21),
+        entry_price=proposal.entry_limit_price,
+        current_price=proposal.entry_limit_price * 0.75,
+    )
+    features = MarketFeatures(
+        ts=as_of,
+        underlying=proposal.underlying,
+        spot=23000.0,
+        expiry=proposal.expiry,
+        atm_iv=0.10,
+        iv_rank=None,
+    )
+    engine = ExitEngine(get_settings().get_effective_exit_settings("iron_condor_monitor"))
+
+    evaluation = engine.evaluate(proposal, position, [], features)
+
+    assert evaluation.selected_reason == ExitReason.TIME_STOP
+    assert evaluation.details["days_to_expiry"] == 21
+    assert evaluation.details["holding_days"] == 21
 
 
 def test_exit_engine_runs_on_next_cycle_after_fill(
@@ -322,8 +321,8 @@ def test_exit_engine_runs_on_next_cycle_after_fill(
         return_value=ExitEvaluation(
             strategy_position_id=strategy_position_id,
             evaluated_at=datetime.now(UTC),
-            triggered_reasons=[ExitReason.IV_COLLAPSE],
-            selected_reason=ExitReason.IV_COLLAPSE,
+            triggered_reasons=[ExitReason.TIME_STOP],
+            selected_reason=ExitReason.TIME_STOP,
         )
     )
     monkeypatch.setattr(loop.exit_engine, "evaluate", next_cycle_evaluate)
@@ -338,7 +337,7 @@ def test_exit_engine_runs_on_next_cycle_after_fill(
         {
             "strategy_position_id": strategy_position_id,
             "status": "closed",
-            "selected_exit_reason": ExitReason.IV_COLLAPSE.value,
+            "selected_exit_reason": ExitReason.TIME_STOP.value,
         }
     ]
     assert strategy_position_id not in {

@@ -35,6 +35,7 @@ MAX_RECORDS = 10_000
 MAX_ARTIFACT_BYTES = 16_777_216
 MAX_BATCH_PAYLOAD_BYTES = 16_777_216
 _REVISION = re.compile(r"^[a-f0-9]{40}$")
+_ACQUISITION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 def _canonical(value: object) -> bytes:
@@ -71,6 +72,8 @@ def ingest_reference_data(
     to_dt: datetime,
     actor_id: str,
     code_revision: str,
+    acquisition_id: str | None = None,
+    max_payload_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Fetch one named reference source and retain its exact payloads in Bronze.
 
@@ -99,6 +102,21 @@ def ingest_reference_data(
         raise ValueError("REFERENCE_ACTOR_REQUIRED")
     if not isinstance(code_revision, str) or _REVISION.fullmatch(code_revision) is None:
         raise ValueError("REFERENCE_CODE_REVISION_REQUIRED")
+    if acquisition_id is not None and (
+        not isinstance(acquisition_id, str) or _ACQUISITION_ID.fullmatch(acquisition_id) is None
+    ):
+        raise ValueError("REFERENCE_ACQUISITION_ID_INVALID")
+    payload_limit = (
+        min(configured_bronze_max_payload_bytes(), MAX_BATCH_PAYLOAD_BYTES)
+        if max_payload_bytes is None
+        else max_payload_bytes
+    )
+    if (
+        isinstance(payload_limit, bool)
+        or not isinstance(payload_limit, int)
+        or not 1 <= payload_limit <= MAX_BATCH_PAYLOAD_BYTES
+    ):
+        raise ValueError("REFERENCE_PAYLOAD_LIMIT_INVALID")
 
     scope_document = [
         VERSION,
@@ -108,6 +126,8 @@ def ingest_reference_data(
         from_utc.isoformat(),
         to_utc.isoformat(),
     ]
+    if acquisition_id is not None:
+        scope_document.append(acquisition_id)
     scope = _sha(_canonical(scope_document))
     source_label = f"reference_data:{provider_id}:{scope[:16]}"
 
@@ -137,7 +157,6 @@ def ingest_reference_data(
 
     prepared: list[ProviderPayload] = []
     seen_ids: set[str] = set()
-    max_payload_bytes = configured_bronze_max_payload_bytes()
     total_payload_bytes = 0
     source = f"reference_data:{provider_id}"
 
@@ -149,7 +168,7 @@ def ingest_reference_data(
         if item.source_record_id in seen_ids:
             raise ValueError("REFERENCE_DUPLICATE_SOURCE_RECORD_ID")
         seen_ids.add(item.source_record_id)
-        if len(item.payload) > max_payload_bytes:
+        if len(item.payload) > payload_limit:
             raise ValueError("REFERENCE_PAYLOAD_SIZE_BOUND")
         total_payload_bytes += len(item.payload)
         if total_payload_bytes > MAX_BATCH_PAYLOAD_BYTES:
@@ -185,6 +204,7 @@ def ingest_reference_data(
             "subject": subject,
             "from": from_utc.isoformat(),
             "to": to_utc.isoformat(),
+            **({"acquisition_id": acquisition_id} if acquisition_id is not None else {}),
             "records": [
                 {
                     "source_record_id": item.source_record_id,
@@ -222,6 +242,7 @@ def ingest_reference_data(
             batch_key=scope,
             input_artifact=manifest,
             job_id=job,
+            max_payload_bytes=payload_limit,
         )
         if (
             receipt.inserted_variants != len(events)
@@ -236,6 +257,7 @@ def ingest_reference_data(
         "provider_id": provider_id,
         "dataset": dataset,
         "subject": subject,
+        "acquisition_id": acquisition_id,
         "batch_key": receipt.batch_key,
         "batch_fingerprint": receipt.batch_fingerprint,
         "manifest_sha256": manifest_hash,

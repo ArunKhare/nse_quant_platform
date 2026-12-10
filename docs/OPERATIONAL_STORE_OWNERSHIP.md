@@ -14,7 +14,7 @@
 > requirements; migration and operational acceptance remain separate gates.
 
 
-**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; Stage E production-entrypoint acceptance pending  
+**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; legacy `core.loop.py` / `run_platform.py` compatibility entry points quarantined 2026-12-04; Stage E operational acceptance pending  
 **Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
 **Inspected branch:** `feat/medallion-feature-store`  
 **Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
@@ -306,6 +306,31 @@ Each capture opens, appends and closes it. The Silver/Gold worker reads at most
 and Gold. It never opens `market_data.duckdb`, authenticates to Kite, or writes
 to the operational plane. A transient Bronze file-lock collision is retried.
 
+The enriched option-stream Bronze payload is assembled directly from the
+in-memory, timestamped snapshot batch through
+`build_live_option_stream_capture_rows`; its Bronze append no longer reads
+`option_stream` back from `market_data.duckdb`.
+
+An opt-in `kite_stream --capture-only` mode now bypasses
+`open_market_data_store` entirely. It keeps the process lock under the
+configured Medallion data root, captures decoded WebSocket ticks and native
+option-chain snapshots to the durable intake journal, captures provider 1m
+candles through the historical-candle journal, and appends enriched/native
+option-chain observations through their existing Medallion Bronze owners.
+It does not write operational spot candles/features, enriched option rows,
+chain summaries or feature snapshots, and it does not publish the legacy
+market-state history/JSON/Quack path. The mode fails closed unless Medallion
+and Bronze are enabled. Its optional status artifact remains
+`data/market_data/latest_stream.json`; this is a JSON status file, not a
+DuckDB store.
+
+The existing store-backed mode remains available only as the default when
+`--capture-only` is omitted, for transitional compatibility while consumer
+acceptance is completed. The new capture-only mode has focused store-isolation
+unit coverage, but the real Kite production-entrypoint/no-database test and
+target-Windows QA are still pending. Do not treat this opt-in as approval to
+retire `market_data.duckdb`, remove legacy readers, or cut over consumers.
+
 The market-state JSON records the latest option-stream and native option-chain
 Bronze receipts/status as observational lineage. The enriched option-stream
 artifact preserves the exact operational rows, including IV/Greeks. The
@@ -430,3 +455,64 @@ Focused regression coverage is in
 `tests/scripts/test_regime_coverage_report.py`.
 
 **Status:** Implemented; local focused and full QA pending user execution.
+
+
+## 3.8 Legacy compatibility runner quarantine — 2026-12-04
+
+The legacy `src/nse_quant/core/loop.py` and `scripts/run_platform.py`
+entry points are now fail-closed quarantine stubs. They no longer import or
+construct the monolithic `DuckDBStore`, instantiate the legacy `DecisionLoop`,
+authenticate to Kite, start a dashboard thread or write operational state.
+Calling either entry point raises a clear error directing operators to the
+supported split-process commands:
+
+- Paper loop: `uv run python scripts/run_paper_loop.py`
+- Dashboard: `uv run python scripts/run_dashboard.py`
+
+Regression coverage is in
+`tests/scripts/test_legacy_compatibility_entrypoints.py`. This is an
+entry-point quarantine only. It does not prove that no other module, script,
+service, dashboard/report reader or capture process opens the legacy store.
+Do not retire `market_data.duckdb` or the monolithic store based on this
+change; continue the complete reader/writer inventory and migration,
+reconciliation, backup/restore and operational acceptance gates.
+
+
+## 3.9 Opt-in capture-only Kite path
+
+The `--capture-only` option is an intermediate dependency-separation seam,
+not yet the default production mode. It intentionally leaves the transitional
+store-backed path available for rollback while the capture journal, Bronze
+receipts, provider candle coverage and all downstream consumers are validated.
+The focused regression proves that the capture-only store factory helper
+returns without opening the operational database; it does not substitute for
+a spawned production-entrypoint test that runs the actual Kite stream against
+an absent `market_data.duckdb`.
+
+Capture-only warm-up currently journals provider 1m candles only. Daily candle
+acquisition remains on the governed provider ingestion path and is not
+silently written to the legacy store by this mode. The capture-only path does
+not synthesize daily candles or claim spot-feature/market-state publication.
+
+
+### 3.9.1 Provider 1m polling session guard
+
+The Kite provider 1m polling loop now uses the configured
+`trading_calendar` (including configured holidays and special sessions).
+It requests only completed candles whose polling window is bounded by the
+active NSE session. A short close grace equal to the configured polling
+cadence allows collection of the final completed session candle without
+continuing to poll outside the session.
+
+Status distinguishes `IDLE_OUTSIDE_SESSION`,
+`IDLE_WAITING_FOR_COMPLETED_CANDLE`, `EMPTY_PROVIDER_RESPONSE`, and
+`NO_COMPLETED_CANDLES`; provider errors remain `DEGRADED`, and journal
+submission errors remain `FAILED`. Empty provider responses are therefore
+observable rather than being reported as an apparently healthy `RUNNING`
+capture. No candles are synthesized, and the path remains observational with
+`decision_eligibility_asserted=false`.
+
+Regression coverage exercises regular-session bounds, pre-open behavior,
+weekends, configured holidays, special sessions, close grace, and empty
+provider-response classification. Local Windows QA and the real provider
+entry-point acceptance run remain pending.

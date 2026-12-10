@@ -21,11 +21,13 @@ class BacktestTrade:
     proposal: TradeProposal
     opened_at: datetime
     closed_at: datetime | None = None
+    last_marked_at: datetime | None = None
     entry_credit: float = 0.0
     exit_debit: float = 0.0
     realized_pnl: float = 0.0
     exit_reason: ExitReason | None = None
     legs: list[Leg] = field(default_factory=list)
+    exit_leg_marks: dict[int, float] = field(default_factory=dict)
     entry_spot: float | None = None
     exit_spot: float | None = None
     entry_atm_iv: float | None = None
@@ -102,6 +104,7 @@ class BacktestPortfolio:
                 continue
 
             exit_debit = 0.0
+            exit_leg_marks: dict[int, float] = {}
             complete = True
 
             for leg in trade.legs:
@@ -123,10 +126,13 @@ class BacktestPortfolio:
                     continue
 
                 exit_debit += price * leg.signed_quantity
+                exit_leg_marks[leg.instrument.instrument_token] = float(price)
 
             if complete:
+                trade.exit_leg_marks = exit_leg_marks
                 trade.exit_debit = -exit_debit
                 trade.realized_pnl = trade.entry_credit - trade.exit_debit
+                trade.last_marked_at = snapshot.ts.astimezone(UTC)
 
     def close_position(
         self,
@@ -185,22 +191,23 @@ class BacktestPortfolio:
         target_price = proposal.target_price
         stop_loss_price = proposal.stop_loss_price
 
-        if trade.entry_credit > 0:
-            if target_price is not None and exit_value <= target_price:
-                return ExitReason.TARGET_PROFIT
+        if trade.last_marked_at == snapshot.ts.astimezone(UTC):
+            if trade.entry_credit > 0:
+                if target_price is not None and exit_value <= target_price:
+                    return ExitReason.TARGET_PROFIT
 
-            if stop_loss_price is not None and exit_value >= stop_loss_price:
-                return ExitReason.STOP_LOSS
+                if stop_loss_price is not None and exit_value >= stop_loss_price:
+                    return ExitReason.STOP_LOSS
 
-        else:
-            entry_debit = -trade.entry_credit
-            current_pnl = -exit_value - entry_debit
+            else:
+                entry_debit = -trade.entry_credit
+                current_pnl = -exit_value - entry_debit
 
-            if target_price is not None and current_pnl >= target_price:
-                return ExitReason.TARGET_PROFIT
+                if target_price is not None and current_pnl >= target_price:
+                    return ExitReason.TARGET_PROFIT
 
-            if stop_loss_price is not None and current_pnl <= -stop_loss_price:
-                return ExitReason.STOP_LOSS
+                if stop_loss_price is not None and current_pnl <= -stop_loss_price:
+                    return ExitReason.STOP_LOSS
 
         # 3. IV collapse.
         if (

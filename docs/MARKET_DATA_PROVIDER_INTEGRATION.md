@@ -1,6 +1,6 @@
 # Market-data provider integration contract
 
-Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, and exact-pinned reference Bronze verification implemented. No external provider adapter is selected; vendor/source authority remains open.
+Status: provider registry, Kite capability declaration, cash-candle acquisition selection, historical option-chain Bronze ingestion, provider-neutral raw reference-data Bronze ingestion, exact-pinned reference Bronze verification, RBI 91-day auction provider/normalizer/resolver, immutable owner session-freeze storage, daily Medallion-owner RBI acquisition/Silver normalization, exact NSE/Kite reference resolution, and owner-side audited native S2 surface recording are implemented on the feature branch. Paper-loop cutover and decision eligibility remain separate, unapproved gates.
 
 ## Purpose and boundary
 
@@ -8,9 +8,9 @@ The provider integration is a vendor-neutral acquisition boundary. It supports
 broker-connected market data today and future independent sources for historical
 backfill and research across index/equity cash and index/equity options, plus
 separate reference-data feeds such as expiry calendars, rates, forward
-observations and corporate actions. External reference-data integration is a
-required platform capability; the specific providers and source authorities
-remain undecided and are intentionally not nominated by this contract.
+observations and corporate actions. Initial source selection is recorded in
+`NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`; this provider contract remains
+vendor-neutral and does not hardwire source authority into adapter registration.
 
 A provider adapter owns vendor-specific authentication, transport, pagination,
 streaming, rate limits, retries and native-response decoding. It does not own
@@ -118,12 +118,36 @@ contract. The new verifier is provider-neutral and validates the reference
 ingestion batch; it does not decode vendor formats, normalize reference
 datasets, establish authority, or grant eligibility.
 
+## Approved initial source policy
+
+The initial provisional intraday IV30 source policy is recorded in
+`docs/NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`:
+
+- NSE official specifications/circulars/holiday notices govern expiry rules.
+- Kite supplies intraday spot/options and the same-expiry NFO futures forward.
+- RBI's latest published 91-day T-bill primary auction cut-off YTM supplies a
+  session-frozen flat proxy, with methodology
+  `rbi-91d-tbill-flat-proxy@1`.
+- The proxy is provisional research-only; stale/missing inputs fail closed and
+  `decision_eligibility_asserted=false`.
+
+This is an approved initial policy, not a claim that the provider paths are
+already operationally enabled. The explicit NSE contract-master and Kite
+matched-futures adapters now implement the existing `ReferenceDataProvider`
+contract. They are deliberately not globally registered or wired into the
+continuous owner until the official NSE contract-file transport and Kite
+authenticated client lifecycle are supplied by configuration. The RBI raw
+auction observation remains a distinct proxy-observation contract and must
+never be represented by the expiry-specific `risk_free_rate` normalizer.
+
 ## Source authority and execution separation
 
-A future source-selection policy is a separate, versioned platform-owned
-artifact. It must identify use case, asset class, dataset, interval, provider,
-effective period, precedence, fallback permission and reconciliation rules.
-No authority or precedence is inferred from registration.
+The source-selection policy is a separate, versioned platform-owned artifact.
+The initial policy is recorded in
+`docs/NATIVE_INTRADAY_IV30_SOURCE_POLICY.md`. It identifies dataset-specific
+source roles, freshness, conflict handling and the provisional rate method.
+Future provider additions still require an explicit policy revision; no
+authority or precedence is inferred from registration.
 
 Provider availability does not establish source authority. Vendor identity,
 licensing, data rights, adjustment methodology, corporate-action treatment,
@@ -142,14 +166,10 @@ not silently change the selected market-data source.
 4. Normalize through existing canonical Bronze/Silver contracts.
 5. Add source-specific raw-payload retention, quality, coverage, licensing and reconciliation tests.
 6. Register the adapter only in the process/use case that needs it.
-7. Add a separate approved source-selection policy before using it for
-   backfill, research evidence or decision inputs.
+7. Add or revise the approved source-selection policy before using a new
+   provider for backfill, research evidence or decision inputs.
 
-No external provider is configured by this tranche. No credentials, vendor
-priority, source precedence or automatic failover is introduced. The current
-entry points register Kite only; adding another adapter requires registering
-it in the relevant process and implementing the capability-specific method
-protocol before it can be selected.
+The RBI 91-day adapter is available as `nse_quant.market_data.rbi_tbill_auction_provider.RBI91DayTBillAuctionProvider`. It discovers official RBI cut-off result releases from the Government Securities Auction archive, cross-checks the 91-day auction date against the matching official auction notice, and retains the exact result/notice response bytes in the Bronze payload envelope. It records `first_seen_at` as the collector's first successful observation time; it does not treat RSS `pubDate` or the RBI page's date-only field as a precise publication timestamp. The adapter is not registered globally or enabled in a production owner loop by this change. Provider selection remains explicit; no source precedence or automatic fallback is introduced.
 
 ## Provider-neutral reference Silver assessment
 
@@ -166,3 +186,119 @@ pinned Bronze batch, reruns the exact normalizer version, and compares every
 normalized record byte. A changed result under an unchanged normalizer version
 is rejected. This does not nominate a provider, establish source authority,
 publish Gold, or grant research/decision eligibility.
+
+
+## RBI owner orchestration — implementation on feature branch
+
+The continuous `MedallionCaptureConsumer` now owns RBI reference acquisition
+and Silver normalization. It opens the dedicated reference-data Silver
+database at `medallion.silver.root_path / "reference_data.duckdb"` while
+retaining the unified Medallion database as the Bronze writer and owner of the
+immutable session-freeze ledger.
+
+The owner runs the acquisition cycle once at process startup and once per
+NSE-local date in `run_forever`. The bounded `run_once` method remains
+limited to capture-session consumption and warmup. The daily request scope
+is deterministic and covers the prior ten calendar days through the
+NSE-local date. Existing Bronze batches are exact-verified and replayed
+rather than re-fetched. Older committed RBI batches without an assessment
+are normalized before the current day's request. Normalization remains
+append-only and idempotent.
+
+The continuous owner now schedules
+`resolve_native_surface_reference_artifacts_with_rbi_proxy` through the
+opt-in native-surface cycle described below. The provisional quality label
+and false eligibility assertion remain mandatory; no paper-loop decision
+eligibility is granted.
+
+
+## Native surface reference provider adapters — implemented on feature branch
+
+Module: `nse_quant.market_data.native_surface_reference_providers`.
+
+- `NSEExpiryCalendarProvider` retains the exact official NSE F&O-MII contract
+  master bytes in Bronze through an injected transport callback. The separate
+  `NSEExpiryCalendarNormalizer` decodes the documented MII/UDiFF contract
+  columns, filters the exact underlying, and emits the ordered expiry-close
+  snapshot. The callback supplies the official file bytes, release identity
+  and collector first-seen clock. No exchange publication timestamp is
+  inferred, and no NSE terms are bypassed.
+- `KiteMatchedFuturesForwardProvider` uses Kite's NFO instrument master to
+  identify exact-underlying FUT contracts and Kite full quotes to obtain each
+  contract's last traded price and last-trade clock. It rejects missing,
+  stale (default five-minute maximum age), future-dated or non-positive
+  observations. It never derives a forward from spot, option parity or a
+  different expiry.
+- Both adapters return the existing `ProviderPayload` envelope and declare
+  only the `reference` capability for their respective dataset. The normal
+  provider-neutral Bronze ingestion and dataset-specific Silver normalizers
+  remain the only persistence/normalization boundary.
+- Neither adapter is globally registered. The continuous Medallion owner
+  explicitly constructs and selects them only when
+  medallion.native_surface.enabled=true. A pre-authenticated Kite access token
+  is required; the owner does not initiate login.
+- NSE acquisition uses the exact session-date
+  NSE_FO_contract_ddmmyyyy.csv.gz archive object and does not fall back to a
+  previous date. Its raw payload uses a dedicated 16 MB bound so the general
+  Bronze capture limit is not relaxed.
+- Forward acquisition carries an explicit session acquisition_id in its
+  Bronze scope and manifest. The exact Silver assessment and accepted
+  source-record IDs are replay-verified before the RBI proxy resolver runs.
+  The immutable session rate freeze is written through the existing owner
+  connection and replayed unchanged after restart.
+- All artifacts remain provisional and carry
+  decision_eligibility_asserted=false. This is not source-authority
+  certification, paper-loop integration, or live execution eligibility.
+
+Focused adapter tests cover NSE standard and UDiFF-style headers, exact
+underlying filtering, empty calendar coverage, Kite FUT-only selection,
+normalizer-compatible payloads and stale quote rejection.
+
+NSE publishes the daily F&O-MII contract master on its derivatives reports
+page; its circular describes the daily website dissemination and file
+nomenclature. The owner transport requests the exact session-date file from
+the official archive and refuses previous-date fallback. Kite access is
+configured through a pre-authenticated access token; owner scheduling
+remains disabled by default until `medallion.native_surface.enabled=true`
+is set.
+
+
+The explicit acquisition/normalization entry points are
+`acquire_and_normalize_nse_expiry_calendar` and
+`acquire_and_normalize_kite_matched_forwards` in
+`nse_quant.data_platform.native_surface_reference_pipeline`. They use the
+existing first-write-only provider-reference Bronze ingestion, exact batch
+verification/replay and append-only Silver normalizers. Each returns the
+immutable Silver assessment revision and context hash needed to construct an
+explicit `SilverAssessmentPin`. For NSE calendar replay, callers must pass
+`NSEExpiryCalendarNormalizer()` as `calendar_normalizer` to the combined
+RBI resolver; the generic calendar normalizer remains the default for other
+already-supported JSON calendar sources.
+
+
+## Native S2 surface recording — Medallion owner integration
+
+The Kite stream's existing native option-chain capture is retained as-is:
+snapshots are written to the bounded capture journal and imported into unified
+Bronze only after the session is closed and its audit succeeds. The Medallion
+owner selects the newest same-timestamp cohort for the configured underlying
+and verifies every snapshot's session, segment, event, payload and audit pins.
+
+For each new cohort, the owner:
+- creates a cycle-specific matched-forward acquisition identity so each
+  evaluation uses fresh Kite NFO futures observations;
+- resolves calendar, fresh forward and RBI reference evidence from exact
+  Silver assessment pins;
+- replays the immutable session-frozen RBI rate and rejects a changed rate
+  artifact or expiry coverage;
+- assembles and persists the S2 surface through
+  native_surface_recording.persist_medallion in the existing unified
+  Medallion database, with an audited immutable observation ID;
+- links the exact freeze ID/hash, underlying/session scope, RBI source record,
+  methodology version, provisional quality status and rate artifact hash.
+
+The owner retries for new cohorts on a 30-second cadence during the governed
+NSE session. Since only closed and audited capture sessions are imported, the
+actual surface latency includes the Kite capture-session lifetime and Medallion
+ingestion. This is not a sub-second feed and does not change the operational
+market-data writer, paper loop, decision eligibility or live execution policy.

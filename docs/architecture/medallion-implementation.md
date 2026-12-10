@@ -79,6 +79,30 @@ a second writer against the unified Medallion file. Consumer QA and sustained
 Windows crash/restart acceptance remain pending; no production cutover is
 authorized by this implementation.
 
+
+## 1A. Bounded payload capacity
+
+The configured payload limits are per-write memory guardrails, not estimates of
+the machine's total storage capacity. The standard Bronze policy permits a
+4 MiB maximum for one event and a 256 MiB aggregate for all event payloads plus
+the immutable input artifact in one append batch. The aggregate check runs
+before the write transaction, alongside the existing event-count and
+per-event checks. The maximum configurable per-event limit is 64 MiB and the
+aggregate limit is capped at 2 GiB; the aggregate must be at least as large as
+the per-event limit.
+
+Silver's configured revision ceiling is 8 MiB by default (bounded to 256 MiB).
+The native option-chain Silver projection checks the exact source snapshot
+revision bytes against this setting before decoding or preparing normalized
+quote rows. Source-link and original-first-write requirements remain enabled.
+
+The captured-RV historical import has a separate, explicit 16 MiB per-snapshot
+bound and 512 MiB aggregate import budget. This exception is limited to the
+audited historical migration path; it does not raise the live Bronze capture
+default. The owner should still be run with bounded worker concurrency and
+monitored for peak resident memory because serialization, DuckDB buffers and
+prepared row objects add overhead beyond raw payload bytes.
+
 ## 1. First patch: implemented boundaries
 
 New package: nse_quant.data_platform.
@@ -764,3 +788,221 @@ migration. The IV regime classifier, Milestone 2 workflow, dashboard and
 remaining ParquetWarehouse consumers still require separate migration and
 acceptance. No consumer may use the legacy store as an implicit fallback.
 
+
+
+## 11. Bounded owner pass and source-to-context orchestration
+
+The bounded `MedallionCaptureConsumer.run_once()` path and the continuous
+`run_forever()` path share the same source-to-context ordering. A bounded pass:
+
+1. Drains only sealed, audited capture sessions and normalizes admitted candle
+   observations into Silver.
+2. Reconciles the active instrument registry from successful source lineage.
+3. Imports configured India VIX history, evaluates warmup, and runs Spot
+   Features, Multi-Timeframe and HAR-RV Gold builders.
+4. Migrates and normalizes option-stream observations into Option Chain Gold.
+5. During an active governed NSE session, acquires the RBI reference
+   observation, freezes the session rate, resolves native reference artifacts
+   and records the newest exact native surface cohort. It then runs
+   Institutional Regime and VRP Gold builders.
+6. Attempts the atomic six-family decision-context publication, then runs Gold
+   coverage and decision-context outbox reconciliation.
+
+The native one-shot path opens the separate reference Silver connection only
+for an active governed session and closes it in a `finally` block. A failed RBI
+assessment cannot be used to create a new surface recording: the recording
+requires the exact assessment pin. If the governed calendar is unavailable,
+the owner deactivates the previous active-instrument scope before downstream
+Gold or context readers can select it. Per-family failures are retained as
+explicit failed outcomes and do not prevent later families, context fail-closed
+evaluation, coverage, or outbox reconciliation from running.
+
+The six-family context is complete only when these exact members are present:
+`spot_features`, `multi_timeframe`, `har_rv`, `vrp`,
+`institutional_regime`, and `option_chain`. Context publication verifies
+immutable member identities and audit lineage; configured freshness policy is
+evaluated before publication. An incomplete or stale set is blocked, never
+replaced by a synthetic member. Context publication and every upstream
+artifact retain `decision_eligibility_asserted=false`; this work does not
+authorize paper or live order execution.
+
+Targeted regression coverage:
+
+```powershell
+pytest -q tests/data_platform/test_medallion_instrument_registry.py tests/data_platform/test_medallion_capture_consumer.py tests/data_platform/test_medallion_mtf_policy_review.py tests/data_platform/test_medallion_decision_context_owner_schedule.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_medallion_freshness.py
+```
+
+The integration tests exercise real journal ingestion and Silver normalization,
+the bounded owner cycle's failure isolation, active-session RBI/native-reference/
+surface orchestration, and fail-closed context behavior when source-produced
+Gold members are incomplete. They do not substitute synthetic schedule rows or
+mocked publication receipts for a successful all-six-family production
+acceptance run. Production acceptance still requires a controlled NSE-session
+replay with complete, independently verified source histories and native
+option-surface captures, followed by Windows restart/recovery and relay-receipt
+verification. No live execution authorization is implied.
+
+
+## 12. Decision-context relay event wake-up (Point 3 foundation)
+
+The paper-loop relay receiver now has an opt-in cross-process filesystem
+notification path for immutable event files in the relay `events/` directory.
+The Medallion owner continues to publish the event by atomically replacing a
+temporary file with the final `.json` event; when enabled, the receiver's
+filesystem observer wakes its background worker on create/move notifications
+instead of waiting for the next poll interval. The constructor flag
+`event_wakeup_enabled` defaults to false, so existing runtime behavior remains
+poll-based until Point 2 acceptance authorizes activation. The watcher is an
+optional runtime capability declared in the project dependencies. Regenerate
+`uv.lock` with `uv lock`, then install the locked environment with `uv sync`
+before enabling the flag. If the package is unavailable at runtime, the worker
+records the watcher startup error and continues with bounded polling.
+
+The receiver retains a bounded poll after every wake and when no notification
+arrives. This is a recovery path for missed notifications, observer startup
+failure, process downtime and platform/filesystem notification loss. A watcher
+failure is recorded in diagnostics and does not disable the durable receiver.
+The bounded receive batch, decisions-store transaction, inbox idempotency,
+payload digest validation, receipt-after-commit ordering and receipt-gated cache
+refresh are unchanged. Diagnostics expose watcher state, last wake source,
+fallback poll count and watcher startup errors.
+
+This is only the Point 3 transport foundation. It does not change decision
+context publication, does not grant decision eligibility, and does not enable
+live execution. Runtime activation/integration remains gated on Point 2's
+successful real-source six-family acceptance, including restart/recovery and
+receipt reconciliation. The receiver must continue to run outside the
+decision-critical thread.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_decision_context_worker.py
+uv run ruff check src/nse_quant/data_platform/medallion_decision_context_worker.py tests/data_platform/test_medallion_decision_context_worker.py
+uv run mypy src/nse_quant/data_platform/medallion_decision_context_worker.py
+```
+
+
+## 13. Read-only six-family decision-context acceptance verifier
+
+`scripts/inspect/verify_medallion_decision_context.py` is the operator-side
+acceptance check for a real published context. It opens the Medallion and
+decisions databases read-only and does not initialize schemas, invoke builders,
+consume relay events, repair receipts or mutate the outbox.
+
+For the requested symbol, the verifier:
+- Resolves the exact published decision-context head and calls the canonical
+  context reader, which rechecks immutable bundle identity, all six exact
+  member pins, member payload hashes, source manifests, audit jobs, cutoffs
+  and publication safety.
+- Requires every family to retain
+  `decision_eligibility_asserted=false`.
+- Requires the matching Medallion outbox row to be `DELIVERED`.
+- Resolves the relay event and receipt directly by exact bundle ID (without
+  scanning or imposing a history-size limit) and verifies the receipt digest,
+  sequence and timestamp against the outbox.
+- Requires the exact matching `decisions.duckdb` inbox row, canonical payload,
+  receiver identity and receipt timestamp.
+
+Run after a controlled NSE-session replay and after the paper-loop receiver has
+consumed the event and the owner has reconciled its receipt:
+
+```powershell
+uv run python scripts/inspect/verify_medallion_decision_context.py \\
+  --medallion-db "D:\path\to\medallion.duckdb" \\
+  --decisions-db "D:\\path\\to\\decisions.duckdb" \\
+  --relay-root "D:\\path\\to\\decision_context_relay" \\
+  --symbol NIFTY
+```
+
+Exit code 0 with `status=ACCEPTED` is the transport-and-context acceptance
+result for that symbol and current head. Exit code 2 with `status=BLOCKED`
+identifies a missing or inconsistent gate. This verifier does not manufacture
+source history or prove that a controlled replay has been run; its success must
+be paired with the capture/normalization/Gold build logs and target-environment
+restart/recovery evidence. It does not grant decision or execution eligibility.
+
+Focused tests:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_decision_context_acceptance.py tests/data_platform/test_medallion_decision_context_relay.py
+uv run ruff check scripts/inspect/verify_medallion_decision_context.py src/nse_quant/data_platform/medallion_decision_context_relay.py tests/data_platform/test_medallion_decision_context_acceptance.py tests/data_platform/test_medallion_decision_context_relay.py
+uv run mypy scripts/inspect/verify_medallion_decision_context.py
+```
+
+## 14. Discovered Medallion database inventory before controlled replay
+
+`scripts/inspect/inspect_medallion_decision_context_sources.py` now discovers
+the actual user tables and views in the unified Medallion database. It does not
+assume that an inventory table already exists. The generated report includes
+all discovered schemas/objects, object type, columns, exact row count,
+symbol/underlying-scoped count where available, latest available timestamp,
+decision-eligibility assertion counts, and the expected six-family source/Gold
+datasets that are absent.
+
+Create and persist a JSON inventory report outside the database:
+
+```powershell
+uv run python scripts/inspect/inspect_medallion_decision_context_sources.py \
+  --medallion-db "D:\\path\\to\\medallion.duckdb" \
+  --symbol NIFTY \
+  --output "reports\\medallion-source-inventory.json"
+```
+
+If the database has no user tables, the command still creates an inventory
+report with an empty `objects` list and an explicit
+`missing_expected_datasets` list. This is a real inventory of the current
+database state, not synthetic data and not a database schema migration. The
+database is opened read-only; the command does not initialize schemas, create
+inventory tables, run ingestion/builders, or change source records. The report
+is diagnostic only: row presence does not prove complete session grids,
+sufficient history, valid audit lineage, freshness, or successful family
+publication. It cannot accept Point 2 or grant decision/execution eligibility.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_decision_context_source_inventory.py
+uv run ruff check scripts/inspect/inspect_medallion_decision_context_sources.py tests/data_platform/test_medallion_decision_context_source_inventory.py
+uv run mypy scripts/inspect/inspect_medallion_decision_context_sources.py
+```
+## 15. Logical legacy source-family inventory
+
+`scripts/migration/inventory_medallion_sources.py` inventories legacy SQL
+tables as explicit logical families while retaining their shared physical
+DuckDB identity. The following families are table-scoped aliases of the
+configured legacy market-data database:
+
+- `option_stream_historical_bronze` → `main.option_stream`
+- `legacy_daily_rv_bronze` and `legacy_daily_rv_observations_bronze` →
+  `main.daily_rv_observations`
+- `legacy_underlying_iv_observations_bronze` →
+  `main.underlying_iv_observations`
+
+These entries are classified `LEGACY_SQL_SOURCE_NOT_BRONZE` and
+`LOGICAL_TABLE_ALIAS`. Their presence proves only that the source table was
+inspected; it does not claim that its rows have been migrated into canonical
+Bronze, replayed, or accepted as market truth. The inventory reports the
+table-scoped row counts and columns while preserving the shared database hash.
+The option-stream parity verifier excludes this legacy SQL alias from the
+native Bronze sidecar path set; it must not be mistaken for a second native
+Bronze database.
+
+The configured `native_iv30_silver_sidecar` remains a separate required
+source family. A missing configured path is unresolved until an operator
+confirms its disposition and the unified Silver lineage is reconciled. Do not
+mark it absent merely because the unified Silver target exists.
+
+Ownership, writer, reader and writer-lock metadata remain mandatory. Do not
+populate them with guessed process names or use `OPERATOR_DECLARED` as a
+substitute for identifying the actual writer and consumers. The acceptance
+command remains fail-closed; no inventory result grants writer cutover,
+sidecar retirement, decision eligibility or live execution.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_source_inventory.py
+uv run ruff check scripts/migration/inventory_medallion_sources.py scripts/migration/accept_medallion_migration.py tests/data_platform/test_medallion_source_inventory.py
+uv run mypy scripts/migration/inventory_medallion_sources.py scripts/migration/accept_medallion_migration.py
+```

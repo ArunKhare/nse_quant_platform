@@ -18,6 +18,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run one discovery/import pass and exit instead of holding the owner process",
     )
+    parser.add_argument(
+        "--disable-native-surface",
+        action="store_true",
+        help="Skip optional Kite-backed native surface acquisition for this owner run",
+    )
     args = parser.parse_args(argv)
     if args.poll_seconds <= 0:
         parser.error("--poll-seconds must be positive")
@@ -25,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
         code_revision=args.code_revision,
         actor=args.actor,
         poll_seconds=args.poll_seconds,
+        enable_native_surface=not args.disable_native_surface,
     )
     if args.once:
         outcomes = consumer.run_once()

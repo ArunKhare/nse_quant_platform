@@ -244,3 +244,23 @@ def test_option_snapshot_profile_exposes_missing_upper_90d_atm_bracket() -> None
         "lower": {"days_to_expiry": 88, "iv": pytest.approx(0.2885)},
         "upper": None,
     }
+
+
+
+def test_india_vix_rejects_dates_outside_governed_nse_sessions(tmp_path) -> None:
+    source = tmp_path / "india_vix_weekend.csv"
+    source.write_text(
+        "Date,Close\n"
+        "28-NOV-2025,11.62\n"
+        "29-NOV-2025,11.70\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="india_vix_date_not_in_governed_nse_calendar"):
+        _load_india_vix(
+            source,
+            lookback_sessions=3,
+            minimum_observations=2,
+            end_date=date(2025, 11, 30),
+            valid_sessions={date(2025, 11, 28)},
+        )

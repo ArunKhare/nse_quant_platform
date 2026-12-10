@@ -42,6 +42,11 @@ def strategy() -> IronCondorMonitor:
     monitor = IronCondorMonitor.__new__(IronCondorMonitor)
     monitor.config = SimpleNamespace(wing_distance_points=200, min_credit=20)
     monitor.risk_settings = RiskSettings()
+    monitor.exit_settings = SimpleNamespace(
+        profit_target_pct=50.0,
+        stop_loss_credit_multiple=2.0,
+        time_stop_days=21,
+    )
     monitor.gates = Mock()
     monitor.gates.evaluate.return_value = []
     monitor.gates.all_passed.return_value = True

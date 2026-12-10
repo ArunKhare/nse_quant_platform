@@ -9,6 +9,8 @@ from nse_quant.core.constants import IST
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.research.har_realized_volatility import (
+    HAR_FORECAST_SESSIONS,
+    HAR_RV_FORECAST_SESSIONS,
     HAR_RV_HORIZON_DAYS,
     HAR_RV_MEASURE,
     HAR_RV_METHOD,
@@ -31,9 +33,7 @@ def _session_candles(day: date, base: float) -> list[tuple[datetime, float, floa
 def test_daily_rv_requires_complete_sessions_and_does_not_bridge_missing_day() -> None:
     days = [date(2026, 11, 23), date(2026, 11, 24), date(2026, 11, 25), date(2026, 11, 26)]
     candles = (
-        _session_candles(days[0], 100.0)
-        + _session_candles(days[1], 101.0)
-        + _session_candles(days[3], 103.0)
+        _session_candles(days[0], 100.0) + _session_candles(days[1], 101.0) + _session_candles(days[3], 103.0)
         # Entire 25-Nov session intentionally absent.
     )
     result = build_daily_rv_observations(
@@ -45,9 +45,7 @@ def test_daily_rv_requires_complete_sessions_and_does_not_bridge_missing_day() -
     assert all(item.source_minute_rows == 375 for item in result)
     assert result[0].overnight_return == pytest.approx(math.log(101.0 / (100.0 * (1 + 374 * 0.00001))))
     assert result[0].intraday_variance > 0
-    assert result[0].realized_variance == pytest.approx(
-        result[0].intraday_variance + result[0].overnight_return**2
-    )
+    assert result[0].realized_variance == pytest.approx(result[0].intraday_variance + result[0].overnight_return ** 2)
 
 
 def test_daily_rv_rejects_incomplete_session_and_future_minutes() -> None:
@@ -63,9 +61,7 @@ def test_daily_rv_rejects_incomplete_session_and_future_minutes() -> None:
 
 def test_daily_rv_respects_configured_exchange_holidays() -> None:
     holiday = date(2026, 11, 24)
-    candles = _session_candles(date(2026, 11, 23), 100.0) + _session_candles(
-        date(2026, 11, 25), 102.0
-    )
+    candles = _session_candles(date(2026, 11, 23), 100.0) + _session_candles(date(2026, 11, 25), 102.0)
     result = build_daily_rv_observations(
         candles,
         calendar=NSETradingCalendar(closed_dates={holiday}),
@@ -119,7 +115,6 @@ def test_har_rv_calibration_fails_closed_with_too_few_origins() -> None:
     assert result["gate_margin_eligible"] is False
 
 
-
 def test_store_reader_returns_only_bounded_point_in_time_one_minute_candles(tmp_path) -> None:
     store = DuckDBStore(tmp_path / "har-rv.duckdb")
     try:
@@ -166,3 +161,8 @@ def test_store_reader_returns_only_bounded_point_in_time_one_minute_candles(tmp_
         ]
     finally:
         store.close()
+
+
+def test_har_rv_forecast_session_constant_contract() -> None:
+    assert HAR_RV_FORECAST_SESSIONS == 21
+    assert HAR_FORECAST_SESSIONS == HAR_RV_FORECAST_SESSIONS

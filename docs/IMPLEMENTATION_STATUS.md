@@ -2,8 +2,10 @@
 
 # FS5 — Multi-day paper-loop reliability evidence
 
-For current native-platform status, evidence attribution, remaining gates and
-operational holds, see [CURRENT_NATIVE_STATUS.md](CURRENT_NATIVE_STATUS.md).
+This file tracks the FS5 paper-loop reliability sprint only. For current
+architecture and roadmap status, see [ROADMAP.md](ROADMAP.md) and
+[P1_IMPLEMENTATION_PLAN.md](P1_IMPLEMENTATION_PLAN.md). The former
+[CURRENT_NATIVE_STATUS.md](CURRENT_NATIVE_STATUS.md) is a historical snapshot.
 
 FS4 is complete: availability-aware Gold feature retrieval, lineage-pinned
 decision bundles, and exact replay are implemented. Repository QA and tests

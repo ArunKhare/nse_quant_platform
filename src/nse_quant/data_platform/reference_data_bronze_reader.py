@@ -22,6 +22,7 @@ ORIGIN_KIND = "reference_import"
 MAX_RECORDS = 10_000
 MAX_MANIFEST_BYTES = 16_777_216
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_ACQUISITION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
 def _canonical(value: object) -> bytes:
@@ -153,8 +154,16 @@ def read_reference_data_batch(
             "to",
             "records",
         }
-        if not isinstance(manifest, dict) or set(manifest) != required_manifest:
+        if not isinstance(manifest, dict) or frozenset(manifest) not in {
+            frozenset(required_manifest),
+            frozenset(required_manifest | {"acquisition_id"}),
+        }:
             raise ValueError("REFERENCE_MANIFEST_FIELDS_MISMATCH")
+        acquisition_id = manifest.get("acquisition_id")
+        if "acquisition_id" in manifest and (
+            not isinstance(acquisition_id, str) or _ACQUISITION_ID.fullmatch(acquisition_id) is None
+        ):
+            raise ValueError("REFERENCE_MANIFEST_ACQUISITION_ID_INVALID")
         if manifest["version"] != VERSION:
             raise ValueError("REFERENCE_MANIFEST_VERSION_UNSUPPORTED")
         provider_id = manifest["provider_id"]
@@ -183,6 +192,8 @@ def read_reference_data_batch(
             from_dt.isoformat(),
             to_dt.isoformat(),
         ]
+        if acquisition_id is not None:
+            scope_document.append(acquisition_id)
         if _sha(_canonical(scope_document)) != batch_key:
             raise ValueError("REFERENCE_BATCH_SCOPE_MISMATCH")
         source_label = f"reference_data:{provider_id}:{batch_key[:16]}"
@@ -391,6 +402,7 @@ def read_reference_data_batch(
         "subject": subject,
         "from_dt": from_dt,
         "to_dt": to_dt,
+        "acquisition_id": acquisition_id,
         "job_id": batch[7],
         "batch_fingerprint": batch[0],
         "records": tuple(verified_records),

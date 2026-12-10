@@ -30,9 +30,11 @@ RECEIPT_KEYS = frozenset(
 ARTIFACT_KEYS = frozenset(
     {
         "version", "artifact_id", "evidence_pins", "policy",
-        "bundle_sha256", "bundle", "decision_eligibility_asserted",
+        "bundle_sha256", "bundle", "contract_analytics",
+        "decision_eligibility_asserted",
     }
 )
+LEGACY_ARTIFACT_KEYS = ARTIFACT_KEYS - {"contract_analytics"}
 
 
 def _canonical(value: object) -> bytes:
@@ -73,7 +75,7 @@ def validate_research_black76_receipt(
     ):
         raise ValueError("RESEARCH_BLACK76_RECEIPT_NOT_SERVABLE")
     artifact = receipt["artifact"]
-    if not isinstance(artifact, dict) or set(artifact) != ARTIFACT_KEYS:
+    if not isinstance(artifact, dict) or set(artifact) not in (ARTIFACT_KEYS, LEGACY_ARTIFACT_KEYS):
         raise ValueError("RESEARCH_BLACK76_ARTIFACT_SCHEMA_MISMATCH")
     raw_artifact = _canonical(artifact)
     if (
@@ -89,16 +91,15 @@ def validate_research_black76_receipt(
         snapshot_at = black76._clock(artifact["evidence_pins"]["snapshot_ts"])
         if available_at != snapshot_at:
             raise ValueError("RESEARCH_BLACK76_AVAILABILITY_MISMATCH")
-        if black76._sha(
-            black76._canonical(
-                [
-                    black76.VERSION,
-                    artifact["evidence_pins"],
-                    artifact["policy"],
-                    artifact["bundle_sha256"],
-                ]
-            )
-        ) != artifact["artifact_id"]:
+        identity_parts = [
+            black76.VERSION,
+            artifact["evidence_pins"],
+            artifact["policy"],
+            artifact["bundle_sha256"],
+        ]
+        if "contract_analytics" in artifact:
+            identity_parts.append(black76._sha(black76._canonical(artifact["contract_analytics"])))
+        if black76._sha(black76._canonical(identity_parts)) != artifact["artifact_id"]:
             raise ValueError("RESEARCH_BLACK76_ARTIFACT_ID_MISMATCH")
         black76.replay_research_gold_black76_bundle(
             artifact,

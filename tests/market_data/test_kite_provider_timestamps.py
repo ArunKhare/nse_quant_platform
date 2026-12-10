@@ -68,3 +68,37 @@ def test_missing_exchange_time_is_not_fabricated(
     assert quote.bid == 0.0
     assert quote.ask == 0.0
     assert quote.received_at == snapshot.ts
+
+
+
+def test_daily_historical_request_uses_exchange_date_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    kite = Mock()
+    kite.historical_data.return_value = [
+        {
+            "date": datetime(2026, 11, 30),
+            "open": 100.0,
+            "high": 102.0,
+            "low": 99.0,
+            "close": 101.0,
+            "volume": 1250,
+        }
+    ]
+    provider = KiteMarketDataProvider(kite, underlying="NIFTY")
+    monkeypatch.setattr(provider, "resolve_spot_instrument_token", lambda _symbol: 256265)
+
+    candles = provider.get_historical_candles(
+        symbol="NIFTY",
+        interval="day",
+        from_dt=datetime(2015, 1, 1, 0, 0, tzinfo=UTC),
+        to_dt=datetime(2026, 12, 8, 15, 30, tzinfo=UTC),
+    )
+
+    kite.historical_data.assert_called_once_with(
+        instrument_token=256265,
+        from_date="2015-01-01",
+        to_date="2026-12-08",
+        interval="day",
+    )
+    assert candles[0]["symbol"] == "NIFTY"
+    assert candles[0]["interval"] == "day"
+    assert candles[0]["instrument_token"] == 256265

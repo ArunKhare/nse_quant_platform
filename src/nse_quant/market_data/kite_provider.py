@@ -252,10 +252,19 @@ class KiteMarketDataProvider:
         """Fetch historical spot candles for an index or equity underlying."""
         kite_interval = self._resolve_kite_interval(interval)
         instrument_token = self.resolve_spot_instrument_token(symbol)
+        from_ist = from_dt.replace(tzinfo=IST) if from_dt.tzinfo is None else from_dt.astimezone(IST)
+        to_ist = to_dt.replace(tzinfo=IST) if to_dt.tzinfo is None else to_dt.astimezone(IST)
+        if interval == "day":
+            # Kite's daily endpoint expects date-only bounds; minute requests need exchange-local clocks.
+            from_date: str | datetime = from_ist.date().isoformat()
+            to_date: str | datetime = to_ist.date().isoformat()
+        else:
+            from_date = from_ist
+            to_date = to_ist
         raw: list[dict[str, Any]] = self.kite.historical_data(
             instrument_token=instrument_token,
-            from_date=from_dt,
-            to_date=to_dt,
+            from_date=from_date,
+            to_date=to_date,
             interval=kite_interval,
         )
         for candle in raw:

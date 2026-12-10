@@ -125,6 +125,24 @@ def test_target_profit_does_not_trigger_at_entry():
     assert "TARGET_PROFIT" not in evaluation.triggered_reasons
 
 
+
+def test_time_stop_uses_elapsed_holding_days_not_days_to_expiry():
+    proposal = _proposal()
+    position = _strategy_position(proposal)
+    features = _features(proposal.expiry)
+    position.opened_at = features.ts - timedelta(days=21)
+
+    evaluation = ExitEngine().evaluate(
+        proposal=proposal,
+        strategy_position=position,
+        leg_positions=[],
+        features=features,
+    )
+
+    assert evaluation.details["days_to_expiry"] == 1
+    assert evaluation.details["holding_days"] == 21
+    assert ExitReason.TIME_STOP in evaluation.triggered_reasons
+
 def test_target_profit_triggers_at_remaining_credit_target():
     proposal = _proposal()
     position = _strategy_position(proposal)
@@ -159,52 +177,9 @@ def test_target_profit_does_not_trigger_above_target():
     assert ExitReason.TARGET_PROFIT not in evaluation.triggered_reasons
 
 
-def test_theta_decay_target_triggers_at_threshold():
-    proposal = _proposal()
-    position = _strategy_position(proposal)
+def test_removed_exit_compatibility_settings_are_rejected():
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        ExitSettings.model_validate({"theta_decay_target_pct": 50.0})
 
-    # Entry credit: 6000
-    # Remaining credit: 3000
-    # Decay: (6000 - 3000) / 6000 * 100 = 50%
-    position.current_price = proposal.entry_limit_price * 0.5
-
-    exit_settings = ExitSettings(
-        theta_decay_target_pct=50.0,
-        iv_collapse_pct=0.0,
-        expected_move_violation_buffer=10.0,
-    )
-
-    evaluation = ExitEngine(exit_settings).evaluate(
-        proposal=proposal,
-        strategy_position=position,
-        leg_positions=[],
-        features=_features(proposal.expiry),
-    )
-
-    assert evaluation.details["premium_decay_pct"] == pytest.approx(50.0)
-    assert ExitReason.THETA_DECAY_TARGET in evaluation.triggered_reasons
-
-
-def test_theta_decay_target_does_not_trigger_below_threshold():
-    proposal = _proposal()
-    position = _strategy_position(proposal)
-
-    # Remaining credit: 3500
-    # Decay: (6000 - 3500) / 6000 * 100 = 41.67%
-    position.current_price = proposal.entry_limit_price * 0.5833333333
-
-    exit_settings = ExitSettings(
-        theta_decay_target_pct=50.0,
-        iv_collapse_pct=0.0,
-        expected_move_violation_buffer=10.0,
-    )
-
-    evaluation = ExitEngine(exit_settings).evaluate(
-        proposal=proposal,
-        strategy_position=position,
-        leg_positions=[],
-        features=_features(proposal.expiry),
-    )
-
-    assert evaluation.details["premium_decay_pct"] == pytest.approx(41.6666666667)
-    assert ExitReason.THETA_DECAY_TARGET not in evaluation.triggered_reasons
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        ExitSettings.model_validate({"iv_collapse_pct": 20.0})

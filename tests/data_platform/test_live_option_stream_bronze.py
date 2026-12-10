@@ -11,6 +11,7 @@ import pytest
 from nse_quant.data_platform.live_option_stream_bronze import (
     PAYLOAD_FORMAT,
     SOURCE,
+    build_live_option_stream_capture_rows,
     option_stream_bronze_path,
     preserve_live_option_stream_snapshot,
 )
@@ -65,6 +66,82 @@ def _rows():
             "payload_json": '{"ltp":100}',
         }
     ]
+
+
+def test_capture_rows_are_built_from_memory_without_operational_store() -> None:
+    instrument = SimpleNamespace(
+        instrument_token=101,
+        strike=25_000.0,
+        option_type=SimpleNamespace(value="CE"),
+        tradingsymbol="NIFTY26DEC25000CE",
+        lot_size=75,
+    )
+    quote = SimpleNamespace(
+        instrument=instrument,
+        ltp=100.0,
+        bid=99.0,
+        ask=101.0,
+        volume=100,
+        oi=1_000,
+        iv=0.2,
+        delta=0.5,
+        gamma=0.01,
+        vega=2.0,
+        theta=-1.0,
+    )
+    snapshot = SimpleNamespace(
+        ts=AT,
+        underlying="NIFTY",
+        expiry=date(2026, 12, 3),
+        spot=25_000.0,
+        quotes=[quote],
+    )
+
+    grouped = build_live_option_stream_capture_rows(
+        snapshots=[snapshot],
+        ticks={101: {"ltp": 102.0, "bid": 101.0, "ask": 103.0}},
+    )
+
+    assert len(grouped) == 1
+    expiry, rows = grouped[0]
+    assert expiry == date(2026, 12, 3)
+    assert rows == [
+        {
+            "ts": AT,
+            "underlying": "NIFTY",
+            "expiry": date(2026, 12, 3),
+            "strike": 25_000.0,
+            "option_type": "CE",
+            "tradingsymbol": "NIFTY26DEC25000CE",
+            "instrument_token": 101,
+            "lot_size": 75,
+            "spot": 25_000.0,
+            "ltp": 102.0,
+            "bid": 101.0,
+            "ask": 103.0,
+            "volume": 100,
+            "oi": 1_000,
+            "iv": 0.2,
+            "delta": 0.5,
+            "gamma": 0.01,
+            "vega": 2.0,
+            "theta": -1.0,
+            "quote_status": "ready",
+            "payload_json": '{"ltp": 102.0, "bid": 101.0, "ask": 103.0}',
+        }
+    ]
+
+
+def test_capture_rows_reject_naive_snapshot_timestamp() -> None:
+    snapshot = SimpleNamespace(
+        ts=datetime(2026, 1, 5, 10, 0),
+        underlying="NIFTY",
+        expiry=date(2026, 12, 3),
+        spot=25_000.0,
+        quotes=[],
+    )
+    with pytest.raises(ValueError, match="AWARE_CAPTURE_TIMESTAMP"):
+        build_live_option_stream_capture_rows(snapshots=[snapshot], ticks={})
 
 
 def test_live_option_stream_is_preserved_as_exact_bronze_payload(tmp_path: Path) -> None:

@@ -30,7 +30,7 @@ from nse_quant.market_data.session_candle_resampler import (
 )
 
 VERSION = "medallion-multi-timeframe-warmup@1"
-TIMEFRAME_REQUIREMENTS: dict[str, int] = {"1m": 60, "15m": 16, "60m": 61}
+TIMEFRAME_REQUIREMENTS: dict[str, int] = {"1m": 60, "15m": 16, "60m": 61, "4h": 16}
 LOOKBACK_CALENDAR_DAYS = 45
 SOURCE_ROW_LIMIT = 100_000
 
@@ -104,7 +104,7 @@ def evaluate_medallion_multi_timeframe_warmup(
     code_revision: str | None = None,
     expected_previous_checkpoint_sha256: Mapping[str, str | None] | None = None,
 ) -> MedallionMultiTimeframeWarmupResult:
-    """Evaluate requested 1m/15m/60m warmups from exact as-of Silver revisions.
+    """Evaluate requested 1m/15m/60m/4h warmups from exact as-of Silver revisions.
 
     The timeframe set is explicit: no additional interval is inferred or
     introduced. A source minute is usable only when its end is strictly
@@ -217,7 +217,7 @@ def evaluate_medallion_multi_timeframe_warmup(
     results: dict[str, MedallionTimeframeWarmupResult] = {}
     for timeframe in requested:
         required = TIMEFRAME_REQUIREMENTS[timeframe]
-        interval = int(timeframe[:-1]) if timeframe.endswith("m") else 0
+        interval = {"1m": 1, "15m": 15, "60m": 60, "4h": 240}[timeframe]
         history = latest_completed_session_candles(
             candles,
             interval_minutes=interval,
@@ -320,6 +320,13 @@ def evaluate_medallion_multi_timeframe_warmup(
             source_pins=pins,
             quality_summary={
                 "resampler_version": history.version,
+                "window_start": window_start.isoformat() if window_start is not None else None,
+                "window_end": window_end.isoformat() if window_end is not None else None,
+                "latest_completed_bucket_at": latest_at.isoformat() if latest_at is not None else None,
+                "age_seconds": (
+                    (cutoff - latest_at).total_seconds() if latest_at is not None else None
+                ),
+                "maximum_observed_gap_seconds": maximum_gap,
                 "sessions_evaluated": len(selected_quality),
                 "complete_sessions": sum(item.complete for item in selected_quality),
                 "incomplete_sessions": sum(not item.complete for item in selected_quality),

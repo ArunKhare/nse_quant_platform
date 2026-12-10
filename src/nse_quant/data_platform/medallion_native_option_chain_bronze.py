@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as CODEC_VERSION,
@@ -20,6 +21,7 @@ SOURCE = "kite_websocket"
 PAYLOAD_FORMAT = CODEC_VERSION
 SESSION_COMMAND = "medallion.ingest_kite_session@1"
 SEGMENT_COMMAND = "medallion.ingest_kite_segment@1"
+IST = ZoneInfo("Asia/Kolkata")
 
 
 class NativeBronzeRejected(ValueError):
@@ -80,6 +82,137 @@ def _verify_job(conn: Any, job_id: str, *, command: str, parent_job_id: str | No
     return row
 
 
+def _read_migrated_sidecar_recording(
+    conn: Any,
+    row: tuple[Any, ...],
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+) -> tuple[str, bytes]:
+    """Verify a legacy sidecar import using its immutable migration receipt."""
+    (
+        event_id, stored_envelope_hash, ingest_sequence, source, session_id,
+        source_record_id, received_at, recorded_at, exchange_ts, payload_value,
+        payload_hash, payload_format, origin_kind, envelope_json, batch_key, job_id,
+    ) = row
+    if (
+        source != "native_option_chain_snapshot_artifact"
+        or payload_format != CODEC_VERSION
+        or origin_kind not in {"live_provider", "historical_import"}
+        or not isinstance(session_id, str)
+        or not session_id
+        or not isinstance(source_record_id, str)
+        or not source_record_id
+        or type(ingest_sequence) is not int
+        or ingest_sequence < 1
+        or not isinstance(payload_value, (bytes, bytearray))
+        or not isinstance(envelope_json, str)
+        or _sha(envelope_json.encode("utf-8")) != envelope_hash
+        or _sha(bytes(payload_value)) != payload_hash
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_CONTRACT_INVALID")
+    payload = bytes(payload_value)
+    try:
+        envelope = json.loads(envelope_json)
+        document = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_CODEC_REJECTED") from exc
+    snapshot = document.get("snapshot")
+    if not isinstance(snapshot, dict):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SNAPSHOT_REQUIRED")
+    expected_event_id = _sha(_canonical([source, session_id, source_record_id]))
+    if (
+        _canonical(envelope).decode("utf-8") != envelope_json
+        or envelope.get("envelope_version") != 1
+        or _aware(received_at) != _aware(datetime.fromisoformat(str(envelope["received_at"])))
+        or (
+            exchange_ts is not None
+            and _aware(exchange_ts)
+            != _aware(datetime.fromisoformat(str(envelope["exchange_ts"])))
+        )
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_ENVELOPE_CLOCK_MISMATCH")
+    if (
+        event_id != expected_event_id
+        or document.get("source_label") != source_label
+        or envelope.get("source") != source
+        or envelope.get("capture_session_id") != session_id
+        or envelope.get("source_record_id") != source_record_id
+        or envelope.get("payload_hash") != payload_hash
+        or envelope.get("payload_format") != payload_format
+        or envelope.get("origin_kind") != origin_kind
+        or envelope.get("instrument_ref") not in (
+            None,
+            f"{snapshot['underlying']}:{snapshot['expiry']}",
+        )
+        or _aware(received_at) != _aware(datetime.fromisoformat(str(snapshot["ts"])))
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_IDENTITY_MISMATCH")
+    receipts = conn.execute(
+        """
+        SELECT source_database_sha256, source_recording_fingerprint,
+               source_batch_fingerprint, target_batch_key, target_batch_fingerprint,
+               target_first_job_id, migration_job_id, status
+        FROM medallion_audit.native_iv30_bronze_migrations
+        WHERE source_capture_event_id=? AND source_envelope_hash=?
+        """,
+        [capture_event_id, envelope_hash],
+    ).fetchall()
+    if len(receipts) != 1:
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_MISSING_OR_AMBIGUOUS")
+    (
+        source_database_sha256,
+        fingerprint,
+        source_batch_fingerprint,
+        receipt_batch_key,
+        batch_fingerprint,
+        target_job_id,
+        migration_job_id,
+        status,
+    ) = receipts[0]
+    if not isinstance(migration_job_id, str) or not isinstance(target_job_id, str):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_AUDIT_ID_INVALID")
+    migration_job = _verify_job(
+        conn,
+        migration_job_id,
+        command="migration.native_iv30_bronze@1",
+        parent_job_id=None,
+    )
+    target_job = _verify_job(
+        conn,
+        target_job_id,
+        command="migration.native_iv30_bronze@1",
+        parent_job_id=None,
+    )
+    expected_migration_config = _sha(
+        _canonical([source_database_sha256, fingerprint, source_batch_fingerprint])
+    )
+    if (
+        status != "MIGRATED"
+        or receipt_batch_key != batch_key
+        or target_job_id != job_id
+        or not isinstance(source_database_sha256, str)
+        or len(source_database_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in source_database_sha256)
+        or not isinstance(fingerprint, str)
+        or len(fingerprint) != 64
+        or migration_job[0] != migration_job_id
+        or target_job[0] != target_job_id
+        or migration_job[6] != expected_migration_config
+        or target_job[6] != expected_migration_config
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATION_RECEIPT_INVALID")
+    batch = conn.execute(
+        "SELECT batch_fingerprint, job_id FROM bronze.ingest_batches WHERE batch_key=?",
+        [batch_key],
+    ).fetchall()
+    if batch != [(batch_fingerprint, job_id)]:
+        raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_BATCH_RECEIPT_MISMATCH")
+    return fingerprint, payload
+
+
 def _read_recording_bytes_unchecked(
     conn: Any,
     *,
@@ -130,9 +263,19 @@ def _read_recording_bytes_unchecked(
         batch_key,
         child_job_id,
     ) = row
+    if stored_envelope_hash != envelope_hash:
+        raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_ENVELOPE_INVALID")
+    if source == "native_option_chain_snapshot_artifact":
+        return _read_migrated_sidecar_recording(
+            conn,
+            row,
+            source_label=source_label,
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+        )
     if (
-        stored_envelope_hash != envelope_hash
-        or source != SOURCE
+        source != SOURCE
         or not isinstance(session_id, str)
         or not session_id
         or not isinstance(source_record_id, str)
@@ -203,8 +346,9 @@ def _read_recording_bytes_unchecked(
         SELECT count(DISTINCT first_batch_key), count(*)
         FROM bronze.event_variants
         WHERE capture_session_id = ?
+          AND source = ?
         """,
-        [session_id],
+        [session_id, SOURCE],
     ).fetchone()
     if session_counts != (segment_count, record_count):
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_COUNTS_MISMATCH")
@@ -394,6 +538,173 @@ def read_option_chain_snapshot_bronze(
         raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_MISMATCH")
     return derive_records(
         payload,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
+
+
+def read_option_chain_snapshot_bronze_owner(
+    conn: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+    expected_recording_fingerprint: str,
+) -> tuple[bytes, ...]:
+    """Verify exact native Bronze pins through the sole owner's writable connection.
+
+    The Medallion owner serializes all writes, so this reader does not manage
+    transaction boundaries or open a competing database connection.
+    """
+    if (
+        not isinstance(expected_recording_fingerprint, str)
+        or len(expected_recording_fingerprint) != 64
+        or any(char not in "0123456789abcdef" for char in expected_recording_fingerprint)
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_REQUIRED")
+    fingerprint, payload = _read_recording_bytes_unchecked(
+        conn,
+        source_label=source_label,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
+    if fingerprint != expected_recording_fingerprint:
+        raise NativeBronzeRejected("NATIVE_BRONZE_RECORDING_FINGERPRINT_MISMATCH")
+    return derive_records(
+        payload,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
+
+
+def latest_snapshot_cohort_pins_owner(
+    conn: Any, *, underlying: str, session_day: date
+) -> dict[str, Any] | None:
+    """Return exact owner-verified pins for the newest complete timestamp cohort.
+
+    Only snapshots already committed through a closed, audited capture session
+    are eligible. The helper never reads operational market_data or chooses
+    across different observation timestamps.
+    """
+    if (
+        not isinstance(underlying, str)
+        or not underlying.strip()
+        or underlying.strip() != underlying
+        or not isinstance(session_day, date)
+        or isinstance(session_day, datetime)
+    ):
+        raise ValueError("NATIVE_BRONZE_COHORT_IDENTITY_REQUIRED")
+    start = datetime.combine(session_day, time.min, tzinfo=IST).astimezone(UTC)
+    end = start + timedelta(days=1)
+    latest_row = conn.execute(
+        """
+        SELECT max(received_at)
+        FROM bronze.event_variants
+        WHERE source=? AND payload_format=? AND origin_kind='live_provider'
+          AND received_at>=? AND received_at<?
+          AND json_extract_string(decode(payload), '$.snapshot.underlying')=?
+        """,
+        [SOURCE, PAYLOAD_FORMAT, start, end, underlying],
+    ).fetchone()
+    if latest_row is None or latest_row[0] is None:
+        return None
+    latest_received_at = _aware(latest_row[0])
+    rows = conn.execute(
+        """
+        SELECT capture_event_id, envelope_hash, payload
+        FROM bronze.event_variants
+        WHERE source=? AND payload_format=? AND origin_kind='live_provider'
+          AND received_at=?
+          AND json_extract_string(decode(payload), '$.snapshot.underlying')=?
+        ORDER BY ingest_sequence
+        """,
+        [SOURCE, PAYLOAD_FORMAT, latest_received_at, underlying],
+    ).fetchall()
+    pins: dict[str, dict[str, str]] = {}
+    market_open_for_cohort: bool | None = None
+    for capture_event_id, envelope_hash, payload_value in rows:
+        if not isinstance(payload_value, (bytes, bytearray)):
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_PAYLOAD_INVALID")
+        payload = bytes(payload_value)
+        snapshot_digest = _sha(payload)
+        try:
+            document = replay_snapshot(payload, expected_snapshot_id=snapshot_digest)
+        except (TypeError, ValueError) as exc:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CODEC_REJECTED") from exc
+        snapshot = document.get("snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("underlying") != underlying:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SNAPSHOT_REQUIRED")
+        try:
+            snapshot_at = datetime.fromisoformat(str(snapshot["ts"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_INVALID") from exc
+        if snapshot_at.tzinfo is None or snapshot_at.utcoffset() is None:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_INVALID")
+        snapshot_at = snapshot_at.astimezone(UTC)
+        if snapshot_at != latest_received_at or snapshot_at.astimezone(IST).date() != session_day:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_CLOCK_MISMATCH")
+        expiry = snapshot.get("expiry")
+        source_label = document.get("source_label")
+        market_open = snapshot.get("is_market_open")
+        if (
+            not isinstance(expiry, str)
+            or not isinstance(source_label, str)
+            or type(market_open) is not bool
+        ):
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SOURCE_IDENTITY_INVALID")
+        fingerprint, retained = _read_recording_bytes_unchecked(
+            conn,
+            source_label=source_label,
+            snapshot_id=snapshot_digest,
+            capture_event_id=str(capture_event_id),
+            envelope_hash=str(envelope_hash),
+        )
+        if retained != payload:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_RETAINED_BYTES_MISMATCH")
+        if market_open_for_cohort is not None and market_open_for_cohort is not market_open:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SESSION_FLAG_MISMATCH")
+        market_open_for_cohort = market_open
+        if expiry in pins:
+            raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_DUPLICATE_EXPIRY")
+        pins[expiry] = {
+            "source_label": source_label,
+            "snapshot_id": snapshot_digest,
+            "capture_event_id": str(capture_event_id),
+            "envelope_hash": str(envelope_hash),
+            "expected_recording_fingerprint": fingerprint,
+        }
+    if not 1 <= len(pins) <= 16 or market_open_for_cohort is None:
+        raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_EXPIRY_BOUND")
+    return {
+        "underlying": underlying,
+        "as_of": latest_received_at.isoformat(),
+        "is_market_open": market_open_for_cohort,
+        "pins": [pins[key] for key in sorted(pins)],
+        "decision_eligibility_asserted": False,
+    }
+
+
+
+def read_recording_owner(
+    conn: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+) -> tuple[str, bytes]:
+    """Verify and return an exact native recording using the owner connection.
+
+    The returned fingerprint is computed from the complete Bronze/session/
+    segment/audit lineage; callers must retain it with their Silver lineage.
+    """
+    return _read_recording_bytes_unchecked(
+        conn,
+        source_label=source_label,
         snapshot_id=snapshot_id,
         capture_event_id=capture_event_id,
         envelope_hash=envelope_hash,

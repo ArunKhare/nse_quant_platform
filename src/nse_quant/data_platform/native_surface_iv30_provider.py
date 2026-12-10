@@ -29,6 +29,7 @@ class NativeSurfaceIV30Provider:
         observation_id: str,
         expected_sha256: str,
     ) -> None:
+        self._medallion_reader: ConnectionFactory | None = medallion_reader
         if not isinstance(observation_id, str) or len(observation_id) != 64:
             raise ValueError("EXACT_SURFACE_OBSERVATION_ID_REQUIRED")
         if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
@@ -50,18 +51,32 @@ class NativeSurfaceIV30Provider:
             or decision_as_of.utcoffset() is None
         ):
             raise ValueError("DECISION_CLOCK_MUST_BE_TIMEZONE_AWARE")
-        with self._bronze_reader() as bronze, self._silver_reader() as silver:
-            document, job_id = recording.read_recording_metadata(
-                silver,
-                observation_id=self.observation_id,
-                expected_sha256=self.expected_sha256,
-            )
-            replayed = recording.replay(
-                bronze,
-                silver,
-                observation_id=self.observation_id,
-                expected_sha256=self.expected_sha256,
-            )
+        if self._medallion_reader is not None:
+            with self._medallion_reader() as medallion:
+                document, job_id = recording.read_recording_metadata(
+                    medallion,
+                    observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
+                replayed = recording.replay_medallion(
+                    medallion,
+                    observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
+        else:
+            assert self._bronze_reader is not None and self._silver_reader is not None
+            with self._bronze_reader() as bronze, self._silver_reader() as silver:
+                document, job_id = recording.read_recording_metadata(
+                    silver,
+                    observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
+                replayed = recording.replay(
+                    bronze,
+                    silver,
+                    observation_id=self.observation_id,
+                    expected_sha256=self.expected_sha256,
+                )
         retained_bundle = document.get("bundle")
         retained_result = retained_bundle.get("result") if isinstance(retained_bundle, dict) else None
         if not isinstance(retained_result, dict) or retained_result != replayed:

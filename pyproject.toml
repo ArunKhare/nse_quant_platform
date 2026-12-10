@@ -28,6 +28,7 @@ dependencies = [
   "python-dotenv>=1.0.1",
   "pyotp>=2.9.0",
   "requests>=2.32.0",
+  "watchdog>=6.0.0",
   "pyarrow>=26.0.0",
   "cryptography>=46.0.0",
 ]
@@ -46,6 +47,7 @@ quack = ["duckdb-extension-quack>=2.0.0,<3.0.0"]
 
 [dependency-groups]
 dev = [
+    "harlequin>=2.0.0",
     "mypy>=1.13.0",
     "orjson>=3.10.0",
     "pre-commit>=4.0.0",

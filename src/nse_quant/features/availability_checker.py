@@ -54,6 +54,7 @@ class FeatureAvailabilityChecker:
             observations,
             missing,
             reasons,
+            zero_count_status=FeatureAvailability.WARMING_UP,
         )
 
         iv_counts = self._iv_counts(
@@ -265,6 +266,8 @@ class FeatureAvailabilityChecker:
         observations: dict[str, int],
         missing: list[str],
         reasons: list[str],
+        *,
+        zero_count_status: FeatureAvailability = FeatureAvailability.UNAVAILABLE,
     ) -> FeatureAvailability:
         statuses: list[FeatureAvailability] = []
 
@@ -290,8 +293,9 @@ class FeatureAvailabilityChecker:
                 statuses.append(FeatureAvailability.WARMING_UP)
                 reasons.append(f"{requirement.feature}: {count}/{available} observations")
             else:
-                statuses.append(FeatureAvailability.UNAVAILABLE)
-                missing.append(requirement.feature)
+                statuses.append(zero_count_status)
+                if zero_count_status == FeatureAvailability.UNAVAILABLE:
+                    missing.append(requirement.feature)
                 reasons.append(f"{requirement.feature}: no observations; requires {available}")
 
         if FeatureAvailability.UNAVAILABLE in statuses:

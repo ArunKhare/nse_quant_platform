@@ -82,9 +82,13 @@ def test_resampled_features_are_point_in_time_and_share_atr_definition() -> None
     assert features[13].atr is not None
     assert features[14].available_ts == datetime(2026, 11, 2, 3, 45)
     assert features[14].atr is not None
-    assert features[14].range_position == pytest.approx(
-        (100.0 + 224 * 0.1 - (100.0 + 224 * 0.1 - 1.0)) / 2.0
+    # The resampled candle spans source bars 210..224, so its low comes
+    # from the first source bar and its high from the last source bar.
+    expected_range_position = (
+        (100.0 + 224 * 0.1 - (100.0 + 210 * 0.1 - 1.0))
+        / ((100.0 + 224 * 0.1 + 1.0) - (100.0 + 210 * 0.1 - 1.0))
     )
+    assert features[14].range_position == pytest.approx(expected_range_position)
 
 
 def test_resampler_rejects_invalid_interval_and_limit() -> None:

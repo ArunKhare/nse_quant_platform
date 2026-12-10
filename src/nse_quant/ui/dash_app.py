@@ -14,6 +14,7 @@ import plotly.graph_objects as go
 from dash import Dash, Input, Output, callback_context, dcc, html
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform import medallion_decision_context_relay
 from nse_quant.ops.kill_switch import KillSwitch
 from nse_quant.ops.live_snapshot import read_live_snapshot
 
@@ -724,6 +725,11 @@ app.layout = html.Div(
             html.Div(id="strategy-eligibility"),
             "Latest iron_condor_monitor regime and IV-rank eligibility",
         ),
+        section_card(
+            "Published Medallion decision context",
+            html.Div(id="decision-context"),
+            "Receipt-confirmed immutable Gold/feature pins delivered to paper_loop; read-only evidence view",
+        ),
         html.Div(id="data-quality"),
         section_card(
             "IV smile",
@@ -769,6 +775,7 @@ app.layout = html.Div(
     Output("safety-banner", "children"),
     Output("market-metrics", "children"),
     Output("strategy-eligibility", "children"),
+    Output("decision-context", "children"),
     Output("data-quality", "children"),
     Output("iv-smile", "figure"),
     Output("market-features", "children"),
@@ -777,11 +784,19 @@ app.layout = html.Div(
 )
 def refresh_dashboard(_n_intervals: int):
     snapshot = read_live_snapshot()
+    try:
+        contexts = medallion_decision_context_relay.read_received_contexts(
+            relay_root=settings.medallion.root_path / "decision_context_relay",
+        )
+        context_view = decision_context_section(contexts)
+    except Exception as exc:  # noqa: BLE001
+        context_view = empty_state(f"Medallion context unavailable: {type(exc).__name__}")
 
     return (
         safety_banner(snapshot),
         market_metric_cards(snapshot),
         strategy_eligibility_section(snapshot),
+        context_view,
         data_quality_section(snapshot),
         iv_smile_figure(snapshot),
         market_features_table(snapshot),
@@ -815,6 +830,299 @@ def control_kill_switch(
         return "Kill switch reset."
 
     return ""
+
+
+
+
+def _context_age(value: Any, limit: Any) -> str:
+    """Format an age and its configured limit without deriving a status."""
+    if value is None:
+        return "—"
+    age = format_number(value, 1)
+    return f"{age}s / {format_number(limit, 1)}s" if limit is not None else f"{age}s"
+
+
+def _gold_result_rows(family: str, payload: Any) -> list[list[str]]:
+    """Summarize existing published Gold outputs without re-evaluating them."""
+    if not isinstance(payload, dict):
+        return [["Published source result", "NOT AVAILABLE"]]
+
+    rows: list[list[str]] = []
+    if family == "spot_features":
+        quality = payload.get("quality") or {}
+        features = payload.get("features") or {}
+        rows.extend(
+            [
+                ["Source quality", str(quality.get("status", "NOT PINNED"))],
+                ["Close", format_number(features.get("close"))],
+                [
+                    "SMA 20 / SMA 50",
+                    f"{format_number(features.get('sma_20'))} / {format_number(features.get('sma_50'))}",
+                ],
+                ["Momentum 5", format_number(features.get("momentum_5"), 4)],
+                ["RSI 14", format_number(features.get("rsi_14"))],
+                [
+                    "Realized volatility 21d annualized",
+                    format_number(features.get("realized_volatility_21d_annualized"), 4),
+                ],
+                ["Volume ratio 20", format_number(features.get("volume_ratio_20"), 3)],
+            ]
+        )
+    elif family == "multi_timeframe":
+        rows.append(["Cross-timeframe alignment", str(payload.get("alignment", "NOT AVAILABLE"))])
+        timeframes = payload.get("timeframes_features") or {}
+        if isinstance(timeframes, dict):
+            for timeframe, result in sorted(timeframes.items()):
+                if not isinstance(result, dict):
+                    continue
+                features = result.get("features") or {}
+                rows.append(
+                    [
+                        f"{timeframe} trend / change",
+                        f"{features.get('trend', '—')} / {format_number(features.get('relative_change'), 4)}",
+                    ]
+                )
+                rows.append(
+                    [
+                        f"{timeframe} completed / required",
+                        f"{result.get('completed_buckets', '—')} / {result.get('required_buckets', '—')}",
+                    ]
+                )
+    elif family == "har_rv":
+        forecast = payload.get("har_rv_forecast") or {}
+        daily_rv = payload.get("daily_rv") or {}
+        calibration = payload.get("calibration") or {}
+        rows.extend(
+            [
+                [
+                    "HAR-RV forecast annualized volatility",
+                    format_number(forecast.get("forecast_annualized_volatility"), 4),
+                ],
+                ["Forecast horizon (days)", str(forecast.get("horizon_days", "—"))],
+                [
+                    "Realized volatility 21d annualized",
+                    format_number(daily_rv.get("annualized_realized_volatility_21d"), 4),
+                ],
+                ["Calibration samples", str(calibration.get("samples", "—"))],
+                ["Forecast diagnostic-only", str(forecast.get("diagnostic_only", "UNKNOWN"))],
+                ["HAR gate eligible", str(forecast.get("gate_eligible", "UNKNOWN"))],
+            ]
+        )
+    elif family == "vrp":
+        gate = payload.get("gate") or {}
+        iv30 = payload.get("iv30") or {}
+        har_rv = payload.get("har_rv") or {}
+        rows.extend(
+            [
+                ["Published VRP gate available", str(gate.get("available", "UNKNOWN"))],
+                ["Published VRP gate passed", str(gate.get("passed", "UNKNOWN"))],
+                ["Variance risk premium", format_number(gate.get("variance_risk_premium"), 4)],
+                ["IV30 (internal constant maturity)", format_number(iv30.get("iv"), 4)],
+                ["Expected realized volatility", format_number(har_rv.get("forecast_annualized_volatility"), 4)],
+                [
+                    "Configured / effective minimum VRP",
+                    f"{format_number(gate.get('configured_minimum_vrp'), 4)} / "
+                    f"{format_number(gate.get('effective_minimum_vrp'), 4)}",
+                ],
+                ["VRP gate reasons", ", ".join(str(item) for item in gate.get("reasons", [])) or "—"],
+            ]
+        )
+    elif family == "institutional_regime":
+        result = payload.get("result") or {}
+        rows.extend(
+            [
+                ["Regime label", str(result.get("regime_label", "NOT AVAILABLE"))],
+                ["Classifier complete", str(result.get("complete", "UNKNOWN"))],
+                ["Thresholds provisional", str(result.get("thresholds_provisional", "UNKNOWN"))],
+                ["Research-only", str(result.get("research_only", "UNKNOWN"))],
+                ["Missing components", ", ".join(str(item) for item in result.get("missing_components", [])) or "—"],
+            ]
+        )
+    elif family == "option_chain":
+        feature = payload.get("feature") or {}
+        rows.extend(
+            [
+                ["Option-chain quality", str(feature.get("quality_status", "NOT PINNED"))],
+                ["ATM IV", format_number(feature.get("atm_iv"), 4)],
+                ["Put/call OI ratio", format_number(feature.get("pcr"), 3)],
+                ["Expected move", format_number(feature.get("expected_move"), 2)],
+                [
+                    "Spot / ATM strike",
+                    f"{format_number(feature.get('spot'))} / "
+                    f"{format_number(feature.get('atm_strike'))}",
+                ],
+                ["Quote marks complete", str(feature.get("quote_marks_complete", "UNKNOWN"))],
+                ["Observation count", str(feature.get("observation_count", "—"))],
+            ]
+        )
+    return rows or [["Published source result", "NO SUMMARY FIELDS"]]
+
+
+def decision_context_section(contexts: list[dict[str, Any]]) -> html.Div:
+    """Render receipt-confirmed context, freshness and registry metadata read-only."""
+    if not contexts:
+        return empty_state("No receipt-confirmed Medallion decision context is available yet.")
+
+    families = (
+        "spot_features",
+        "multi_timeframe",
+        "har_rv",
+        "vrp",
+        "institutional_regime",
+        "option_chain",
+    )
+    cards: list[html.Div] = []
+    for context in contexts:
+        payload = context.get("payload") or {}
+        members = payload.get("members") or {}
+        freshness = payload.get("freshness_assessment") or {}
+        freshness_families = freshness.get("families") or {}
+        evidence = payload.get("evidence") or {}
+        policy_snapshot = evidence.get("policy_snapshot") or {}
+        evaluations = evidence.get("evaluations") or {}
+        policy_impact = evidence.get("policy_impact") or {}
+        impact_families = policy_impact.get("families") or {}
+        impact_summary = policy_impact.get("summary") or {}
+        rows: list[list[str]] = []
+        result_rows: list[list[str]] = []
+        impact_rows: list[list[str]] = []
+        if isinstance(impact_families, dict):
+            impact_rows = [
+                [
+                    family.replace("_", " ").title(),
+                    str(item.get("role", "NOT PINNED")),
+                    str(item.get("status", "NOT PINNED")),
+                    str(item.get("effect", "NOT PINNED")),
+                    str(item.get("reason", "NOT PINNED")),
+                ]
+                for family, item in sorted(impact_families.items())
+                if isinstance(item, dict)
+            ]
+        if not impact_rows:
+            impact_rows = [
+                [
+                    "All families",
+                    "NOT PINNED",
+                    "NOT PINNED",
+                    "NOT PINNED",
+                    "No policy-impact assessment in this context",
+                ]
+            ]
+        for family in families:
+            member = members.get(family) or {}
+            assessment = freshness_families.get(family) or {}
+            evaluation = evaluations.get(family) or {}
+            result_rows.extend(
+                [
+                    [family.replace("_", " ").title(), name, value]
+                    for name, value in _gold_result_rows(family, member.get("payload"))
+                ]
+            )
+            rows.append(
+                [
+                    family.replace("_", " ").title(),
+                    str(member.get("build_id", "UNAVAILABLE")),
+                    str(assessment.get("status", "NOT PINNED")),
+                    str(assessment.get("reason") or "—"),
+                    _context_age(
+                        assessment.get("market_age_seconds"),
+                        assessment.get("max_market_age_seconds"),
+                    ),
+                    _context_age(
+                        assessment.get("knowledge_age_seconds"),
+                        assessment.get("max_knowledge_age_seconds"),
+                    ),
+                    _context_age(
+                        assessment.get("publication_lag_seconds"),
+                        assessment.get("max_publication_lag_seconds"),
+                    ),
+                    str(evaluation.get("role", "NOT PINNED")),
+                    str(evaluation.get("evaluation_id", "NOT PINNED")),
+                ]
+            )
+
+        freshness_summary = (
+            f"Freshness policy: {freshness.get('policy_id', 'NOT PINNED')} "
+            f"v{freshness.get('policy_version', '—')} · "
+            f"mode={freshness.get('mode', '—')} · "
+            f"all_fresh={freshness.get('all_fresh', 'UNKNOWN')} · "
+            f"publication_allowed={freshness.get('publication_allowed', 'UNKNOWN')}"
+        )
+        evidence_summary = (
+            f"Evidence policy: {policy_snapshot.get('policy_id', 'NOT PINNED')} "
+            f"v{policy_snapshot.get('policy_version', '—')} · "
+            f"snapshot={evidence.get('policy_snapshot_id', 'NOT PINNED')}"
+        )
+        policy_impact_summary = (
+            f"Policy impact: {impact_summary.get('status', 'NOT PINNED')} · "
+            f"would_block_new_entries={impact_summary.get('would_block_new_entries', 'UNKNOWN')} · "
+            f"assessment={policy_impact.get('assessment_id', 'NOT PINNED')}"
+        )
+        cards.append(
+            html.Div(
+                [
+                    html.H3(
+                        f"{context.get('symbol', 'UNKNOWN')} · "
+                        f"publication {context.get('publication_seq', '—')}"
+                    ),
+                    html.P(f"Bundle: {context.get('bundle_id', '—')}"),
+                    html.P(f"Market as of: {format_time(payload.get('market_as_of'))}"),
+                    html.P(f"Knowledge cutoff: {format_time(payload.get('knowledge_cutoff'))}"),
+                    html.P(f"Received by paper_loop: {format_time(context.get('received_at'))}"),
+                    html.P(freshness_summary),
+                    html.P(evidence_summary),
+                    data_table(
+                        [
+                            "Context family",
+                            "Exact build ID",
+                            "Freshness",
+                            "Freshness reason",
+                            "Market age / limit",
+                            "Knowledge age / limit",
+                            "Publication lag / limit",
+                            "Assigned policy role",
+                            "Evaluation ID",
+                        ],
+                        rows,
+                    ),
+                    html.H4("Published Gold results · read-only"),
+                    data_table(
+                        ["Evidence family", "Published output", "Value"],
+                        result_rows,
+                    ),
+                    html.H4("Strategy policy impact · immutable assessment"),
+                    html.P(policy_impact_summary),
+                    data_table(
+                        [
+                            "Evidence family",
+                            "Assigned role",
+                            "Assessment",
+                            "Policy effect",
+                            "Reason",
+                        ],
+                        impact_rows,
+                    ),
+                    html.P(
+                        "Registry roles are provenance/classification metadata only; "
+                        "the separate impact assessment applies only charter-defined, "
+                        "source-published hard-gate semantics. Confirmation criteria and "
+                        "other unapproved role semantics remain unevaluated."
+                    ),
+                    html.P(
+                        "Publication confirmed · decision eligibility asserted: FALSE"
+                    ),
+                ],
+                style={
+                    "backgroundColor": "#0f172a",
+                    "border": f"1px solid {CARD_BORDER}",
+                    "borderRadius": "10px",
+                    "padding": "16px",
+                    "marginBottom": "12px",
+                    "overflowX": "auto",
+                },
+            )
+        )
+    return html.Div(cards)
 
 
 def run() -> None:

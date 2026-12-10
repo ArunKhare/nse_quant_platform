@@ -1,8 +1,9 @@
-"""Audited, offline S2 surface recording over reviewed native Bronze snapshots."""
+"""Audited S2 surface recording over reviewed native Bronze snapshots."""
 
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -11,7 +12,18 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_option_chain_snapshot_bronze
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_option_chain_snapshot_bronze_owner,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
+    read_option_chain_snapshot_bronze,
+)
+from nse_quant.data_platform.rbi_91day_tbill_proxy import (
+    METHODOLOGY_ID as RBI_PROXY_METHODOLOGY_ID,
+)
+from nse_quant.data_platform.rbi_91day_tbill_proxy import (
+    QUALITY_STATUS as RBI_PROXY_QUALITY_STATUS,
+)
 
 VERSION = "native-s2-surface-recording@1"
 COMMAND = "persist.native_s2_surface@1"
@@ -45,8 +57,75 @@ def _artifact(raw: bytes, pin: str, kind: str) -> Any:
     return doc["data"]
 
 
+def _session_freeze(value: object, *, rate_data: object, rate_sha256: str) -> dict[str, Any]:
+    required = {
+        "session_freeze_id",
+        "record_sha256",
+        "underlying",
+        "session_id",
+        "rate_artifact_sha256",
+        "rate_methodology_id",
+        "quality_status",
+        "session_frozen_at",
+        "rbi_source_record_id",
+        "rbi_source_release_id",
+        "decision_eligibility_asserted",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ValueError("SESSION_FREEZE_PROVENANCE_FIELDS_REQUIRED")
+    if not isinstance(rate_data, dict) or not rate_data:
+        raise ValueError("SESSION_FREEZE_RATE_DATA_INVALID")
+    rate_values: set[float] = set()
+    rate_sources: set[str] = set()
+    for rate in rate_data.values():
+        if not isinstance(rate, dict):
+            raise ValueError("SESSION_FREEZE_RATE_DATA_INVALID")
+        annual_rate = rate.get("annual_rate")
+        source = rate.get("source")
+        if (
+            isinstance(annual_rate, bool)
+            or not isinstance(annual_rate, (int, float))
+            or not math.isfinite(float(annual_rate))
+            or rate.get("convention") != "annual_continuously_compounded"
+            or not isinstance(source, str)
+            or not source.startswith("RBI_91D_TBILL_PRIMARY_AUCTION:")
+        ):
+            raise ValueError("SESSION_FREEZE_RATE_DATA_INVALID")
+        rate_values.add(float(annual_rate))
+        rate_sources.add(source)
+    if len(rate_values) != 1 or len(rate_sources) != 1:
+        raise ValueError("SESSION_FREEZE_RATE_NOT_FLAT_OR_SOURCE_MIXED")
+    if (
+        not base.pin(value["session_freeze_id"])
+        or not base.pin(value["record_sha256"])
+        or not base.pin(value["rate_artifact_sha256"])
+        or value["rate_artifact_sha256"] != rate_sha256
+        or value["rate_methodology_id"] != RBI_PROXY_METHODOLOGY_ID
+        or value["quality_status"] != RBI_PROXY_QUALITY_STATUS
+        or not isinstance(value["underlying"], str)
+        or not value["underlying"].strip()
+        or not isinstance(value["session_id"], str)
+        or not value["session_id"].strip()
+        or not isinstance(value["rbi_source_record_id"], str)
+        or not value["rbi_source_record_id"].strip()
+        or not isinstance(value["rbi_source_release_id"], str)
+        or not value["rbi_source_release_id"].strip()
+        or rate_sources != {f"RBI_91D_TBILL_PRIMARY_AUCTION:{value['rbi_source_release_id']}"}
+        or value["decision_eligibility_asserted"] is not False
+    ):
+        raise ValueError("SESSION_FREEZE_PROVENANCE_MISMATCH")
+    _clock(value["session_frozen_at"])
+    return dict(value)
+
+
 def assemble(
-    bronze: Any, *, snapshots: list[dict[str, str]], artifacts: dict[str, tuple[bytes, str]], policy: dict[str, Any]
+    bronze: Any,
+    *,
+    snapshots: list[dict[str, str]],
+    artifacts: dict[str, tuple[bytes, str]],
+    policy: dict[str, Any],
+    owner_connection: bool = False,
+    session_freeze: dict[str, Any] | None = None,
 ) -> bytes:
     """Project reviewed native records; never use caller-supplied premium rows."""
     base.readonly(bronze)
@@ -115,24 +194,49 @@ def assemble(
                 raise ValueError("PREMIUM_COUNT_BOUND")
     if len(expiries) != len({expiry for expiry, _ in expiries}):
         raise ValueError("DUPLICATE_NATIVE_EXPIRY_SNAPSHOT")
-    evidence = dict(policy=policy, calendar=calendar, forwards=forwards, premiums=premiums)
-    raw = common.canonical(
-        dict(
-            version=VERSION,
-            snapshots=ordered,
-            artifacts={k: [v.hex(), pin] for k, (v, pin) in artifacts.items()},
-            policy=policy,
-            bundle=json.loads(bundle.build_bundle(evidence)),
+    freeze_provenance = None
+    if session_freeze is not None:
+        freeze_provenance = _session_freeze(
+            session_freeze,
+            rate_data=parts["rate"],
+            rate_sha256=artifacts["rate"][1],
         )
+        freeze_clock = _clock(freeze_provenance["session_frozen_at"])
+        surface_clock = _clock(policy["as_of"])
+        if (
+            identity is None
+            or identity[0] != freeze_provenance["underlying"]
+            or identity[1].astimezone(IST).date().isoformat() != freeze_provenance["session_id"]
+            or freeze_clock.astimezone(IST).date().isoformat() != freeze_provenance["session_id"]
+            or freeze_clock > surface_clock
+        ):
+            raise ValueError("SESSION_FREEZE_SURFACE_SCOPE_MISMATCH")
+    evidence = dict(policy=policy, calendar=calendar, forwards=forwards, premiums=premiums)
+    document = dict(
+        version=VERSION,
+        snapshots=ordered,
+        artifacts={k: [v.hex(), pin] for k, (v, pin) in artifacts.items()},
+        policy=policy,
+        bundle=json.loads(bundle.build_bundle(evidence)),
     )
+    if freeze_provenance is not None:
+        document["session_freeze"] = freeze_provenance
+    raw = common.canonical(document)
     if len(raw) > MAX_RECORD:
         raise ValueError("RECORD_BYTE_BOUND")
     return raw
 
 
-def initialize(target: Any, *, actor_id: str, code_revision: str) -> None:
+def initialize(target: Any, *, actor_id: str, code_revision: str, medallion_owner: bool = False) -> None:
     common.execution(actor_id, code_revision)
-    common.silver_target(target)
+    if medallion_owner:
+        bronze_tables = target.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze' AND table_name='event_variants'"
+        ).fetchone()
+        if bronze_tables != (1,):
+            raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
+    else:
+        common.silver_target(target)
     AuditLedger(target).initialize()
     target.execute("CREATE SCHEMA IF NOT EXISTS silver")
     table = common.table(target, TABLE)
@@ -159,11 +263,14 @@ def _verified(conn: Any, row: tuple[Any, ...], scope: str) -> bytes:
 
 
 def _inputs(doc: dict[str, Any]) -> dict[str, Any]:
-    return dict(
-        snapshots=doc["snapshots"],
-        policy=doc["policy"],
-        artifacts={k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()},
-    )
+    inputs: dict[str, Any] = {
+        "snapshots": doc["snapshots"],
+        "policy": doc["policy"],
+        "artifacts": {k: (bytes.fromhex(raw), pin) for k, (raw, pin) in doc["artifacts"].items()},
+    }
+    if "session_freeze" in doc:
+        inputs["session_freeze"] = doc["session_freeze"]
+    return inputs
 
 
 def persist(
@@ -177,20 +284,39 @@ def persist(
     snapshots: list[dict[str, str]],
     artifacts: dict[str, tuple[bytes, str]],
     policy: dict[str, Any],
+    same_database: bool = False,
+    session_freeze: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Retain competing valid observations, quarantine the identity, never overwrite."""
     common.execution(actor_id, code_revision)
-    common.silver_target(target)
-    base.separate(bronze, target)
+    if same_database:
+        bronze_tables = target.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema='bronze' AND table_name='event_variants'"
+        ).fetchone()
+        if bronze_tables != (1,):
+            raise ValueError("MEDALLION_BRONZE_SCHEMA_REQUIRED")
+    else:
+        common.silver_target(target)
+    if same_database:
+        if bronze is not target:
+            raise ValueError("MEDALLION_OWNER_CONNECTION_MUST_BE_SHARED")
+    else:
+        base.separate(bronze, target)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
-    original = assemble(bronze, snapshots=snapshots, artifacts=artifacts, policy=policy)
+    original = assemble(
+        bronze,
+        snapshots=snapshots,
+        artifacts=artifacts,
+        policy=policy,
+        owner_connection=same_database,
+        session_freeze=session_freeze,
+    )
     if bundle.sha256(original) != expected_sha256:
         raise ValueError("REVIEWED_SURFACE_CHANGED")
     table = common.table(target, TABLE)
     variant = target.execute(
-        f"SELECT digest, CASE WHEN octet_length(body)<=? THEN body END, job_id "
-        f"FROM {table} WHERE scope=? AND digest=?",
+        f"SELECT digest, CASE WHEN octet_length(body)<=? THEN body END, job_id FROM {table} WHERE scope=? AND digest=?",
         [MAX_RECORD, observation_id, expected_sha256],
     ).fetchone()
     existing = _variants(target, observation_id)
@@ -209,7 +335,7 @@ def persist(
             config_hash=expected_sha256,
         )
         with ledger.execution(job):
-            if assemble(bronze, **_inputs(_object(original))) != original:
+            if assemble(bronze, **_inputs(_object(original)), owner_connection=same_database) != original:
                 raise ValueError("SURFACE_SOURCE_DRIFT")
             target.execute(f"INSERT INTO {table} VALUES (?,?,?,?)", [observation_id, expected_sha256, original, job])
     return dict(
@@ -219,8 +345,19 @@ def persist(
     )
 
 
-def replay(bronze: Any, reader: Any, *, observation_id: str, expected_sha256: str) -> dict[str, Any]:
-    base.separate(bronze, reader)
+def replay(
+    bronze: Any,
+    reader: Any,
+    *,
+    observation_id: str,
+    expected_sha256: str,
+    same_database: bool = False,
+) -> dict[str, Any]:
+    if same_database:
+        if bronze is not reader:
+            raise ValueError("MEDALLION_REPLAY_CONNECTION_MUST_BE_SHARED")
+    else:
+        base.separate(bronze, reader)
     base.readonly(reader)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
@@ -229,15 +366,15 @@ def replay(bronze: Any, reader: Any, *, observation_id: str, expected_sha256: st
         raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
     raw = _verified(reader, rows[0], observation_id)
     doc = _object(raw)
-    if assemble(bronze, **_inputs(doc)) != raw or _variants(reader, observation_id) != rows:
+    if (
+        assemble(bronze, **_inputs(doc), owner_connection=same_database) != raw
+        or _variants(reader, observation_id) != rows
+    ):
         raise ValueError("SURFACE_REPLAY_MISMATCH")
     return doc["bundle"]["result"]
 
 
-
-def read_recording_metadata(
-    reader: Any, *, observation_id: str, expected_sha256: str
-) -> tuple[dict[str, Any], str]:
+def read_recording_metadata(reader: Any, *, observation_id: str, expected_sha256: str) -> tuple[dict[str, Any], str]:
     """Read one exact audited surface recording and return its retained document/job pin."""
     base.readonly(reader)
     if not base.pin(observation_id) or not base.pin(expected_sha256):
@@ -247,3 +384,48 @@ def read_recording_metadata(
         raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
     raw = _verified(reader, rows[0], observation_id)
     return _object(raw), str(rows[0][2])
+
+
+def read_recording_metadata_owner(
+    conn: Any, *, observation_id: str, expected_sha256: str
+) -> tuple[dict[str, Any], str]:
+    """Read one exact audited recording on the active Medallion owner connection."""
+    if not base.pin(observation_id) or not base.pin(expected_sha256):
+        raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
+    rows = _variants(conn, observation_id)
+    if len(rows) != 1 or rows[0][0] != expected_sha256:
+        raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
+    raw = _verified(conn, rows[0], observation_id)
+    return _object(raw), str(rows[0][2])
+
+
+def replay_medallion_owner(
+    conn: Any, *, observation_id: str, expected_sha256: str
+) -> dict[str, Any]:
+    """Replay exact Bronze/Silver evidence without opening a competing connection."""
+    if not base.pin(observation_id) or not base.pin(expected_sha256):
+        raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
+    rows = _variants(conn, observation_id)
+    if len(rows) != 1 or rows[0][0] != expected_sha256:
+        raise ValueError("SURFACE_MISSING_CONFLICTED_OR_WRONG_PIN")
+    raw = _verified(conn, rows[0], observation_id)
+    doc = _object(raw)
+    if assemble(conn, **_inputs(doc), owner_connection=True) != raw:
+        raise ValueError("SURFACE_REPLAY_MISMATCH")
+    return doc["bundle"]["result"]
+
+
+def persist_medallion(conn: Any, **kwargs: Any) -> dict[str, Any]:
+    """Persist a native surface using the active Medallion owner's connection."""
+    return persist(conn, conn, same_database=True, **kwargs)
+
+
+def replay_medallion(conn: Any, *, observation_id: str, expected_sha256: str) -> dict[str, Any]:
+    """Replay an exact native surface from a read-only unified Medallion connection."""
+    return replay(
+        conn,
+        conn,
+        observation_id=observation_id,
+        expected_sha256=expected_sha256,
+        same_database=True,
+    )

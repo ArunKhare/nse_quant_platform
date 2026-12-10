@@ -1,9 +1,31 @@
 # Option Stream Medallion Migration
 
-**Status:** Transitional implementation contract; consolidation into the target Medallion store is pending  
-**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.2.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
+**Status (2026-12-01):** Live and historical enriched option-stream Bronze imports and read-only Bronze reconciliation are implemented; regression coverage now compares legacy-sidecar and unified-owner Silver/Gold semantics. User-confirmed QA passed for prior import/reconciliation tranches; the new consolidated MD-02 tests and actual production source reconciliation still require local Windows execution. Backup/restore, rollback acceptance and sidecar retirement remain pending. See `docs/MD02_COMPLETION_TRANCHE.md`.  
+**Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
+
+## Legacy calculated-feature migration boundary
+
+The target Medallion path does not migrate retained legacy feature snapshots,
+legacy spot-feature rows, or legacy regime labels as current analytical outputs.
+Those values are derived from prior implementations and are not canonical
+provider observations. Their Bronze/Silver preservation packages are retired
+from the target migration scope.
+
+The migration boundary is source observations captured by the provider/option
+stream and explicitly approved realized-volatility observations captured with
+that stream. Medallion Silver and Gold must recompute spot features, option
+analytics, regimes and other derived outputs from accepted source records under
+their current versioned definitions. A retained legacy calculation may remain
+available only as clearly labelled historical audit material; it cannot seed
+current Gold, evidence policy, strategy eligibility or decision context.
+
+This exclusion does not retire native raw option-chain capture or the exact-pinned
+native IV30/VRP evidence path. It also does not authorize sidecar deletion or
+operational cutover before the separately required reconciliation, backup and
+rollback acceptance gates.
+
 
 This document records the existing option-stream capture and migration contracts
 and defines their transition to the target Medallion architecture.
@@ -39,13 +61,79 @@ The current implementation has three relevant transitional paths:
    native-IV30 Bronze store. This sidecar is transitional and must not be
    mistaken for the target persistence path.
 
-The current independent worker reads the option-stream Bronze events and writes
-separate Silver and Gold databases. These standalone stores are transitional
-and must be consolidated under the v1.2.0 Medallion store-owner contract.
+The existing independent worker historically read the option-stream Bronze
+events and wrote separate Silver and Gold databases. The continuous
+`MedallionCaptureConsumer` now imports live enriched option-stream Bronze
+events into unified `medallion.duckdb` Bronze and builds the existing Silver
+and Gold contracts through its single owner connection. The standalone worker
+and its sidecar Silver/Gold stores remain transitional for rollback only and
+must not run concurrently with the unified owner.
 
 The enriched option-stream Bronze path is retained only as explicitly labelled
 legacy/derived evidence. It must not be used as a substitute for native raw
 option-chain source observations or treated as a pristine provider payload.
+
+The current compatibility importer still normalizes this enriched payload and
+builds the legacy option-stream Silver/Gold projection for source-parity and
+historical diagnostics. Those outputs carry the
+`kite_live_option_stream:` source label and are **not** canonical option-chain
+analytics. The decision-context reader now accepts an option-chain Gold member
+only when its exact Bronze source label is `kite_live_option_chain:`; it rejects
+the enriched legacy label. This is deliberately fail-closed: the current
+compatibility importer does not yet build a native-source option-chain Gold
+member, so the option-chain cohort remains unavailable until that separate
+native Silver-to-Gold calculation path exists. Do not remove this source gate
+to make a bundle appear complete, and do not promote the compatibility Gold
+projection to current analytical truth.
+
+### Live enriched Bronze owner migration — implementation tranche
+
+The owner opens the dedicated enriched option-stream Bronze database read-only,
+validates the original live Bronze payload, event envelope, batch fingerprint,
+input artifact and successful source audit history, then reconstructs the
+original `BronzeEvent` without changing its payload bytes or envelope identity.
+It appends that event to unified `medallion.duckdb` Bronze under a new
+migration batch and records source/target lineage in
+`medallion_audit.option_stream_bronze_migrations`.
+
+The migration receipt binds the original source capture-event ID and envelope
+hash, source batch fingerprint, source first-write job and source recorded-at
+clock to the target batch fingerprint, target first-write job and migration
+audit job. The source sidecar is not modified. Each owner cycle is bounded;
+durable receipts support restart recovery. Conflicting variants remain
+visible in Bronze and are not normalized into Silver. Silver and Gold are
+built only after the exact source event has been accepted into unified Bronze.
+The enriched `live-option-stream-snapshot@2` contract and `live_provider`
+origin are retained; this is not a conversion to native raw-chain data.
+
+The focused owner test verifies payload/event/envelope identity, source audit
+lineage, unified Bronze insertion, Silver/Gold creation, restart idempotency
+and bounded catch-up. This implementation tranche still requires focused and
+full QA in the operator's Windows environment. Historical-import Bronze
+records, full sidecar parity and source-writer cutover remain separate gates.
+
+
+## Bounded parallel capture-segment preparation
+
+The unified Medallion owner retains exclusive ownership of the DuckDB write
+connection. Capture-segment preparation is parallelized inside that owner with
+a bounded thread pool (default two workers, configurable from one to eight).
+Workers perform only sealed-file verification, bounded reads, JSONL parsing
+and source-envelope validation. They never open or use the Medallion DuckDB
+connection and never write Bronze or Silver.
+
+Prepared segments are consumed in journal order by the owner thread. At most
+the configured worker count of segment payloads is in flight, and each segment
+is appended through the existing single-writer transaction and deterministic
+batch identity. This preserves replay ordering and failure isolation while
+overlapping file I/O and CPU preparation. The worker count is a tuning
+parameter, not a promise of linear throughput scaling; benchmark peak RSS,
+segment throughput and retry behavior before increasing it.
+
+The initial production default is two preparation workers. A value of one
+retains sequential preparation. The maximum accepted setting is eight to
+prevent unbounded per-owner concurrency. Provider acquisition concurrency is
+separate and remains governed by the existing provider-specific controls.
 
 ## Target live capture route
 
@@ -115,17 +203,122 @@ source timestamp and underlying/expiry reference before the envelope is
 accepted into unified Bronze. The journal's exact payload hash and source
 record identity remain attached to the imported event.
 
-This integration does not yet replace the standalone native-IV30 Bronze
-recording store. That compatibility sidecar remains active until the native
-surface recording/replay path consumes the unified Medallion Bronze recording
-contract. Do not retire it or change the exact IV30 source pins before that
-consumer migration is implemented and replay-tested.
+The standalone native-IV30 Bronze writer remains active in
+`kite_stream` as a transitional duplicate capture path. The Medallion owner's
+S2 surface recording/replay path now consumes the unified Bronze recording
+contract through the exact-pinned owner reader; the owner-side paper transport
+also publishes the verified receipt from this unified path.
+The owner initializes the S2 surface Silver recorder only when native surface
+underlyings are configured. Generic Medallion startup still creates the
+independent native-IV30 surface schedule used by downstream workflows, but does
+not initialize the S2 recorder or validate its writer identity when the
+capability is disabled. Enabling native surface capture initializes the audited
+S2 table on the unified owner connection before recording begins. The sidecar writer
+is not yet retired because its capture/configuration cleanup and operational
+rollback acceptance are separate migration work. Do not remove its writer
+until the remaining consumers and rollback path are explicitly reconciled.
 
 A raw-chain Bronze append does not by itself create a native IV30 surface
 observation or a decision-time input. The reviewed expiry calendar,
 forward/rate evidence, native surface Silver recording, calibration and exact
 observation/hash pin requirements remain in force. No latest-row discovery or
 automatic decision eligibility is introduced by migration.
+
+## Native reference-data Silver boundary — consolidation audit (2026-12-06)
+
+The owner-side reference workflow is implemented, but it is not part of
+`migrate_native_iv30_sidecars_to_medallion.py`. The native IV30 migration
+moves the native snapshot Bronze events and audited `silver.s2_surface_variants`
+records only. It does not migrate the RBI, NSE expiry-calendar or Kite matched-
+forward reference assessments.
+
+The current migration runner and read-only reconciliation compare migrated and
+source counts, but an empty source S2 table is a valid zero-equals-zero result:
+the CLI can exit successfully and reconciliation can report `PASS` with
+`source_surface_record_count=0`. Therefore a green result must always be read
+together with the reported source and target counts. If the operational
+acceptance objective includes an available native IV30 surface, zero source
+surface records is a separate readiness blocker, not successful evidence that
+the surface path was migrated or exercised. Establish the expected non-zero
+surface scope from the operator's actual capture/session evidence; do not invent
+a minimum row count or turn an empty source into synthetic observations.
+
+The current owner wiring deliberately opens a separate reference-data Silver
+database. Unless explicitly overridden, `MedallionCaptureConsumer` resolves it
+to `<medallion_db parent>/silver/reference_data.duckdb`; it is not the unified
+`medallion.duckdb` connection. The owner initializes the RBI reference Silver
+schema there and the reference pipeline writes normalized expiry-calendar,
+forward-observation and risk-free-rate-proxy assessments to that connection.
+The corresponding Bronze acquisitions use the owner connection. Thus the
+reference workflow currently spans the unified owner Bronze and a separate
+reference-data Silver file.
+
+Reference acquisition is conditional, not an automatic consequence of native
+option-chain Bronze ingestion. The one-shot owner path requires a configured
+native-surface underlying scope, a governed trading calendar and an active NSE
+session. The continuous owner path additionally gates native reference work on
+a successful normalized RBI assessment for the current session; it then
+acquires the NSE expiry calendar and matched Kite forwards, resolves explicit
+assessment/source-record pins, freezes the session rate, and only then attempts
+native S2 surface recording. The configured YAML currently opts in to native
+surface capture for NIFTY, but the effective process arguments/environment and
+whether the owner actually completed these runtime cycles are not established
+by repository inspection.
+
+The existing 2026-12-06 source inventory reported zero rows in the standalone
+reference-data Silver file and zero rows in the unified owner's reference-data
+Silver tables. It also reported zero unified S2 surface variants while native
+IV30 Bronze had recorded events. Those counts are a point-in-time inventory
+observation, not proof that the reference workflow was never invoked or that
+the sources are absent. No local database was opened in this audit, and no
+provider/runtime outcome log was available to reconcile acquisition attempts,
+assessment receipts or session freezes.
+
+**Consolidation disposition:** the native IV30 sidecar migration does not close
+the reference-data store boundary. Before claiming store consolidation, the
+operator must reconcile the actual reference Silver file, its source assessments,
+the unified Bronze reference acquisitions, and the exact owner session-freeze
+receipts. The architecture owner must then explicitly confirm whether reference
+Silver remains a governed separate store or is to be consolidated into the
+unified owner; do not silently copy rows across databases or change the owner
+connection boundary. The existing incomplete source inventory blocks migration
+execution. No writer cutover, sidecar deletion, publication disablement or
+decision eligibility is authorized by this audit.
+
+## Native option-chain Silver source projection
+
+The Medallion store owner now creates `silver.native_option_quotes` from
+committed `native-option-chain-snapshot@1` events in unified Bronze. It runs
+after the session ingestion job and immutable session receipt have succeeded.
+If normalization fails, the owner retries from that committed receipt on a
+later pass; it does not append a second Bronze copy.
+
+The Silver projection uses the exact owner-only Bronze recording reader for
+each source snapshot. It retains and verifies the complete event/envelope and
+payload identity, session receipt, parent/child ingestion audit history,
+segment batch fingerprint and retained segment artifact before writing.
+Each quote row preserves:
+
+- Source snapshot, event, envelope, payload and recording-fingerprint pins.
+- Capture session, source record and quote ordinal.
+- Underlying, expiry, spot, market-open state and full contract identity.
+- Original LTP, bid, ask, volume and open interest.
+- Exchange timestamp, trade timestamp, quote receipt timestamp and capture
+  receipt timestamp.
+- The complete immutable source snapshot bytes.
+
+The two tables are versioned together as
+`medallion-native-option-chain-silver@1`. The immutable snapshot payload is
+stored once in `silver.native_option_chain_snapshots`; row-level
+`silver.native_option_quotes` records refer to its capture-event and hash
+pins instead of duplicating the full payload for every contract. Observation
+identity and revision identity are deterministic; exact retries are idempotent
+and conflicts fail closed. This is a source-observation layer,
+not a calculated analytics dataset. It does not add IV/Greeks, Gold, decision
+context or eligibility. Both publication and decision-eligibility assertions
+remain false.
+
+The enriched `option_stream` artifact family now has bounded live and historical Bronze import paths under the unified Medallion owner. Its original contract, origin, payload/envelope identity and audit provenance are retained; calculated IV/Greeks are not reclassified as raw observations. Existing Silver/Gold transformations run on the same owner connection. A regression test independently builds legacy sidecar Silver/Gold from the exact source Bronze payload and compares normalized Silver rows, feature IDs and Gold feature values with the unified owner; audit job IDs and wall-clock recording timestamps remain target-specific provenance. The user must run the new parity test locally and reconcile every actual sidecar. Full source inventory, native IV30 migration, backup/restore and rollback acceptance remain MD-02 gates.
 
 ## Enriched option-stream artifact contract
 
@@ -158,9 +351,12 @@ The target worker/service will:
 - Publish versioned Gold artifacts with point-in-time availability.
 - Never block Kite capture or synchronously run inside the paper-loop hot path.
 
-The current worker's polling cadence and standalone DB paths are not target
-architecture guarantees. Their migration requires a versioned operational
-change and tests for single-writer behavior, retry, lag and restart recovery.
+The former worker's polling cadence and standalone DB paths are not target
+architecture guarantees. The unified owner now owns live sidecar-to-Bronze
+migration and Silver/Gold calculation. The standalone worker must remain
+stopped while the unified owner is active. Its sidecar stores are retained
+read-only until migration parity, consumer cutover, rollback and operator
+retention gates pass.
 
 ## Historical migration safety
 
@@ -186,6 +382,32 @@ legacy-option-stream-snapshot@1
 They are **not** reshaped into `native-option-chain-snapshot@1`.
 
 The native option-chain codec requires a strict snapshot schema that legacy `option_stream` rows do not reliably satisfy. Forcing legacy rows into that format would misrepresent their provenance and structure.
+
+## Legacy SQL source inventory classification
+
+The read-only source inventory declares the legacy SQL tables separately from
+the existing Bronze sidecars:
+
+- `main.option_stream` is staged as
+  `legacy-option-stream-snapshot@1` with
+  `origin_kind='historical_import'`. It is an enriched legacy snapshot:
+  stored IV/Greeks remain historical audit fields and are not canonical
+  analytics. Medallion calculations must be recomputed from approved source
+  observations.
+- `main.spot_candles` is identified as
+  `legacy-spot-candles-snapshot@1` with
+  `origin_kind='legacy_snapshot'`. The existing whole-table preservation
+  codec is bounded to 1,000 rows and therefore is not a migration mechanism
+  for a larger retained table. Do not run it against an oversized source or
+  split the table into arbitrary chunks without a separately reviewed,
+  deterministic chunk-manifest contract.
+
+Inventory visibility does not imply migration acceptance. The legacy candle
+lineage must first be reconciled against canonical Kite historical 1m and
+daily Silver observations. Any unmatched intervals or rows require an explicit
+source/provenance decision; they must not be silently imported as native
+market truth. Neither inventory contract authorizes source deletion, writer
+cutover, sidecar retirement or decision eligibility.
 
 ## Migration flow
 
@@ -260,19 +482,41 @@ git rev-parse HEAD
 
 ## Transitional database separation
 
-The historical importer currently requires separate source and Bronze database
-files:
+The historical importer still creates a dedicated historical Bronze
+sidecar as a staging artifact. A separate owner-managed import command now
+opens that database read-only and migrates its exact historical-import events
+into the unified `medallion.duckdb` through the same exclusive owner lock.
+It validates the historical migration ledger, source audit job and terminal
+audit history, payload/envelope identity, source batch fingerprint and
+historical provenance before appending. Its durable historical migration
+receipt also preserves the source event recorded-at clock, ingest sequence and
+source batch commit clock. It then builds the existing option-stream Silver
+and feature Gold contracts on the owner connection. Historical events retain
+`origin_kind='historical_import'`; they are never relabelled as live data or
+native raw option-chain observations.
 
-```text
---source-db   legacy nse_quant.duckdb, read-only
---bronze-db   transitional standalone Bronze database
+Run the owner-managed historical import in bounded batches:
+
+```powershell
+uv run python scripts/migration/import_historical_option_stream_bronze_to_owner.py `
+  --source-bronze-db .\data\medallion_bronze.duckdb `
+  --underlying NIFTY `
+  --start-date 2026-10-18 `
+  --end-date 2026-11-18 `
+  --max-batch 100 `
+  --code-revision $(git rev-parse HEAD)
 ```
 
-This is a constraint of the existing migration utility, not the target
-architecture. Do not point it at the final `medallion.duckdb` until the
-importer is explicitly migrated to the single Medallion store-owner API and
-its target schema/transaction behavior is tested. The final target uses one
-`medallion.duckdb` with Bronze/Silver/Gold schemas and one writer owner.
+The source path is explicit because historical Bronze may be stored separately
+from the live enriched option-stream sidecar. The command writes only to the
+configured unified Medallion database. It does not modify or delete the source
+sidecar. Re-running the same date range validates durable target receipts and
+does not duplicate Bronze, Silver or Gold records.
+
+The original `migrate_option_stream_to_medallion.py` command remains the
+legacy-source-to-historical-Bronze staging step; do not use it with
+`medallion.duckdb` as its target. The new owner command is the only supported
+route from that historical Bronze staging file into the unified store.
 
 ## Bronze initialization
 
@@ -332,20 +576,522 @@ Common rejection meanings:
 
 ```powershell
 uv run pytest tests/data_platform/test_option_stream_history_migration.py -q
+uv run pytest tests/data_platform/test_option_stream_medallion_reconciliation.py -q
 uv run pytest tests/data_platform -q
 uv run pytest tests -q
+uv run ruff check scripts/migration/reconcile_option_stream_medallion.py tests/data_platform/test_option_stream_medallion_reconciliation.py
+uv run mypy scripts/migration/reconcile_option_stream_medallion.py tests/data_platform/test_option_stream_medallion_reconciliation.py
 uv run ruff check .
 uv run mypy .
 git diff --check
 ```
 
+
+## Read-only Bronze inventory reconciliation
+
+After importing **all** live enriched and historical-import source Bronze
+sidecars, run the inventory gate with every source file supplied. The command
+opens every source and the unified owner database read-only. It verifies the
+Bronze stores, compares the exact event/envelope identity, payload hash and
+bytes hash, source contract, envelope, batch fingerprint and source clocks,
+then verifies the durable owner migration receipt and its preserved source
+clock fields. It fails on missing target events, mismatched variants, missing
+or conflicted receipts, and target-only enriched option-stream events.
+
+Example (include both actual source files; paths below are illustrative):
+
+```powershell
+uv run python scripts/migration/reconcile_option_stream_medallion.py `
+  --source-bronze-db .\data\bronze\option_stream\option_stream_bronze.duckdb `
+  --source-bronze-db .\data\medallion_bronze.duckdb `
+  --owner-db .\data\medallion\medallion.duckdb `
+  --output .\data\reports\option-stream-bronze-reconciliation.json
+```
+
+The source file list must represent the complete set of live and historical
+sidecars in scope. A partial source inventory is not a retirement acceptance
+basis. Preserve the JSON report and its SHA-256 as migration evidence. A
+`PASS` establishes Bronze inventory parity only; it does not establish
+Silver/Gold replay parity, restore recovery, rollback readiness, or authorize
+writer cutover or sidecar deletion. A `FAIL` exits with code 2.
+
+The reconciliation tool is read-only with respect to all databases. Its report
+always sets `sidecar_retirement_authorized=false`,
+`writer_cutover_authorized=false`, and
+`decision_eligibility_asserted=false`.
+
 ## Next step
 
-The next migration work is not to add another standalone Bronze/Silver/Gold
-pipeline. First reconcile the existing raw native-chain capture and enriched
-option-stream artifact contracts, then move the source-observation path and
-its downstream Silver/Gold processing under the single Medallion store owner.
+Run the consolidated MD-02 focused and full QA gates, then populate
+the complete source-family inventory with actual owner/writer/reader and lock
+metadata. Execute the combined option-stream Bronze + Silver/Gold parity and
+native IV30 reconciliation against every actual sidecar. Complete backup,
+restore and rollback rehearsal before stopping any transitional writer or
+retiring any sidecar.
 
 Do **not** derive target Silver directly from the legacy enriched
 `option_stream` table; that would bypass the target Bronze provenance boundary.
 Do not treat the enriched option-stream snapshot as raw provider data.
+
+## Source inventory layout resolution
+
+The read-only source inventory resolves `option_stream_silver` against the
+configured unified `medallion.duckdb` owner database. The normalized
+`silver.option_stream_observations`, `silver.option_stream_revisions` and
+related attempt records are already held in that database; a missing
+`silver/option_stream/option_stream_silver.duckdb` sidecar is not evidence
+that the target Silver dataset is absent.
+
+Inventory output marks logical source families that resolve to the same
+physical database with `storage_layout=SHARED_UNIFIED_MEDALLION_DATABASE`
+and lists their `physical_store_families`. This is a discovery annotation,
+not an assertion that their dataset contracts or row counts are interchangeable.
+
+The same inference is deliberately **not** applied to
+`option_stream_gold` or `native_iv30_silver`. The current unified Gold
+option-chain feature tables are not proof of the legacy enriched
+option-stream Gold contract, and `silver.native_option_quotes` is a raw
+source-observation projection, not the exact-pinned native IV30 surface
+dataset. Those families remain separately inventoried until their contract
+and physical source are positively identified.
+
+This path correction does not populate missing ownership metadata, declare
+unknown artifact roots absent, authorize migration, or authorize writer
+cutover/sidecar retirement. The operator must still supply complete
+source-family paths and ownership/reader/writer/lock evidence before the
+inventory can become a migration acceptance basis.
+
+## Legacy market-state publication and artifact inventory
+
+The `immutable_market_state_snapshots` inventory family is a filesystem
+artifact root, not a DuckDB database or a canonical Medallion dataset. Its
+configured path is the same path used by `kite_stream`:
+`Path(settings.medallion.root_path).expanduser().parent / "market_state"`.
+The inventory discovers this root alongside the configured Kite capture
+journal and hashes its files without interpreting their contents as migrated
+provider datasets.
+
+The current `kite_stream` owner still publishes:
+- `snapshots/*.json` plus `latest.json` through
+  `publish_market_state_snapshot`;
+- Parquet history datasets and `history/latest.json` through
+  `publish_market_state_history`;
+- optionally, the same current `market_state_v1` payload into the
+  `market_state_snapshot_slot` Quack service.
+
+This composite publication is not a clean source-only migration unit. The
+current JSON payload combines captured spot/option-chain state with calculated
+option features and spot features. Its Parquet history includes retained
+option-stream/IV history, legacy daily-RV observations, legacy daily market
+regimes and regime policies, in addition to candle history. Those calculated
+and legacy-derived components must not be copied into current Medallion Gold
+or treated as canonical provider observations. Only independently identified
+provider observations and explicitly approved capture-time RV records are
+within the migration boundary; the latter still has no identified producer.
+
+The live `run_paper_loop.py` path now explicitly uses receipt-confirmed
+six-family Medallion Gold context and does not open market-state snapshots or
+the transitional market-data database. The legacy read helpers and
+`PublishedMarketStateProvider` remain in the repository, with focused tests,
+but their presence alone does not establish a live paper-loop dependency.
+
+The retained read surface is broader than the current paper-loop entry point:
+`SnapshotMarketDataStore` opens the immutable Parquet history manifest as
+read-only views, including legacy `daily_rv_observations`, `market_regimes`
+and `regime_policies`. Its class docstring describes it as exposing reads used
+by `DecisionLoop`. The inspected repository call-site evidence is narrower:
+the concrete `open_market_state_snapshot_store` uses found are in
+`tests/market_data/test_market_state_history.py`, where the store is used for
+feature/evidence replay parity and refresh-generation tests. The tested
+`DecisionLoop` receives the snapshot store as its `store` argument; this is a
+test/replay path, not proof that the production `run_paper_loop.py` constructs
+it. The production paper-loop entry point does not construct this store.
+Accordingly, classify the adapter as a retained replay/test compatibility
+surface unless another runtime or external caller is identified; do not remove
+it until the broader repository/runtime consumer check is complete.
+
+Separately, `market_snapshot_service.py` reads a service-owned
+`market_snapshot_slot`; this is not the `market_state_snapshot_slot` used by
+the Kite market-state Quack publisher. In the inspected source tree its
+`read_snapshot` call site is its focused unit test
+`tests/market_data/test_market_snapshot_service.py`; no production producer
+or runtime consumer was identified in the inspected entry points. Treat this
+as an apparently orphaned read contract, not as a confirmed active service,
+and retain it until a repository-wide and deployment-level check establishes
+whether an external producer/consumer exists.
+
+The Kite `market_state_snapshot_slot` remains a different publication path
+owned by `kite_stream`. The current paper-loop trace and these source-level
+call-site findings do not establish that external/operator consumers have
+been migrated. Keep the Kite publication and its rollback capability until
+each consumer has an explicit disposition.
+
+The source inventory now discovers the configured `market_state` artifact
+root as `immutable_market_state_snapshots`. This is discovery only: file
+hashes and counts do not establish semantic parity, consumer acceptance,
+rollback readiness or retirement authorization. Keep the Kite publication and
+Quack writer intact until those gates are explicitly accepted.
+
+## Capture-journal and realized-volatility lineage
+
+Configured source discovery includes the Medallion consumer intake root at
+`medallion.bronze.root_path / journals`, matching the path passed to the
+`MedallionCaptureConsumer`. The native capture CLI separately requires an
+explicit `--journal-root`; operators must point it at this same root for the
+configured discovery to cover the writer's output. If deployment uses another
+root, pass that exact path explicitly with `--artifact-root
+kite_capture_journal=PATH` so it overrides the configured default.
+
+The inventory hashes the journal-root files as an artifact family; it does
+not reinterpret the journal as a DuckDB database or assume that every session
+is complete. Session closure, segment seals, acknowledgements and the capture
+audit lifecycle remain separate verification requirements before a session
+can be drained.
+
+The Kite journal is a raw capture/transport source. Its presence does not
+establish a standalone `captured_rv` dataset. Raw frames, explicitly captured
+and approved RV observations, retained legacy RV SQL snapshots, and Gold
+HAR-RV builds are distinct lineage classes and must not be merged by name or
+row-count similarity.
+
+### Captured-RV source investigation disposition (2026-12-10)
+
+The completed read-only investigation inspected all 3,070 unified Bronze
+`live-option-stream-snapshot@2` events and parsed both the outer snapshot
+payload and every nested row-level `payload_json` string. All 3,070 outer
+payloads parsed; there were zero outer or nested JSON parse errors. The nested
+provider payloads exposed quote/market fields (`instrument_token`, `ltp`,
+`bid`, `ask`, `volume`, `oi`, `exchange_ts`, `trade_ts` and
+`received_at`) and no key matching RV, realized, volatility or variance.
+The corresponding native option-chain codec and producer also define no RV
+measurement field.
+
+**Disposition: no native captured-RV source was found in the inspected
+option-stream lineage.** This closes that source investigation for the
+inspected contracts and records a producer capability gap; it does not prove
+that opaque raw provider frames can never contain an undocumented RV-like
+field. The raw Kite journal remains an opaque transport record and has no
+typed RV decoder, measurement contract or publication path.
+
+Do not create a migration adapter or populate
+`bronze.captured_rv_measurements` from these payloads. In particular,
+option IV/Greeks are not realized volatility; India VIX is not realized
+volatility; legacy `realized_vol`, `rv_1m_30` and `iv_rv_spread` are
+derived feature outputs; and Gold HAR-RV is recomputed analytics from canonical
+market candles, not a capture-time RV record. The two legacy daily-RV
+preservation packages remain provenance-limited `legacy_snapshot` evidence.
+
+The required `captured_rv` family remains intentionally absent from the
+inventory's declared source families and remains a required-but-missing
+migration family. This distinction is deliberate: the investigation is
+complete, but a native captured-RV dataset is not present and its migration
+gate is not satisfied. Do not mark source-scope inventory complete or authorize
+cutover/retirement on the basis of this negative finding.
+
+A future producer must define a versioned measurement contract before any
+capture is enabled. At minimum it must preserve the producer/provider identity,
+underlying/instrument identity, measurement name and units, sampling window and
+window boundaries, methodology ID/version and parameters, measurement/as-of
+clock, source and receipt clocks, source event IDs and payload hashes, capture
+session/batch identity, quality/status semantics, immutable payload identity,
+and audit receipt. The contract must state whether the value is provider-
+supplied or locally computed. Any locally computed RV intended as analytical
+output should normally be derived in Medallion from governed canonical candles;
+it must not be mislabeled as provider-captured RV. A future source must be
+independently inventoried and reconciled before this required family can be
+declared satisfied.
+
+See `docs/CAPTURED_RV_SOURCE_GAP.md` for the durable source-gap record and
+acceptance boundary.
+
+The two existing legacy daily-RV Bronze packages target the same retained
+`main.daily_rv_observations` base table and exact four-column SQL schema, but
+use distinct versioned snapshot codecs and Bronze source identities:
+- `legacy_daily_rv_bronze.py` uses
+  `legacy_daily_rv_table_snapshot` and
+  `legacy-daily-rv-snapshot@1`.
+- `legacy_daily_rv_observations_bronze.py` uses
+  `legacy_daily_rv_observations_table_snapshot` and
+  `legacy-daily-rv-observations-snapshot@1`.
+
+These are separate preservation contracts over the same retained table, not
+independent source datasets. Their event counts must not be added as if they
+represented disjoint observations.
+
+Both use `origin_kind=legacy_snapshot`. Neither recovers overwritten history
+or original provider frames, proves volatility validity, nor grants decision
+eligibility. Their rows are historical preservation evidence only; they are
+not the target's captured-RV input and must not seed current Gold HAR-RV.
+
+The current `medallion_har_rv_gold.py` implementation makes the target
+Gold lineage explicit: `gold.har_rv_builds_v2` recomputes daily realized
+variance and the HAR forecast from complete NSE sessions of canonical
+`silver.market_candles_1m`. Its current source filter is
+`source='kite_rest_historical'` and
+`origin_kind='historical_import'`; it verifies source payload hashes,
+event/envelope identity, receipt/recording clocks and exact one-minute session
+coverage before recomputation. It does not read either retained legacy daily-RV
+snapshot package. A Gold HAR-RV build is therefore a derived result from
+historical candle observations, not a captured-RV source record.
+
+The read-only inventory now reports the known legacy source-table to
+preservation-codec relationships under the `legacy_market_data` entry:
+`main.daily_rv_observations` (two distinct RV snapshot codecs),
+`main.underlying_iv_observations` (legacy underlying-IV snapshot codec),
+as legacy SQL source tables, with observed row counts and columns when they
+exist. The legacy market-table snapshot codec is not the separate
+`immutable_market_state_snapshots` family; that family remains unresolved.
+
+This is source discovery, not proof that the corresponding Bronze target
+recordings exist. The current settings do not configure dedicated target paths
+for these legacy preservation packages; the inventory marks those target
+paths `NOT_CONFIGURED_IN_SETTINGS` and leaves the corresponding required
+families unresolved. Do not infer a Bronze recording from a source SQL table,
+or assign the legacy source database as its own Bronze target.
+
+The implementation trace confirms why that family remains unresolved:
+
+- `src/nse_quant/data_platform/native_kite_capture.py` implements the journal
+  envelope and asynchronous writer. `KiteRawCallbacks.on_message` records
+  SDK-provided WebSocket bytes (or explicitly marked UTF-8 re-encoding), while
+  `RawFrameJournalWorker.submit_observation` accepts encoded source bytes and
+  preserves them. The journal has no RV-specific decoder, calculation,
+  measurement schema or publication step. Because some frames remain opaque,
+  this source review cannot prove that no provider frame ever contains an
+  undocumented RV-like field; it proves only that the repository does not
+  extract or persist such a field as a typed captured-RV observation.
+- `src/nse_quant/data_platform/native_option_chain_snapshot.py` defines a
+  strict snapshot schema. Its top-level fields are `ts`, `underlying`, `spot`,
+  `expiry`, `is_market_open` and `quotes`; quote fields are contract identity,
+  `ltp`, `bid`, `ask`, `volume`, `oi`, `exchange_ts`, `trade_ts` and
+  `received_at`. There is no RV field in this codec.
+- `src/nse_quant/data_platform/live_native_option_chain_bronze.py` builds that
+  payload from the in-memory option-chain snapshot and tick marks, then submits
+  it using `native-option-chain-snapshot@1`. It deliberately keeps this raw
+  contract separate from calculated IV/Greeks; it does not compute or emit RV.
+- `src/nse_quant/data_platform/live_option_stream_bronze.py` writes a separate
+  enriched legacy contract. Its row builder includes quote marks and calculated
+  IV/Greeks, but no realized-volatility measurement field or RV-specific
+  measurement identity. Its existence is not evidence of captured RV.
+- `src/nse_quant/data_platform/medallion_capture_consumer.py` validates the
+  native snapshot codec and imports it into unified Bronze, then normalizes
+  native quotes into Silver. The inspected intake/normalization path contains
+  no captured-RV record publication or RV-specific dataset write.
+- `src/nse_quant/data_platform/medallion_har_rv_gold.py` is a separate derived
+  analytics path. It selects canonical `silver.market_candles_1m` observations,
+  validates exact source lineage and complete NSE session coverage, then
+  recomputes daily realized variance and HAR-RV. Its source filter is
+  `source='kite_rest_historical'` and `origin_kind='historical_import'`; its
+  output explicitly records `legacy_captured_rv_used=false`. It is not a
+  capture-time RV producer.
+
+
+The current capture contracts therefore establish raw option/market source
+observations and their transport lineage, but no independently typed RV
+measurement with a producer, method/version, measurement window, source clocks
+and durable target. The inventory regression test keeps `captured_rv` outside
+the declared families; it remains a required-but-missing family and blocks
+source-scope completion.
+
+The source investigation is closed for the inspected option-stream contracts:
+no native captured-RV source was found. This is not a claim that every opaque
+raw provider frame has been semantically decoded, and it is not permission to
+map the family to the Kite journal, either legacy daily-RV snapshot package,
+or Gold HAR-RV. A genuine future producer must first satisfy the versioned
+measurement and provenance contract described above. The same independent
+source-path and contract requirement applies to any legacy underlying-IV
+Bronze family whose actual source path and contract have not been confirmed.
+
+This discovery update does not migrate or transform RV data, add a new capture
+writer, or authorize sidecar retirement or writer cutover.
+
+## Runtime and Quack publication boundary — follow-up audit
+
+The source-level runtime check confirms that the legacy market-state publisher
+is conditional on the transitional operational store. In
+`kite_stream._open_operational_store`, `--capture-only` returns `None`
+without opening that store. The file/Parquet market-state publication block is
+also guarded by `store is not None`; the legacy Quack market-state service
+requires both that store and `settings.quack.enabled`. Therefore capture-only
+mode bypasses both the legacy market-state file/Parquet publisher and its
+Quack writer. This does not disable or replace the independent durable capture
+journal and Medallion intake path.
+
+The checked-in `config/settings.yaml` sets `quack.enabled: false` and
+`native_surface_quack.enabled: false` by default. These are distinct
+services: the legacy `quack` setting serves `market_state_snapshot_slot`
+(port 8765 by default), whereas `native_surface_quack` serves the exact-pinned
+`native_surface_iv30_slot` (port 8766 by default). The paper-loop entry point
+imports and configures the native-surface reader/provider; it does not
+construct the legacy market-state reader. Do not conflate native IV30
+transport acceptance with acceptance of legacy market-state publication or
+its external consumers.
+
+This is a source/configuration finding, not proof of the operator's effective
+environment overrides or deployed process arguments. No external deployment
+consumer inventory, rollback rehearsal, or consumer sign-off was available in
+this audit. Keep the legacy publication implementation and rollback path
+until those are explicitly reconciled; do not disable publication, remove the
+writer, or retire the transitional store on this evidence alone.
+
+
+## Legacy API consumer disposition — repository call-site audit
+
+The targeted source and entry-point review distinguishes the retained adapters
+from the active capture writer:
+
+- **Active legacy writer:** `src/nse_quant/market_data/kite_stream.py` owns
+  the operational-store-backed market-state JSON, Parquet-history and optional
+  legacy Quack publication. The path is gated by the transitional store; its
+  capture-only mode bypasses this publication.
+- **Supported non-replay paper loop:**
+  `scripts/run_paper_loop.py` sets its market-data provider to `None`, uses
+  the receipt-confirmed Medallion decision-context cache, and constructs
+  `PersistedChainSnapshotProvider` only inside the isolated replay branch.
+  Its native IV30 Quack reader is a separate service and slot.
+- **Snapshot history adapter:** the concrete
+  `open_market_state_snapshot_store` call sites found in the reviewed tree
+  are in `tests/market_data/test_market_state_history.py`. These exercise
+  historical feature/evidence replay and refresh behavior; no production
+  construction was found in the reviewed paper-loop, dashboard or operational
+  entry points.
+- **Published snapshot facade:**
+  `PublishedMarketStateProvider` and
+  `read_published_market_state_payload` are exercised by
+  `tests/market_data/test_market_state_process_integration.py` and
+  `tests/market_data/test_market_state_consumer.py`; no production construction
+  was found in the reviewed entry points.
+- **Legacy Quack read boundary:**
+  `read_market_state_snapshot` is covered by the market-state Quack unit and
+  integration tests. The separate `market_snapshot_slot` read contract is
+  exercised by `tests/market_data/test_market_snapshot_service.py` and the
+  corresponding Quack boundary tests; no production reader was found in the
+  reviewed entry points.
+- **Dashboard and operational status:** the reviewed
+  `src/nse_quant/ui/dash_app.py`, `src/nse_quant/ops/live_snapshot.py` and
+  `scripts/run_dashboard.py` contain no legacy market-state snapshot or Quack
+  reader references; the dashboard's supported context/status path is
+  documented separately in the migration plan.
+
+The repository's `scripts/README.md` contained stale startup instructions
+claiming that the paper loop consumed `market_state_v1`, that the independent
+option-stream sidecar worker should be started alongside it, and that a fresh
+legacy snapshot was mandatory. Those instructions have been corrected to
+reflect the receipt-confirmed Medallion paper-loop path, the unified owner, and
+the remaining capture/rollback gates.
+
+This is a targeted review of the named runtime, dashboard, operational,
+market-data and migration entry points plus the cited tests—not a claim that
+all 1,863 repository paths, deployment overlays, operator machines or external
+consumers have been exhaustively inspected. The external-consumer and effective
+configuration gaps remain open. Consequently, the legacy writer, publication
+contracts and rollback capability remain retained; no API or runtime code is
+removed by this audit.
+
+
+## Native option-chain Silver-to-Gold calculation boundary — implementation update (2026-12-07)
+
+The prior 2026-12-06 audit correctly identified the missing per-contract
+analytics and decision-context integration, but understated the existing
+native-source Gold path. The repository already has an owner-managed
+Research Gold Black-76 surface builder:
+
+- `MedallionCaptureConsumer._build_native_research_source_artifact` builds
+  a source artifact from exact native Bronze snapshots after verifying the
+  corresponding `silver.native_option_chain_snapshots` and
+  `silver.native_option_quotes` projection, including the Silver audit job.
+- `_publish_native_research_gold_black76_on_connection` resolves the exact
+  pinned calendar, matched-forward and frozen-rate artifacts and invokes
+  `research_gold_black76.build_research_gold_black76_bundle`.
+- The immutable artifact is written through
+  `research_gold_black76_store.publish_research_gold_black76` and scheduled
+  in `medallion_audit.research_gold_black76_schedule`.
+- The existing surface result contains IV30, IV90, call/put 25-delta metrics
+  and exact evidence hashes. It is not, by itself, a per-contract Greeks
+  dataset or a decision-context option-chain cohort.
+
+### Per-contract Black-76 analytics
+
+The owner-managed Research Gold artifact now additionally contains
+`contract_analytics` version `native-black76-contract-analytics@1`.
+For each two-sided native quote, it uses the exact expiry calendar close,
+matched-forward observation and frozen-rate artifact already supplied to the
+surface build. It recalculates the bid/ask-mid implied volatility and Greeks
+with the canonical `constant_maturity_inputs` Black-76 kernel; no legacy
+IV/Greeks are read.
+
+Methodology contract:
+
+- Time to expiry: ACT/365 Fixed.
+- Premium: two-sided bid/ask midpoint; crossed, non-positive or unidentifiable
+  premiums are rejected.
+- Delta: existing `black76_undiscounted_forward_delta_v1` convention.
+- Gamma: discounted second derivative with respect to forward.
+- Vega: currency units per one volatility percentage point (0.01).
+- Theta: currency units per calendar day, holding forward, rate and volatility
+  fixed.
+- Each contract record includes exact forward/rate reference hashes, source
+  and receipt clocks, expiry close, contract identity and quality status.
+- Missing exact matched-forward/rate coverage, stale or unordered clocks,
+  invalid premiums and non-identifiable IV fail the build closed.
+- Artifact replay recomputes the contract analytics from the embedded
+  source-linked surface evidence and rejects mutated Greeks.
+
+The surface artifact remains immutable and research-only. This calculation
+does not set publication or decision eligibility to true.
+
+### Native Gold decision-context reader
+
+The decision-context option-chain member now has a separate native Research
+Gold reader path. After a successful native Gold build, the owner also advances
+`medallion_audit.option_chain_gold_schedule` to that exact Research Gold
+artifact ID and valuation-as-of clock. The member build ID is therefore the
+exact Research Gold artifact ID. For the active head, the reader resolves the
+immutable schedule row and checks its exact artifact SHA-256; for historical
+bundle replay after schedule rotation, it resolves the same immutable artifact
+by ID from the Gold store and verifies the stored digest. It replays the
+artifact, verifies the six-stage Research Gold publication audit, and checks
+the artifact valuation-as-of and recorded knowledge clocks against the context
+cutoffs.
+
+The reader also verifies every native source snapshot pin against
+`silver.native_option_chain_snapshots`, every token against
+`silver.native_option_quotes`, the capture-session normalization receipt,
+and the successful native Silver audit job. Per-contract records must carry
+the matching snapshot pins and native `kite_live_option_chain:` source
+lineage. It rejects partial quote coverage: all captured quote tokens must
+have valid two-sided Black-76 contract analytics before the native
+option-chain member can be assembled.
+
+This path is distinct from the legacy
+`gold.option_chain_feature_sets` cohort reader. The enriched
+`kite_live_option_stream:` compatibility projection remains rejected. The
+native Research Gold member remains research-only;
+`decision_eligibility_asserted=false` remains invariant. A context bundle
+containing this member is still not trading authorization; downstream
+evidence policy and operator acceptance remain separate gates.
+
+No migration, writer cutover, sidecar deletion or live trading is authorized
+by the native Gold reader.
+
+
+## Option-stream reconciliation verification — 2026-12-08
+
+The read-only Bronze reconciliation now recomputes capture-event identity,
+checks canonical envelope content against the persisted event fields, verifies
+envelope and payload hashes, and independently reconstructs touched ingest
+batch fingerprints from the immutable input artifact and ordered first-write
+event identities. If exact-retry events prevent reconstruction of the complete
+batch event list from first-write rows, reconciliation fails closed.
+
+The Silver/Gold parity command now supports the configured unified-owner
+Silver layout. Pass `--source-silver-db` / `--option-stream-source-silver-db`
+as the unified owner database when `silver.option_stream_revisions` is
+already stored there. This mode validates the owner's Silver audit and
+Bronze lineage and compares the retained Gold sidecar against unified Gold;
+it is explicitly not independent legacy Silver replay. A genuine, distinct
+legacy Silver sidecar continues to use full legacy-to-unified semantic parity.
+
+These checks remain read-only and do not authorize sidecar retirement, writer
+cutover, decision eligibility or live trading. Focused tests were added but
+must be executed in the operator's Windows environment before acceptance.

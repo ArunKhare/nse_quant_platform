@@ -1,8 +1,6 @@
-# Current native-platform status
+# Native-platform status archive
 
-Status reconciliation: 2026-11-17. This document separates source inspection,
-user-confirmed repository QA and supplied Git history. It is not an independent
-inspection of the local Windows repository or an authority to release held work.
+**Historical snapshot:** 2026-11-17. This file is retained for historical context and is not the current status source. Current roadmap items 9–17 and the MD-01/MD-02/MD-03 implementation status are maintained in `docs/ROADMAP.md` and `docs/P1_IMPLEMENTATION_PLAN.md`; MD-02 acceptance and native analytics details are maintained in `docs/MD02_COMPLETION_TRANCHE.md` and `docs/NATIVE_ANALYTICS_CONSOLIDATION.md`. All remaining-gate, hold, and completion statements below are dated historical statements and must not be treated as current without revalidation.
 
 ## Evidence basis
 
