@@ -24,12 +24,15 @@ class NativeSurfaceIV30Provider:
     def __init__(
         self,
         *,
-        bronze_reader: ConnectionFactory,
-        silver_reader: ConnectionFactory,
+        bronze_reader: ConnectionFactory | None = None,
+        silver_reader: ConnectionFactory | None = None,
+        medallion_reader: ConnectionFactory | None = None,
         observation_id: str,
         expected_sha256: str,
     ) -> None:
-        self._medallion_reader: ConnectionFactory | None = medallion_reader
+        if medallion_reader is None and (bronze_reader is None or silver_reader is None):
+            raise ValueError("NATIVE_SURFACE_READER_REQUIRED")
+        self._medallion_reader = medallion_reader
         if not isinstance(observation_id, str) or len(observation_id) != 64:
             raise ValueError("EXACT_SURFACE_OBSERVATION_ID_REQUIRED")
         if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
