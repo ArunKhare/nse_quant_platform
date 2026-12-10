@@ -254,7 +254,12 @@ every five seconds (or at the configured polling interval when longer).
 
 The heartbeat proves only that the launcher heartbeat thread is alive; it does
 not prove that a Medallion ingestion cycle completed or that the database is
-making progress. Use the owner outcome records to inspect ingestion status.
+making progress. Capture ingestion emits session-started and per-segment
+started/ingested events, including record counts, payload bytes and elapsed
+append time. These events make a slow segment distinguishable from a stalled
+owner. The launcher persists unhandled exception details and tracebacks before
+closing the log stream.
+
 The owner is intentionally continuous unless `--once` is supplied. Stop it
 with Ctrl+C; the launcher records the stop and exit events. Do not start a
 second owner while the first holds the governed store lock.
