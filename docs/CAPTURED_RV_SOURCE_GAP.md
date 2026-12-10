@@ -135,15 +135,17 @@ source evidence; no synthetic zero measurements are created.
 Plan first (read-only):
 
 ```powershell
+$revision = (git rev-parse HEAD).Trim()
 python scripts/migration/migrate_captured_rv_market_state_to_bronze.py `
   --root data/market_state `
   --replay-audit reports/captured-rv-replay-audit.csv `
   --recovery-audit reports/captured-rv-recovery-audit.csv `
-  --code-revision (git rev-parse HEAD)
+  --code-revision $revision
 ```
 
-Then, with the Medallion owner available to acquire its exclusive lock, run
-the same command with `--execute`. The importer uses the configured owner
+After stopping the continuous Medallion owner so the importer can acquire
+its exclusive lock, run the same command with `--execute`. Restart the
+owner after the importer exits. The importer uses the configured owner
 database and manifest root; it does not accept an arbitrary target database.
 A successful receipt must report 500 input events, zero conflict variants,
 492 captured measurements, 8 explicit absences, and
