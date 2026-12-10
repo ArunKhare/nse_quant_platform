@@ -30,7 +30,9 @@ _shared_limiter_lock = Lock()
 _shared_limiter: ProviderRequestLimiter | None = None
 
 
-def get_shared_provider_request_limiter(max_in_flight_requests: int = 1) -> ProviderRequestLimiter:
+def get_shared_provider_request_limiter(
+    max_in_flight_requests: int = 1,
+) -> ProviderRequestLimiter:
     """Return the process-wide limiter shared by all synchronous provider adapters."""
     global _shared_limiter
     with _shared_limiter_lock:
