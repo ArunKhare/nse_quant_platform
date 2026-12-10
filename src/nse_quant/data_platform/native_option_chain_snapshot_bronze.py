@@ -219,6 +219,7 @@ def read_recording_bytes(
             f"FROM {jobs} WHERE scope_ref=?",
             ["sha256:" + scope],
             1,
+            transactional=False,
         )
         history = common.metadata(
             bronze,
@@ -227,6 +228,7 @@ def read_recording_bytes(
             f"FROM {events} WHERE job_id=? ORDER BY event_index",
             [row[12]],
             3,
+            transactional=False,
         )
         batch = common.metadata(
             bronze,
@@ -237,6 +239,7 @@ def read_recording_bytes(
             f"FROM {batches} WHERE batch_key=?",
             [scope],
             1,
+            transactional=False,
         )
         artifact = bronze.execute(
             "SELECT CASE WHEN octet_length(artifact_bytes)<=1048576 THEN artifact_bytes END,"
