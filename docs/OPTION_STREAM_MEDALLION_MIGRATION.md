@@ -759,56 +759,39 @@ and approved RV observations, retained legacy RV SQL snapshots, and Gold
 HAR-RV builds are distinct lineage classes and must not be merged by name or
 row-count similarity.
 
-### Captured-RV source investigation disposition (2026-12-10)
+### Captured-RV source investigation and migration disposition (2026-12-10)
 
-The completed read-only investigation inspected all 3,070 unified Bronze
-`live-option-stream-snapshot@2` events and parsed both the outer snapshot
-payload and every nested row-level `payload_json` string. All 3,070 outer
-payloads parsed; there were zero outer or nested JSON parse errors. The nested
-provider payloads exposed quote/market fields (`instrument_token`, `ltp`,
-`bid`, `ask`, `volume`, `oi`, `exchange_ts`, `trade_ts` and
-`received_at`) and no key matching RV, realized, volatility or variance.
-The corresponding native option-chain codec and producer also define no RV
-measurement field.
+The inspected provider option-stream payloads and native option-chain contract
+do not contain a provider-native RV field. A separate locally computed
+capture-time RV lineage was identified in immutable market-state snapshots.
+This is the approved captured-RV source lineage for migration; it is distinct
+from provider-native quote payloads, legacy daily-RV SQL outputs and derived
+Gold HAR-RV.
 
-**Disposition: no native captured-RV source was found in the inspected
-option-stream lineage.** This closes that source investigation for the
-inspected contracts and records a producer capability gap; it does not prove
-that opaque raw provider frames can never contain an undocumented RV-like
-field. The raw Kite journal remains an opaque transport record and has no
-typed RV decoder, measurement contract or publication path.
+The read-only audit covered 500 immutable snapshots:
 
-Do not create a migration adapter or populate
-`bronze.captured_rv_measurements` from these payloads. In particular,
-option IV/Greeks are not realized volatility; India VIX is not realized
-volatility; legacy `realized_vol`, `rv_1m_30` and `iv_rv_spread` are
-derived feature outputs; and Gold HAR-RV is recomputed analytics from canonical
-market candles, not a capture-time RV record. The two legacy daily-RV
-preservation packages remain provenance-limited `legacy_snapshot` evidence.
+- 492 `spot.latest_feature.rv_1m_30` values were replay-verified against the
+  original operational candle inputs and active calculation method.
+- Eight snapshots have no captured RV value and remain explicit absences.
+- All 492 present values replayed exactly; there were no mismatches or
+  unresolved present-value cases.
 
-The required `captured_rv` family remains intentionally absent from the
-inventory's declared source families and remains a required-but-missing
-migration family. This distinction is deliberate: the investigation is
-complete, but a native captured-RV dataset is not present and its migration
-gate is not satisfied. Do not mark source-scope inventory complete or authorize
-cutover/retirement on the basis of this negative finding.
+The bounded importer at
+`scripts/migration/migrate_captured_rv_market_state_to_bronze.py` preserves
+the exact source JSON as `market_state_snapshot` Bronze events and writes
+typed source-file and measurement lineage through the exclusive Medallion
+owner. The deterministic manifest binds snapshot IDs, source hashes,
+measurement status/value, source clocks, run IDs and methodology identity.
+The expected import is 500 source snapshots: 492 replay-verified measurements
+and eight explicit missing-value records. No synthetic values are created.
 
-A future producer must define a versioned measurement contract before any
-capture is enabled. At minimum it must preserve the producer/provider identity,
-underlying/instrument identity, measurement name and units, sampling window and
-window boundaries, methodology ID/version and parameters, measurement/as-of
-clock, source and receipt clocks, source event IDs and payload hashes, capture
-session/batch identity, quality/status semantics, immutable payload identity,
-and audit receipt. The contract must state whether the value is provider-
-supplied or locally computed. Any locally computed RV intended as analytical
-output should normally be derived in Medallion from governed canonical candles;
-it must not be mislabeled as provider-captured RV. A future source must be
-independently inventoried and reconciled before this required family can be
-declared satisfied.
+The importer code and focused tests exist. Operator execution, Bronze receipt
+reconciliation, inventory acceptance and rollback evidence remain separate
+gates. This import does not publish Silver or Gold, assert decision eligibility,
+authorize writer cutover, or permit deletion of source files/manifests.
 
-See `docs/CAPTURED_RV_SOURCE_GAP.md` for the durable source-gap record and
+See `docs/CAPTURED_RV_SOURCE_GAP.md` for the detailed replay evidence and
 acceptance boundary.
-
 The legacy `main.daily_rv_observations` and
 `main.underlying_iv_observations` tables are inventoried as source-database
 evidence only. Their rows are legacy-calculated outputs, not provider source
@@ -853,10 +836,12 @@ The implementation trace confirms why that family remains unresolved:
   enriched legacy contract. Its row builder includes quote marks and calculated
   IV/Greeks, but no realized-volatility measurement field or RV-specific
   measurement identity. Its existence is not evidence of captured RV.
-- `src/nse_quant/data_platform/medallion_capture_consumer.py` validates the
-  native snapshot codec and imports it into unified Bronze, then normalizes
-  native quotes into Silver. The inspected intake/normalization path contains
-  no captured-RV record publication or RV-specific dataset write.
+- `src/nse_quant/data_platform/medallion_capture_consumer.py` exposes
+  `import_captured_rv_market_state_batch`, which validates the immutable source
+  manifest and exact snapshot/event bindings, appends the original snapshot
+  events, and writes typed `bronze.captured_rv_source_files` and
+  `bronze.captured_rv_measurements` lineage. This path is separate from native
+  option-chain quote normalization.
 - `src/nse_quant/data_platform/medallion_har_rv_gold.py` is a separate derived
   analytics path. It selects canonical `silver.market_candles_1m` observations,
   validates exact source lineage and complete NSE session coverage, then
