@@ -238,7 +238,7 @@ quack:
   # Disabled until platform-specific Quack acceptance is complete.
   enabled: false
   port: 8765
-  memory_limit: 512MB
+  memory_limit: 1024MB
   threads: 2
   max_age_seconds: 60
 
@@ -247,7 +247,7 @@ native_surface_quack:
   # Keep disabled until its production opt-in is explicitly accepted.
   enabled: false
   port: 8766
-  memory_limit: 512MB
+  memory_limit: 1024MB
   threads: 2
   max_age_seconds: 300
 
