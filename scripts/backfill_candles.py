@@ -3,11 +3,11 @@
 The former direct DuckDBStore writer has been retired. New captures are journaled
 under the governed Bronze root and normalized by the Medallion capture consumer.
 """
+
 from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta
-
 from importlib import import_module
 
 
@@ -26,9 +26,7 @@ capture_historical_candles = _capture_module.capture_historical_candles
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Capture NSE spot candles into the Medallion Bronze journal"
-    )
+    parser = argparse.ArgumentParser(description="Capture NSE spot candles into the Medallion Bronze journal")
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--interval", required=True, choices=("1m", "day"))
     parser.add_argument("--from", dest="from_dt", required=True)

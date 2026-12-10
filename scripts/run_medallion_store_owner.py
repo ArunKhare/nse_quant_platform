@@ -115,8 +115,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     handler.setFormatter(logging.Formatter("%(message)s"))
     original_stdout, original_stderr = sys.stdout, sys.stderr
-    sys.stdout = _Tee(original_stdout, handler)  # type: ignore[assignment]
-    sys.stderr = _Tee(original_stderr, handler)  # type: ignore[assignment]
+    sys.stdout = _Tee(original_stdout, handler)
+    sys.stderr = _Tee(original_stderr, handler)
     print(
         json.dumps(
             {
@@ -157,7 +157,16 @@ def main(argv: list[str] | None = None) -> int:
         consumer.run_forever()
         return 0
     except KeyboardInterrupt:
-        print(json.dumps({"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}), flush=True)
+        print(
+            json.dumps(
+                {
+                    "event": "OWNER_STOPPED",
+                    "timestamp": _utc_now(),
+                    "reason": "keyboard_interrupt",
+                }
+            ),
+            flush=True,
+        )
         return 130
     except Exception as exc:
         print(
