@@ -172,7 +172,9 @@ is bounded from 1 through 16. The shared `ProviderRequestLimiter` is wired
 into Kite instrument, quote and historical-data REST calls; authentication
 requests remain governed by the separate Kite authentication timeout. Additional
 provider adapters must use the same
-contract rather than introducing independent global concurrency settings.
+contract rather than introducing independent global concurrency settings. The first
+adapter binds the process-wide limit; a later adapter with a conflicting value
+fails at construction instead of silently creating a second concurrency pool.
 The live WebSocket connection is a long-lived streaming transport and is not
 counted as an in-flight request by this limiter.
 
