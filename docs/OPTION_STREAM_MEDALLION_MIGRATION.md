@@ -809,51 +809,26 @@ declared satisfied.
 See `docs/CAPTURED_RV_SOURCE_GAP.md` for the durable source-gap record and
 acceptance boundary.
 
-The two existing legacy daily-RV Bronze packages target the same retained
-`main.daily_rv_observations` base table and exact four-column SQL schema, but
-use distinct versioned snapshot codecs and Bronze source identities:
-- `legacy_daily_rv_bronze.py` uses
-  `legacy_daily_rv_table_snapshot` and
-  `legacy-daily-rv-snapshot@1`.
-- `legacy_daily_rv_observations_bronze.py` uses
-  `legacy_daily_rv_observations_table_snapshot` and
-  `legacy-daily-rv-observations-snapshot@1`.
+The legacy `main.daily_rv_observations` and
+`main.underlying_iv_observations` tables are inventoried as source-database
+evidence only. Their rows are legacy-calculated outputs, not provider source
+observations and not the approved option-stream-time captured-RV lineage.
+They are classified `EXCLUDED_LEGACY_DERIVED_OUTPUT`; they are not separate
+required Bronze families, and their legacy Bronze/Silver/Gold adapters are
+not part of the target migration. The original source database remains
+unchanged for audit and rollback. Do not copy these tables into target Bronze,
+Silver, Gold, HAR-RV, IV30 or VRP.
 
-These are separate preservation contracts over the same retained table, not
-independent source datasets. Their event counts must not be added as if they
-represented disjoint observations.
+The read-only inventory reports the source tables and their observed row
+counts/columns under the `legacy_market_data` entry. The source table facts
+are not target Bronze receipts, do not create target migration obligations,
+and must not be counted as captured-RV or native-IV30 coverage. The
+`immutable_market_state_snapshots` and `captured_rv` lineages remain distinct.
 
-Both use `origin_kind=legacy_snapshot`. Neither recovers overwritten history
-or original provider frames, proves volatility validity, nor grants decision
-eligibility. Their rows are historical preservation evidence only; they are
-not the target's captured-RV input and must not seed current Gold HAR-RV.
-
-The current `medallion_har_rv_gold.py` implementation makes the target
-Gold lineage explicit: `gold.har_rv_builds_v2` recomputes daily realized
-variance and the HAR forecast from complete NSE sessions of canonical
-`silver.market_candles_1m`. Its current source filter is
-`source='kite_rest_historical'` and
-`origin_kind='historical_import'`; it verifies source payload hashes,
-event/envelope identity, receipt/recording clocks and exact one-minute session
-coverage before recomputation. It does not read either retained legacy daily-RV
-snapshot package. A Gold HAR-RV build is therefore a derived result from
-historical candle observations, not a captured-RV source record.
-
-The read-only inventory now reports the known legacy source-table to
-preservation-codec relationships under the `legacy_market_data` entry:
-`main.daily_rv_observations` (two distinct RV snapshot codecs),
-`main.underlying_iv_observations` (legacy underlying-IV snapshot codec),
-as legacy SQL source tables, with observed row counts and columns when they
-exist. The legacy market-table snapshot codec is not the separate
-`immutable_market_state_snapshots` family; that family remains unresolved.
-
-This is source discovery, not proof that the corresponding Bronze target
-recordings exist. The current settings do not configure dedicated target paths
-for these legacy preservation packages; the inventory marks those target
-paths `NOT_CONFIGURED_IN_SETTINGS` and leaves the corresponding required
-families unresolved. Do not infer a Bronze recording from a source SQL table,
-or assign the legacy source database as its own Bronze target.
-
+Current `medallion_har_rv_gold.py` builds recompute daily realized variance
+and HAR forecasts from eligible canonical `silver.market_candles_1m`
+observations, with exact source pins and calculation metadata. These are
+versioned derived outputs, not source-captured RV measurements.
 The implementation trace confirms why that family remains unresolved:
 
 - `src/nse_quant/data_platform/native_kite_capture.py` implements the journal
@@ -891,24 +866,27 @@ The implementation trace confirms why that family remains unresolved:
   capture-time RV producer.
 
 
-The current capture contracts therefore establish raw option/market source
-observations and their transport lineage, but no independently typed RV
-measurement with a producer, method/version, measurement window, source clocks
-and durable target. The inventory regression test keeps `captured_rv` outside
-the declared families; it remains a required-but-missing family and blocks
-source-scope completion.
+The inspected provider option-stream payloads do not contain a provider-native
+RV field. A separate locally computed capture-time RV lineage was identified
+in immutable market-state snapshots. The source audit verified replay parity
+for all 492 snapshots that contain `spot.latest_feature.rv_1m_30`; eight
+snapshots explicitly lack a captured value and remain absences. The source
+manifest binds snapshot IDs, source hashes, measurement status/value, source
+clocks, run IDs and methodology identity.
 
-The source investigation is closed for the inspected option-stream contracts:
-no native captured-RV source was found. This is not a claim that every opaque
-raw provider frame has been semantically decoded, and it is not permission to
-map the family to the Kite journal, either legacy daily-RV snapshot package,
-or Gold HAR-RV. A genuine future producer must first satisfy the versioned
-measurement and provenance contract described above. The same independent
-source-path and contract requirement applies to any legacy underlying-IV
-Bronze family whose actual source path and contract have not been confirmed.
+The bounded importer at
+`scripts/migration/migrate_captured_rv_market_state_to_bronze.py` preserves the
+exact source JSON as Bronze events and writes typed source-file and measurement
+lineage through the exclusive Medallion owner. Its expected disposition is
+500 source snapshots: 492 replay-verified measurements and eight explicit
+missing-value records. The importer code and tests exist; the operator-run
+import, Bronze receipt reconciliation and migration acceptance remain
+separate gates. This capture-time lineage is not provider-native RV, legacy
+daily-RV output, or recomputed Gold HAR-RV.
 
-This discovery update does not migrate or transform RV data, add a new capture
-writer, or authorize sidecar retirement or writer cutover.
+The migration preserves the original source files and manifests. It does not
+publish Silver or Gold, assert decision eligibility, authorize writer cutover,
+or permit deletion of the source evidence.
 
 ## Runtime and Quack publication boundary — follow-up audit
 
