@@ -8,11 +8,14 @@ from __future__ import annotations
 import argparse
 from nse_quant.core.settings import get_settings
 try:
-    from scripts.capture_historical_candles import _exchange_datetime, capture_historical_candles
+    from scripts import capture_historical_candles as _capture_module
 except ModuleNotFoundError as exc:
     if exc.name not in {"scripts", "scripts.capture_historical_candles"}:
         raise
-    from capture_historical_candles import _exchange_datetime, capture_historical_candles
+    import capture_historical_candles as _capture_module
+
+_exchange_datetime = _capture_module._exchange_datetime
+capture_historical_candles = _capture_module.capture_historical_candles
 
 
 def parse_args() -> argparse.Namespace:
