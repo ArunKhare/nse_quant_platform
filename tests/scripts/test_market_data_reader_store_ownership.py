@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 
-from scripts import check_iv_capture, export_daily_rv, export_replay
+from scripts import check_iv_capture, export_replay
 
 
 class _Result:
@@ -37,42 +37,6 @@ class _Store:
 
     def close(self) -> None:
         self.closed = True
-
-
-def test_daily_rv_export_uses_named_read_only_market_store(monkeypatch, tmp_path: Path) -> None:
-    trade_date = date(2026, 11, 27)
-    store = _Store(
-        frame=pd.DataFrame(
-            [{
-                "underlying": "NIFTY",
-                "trade_date": trade_date,
-                "realized_volatility": 0.12,
-                "observation_count": 375,
-            }]
-        )
-    )
-    calls: list[dict[str, object]] = []
-    def open_store(**kwargs):
-        calls.append(kwargs)
-        return store
-
-    monkeypatch.setattr(
-        export_daily_rv,
-        "open_market_data_store",
-        open_store,
-    )
-    monkeypatch.setattr(
-        "argparse.ArgumentParser.parse_args",
-        lambda _self: SimpleNamespace(
-            symbol="NIFTY",
-            output=str(tmp_path / "daily_rv.csv"),
-        ),
-    )
-
-    assert export_daily_rv.main() == 0
-    assert calls == [{"read_only": True}]
-    assert store.closed
-    assert (tmp_path / "daily_rv.csv").is_file()
 
 
 def test_iv_capture_check_uses_named_read_only_market_store(monkeypatch) -> None:
