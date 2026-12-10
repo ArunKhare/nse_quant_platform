@@ -4919,18 +4919,26 @@ class MedallionCaptureConsumer:
                                 "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                 missing_measurements,
                             )
-                        if conn.execute(
+                        source_receipt_count = conn.execute(
                             f"SELECT count(*) FROM {source_table} "
                             "WHERE snapshot_id IN (SELECT unnest(?))",
                             [source_ids],
-                        ).fetchone()[0] != len(source_file_values):
+                        ).fetchone()
+                        if (
+                            source_receipt_count is None
+                            or source_receipt_count[0] != len(source_file_values)
+                        ):
                             raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_COUNT_MISMATCH")
-                        if conn.execute(
+                        measurement_receipt_count = conn.execute(
                             f"SELECT count(*) FROM {measurement_table} "
                             "WHERE snapshot_id IN (SELECT unnest(?)) "
                             "AND measurement_name='spot.latest_feature.rv_1m_30'",
                             [source_ids],
-                        ).fetchone()[0] != len(measurement_values):
+                        ).fetchone()
+                        if (
+                            measurement_receipt_count is None
+                            or measurement_receipt_count[0] != len(measurement_values)
+                        ):
                             raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_COUNT_MISMATCH")
                         conn.execute("COMMIT")
                     except BaseException:
