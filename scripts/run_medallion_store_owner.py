@@ -27,8 +27,8 @@ class _Tee:
     def write(self, value: str) -> int:
         console_written = self.console.write(value)
         self.pending += value
-        while "\\n" in self.pending:
-            line, self.pending = self.pending.split("\\n", 1)
+        while "\n" in self.pending:
+            line, self.pending = self.pending.split("\n", 1)
             self._write_log_line(line)
         return console_written
 
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "event": "OWNER_STARTING",
                 "timestamp": _utc_now(),
-                "pid": __import__("os").getpid(),
+                "pid": os.getpid(),
                 "code_revision": args.code_revision,
                 "actor": args.actor,
                 "poll_seconds": args.poll_seconds,
