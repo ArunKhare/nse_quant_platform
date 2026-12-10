@@ -4563,6 +4563,66 @@ class MedallionCaptureConsumer:
             raise ValueError("CAPTURED_RV_SOURCE_EVENT_CONTRACT_MISMATCH")
         if not batch_key or len(batch_key) > 128:
             raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
+        expected_batch_key = (
+            "captured-rv-market-state-v1-"
+            + hashlib.sha256(input_artifact).hexdigest()
+        )
+        if batch_key != expected_batch_key:
+            raise ValueError("CAPTURED_RV_BATCH_KEY_SOURCE_MANIFEST_MISMATCH")
+        source_manifest = json.loads(input_artifact)
+        source_rows = source_manifest.get("source_files")
+        if (
+            source_manifest.get("schema_version")
+            != "captured-rv-market-state-source-manifest@1"
+            or source_manifest.get("snapshot_count") != source_snapshot_count
+            or source_manifest.get("measurement_count") != captured_measurement_count
+            or source_manifest.get("absent_measurement_count") != absent_measurement_count
+            or source_manifest.get("decision_eligibility_asserted") is not False
+            or not isinstance(source_rows, list)
+            or len(source_rows) != len(events)
+        ):
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_CONTRACT_MISMATCH")
+        source_snapshot_ids = [
+            str(item.get("snapshot_id"))
+            for item in source_rows
+            if isinstance(item, dict)
+        ]
+        if len(source_snapshot_ids) != len(source_rows) or len(set(source_snapshot_ids)) != len(events):
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_IDENTITY_MISMATCH")
+        source_statuses = [item.get("measurement_status") for item in source_rows]
+        if (
+            source_statuses.count("REPLAY_VERIFIED") != captured_measurement_count
+            or source_statuses.count("MISSING_CAPTURED_VALUE") != absent_measurement_count
+        ):
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_MEASUREMENT_COUNTS_MISMATCH")
+        source_rows_by_id = {
+            str(item["snapshot_id"]): item for item in source_rows
+        }
+        for event in events:
+            item = source_rows_by_id.get(event.source_record_id)
+            if (
+                item is None
+                or item.get("source_sha256") != event.payload_hash
+                or item.get("decision_eligibility_asserted") is not False
+                or item.get("measurement_name") != "spot.latest_feature.rv_1m_30"
+            ):
+                raise ValueError("CAPTURED_RV_EVENT_SOURCE_MANIFEST_BINDING_MISMATCH")
+            status = item.get("measurement_status")
+            value = item.get("measurement_value")
+            if status == "REPLAY_VERIFIED":
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                    or float(value) < 0
+                    or item.get("methodology_status") != "REPLAY_VERIFIED"
+                ):
+                    raise ValueError("CAPTURED_RV_MEASUREMENT_VALUE_INVALID")
+            elif status == "MISSING_CAPTURED_VALUE":
+                if value is not None or item.get("methodology_status") != "NO_CAPTURED_VALUE":
+                    raise ValueError("CAPTURED_RV_ABSENCE_RECORD_INVALID")
+            else:
+                raise ValueError("CAPTURED_RV_MEASUREMENT_STATUS_INVALID")
 
         plan = {
             "command": "migrate.captured_rv_market_state_snapshots@1",
@@ -4634,16 +4694,6 @@ class MedallionCaptureConsumer:
                     if receipt.inserted_variants + receipt.exact_retries != len(events):
                         raise ValueError("CAPTURED_RV_BRONZE_RECEIPT_COUNT_MISMATCH")
 
-                    source_manifest = json.loads(input_artifact)
-                    source_rows = source_manifest.get("source_files")
-                    if (
-                        source_manifest.get("schema_version")
-                        != "captured-rv-market-state-source-manifest@1"
-                        or source_manifest.get("decision_eligibility_asserted") is not False
-                        or not isinstance(source_rows, list)
-                        or len(source_rows) != len(events)
-                    ):
-                        raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_CONTRACT_MISMATCH")
                     batch_record = conn.execute(
                         f"SELECT job_id, committed_at FROM {store.object_name('ingest_batches')} "
                         "WHERE batch_key=?",
@@ -4859,6 +4909,10 @@ class MedallionCaptureConsumer:
                     **plan,
                     "job_id": job,
                     "receipt": asdict(receipt),
+                    "source_file_rows": len(source_file_values),
+                    "measurement_rows": len(measurement_values),
+                    "captured_measurement_rows": captured_measurement_count,
+                    "absent_measurement_rows": absent_measurement_count,
                     "status": "PASS",
                     "decision_eligibility_asserted": False,
                     "writer_cutover_authorized": False,
