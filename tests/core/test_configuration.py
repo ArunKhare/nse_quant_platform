@@ -168,6 +168,36 @@ def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
     ]
 
 
+def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("analytics:\\n  risk_free_rate: 0.07\\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "kite_api_key=test-kite-key\\n"
+        "kite_api_secret=test-kite-secret\\n"
+        "telegram_bot_token=test-telegram-token\\n"
+        "google_sheet_title=trading_journal\\n"
+        "risk_free_rate=0.08\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("KITE_API_KEY", raising=False)
+    monkeypatch.delenv("KITE_API_SECRET", raising=False)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("GOOGLE_SHEET_TITLE", raising=False)
+    monkeypatch.delenv("RISK_FREE_RATE", raising=False)
+
+    settings = load_settings(configured)
+
+    # Flat Kite credentials remain owned by the dedicated secret model.
+    assert settings.secrets.kite_api_key == "test-kite-key"
+    assert settings.secrets.kite_api_secret == "test-kite-secret"
+    # Unowned legacy flat keys cannot override the canonical analytics field.
+    assert settings.analytics.risk_free_rate == 0.07
+
+
 def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     configured = tmp_path / "deployment.yaml"
     configured.write_text("runtime:\n  stale_seconds: 42\n", encoding="utf-8")
