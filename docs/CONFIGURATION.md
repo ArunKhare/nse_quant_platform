@@ -71,6 +71,24 @@ in the untracked local `.env`; never copy actual values into the example.
 
 `native_surface_quack.enabled` is enabled in `config/settings.yaml`. The Medallion owner serves the separate authenticated loopback endpoint on port `8766`; configure `NATIVE_SURFACE_QUACK__TOKEN` in the untracked local `.env` before starting the owner and paper-loop reader. Keep the token identical at both ends. Do not put the token in YAML or commit it. This transport exposes only replay-verified native Black-76 IV30 receipts and does not grant decision eligibility or live-execution authority.
 
+### Quack authorization scope
+
+DuckDB's `quack_authorization_function` is global to the DuckDB instance,
+not scoped to an individual listener. The unified Medallion owner therefore
+installs one stable authorization macro containing the exact read-only SQL
+allowlist for all governed snapshot slots. Starting or restarting one listener
+cannot replace the policy with a narrower per-service callback and disable
+another listener.
+
+This is a shared authorization scope, not per-endpoint data isolation: a
+client authenticated to one listener can issue any query in the shared
+governed-snapshot allowlist. The allowlist does not authorize arbitrary SQL,
+Bronze/Silver table access, writes, or decision eligibility. If a future
+deployment requires service-specific query isolation, those services must run
+in separate DuckDB instances/processes with independent global authorization
+settings; separate ports or tokens on one instance do not provide that
+isolation.
+
 ## Medallion ingestion
 
 `medallion.ingestion.segment_prepare_workers` controls bounded segment
