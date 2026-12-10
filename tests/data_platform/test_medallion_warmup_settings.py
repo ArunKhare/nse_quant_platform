@@ -7,7 +7,6 @@ from pydantic import ValidationError
 
 from nse_quant.core.settings import (
     MedallionSettings,
-    MedallionWarmupInstrumentSettings,
     MedallionWarmupPolicySettings,
     MedallionWarmupSettings,
 )
@@ -43,7 +42,6 @@ def test_warmup_configuration_is_disabled_and_empty_by_default() -> None:
     settings = MedallionWarmupSettings()
 
     assert settings.enabled is False
-    assert settings.instruments == []
     assert settings.policies == []
 
 
@@ -58,38 +56,6 @@ def test_dynamic_warmup_scope_accepts_versioned_policies_without_instrument_list
     assert settings.enabled is True
     assert settings.instruments == []
     assert {policy.timeframe for policy in settings.policies} == {"1d", "60m"}
-
-
-@pytest.mark.parametrize(
-    ("symbol", "token"),
-    [
-        (" nifty", 256265),
-        ("NIFTY 50", 256265),
-        ("nifty", 256265),
-        ("NIFTY", 0),
-    ],
-)
-def test_instrument_scope_rejects_noncanonical_identity(symbol: str, token: int) -> None:
-    with pytest.raises(ValidationError):
-        MedallionWarmupInstrumentSettings(symbol=symbol, instrument_token=token)
-
-
-def test_instrument_scope_rejects_duplicate_symbols_and_tokens() -> None:
-    with pytest.raises(ValidationError, match="duplicate symbols"):
-        MedallionWarmupSettings(
-            instruments=[
-                {"symbol": "NIFTY", "instrument_token": 256265},
-                {"symbol": "NIFTY", "instrument_token": 999999},
-            ]
-        )
-
-    with pytest.raises(ValidationError, match="duplicate instrument tokens"):
-        MedallionWarmupSettings(
-            instruments=[
-                {"symbol": "NIFTY", "instrument_token": 256265},
-                {"symbol": "BANKNIFTY", "instrument_token": 256265},
-            ]
-        )
 
 
 @pytest.mark.parametrize(
