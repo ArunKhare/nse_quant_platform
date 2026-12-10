@@ -162,3 +162,24 @@ analytics setting.
 - Preserve fail-closed safety constraints. Live order execution remains
   prohibited in this milestone.
 - Never put credentials in YAML or commit a real `.env`.
+
+## Kite provider acquisition policy
+
+Kite REST acquisition controls are provider-owned under market_data.kite.
+They are loaded through the canonical settings loader and validated before
+runtime use. Process environment overrides use nested MARKET_DATA__KITE__...
+names; an explicit CLI value takes precedence over the configured polling cadence.
+
+| Setting | Default | Bounds / purpose |
+| --- | ---: | --- |
+| historical_request_min_interval_seconds | 0.34 | 0–60 seconds between historical REST requests |
+| historical_1m_chunk_days | 60 | 1–60 days per 1-minute historical request |
+| historical_day_chunk_days | 2000 | 1–2,000 days per daily historical request |
+| candle_poll_seconds | 60 | 30–3,600 seconds for live 1-minute poll cadence and close grace |
+
+The kite_stream --candle-poll-seconds argument is an explicit runtime
+override; when omitted, the typed configuration value is used. These settings
+control acquisition load and request partitioning only. They do not alter
+candle validation, source provenance, publication status, evidence readiness,
+decision eligibility, or execution authority. Higher timeframes remain derived
+from canonical 1-minute inputs according to the existing resampling contract.
