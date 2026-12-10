@@ -152,10 +152,17 @@ After stopping the continuous Medallion owner so the importer can acquire
 its exclusive lock, run the same command with `--execute`. Restart the
 owner after the importer exits. The importer uses the configured owner
 database and manifest root; it does not accept an arbitrary target database.
-A successful receipt must report 500 input events, zero conflict variants,
-492 captured measurements, 8 explicit absences, and
+A successful receipt must report 500 input events, 500 source-file rows,
+500 measurement rows (492 `REPLAY_VERIFIED`, 8
+`MISSING_CAPTURED_VALUE`), zero conflict variants, and
 `decision_eligibility_asserted=false`. Reruns use the deterministic batch
 identity and must be exact retries, not new source variants.
+
+Before planning or executing the import, run the focused migration tests and
+repository quality gates. The new focused tests are
+`tests/migration/test_captured_rv_market_state_bronze_migration.py` and
+`tests/data_platform/test_medallion_source_inventory.py`; full QA remains
+`ruff check`, `mypy`, and `pytest -q`.
 
 The import implementation and its focused tests are committed, but the local
 migration has not yet been executed. Bronze import/reconciliation remains
