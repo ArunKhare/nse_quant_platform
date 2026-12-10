@@ -168,7 +168,7 @@ analytics setting.
 `market_data.acquisition.max_in_flight_requests` is the shared concurrency
 ceiling for synchronous provider request/response calls. It defaults to 1 and
 is bounded from 1 through 16. The shared `ProviderRequestLimiter` is wired
-into the Kite REST adapter; additional provider adapters must use the same
+into all Kite REST request paths; additional provider adapters must use the same
 contract rather than introducing independent global concurrency settings.
 The live WebSocket connection is a long-lived streaming transport and is not
 counted as an in-flight request by this limiter.
@@ -188,14 +188,19 @@ that the shared acquisition layer cannot enforce.
 
 ## Kite provider acquisition policy
 
-Provider-neutral request admission is owned by market_data.acquisition. Provider-specific pacing, partitioning, authentication and transport lifecycle controls remain under market_data.kite.
-They are loaded through the canonical settings loader and validated before
+Provider-neutral request admission is owned by `market_data.acquisition`.
+Provider-specific pacing, partitioning, authentication and transport lifecycle
+controls remain under `market_data.kite`. They are loaded through the canonical settings loader and validated before
 runtime use. Process environment overrides use nested MARKET_DATA__KITE__...
 names; an explicit CLI value takes precedence over the configured polling cadence.
 
 | Setting | Default | Bounds / purpose |
 | --- | ---: | --- |
-| authentication_timeout_seconds | 10 | 1–120 seconds for Kite authentication HTTP and manual callback waits |\n| websocket_connect_timeout_seconds | 30 | 1–300 seconds for WebSocket connection establishment |\n| websocket_reconnect_max_tries | 50 | 0–1,000 reconnect attempts; zero disables reconnect attempts |\n| websocket_reconnect_max_delay_seconds | 60 | 1–300 seconds maximum reconnect delay |\n| historical_request_min_interval_seconds | 0.34 | 0–60 seconds between historical REST requests |
+| authentication_timeout_seconds | 10 | 1–120 seconds for Kite authentication HTTP and manual callback waits |
+| websocket_connect_timeout_seconds | 30 | 1–300 seconds for WebSocket connection establishment |
+| websocket_reconnect_max_tries | 50 | 0–1,000 reconnect attempts |
+| websocket_reconnect_max_delay_seconds | 60 | 1–300 seconds maximum reconnect delay |
+| historical_request_min_interval_seconds | 0.34 | 0–60 seconds between historical REST requests |
 | historical_1m_chunk_days | 60 | 1–60 days per 1-minute historical request |
 | historical_day_chunk_days | 2000 | 1–2,000 days per daily historical request |
 | candle_poll_seconds | 60 | 30–3,600 seconds for live 1-minute poll cadence and close grace |
