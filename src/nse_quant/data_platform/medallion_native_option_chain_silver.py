@@ -11,6 +11,7 @@ import json
 from datetime import UTC, date, datetime
 from typing import Any
 
+from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
@@ -36,6 +37,15 @@ def _canonical(value: object) -> bytes:
 
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+def _validate_revision_payload(payload: bytes) -> None:
+    """Enforce the configured per-revision size limit before Silver preparation."""
+    limit = get_settings().medallion.silver.max_revision_bytes
+    if len(payload) > limit:
+        raise ValueError(
+            f"NATIVE_OPTION_SILVER_REVISION_SIZE_LIMIT:{len(payload)}>{limit}"
+        )
 
 
 def _aware(value: object) -> datetime:
@@ -278,6 +288,7 @@ def normalize_native_option_chain_session(
         ):
             raise ValueError("NATIVE_OPTION_SILVER_BRONZE_EVENT_INVALID")
         payload = bytes(payload_value)
+        _validate_revision_payload(payload)
         try:
             decoded = replay_snapshot(payload, expected_snapshot_id=payload_hash)
         except (TypeError, ValueError) as exc:
