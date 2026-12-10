@@ -9,6 +9,7 @@ from nse_quant.market_data.kite_provider import (
     KiteMarketDataProvider,
 )
 
+
 class FakeKite:
     def __init__(
         self,
@@ -27,9 +28,11 @@ class FakeKite:
         self.calls.append(kwargs)
         return self._candles
 
+
 @pytest.fixture
 def settings():
     return get_settings()
+
 
 def test_resolves_nifty_index_token(settings) -> None:
     kite = FakeKite(
@@ -47,6 +50,7 @@ def test_resolves_nifty_index_token(settings) -> None:
 
     assert provider.resolve_spot_instrument_token("NIFTY") == 256265
 
+
 def test_resolves_stock_equity_token(settings) -> None:
     kite = FakeKite(
         instruments=[
@@ -62,6 +66,7 @@ def test_resolves_stock_equity_token(settings) -> None:
     provider = KiteMarketDataProvider(kite)
 
     assert provider.resolve_spot_instrument_token("RELIANCE") == 738561
+
 
 def test_rejects_ambiguous_equity(settings) -> None:
     kite = FakeKite(
@@ -86,6 +91,7 @@ def test_rejects_ambiguous_equity(settings) -> None:
 
     with pytest.raises(InstrumentResolutionError):
         provider.resolve_spot_instrument_token("RELIANCE")
+
 
 def test_get_historical_candles_uses_index_token(settings) -> None:
     candle = {
@@ -125,6 +131,8 @@ def test_get_historical_candles_uses_index_token(settings) -> None:
     assert candles[0]["interval"] == "1m"
     assert candles[0]["instrument_token"] == 256265
 
+
+
 def test_get_historical_candles_splits_requests_at_configured_provider_limit(
     settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -151,6 +159,7 @@ def test_get_historical_candles_splits_requests_at_configured_provider_limit(
     assert kite.calls[0]["to_date"] == start + timedelta(days=60) - timedelta(microseconds=1)
     assert kite.calls[1]["from_date"] == start + timedelta(days=60)
     assert kite.calls[1]["to_date"] == end
+
 
 def test_get_historical_daily_candles_uses_configured_day_chunk_limit(
     settings, monkeypatch: pytest.MonkeyPatch
