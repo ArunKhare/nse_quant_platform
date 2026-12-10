@@ -23,9 +23,11 @@ Medallion Bronze is enabled:
 python scripts/capture_daily_candles.py --symbol NIFTY --from 2023-10-18 --to 2026-12-08
 ```
 
-Use the actual historical range required by the instrument. Kite daily history is requested in bounded windows using
+Use the actual historical range required by the instrument. Kite daily history
+is requested in bounded windows using
 `market_data.kite.historical_day_chunk_days` (default 2,000 calendar days).
-The date bounds are inclusive and windows do not overlap. A successful run prints the durable capture session
+The date bounds are inclusive and windows do not overlap. A successful run
+prints the durable capture session
 ID and audit job ID. Keep the journal intact until the Medallion consumer has
 consumed and reconciled it.
 
