@@ -177,9 +177,12 @@ def prepare_import(
     recovery_audit: Path,
 ) -> tuple[tuple[BronzeEvent, ...], bytes, dict[str, Any]]:
     """Validate source coverage and produce deterministic immutable Bronze events."""
+    root = root.expanduser()
+    if root.is_symlink():
+        raise ValueError("CAPTURED_RV_SNAPSHOT_ROOT_MISSING_OR_UNSAFE")
     root = root.resolve()
     snapshot_dir = root / "snapshots"
-    if root.is_symlink() or not snapshot_dir.is_dir() or snapshot_dir.is_symlink():
+    if not snapshot_dir.is_dir() or snapshot_dir.is_symlink():
         raise ValueError("CAPTURED_RV_SNAPSHOT_ROOT_MISSING_OR_UNSAFE")
 
     replay_rows = _csv_rows(replay_audit)
