@@ -78,10 +78,12 @@ def test_default_inventory_scope_includes_all_retained_and_operational_source_fa
         "kite_capture_journal",
         "immutable_market_state_snapshots",
         "captured_rv",
-        "legacy_daily_rv_bronze",
-        "legacy_daily_rv_observations_bronze",
-        "legacy_underlying_iv_observations_bronze",
         "option_stream_historical_bronze",
         "native_iv30_bronze",
         "native_iv30_silver",
     }.issubset(set(DEFAULT_REQUIRED))
+    assert {
+        "legacy_daily_rv_bronze",
+        "legacy_daily_rv_observations_bronze",
+        "legacy_underlying_iv_observations_bronze",
+    }.isdisjoint(set(DEFAULT_REQUIRED))
