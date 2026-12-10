@@ -635,7 +635,7 @@ class MedallionCaptureConsumer:
                         if committed is not None:
                             pending.append((segment, None, committed))
                         else:
-                            future = executor.submit(
+                            prepare_future = executor.submit(
                                 self._prepare_segment_events,
                                 segment,
                                 session_id=session_id,
@@ -643,9 +643,9 @@ class MedallionCaptureConsumer:
                                 expected_source=session_source,
                                 expected_origin=session_origin,
                             )
-                            pending.append((segment, future, None))
+                            pending.append((segment, prepare_future, None))
                         next_segment += 1
-                    segment, future, committed = pending.popleft()
+                    segment, prepared_future, committed = pending.popleft()
                     segment_plan = {
                         "session_id": session_id,
                         "segment": segment.path.name,
@@ -671,9 +671,9 @@ class MedallionCaptureConsumer:
                             flush=True,
                         )
                     else:
-                        if future is None:
+                        if prepared_future is None:
                             raise RuntimeError("Capture segment preparation future is missing")
-                        raw, events = future.result()
+                        raw, events = prepared_future.result()
                         child = ledger.plan_job(
                             command_name="medallion.ingest_kite_segment@1",
                             actor_id=self.actor,
@@ -913,7 +913,7 @@ class MedallionCaptureConsumer:
                     continue
                 segments = verify_sealed_session(
                     session_dir,
-                    trusted_segment_receipt=lambda segment: self._committed_segment_receipt(
+                    trusted_segment_receipt=lambda segment, session_id=session_id: self._committed_segment_receipt(
                         conn,
                         session_id=session_id,
                         segment=segment,
