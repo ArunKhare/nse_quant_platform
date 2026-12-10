@@ -243,8 +243,7 @@ def test_process_environment_precedes_dotenv_and_yaml_without_exposing_secrets(
     configured = tmp_path / "deployment.yaml"
     configured.write_text("analytics:\n  risk_free_rate: 0.07\n", encoding="utf-8")
     (tmp_path / ".env").write_text(
-        "ANALYTICS__RISK_FREE_RATE=0.08\n"
-        "KITE_API_SECRET=dotenv-secret\n",
+        "ANALYTICS__RISK_FREE_RATE=0.08\nKITE_API_SECRET=dotenv-secret\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -435,7 +434,10 @@ def test_kite_acquisition_settings_load_from_yaml_and_environment(
     tmp_path: Path,
 ) -> None:
     configured = tmp_path / "deployment.yaml"
-    configured.write_text("market_data:\n  kite:\n    historical_1m_chunk_days: 45\n    candle_poll_seconds: 90\n", encoding="utf-8")
+    configured.write_text(
+        "market_data:\n  kite:\n    historical_1m_chunk_days: 45\n    candle_poll_seconds: 90\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("MARKET_DATA__KITE__CANDLE_POLL_SECONDS", "120")
 
     settings = load_settings(configured)
