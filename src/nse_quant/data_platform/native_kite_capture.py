@@ -19,8 +19,9 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
+from collections.abc import Callable
 from threading import Event, Lock, Thread
-from typing import Any, BinaryIO, Callable
+from typing import Any, BinaryIO
 
 
 def file_hash(path: Path) -> str:
@@ -714,7 +715,7 @@ def verify_sealed_session(
             and type(final.get("acknowledgement_count")) is int
             and len(acknowledgement_files) == final.get("acknowledgement_count")
         )
-        if acknowledgements_preserved:
+        if acknowledgements_preserved and acknowledgement_manifest_root is not None:
             for ack_path in acknowledgement_files:
                 if ack_path.is_symlink():
                     acknowledgements_preserved = False
