@@ -94,9 +94,15 @@ def test_provider_fetches_result_and_matching_notice_and_preserves_original_resp
       </body></html>
     """
     pages = {archive_url: archive, result_url: result_page, notice_url: notice_page}
-    monkeypatch.setattr(provider, "_fetch", lambda url: pages[url])
+    fetch_options = []
+
+    def fake_fetch(url, *, timeout_seconds, request_limiter):
+        fetch_options.append((timeout_seconds, request_limiter))
+        return pages[url]
+
+    monkeypatch.setattr(provider, "_fetch", fake_fetch)
     captured_at = datetime(2026, 11, 25, 3, 0, tzinfo=UTC)
-    adapter = provider.RBI91DayTBillAuctionProvider(clock=lambda: captured_at)
+    adapter = provider.RBI91DayTBillAuctionProvider(clock=lambda: captured_at, timeout_seconds=7)
 
     records = adapter.fetch_reference_data(
         "risk_free_rate_proxy",
@@ -114,3 +120,5 @@ def test_provider_fetches_result_and_matching_notice_and_preserves_original_resp
     assert payload["auction_notice_release_id"] == "2026-2027/1536"
     assert records[0].source_available_at == captured_at
     assert records[0].received_at == captured_at
+    assert len(fetch_options) == 3
+    assert all(timeout == 7 for timeout, _limiter in fetch_options)
