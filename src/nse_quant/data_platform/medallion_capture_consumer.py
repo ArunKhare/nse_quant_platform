@@ -487,6 +487,20 @@ class MedallionCaptureConsumer:
             code_revision=self.code_revision,
             config_hash=_INGEST_CONFIG_HASH,
         )
+        print(
+            json.dumps(
+                {
+                    "event": "CAPTURE_SESSION_INGESTION_STARTED",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "session_id": session_id,
+                    "source": session_source,
+                    "segment_count": len(segments),
+                    "record_count": sum(item.records for item in segments),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
         receipts: list[dict[str, object]] = []
         with ledger.execution(parent):
             # Prepare at most N immutable segments concurrently. Futures are
@@ -535,11 +549,42 @@ class MedallionCaptureConsumer:
                     )
                     with ledger.execution(child):
                         batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+                        segment_started = time.monotonic()
+                        print(
+                            json.dumps(
+                                {
+                                    "event": "CAPTURE_SEGMENT_INGESTION_STARTED",
+                                    "timestamp": datetime.now(UTC).isoformat(),
+                                    "session_id": session_id,
+                                    "segment": segment.path.name,
+                                    "records": len(events),
+                                    "payload_bytes": len(raw),
+                                },
+                                sort_keys=True,
+                            ),
+                            flush=True,
+                        )
                         receipt = store.append_batch(
                             events,
                             batch_key=batch_key,
                             input_artifact=raw,
                             job_id=child,
+                        )
+                        print(
+                            json.dumps(
+                                {
+                                    "event": "CAPTURE_SEGMENT_INGESTED",
+                                    "timestamp": datetime.now(UTC).isoformat(),
+                                    "session_id": session_id,
+                                    "segment": segment.path.name,
+                                    "inserted": receipt.inserted_variants,
+                                    "exact_retries": receipt.exact_retries,
+                                    "conflicts": receipt.conflict_variants,
+                                    "elapsed_seconds": round(time.monotonic() - segment_started, 3),
+                                },
+                                sort_keys=True,
+                            ),
+                            flush=True,
                         )
                         session_item: dict[str, object] = {
                             "child_job_id": child,
