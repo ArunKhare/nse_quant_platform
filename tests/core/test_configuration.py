@@ -70,10 +70,7 @@ def test_min_iv_rank_defaults_to_global(test_settings):
     profile = test_settings.strategies["iron_condor_monitor"]
     profile.min_iv_rank = None
 
-    assert (
-        test_settings.get_effective_min_iv_rank("iron_condor_monitor")
-        == test_settings.analytics.min_iv_rank
-    )
+    assert test_settings.get_effective_min_iv_rank("iron_condor_monitor") == test_settings.analytics.min_iv_rank
 
 
 def test_min_iv_rank_strategy_override_wins(test_settings):
@@ -171,7 +168,6 @@ def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
     ]
 
 
-
 def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     configured = tmp_path / "deployment.yaml"
     configured.write_text("runtime:\n  stale_seconds: 42\n", encoding="utf-8")
@@ -201,9 +197,7 @@ def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
 
     for invalid in (0, 9, True, 2.5):
         with pytest.raises(ValueError):
-            MedallionIngestionSettings.model_validate(
-                {"segment_prepare_workers": invalid}
-            )
+            MedallionIngestionSettings.model_validate({"segment_prepare_workers": invalid})
 
 
 def test_medallion_payload_limits_are_bounded_and_overridable() -> None:
@@ -227,7 +221,14 @@ def test_medallion_payload_limits_are_bounded_and_overridable() -> None:
 
     with pytest.raises(ValueError, match="max_batch_payload_bytes"):
         Settings.model_validate(
-            {"medallion": {"bronze": {"max_payload_bytes": 8 * 1024 * 1024, "max_batch_payload_bytes": 4 * 1024 * 1024}}}
+            {
+                "medallion": {
+                    "bronze": {
+                        "max_payload_bytes": 8 * 1024 * 1024,
+                        "max_batch_payload_bytes": 4 * 1024 * 1024,
+                    }
+                }
+            }
         )
     with pytest.raises(ValueError):
         Settings.model_validate({"medallion": {"bronze": {"max_payload_bytes": 65 * 1024 * 1024}}})

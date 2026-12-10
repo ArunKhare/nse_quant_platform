@@ -20,7 +20,6 @@ from typing import Any
 import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.option_stream_silver import SILVER_DDL, ensure_silver
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.live_option_stream_bronze import (
     COMMAND as LIVE_BRONZE_COMMAND,
@@ -33,13 +32,13 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     json_safe,
     sha,
 )
+from nse_quant.data_platform.option_stream_silver import ensure_silver
 
 SILVER_COMMAND = "normalize.option_stream_silver@2"
 SILVER_VERSION = "option-stream-silver@2"
 BRONZE_PAYLOAD_FORMAT = "legacy-option-stream-snapshot@1"
 LIVE_BRONZE_PAYLOAD_FORMAT = "live-option-stream-snapshot@2"
 LIVE_BRONZE_SOURCE = "kite_live_option_stream"
-
 
 
 def bronze_snapshot_ids(

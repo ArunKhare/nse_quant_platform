@@ -7,10 +7,10 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from nse_quant.core.trading_calendar import NSETradingCalendar
-from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.core.settings import Settings
+from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_native_option_chain_silver
+from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.data_platform.native_option_chain_snapshot import VERSION, make_snapshot
@@ -84,7 +84,7 @@ def _native_session(journal_root: Path, session_id: str) -> None:
                         "exchange_ts": AT.isoformat(),
                         "trade_ts": None,
                         "received_at": AT.isoformat(),
-                    }
+                    },
                 ],
             },
         )
@@ -114,9 +114,7 @@ def _consumer(tmp_path: Path, journal_root: Path) -> MedallionCaptureConsumer:
 
 
 def test_native_option_chain_silver_enforces_configured_revision_limit(monkeypatch) -> None:
-    settings = Settings.model_validate(
-        {"medallion": {"silver": {"max_revision_bytes": 8}}}
-    )
+    settings = Settings.model_validate({"medallion": {"silver": {"max_revision_bytes": 8}}})
     monkeypatch.setattr(
         medallion_native_option_chain_silver,
         "get_settings",
@@ -211,8 +209,7 @@ def test_native_option_chain_is_normalized_from_exact_unified_bronze(tmp_path: P
             "'silver.native_option_quotes') AND contract_version='2'"
         ).fetchone() == (2,)
         assert conn.execute(
-            "SELECT count(*) FROM medallion_audit.jobs "
-            "WHERE command_name='medallion.normalize_native_option_chain@2'"
+            "SELECT count(*) FROM medallion_audit.jobs WHERE command_name='medallion.normalize_native_option_chain@2'"
         ).fetchone() == (1,)
 
     # A fresh owner process recognizes the durable Silver session receipt and
