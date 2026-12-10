@@ -34,6 +34,11 @@ def _sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _has_symlink_component(path: Path) -> bool:
+    candidate = path.expanduser()
+    return any(part.is_symlink() for part in (candidate, *candidate.parents))
+
+
 def _sha256_file(path: Path) -> tuple[str, int, int]:
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"CAPTURED_RV_SOURCE_FILE_MISSING_OR_UNSAFE:{path}")
@@ -77,7 +82,10 @@ def _resolve_inside(root: Path, value: object, field: str) -> Path:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"CAPTURED_RV_{field.upper()}_PATH_MISSING")
     candidate = Path(value)
-    resolved = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+    raw_path = candidate if candidate.is_absolute() else root / candidate
+    if _has_symlink_component(raw_path):
+        raise ValueError(f"CAPTURED_RV_{field.upper()}_PATH_SYMLINK")
+    resolved = raw_path.resolve()
     try:
         resolved.relative_to(root.resolve())
     except ValueError as exc:
@@ -148,7 +156,7 @@ def _verify_history_manifest(
 
 
 def _csv_rows(path: Path) -> dict[str, dict[str, str]]:
-    if path.is_symlink() or not path.is_file():
+    if _has_symlink_component(path) or not path.is_file():
         raise ValueError(f"CAPTURED_RV_AUDIT_FILE_MISSING_OR_UNSAFE:{path}")
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -178,7 +186,7 @@ def prepare_import(
 ) -> tuple[tuple[BronzeEvent, ...], bytes, dict[str, Any]]:
     """Validate source coverage and produce deterministic immutable Bronze events."""
     root = root.expanduser()
-    if root.is_symlink():
+    if _has_symlink_component(root):
         raise ValueError("CAPTURED_RV_SNAPSHOT_ROOT_MISSING_OR_UNSAFE")
     root = root.resolve()
     snapshot_dir = root / "snapshots"
@@ -348,8 +356,8 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("--code-revision must be a lowercase 40-character Git SHA")
     output = args.output.expanduser()
-    if output.is_symlink():
-        parser.error("Output must not be a symlink")
+    if _has_symlink_component(output):
+        parser.error("Output must not traverse symlink components")
 
     events, artifact, summary = prepare_import(
         root=args.root.expanduser(),
