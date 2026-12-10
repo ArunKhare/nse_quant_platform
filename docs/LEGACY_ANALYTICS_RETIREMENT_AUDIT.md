@@ -1,8 +1,8 @@
 # Legacy analytics retirement audit
 
 **Audit date:** 2026-12-10  
-**Inspected branch:** `feat/medallion-feature-store`  
-**Inspected head:** `78880f8fa39e8f464d51e07b4071b7488cc918cf`  
+**Inspected branch:** `chore/legacy-analytics-retirement-20261210`  
+**Inspected head:** `21462c7f871e0c9be921f01f36a28d94f81ab876`  
 **Disposition:** Staged retirement record. The legacy-derived daily-RV and underlying-IV adapters and adapter-only tests are retired in PR #19; source databases and source rows remain untouched.
 
 ## 1. Retirement rule
@@ -37,7 +37,6 @@ These modules implement calculations or research publication over retained legac
 | `src/nse_quant/data_platform/legacy_market_gold.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold codec and test. |
 | `src/nse_quant/data_platform/legacy_market_gold_features.py` | `tests/data_platform/test_legacy_market_gold_features.py` | Delete legacy price-geometry kernel and test. |
 | `src/nse_quant/data_platform/legacy_market_gold_store.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold persistence. |
-| `src/nse_quant/data_platform/legacy_market_gold_bundle.py` | No dedicated bundle test found in the inspected test tree. | Delete obsolete multi-family legacy Gold bundle. |
 | `src/nse_quant/data_platform/legacy_market_publication.py` | No dedicated publication test found in the inspected test tree. | Delete legacy research publication adapter. |
 | `src/nse_quant/data_platform/legacy_market_publication_admission.py` | No dedicated admission test found in the inspected test tree. | Delete legacy research admission adapter. |
 | `src/nse_quant/data_platform/legacy_candle_returns.py` | `tests/data_platform/test_legacy_candle_returns.py` | Delete legacy adjacent-candle feature kernel and test. |
@@ -48,8 +47,6 @@ These modules implement calculations or research publication over retained legac
 | `src/nse_quant/data_platform/legacy_window_publication.py` | No dedicated publication test found in the inspected test tree. | Delete legacy return-window publication. |
 | `src/nse_quant/data_platform/legacy_window_admission.py` | No dedicated admission test found in the inspected test tree. | Delete legacy return-window admission. |
 | `src/nse_quant/data_platform/legacy_spot_candles_gold.py` | `tests/data_platform/test_legacy_spot_candles_gold.py` | Delete legacy spot-candle Gold projection and test. |
-
-**Observed broken dependency:** `legacy_market_gold_bundle.py` imports `legacy_spot_features_gold` and `legacy_market_regimes_gold`, but neither module exists in the inspected branch tree. Its import chain also feeds `legacy_market_publication.py`, which is imported by the legacy return-store/publication chain. This is strong evidence that the old bundle/publication path is not a viable target runtime. It is not, by itself, proof that no external script imports the module.
 
 ### 3.2 Legacy-derived RV and underlying-IV preservation packages — retired
 
@@ -77,9 +74,12 @@ source databases, snapshots, manifests and audit artifacts are not deleted.
 The captured-RV market-state snapshot importer and its 492 replay-verified
 measurements plus eight explicit absences remain separate and in scope.
 
-Also reviewed `legacy_spot_features.py`; it remains a separate candidate
-until its retained reader/call-site dependencies are verified.
-## 4. Preserve source and operational evidence
+The stale `native_strategy_input_coverage_silver.py` bridge was removed in the repair tranche: it imported retired daily-RV/underlying-IV Silver adapters and a non-existent legacy spot-features Silver reader. No replacement pin is inferred from those legacy inputs. Native coverage remains fail-closed until a source-backed native reader contract is implemented and verified. `legacy_spot_features.py` remains a separate candidate pending exact call-site verification.
+## 4. PR #19 repair tranche
+
+The repair tranche extracts shared validation and audit-metadata helpers from the retired daily-RV Bronze adapter into `legacy_bronze_common.py`. Eleven retained operational/provider Bronze adapters now import this neutral module and pass their own codec rejection type, preserving fail-closed error codes. The retired daily-RV and underlying-IV adapters are not restored. The daily-RV build/export rows were removed from `scripts/README.md`; the obsolete daily-RV export test/import was removed while IV-capture and replay-export tests remain. Ruff import ordering and the inventory contract type-narrowing issue were corrected. Full Windows checkout QA remains required before merge.
+
+## 5. Preserve source and operational evidence
 
 The following source-preservation and operational-history areas are not in the derived-analytics deletion set:
 
@@ -90,7 +90,7 @@ The following source-preservation and operational-history areas are not in the d
 - `legacy_silver_common.py` while any retained source-preservation adapter still imports it.
 - Quarantined compatibility entrypoint stubs until external callers/runbooks are retired.
 
-## 5. Documentation and inventory changes required with the deletion tranche
+## 6. Documentation and inventory changes required with the deletion tranche
 
 1. Update `docs/MD02_COMPLETION_TRANCHE.md`: legacy daily-RV and underlying-IV SQL snapshots are explicit exclusions, not target Bronze migration families. Keep their inventory disposition as `EXCLUDED_LEGACY_DERIVED_OUTPUT`.
 2. Update `scripts/migration/inventory_medallion_sources.py` and its tests so these families can be recorded as excluded without making the required target migration scope depend on them.
@@ -98,7 +98,7 @@ The following source-preservation and operational-history areas are not in the d
 4. Keep the captured-RV import contract and its exact source lineage; do not confuse it with daily-RV table snapshots.
 5. Retain immutable source files and reports. No automatic deletion of source databases, sidecars, manifests, journals, Parquet files or runtime logs.
 
-## 6. Required pre-delete checks
+## 7. Required pre-delete checks
 
 The repository connector's code-search endpoint did not return indexed code matches during this inspection. The following must be run against the exact checkout before applying the deletion manifest:
 
@@ -119,8 +119,8 @@ git diff --check
 
 Do not delete a candidate if the grep reveals a retained migration, external CLI, audit, or test dependency. Split mixed tests instead of removing provider-candle coverage with legacy-derived RV assertions.
 
-## 7. Acceptance boundary
+## 8. Acceptance boundary
 
 This audit authorizes planning and review of the listed code retirement only. It does not authorize deleting legacy source data, retiring Kite capture/market-state handoff, removing the Medallion compatibility importer, cutting over operational writers, enabling decision eligibility, or live execution.
 
-The broken `legacy_market_gold_bundle.py` was removed in PR #17. The remaining legacy Gold/return-window/publication candidates are still subject to independent call-site and replacement-contract verification. The legacy-derived daily-RV/underlying-IV adapter packages are retired in PR #19.
+The remaining legacy Gold/return-window/publication candidates are still subject to independent call-site and replacement-contract verification. The legacy-derived daily-RV/underlying-IV adapter packages are retired in PR #19.
