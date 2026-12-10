@@ -54,8 +54,8 @@ def chunk_bounds(
     end: datetime,
     max_days: int,
 ) -> list[tuple[datetime, datetime]]:
-    if end <= start:
-        raise ValueError("--to must be later than --from")
+    if end <= start or type(max_days) is not int or max_days <= 0:
+        raise ValueError("historical backfill range and chunk size must be positive")
 
     chunks: list[tuple[datetime, datetime]] = []
     cursor = start
