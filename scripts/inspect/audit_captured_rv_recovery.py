@@ -440,7 +440,7 @@ def main() -> int:
     print(f"Market-data database: {database_path}")
     print(f"Snapshots to recover: {len(insufficient_rows)}")
     print("Database access     : read-only")
-    print("Replay contract     : 51 completed closes / 50 simple returns")
+    print("Replay contract     : up to 51 completed closes; minimum 3 closes / 2 returns")
     print()
 
     # Do not create or migrate any tables. This connection is read-only.
