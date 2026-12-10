@@ -190,9 +190,18 @@ def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("KITE_API_KEY", raising=False)
-    monkeypatch.delenv("KITE_API_SECRET", raising=False)
-    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    for name in (
+        "KITE_API_KEY",
+        "KITE_API_SECRET",
+        "KITE_USER_ID",
+        "KITE_PASSWORD",
+        "KITE_TOTP_SECRET",
+        "KITE_AUTH_MODE",
+        "KITE_REDIRECT_URI",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     monkeypatch.delenv("GOOGLE_SHEET_TITLE", raising=False)
     monkeypatch.delenv("GOOGLE_CREDS_FILE", raising=False)
