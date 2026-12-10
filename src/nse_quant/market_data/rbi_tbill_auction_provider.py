@@ -78,13 +78,12 @@ def _fetch(
         raise ValueError("RBI_TBILL_PROVIDER_URL_NOT_OFFICIAL")
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
     with request_limiter:
-        response_context = urlopen(request, timeout=timeout_seconds)
-    with response_context as response:
-        final_url = response.geturl()
-        final = urlparse(final_url)
-        if final.scheme != "https" or final.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
-            raise ValueError("RBI_TBILL_PROVIDER_REDIRECT_NOT_OFFICIAL")
-        raw = response.read(MAX_HTTP_BYTES + 1)
+        with urlopen(request, timeout=timeout_seconds) as response:
+            final_url = response.geturl()
+            final = urlparse(final_url)
+            if final.scheme != "https" or final.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
+                raise ValueError("RBI_TBILL_PROVIDER_REDIRECT_NOT_OFFICIAL")
+            raw = response.read(MAX_HTTP_BYTES + 1)
     if not raw or len(raw) > MAX_HTTP_BYTES:
         raise ValueError("RBI_TBILL_PROVIDER_RESPONSE_BOUND")
     return raw
