@@ -857,7 +857,16 @@ class MedallionCaptureConsumer:
                     if native_silver.get("status") != "FAILED":
                         self._completed_session_ids.add(session_id)
                     continue
-                segments = verify_sealed_session(session_dir)
+                segments = verify_sealed_session(
+                    session_dir,
+                    trusted_segment_receipt=lambda segment: self._committed_segment_receipt(
+                        conn,
+                        session_id=session_id,
+                        segment=segment,
+                    )
+                    is not None,
+                    acknowledgement_manifest_root=manifests.root,
+                )
                 if not segments:
                     outcomes.append({"status": "EMPTY_SESSION", "session": session_dir.name})
                     continue
