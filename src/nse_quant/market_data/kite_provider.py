@@ -12,7 +12,7 @@ from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
-from nse_quant.market_data.acquisition import ProviderRequestLimiter
+from nse_quant.market_data.acquisition import get_shared_provider_request_limiter
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.provider_registry import ProviderCapability, kite_market_data_capabilities
 
@@ -29,7 +29,7 @@ class KiteMarketDataProvider:
         configured_intervals = getattr(market_data_settings, "candle_intervals", {})
         self._capabilities = kite_market_data_capabilities(tuple(sorted(configured_intervals)))
         self.kite = kite
-        self._request_limiter = ProviderRequestLimiter(
+        self._request_limiter = get_shared_provider_request_limiter(
             self.settings.market_data.acquisition.max_in_flight_requests
         )
         self.underlying = underlying or self.settings.universe.underlying
