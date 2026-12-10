@@ -460,7 +460,13 @@ class MedallionCaptureConsumer:
         session_id: str,
         segment: VerifiedSegment,
     ) -> tuple[str, BronzeReceipt] | None:
-        """Return a validated durable receipt for an already committed segment."""
+        """Return a validated durable receipt for an already committed segment.
+
+        A segment is skipped only when the exact session/name/checksum batch has
+        a matching Bronze artifact, internally consistent batch counts, matching
+        first-write rows, and a successful audit job. Interrupted or incomplete
+        audit transitions fall back to append_batch's full fingerprint check.
+        """
         batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
         prefix = f"kite:{session_id}:{segment.path.name}:"
         batches = qualified_bronze_name(conn, "ingest_batches")
@@ -542,6 +548,9 @@ class MedallionCaptureConsumer:
         ).fetchone()
         if audit is None or audit[0] != "medallion.ingest_kite_segment@1" or audit[1] != expected_scope:
             raise CaptureFailure("CAPTURE_SEGMENT_AUDIT_RECEIPT_INVALID")
+        # A crash between the Bronze transaction and the audit SUCCEEDED
+        # transition is recoverable: replay through append_batch, which verifies
+        # the full event fingerprint before returning an exact retry.
         if audit[2] != "SUCCEEDED":
             return None
         return job_id, BronzeReceipt(
@@ -635,7 +644,7 @@ class MedallionCaptureConsumer:
                         if committed is not None:
                             pending.append((segment, None, committed))
                         else:
-                            prepare_future = executor.submit(
+                            preparation = executor.submit(
                                 self._prepare_segment_events,
                                 segment,
                                 session_id=session_id,
@@ -643,9 +652,9 @@ class MedallionCaptureConsumer:
                                 expected_source=session_source,
                                 expected_origin=session_origin,
                             )
-                            pending.append((segment, prepare_future, None))
+                            pending.append((segment, preparation, None))
                         next_segment += 1
-                    segment, prepared_future, committed = pending.popleft()
+                    segment, pending_future, committed = pending.popleft()
                     segment_plan = {
                         "session_id": session_id,
                         "segment": segment.path.name,
@@ -655,25 +664,10 @@ class MedallionCaptureConsumer:
                     manifests.put(segment_bytes)
                     if committed is not None:
                         child, receipt = committed
-                        print(
-                            json.dumps(
-                                {
-                                    "event": "CAPTURE_SEGMENT_RECEIPT_REUSED",
-                                    "timestamp": datetime.now(UTC).isoformat(),
-                                    "session_id": session_id,
-                                    "segment": segment.path.name,
-                                    "inserted": receipt.inserted_variants,
-                                    "exact_retries": receipt.exact_retries,
-                                    "conflicts": receipt.conflict_variants,
-                                },
-                                sort_keys=True,
-                            ),
-                            flush=True,
-                        )
                     else:
-                        if prepared_future is None:
+                        if pending_future is None:
                             raise RuntimeError("Capture segment preparation future is missing")
-                        raw, events = prepared_future.result()
+                        raw, events = pending_future.result()
                         child = ledger.plan_job(
                             command_name="medallion.ingest_kite_segment@1",
                             actor_id=self.actor,
@@ -684,42 +678,11 @@ class MedallionCaptureConsumer:
                         )
                         with ledger.execution(child):
                             batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
-                            segment_started = time.monotonic()
-                            print(
-                                json.dumps(
-                                    {
-                                        "event": "CAPTURE_SEGMENT_INGESTION_STARTED",
-                                        "timestamp": datetime.now(UTC).isoformat(),
-                                        "session_id": session_id,
-                                        "segment": segment.path.name,
-                                        "records": len(events),
-                                        "payload_bytes": len(raw),
-                                    },
-                                    sort_keys=True,
-                                ),
-                                flush=True,
-                            )
                             receipt = store.append_batch(
                                 events,
                                 batch_key=batch_key,
                                 input_artifact=raw,
                                 job_id=child,
-                            )
-                            print(
-                                json.dumps(
-                                    {
-                                        "event": "CAPTURE_SEGMENT_INGESTED",
-                                        "timestamp": datetime.now(UTC).isoformat(),
-                                        "session_id": session_id,
-                                        "segment": segment.path.name,
-                                        "inserted": receipt.inserted_variants,
-                                        "exact_retries": receipt.exact_retries,
-                                        "conflicts": receipt.conflict_variants,
-                                        "elapsed_seconds": round(time.monotonic() - segment_started, 3),
-                                    },
-                                    sort_keys=True,
-                                ),
-                                flush=True,
                             )
                     session_item: dict[str, object] = {
                         "child_job_id": child,
@@ -913,12 +876,14 @@ class MedallionCaptureConsumer:
                     continue
                 segments = verify_sealed_session(
                     session_dir,
-                    trusted_segment_receipt=lambda segment, session_id=session_id: self._committed_segment_receipt(
-                        conn,
-                        session_id=session_id,
-                        segment=segment,
-                    )
-                    is not None,
+                    trusted_segment_receipt=lambda segment, session_id=session_id: (
+                        self._committed_segment_receipt(
+                            conn,
+                            session_id=session_id,
+                            segment=segment,
+                        )
+                        is not None
+                    ),
                     acknowledgement_manifest_root=manifests.root,
                 )
                 if not segments:
@@ -1692,9 +1657,7 @@ class MedallionCaptureConsumer:
             raise RuntimeError("REFERENCE_SILVER_MUST_USE_UNIFIED_OWNER_DATABASE")
         if owner_connection is None:
             raise RuntimeError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
-        rbi_reference_pipeline.initialize_rbi_reference_silver(
-            owner_connection, allow_shared_catalog=True
-        )
+        rbi_reference_pipeline.initialize_rbi_reference_silver(owner_connection, allow_shared_catalog=True)
         return owner_connection
 
     def _run_institutional_regime_gold_cycle(
@@ -4754,17 +4717,13 @@ class MedallionCaptureConsumer:
             raise ValueError("CAPTURED_RV_SNAPSHOT_PAYLOAD_BYTE_BOUND")
         if not batch_key or len(batch_key) > 128:
             raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
-        expected_batch_key = (
-            "captured-rv-market-state-v1-"
-            + hashlib.sha256(input_artifact).hexdigest()
-        )
+        expected_batch_key = "captured-rv-market-state-v1-" + hashlib.sha256(input_artifact).hexdigest()
         if batch_key != expected_batch_key:
             raise ValueError("CAPTURED_RV_BATCH_KEY_SOURCE_MANIFEST_MISMATCH")
         source_manifest = json.loads(input_artifact)
         source_rows = source_manifest.get("source_files")
         if (
-            source_manifest.get("schema_version")
-            != "captured-rv-market-state-source-manifest@1"
+            source_manifest.get("schema_version") != "captured-rv-market-state-source-manifest@1"
             or source_manifest.get("snapshot_count") != source_snapshot_count
             or source_manifest.get("measurement_count") != captured_measurement_count
             or source_manifest.get("absent_measurement_count") != absent_measurement_count
@@ -4773,11 +4732,7 @@ class MedallionCaptureConsumer:
             or len(source_rows) != len(events)
         ):
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_CONTRACT_MISMATCH")
-        source_snapshot_ids = [
-            str(item.get("snapshot_id"))
-            for item in source_rows
-            if isinstance(item, dict)
-        ]
+        source_snapshot_ids = [str(item.get("snapshot_id")) for item in source_rows if isinstance(item, dict)]
         if len(source_snapshot_ids) != len(source_rows) or len(set(source_snapshot_ids)) != len(events):
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_IDENTITY_MISMATCH")
         source_statuses = [item.get("measurement_status") for item in source_rows]
@@ -4786,9 +4741,7 @@ class MedallionCaptureConsumer:
             or source_statuses.count("MISSING_CAPTURED_VALUE") != absent_measurement_count
         ):
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_MEASUREMENT_COUNTS_MISMATCH")
-        source_rows_by_id = {
-            str(item["snapshot_id"]): item for item in source_rows
-        }
+        source_rows_by_id = {str(item["snapshot_id"]): item for item in source_rows}
         for event in events:
             item = source_rows_by_id.get(event.source_record_id)
             if (
@@ -4811,11 +4764,7 @@ class MedallionCaptureConsumer:
             ):
                 raise ValueError("CAPTURED_RV_EVENT_PAYLOAD_IDENTITY_MISMATCH")
             spot_document = source_document.get("spot") or {}
-            feature_document = (
-                spot_document.get("latest_feature") or {}
-                if isinstance(spot_document, dict)
-                else {}
-            )
+            feature_document = spot_document.get("latest_feature") or {} if isinstance(spot_document, dict) else {}
             if not isinstance(feature_document, dict):
                 raise ValueError("CAPTURED_RV_EVENT_FEATURE_INVALID")
             payload_rv = feature_document.get("rv_1m_30")
@@ -4836,11 +4785,7 @@ class MedallionCaptureConsumer:
                 ):
                     raise ValueError("CAPTURED_RV_MEASUREMENT_VALUE_INVALID")
             elif status == "MISSING_CAPTURED_VALUE":
-                if (
-                    value is not None
-                    or payload_rv is not None
-                    or item.get("methodology_status") != "NO_CAPTURED_VALUE"
-                ):
+                if value is not None or payload_rv is not None or item.get("methodology_status") != "NO_CAPTURED_VALUE":
                     raise ValueError("CAPTURED_RV_ABSENCE_RECORD_INVALID")
             else:
                 raise ValueError("CAPTURED_RV_MEASUREMENT_STATUS_INVALID")
@@ -4889,9 +4834,7 @@ class MedallionCaptureConsumer:
                         f"SELECT envelope_hash FROM {variants} WHERE capture_event_id=?",
                         [event.capture_event_id],
                     ).fetchall()
-                    if len(existing) > 1 or (
-                        existing and existing[0][0] != event.envelope_hash
-                    ):
+                    if len(existing) > 1 or (existing and existing[0][0] != event.envelope_hash):
                         raise ValueError("CAPTURED_RV_EXISTING_SOURCE_EVENT_CONFLICT")
                 job = ledger.plan_job(
                     command_name="migrate.captured_rv_market_state_snapshots@1",
@@ -4918,17 +4861,14 @@ class MedallionCaptureConsumer:
                         raise ValueError("CAPTURED_RV_BRONZE_RECEIPT_COUNT_MISMATCH")
 
                     batch_record = conn.execute(
-                        f"SELECT job_id, committed_at FROM {store.object_name('ingest_batches')} "
-                        "WHERE batch_key=?",
+                        f"SELECT job_id, committed_at FROM {store.object_name('ingest_batches')} WHERE batch_key=?",
                         [batch_key],
                     ).fetchone()
                     if batch_record is None:
                         raise ValueError("CAPTURED_RV_BRONZE_BATCH_RECEIPT_MISSING")
                     first_job_id = str(batch_record[0])
                     imported_at = batch_record[1]
-                    events_by_snapshot = {
-                        event.source_record_id: event for event in events
-                    }
+                    events_by_snapshot = {event.source_record_id: event for event in events}
                     if len(events_by_snapshot) != len(events):
                         raise ValueError("CAPTURED_RV_DUPLICATE_SNAPSHOT_ID")
 
@@ -4974,28 +4914,43 @@ class MedallionCaptureConsumer:
                         """
                     )
                     expected_source_columns = (
-                        "relative_path", "snapshot_id", "file_size_bytes",
-                        "file_mtime_ns", "source_sha256", "capture_event_id",
-                        "envelope_hash", "first_job_id", "imported_at",
+                        "relative_path",
+                        "snapshot_id",
+                        "file_size_bytes",
+                        "file_mtime_ns",
+                        "source_sha256",
+                        "capture_event_id",
+                        "envelope_hash",
+                        "first_job_id",
+                        "imported_at",
                     )
                     expected_measurement_columns = (
-                        "snapshot_id", "capture_event_id", "envelope_hash",
-                        "measurement_name", "measurement_value", "measurement_status",
-                        "measurement_ts", "refreshed_at", "source_ts", "published_at",
-                        "run_id", "method_id", "methodology_status", "source_sha256",
-                        "first_job_id", "decision_eligibility_asserted",
+                        "snapshot_id",
+                        "capture_event_id",
+                        "envelope_hash",
+                        "measurement_name",
+                        "measurement_value",
+                        "measurement_status",
+                        "measurement_ts",
+                        "refreshed_at",
+                        "source_ts",
+                        "published_at",
+                        "run_id",
+                        "method_id",
+                        "methodology_status",
+                        "source_sha256",
+                        "first_job_id",
+                        "decision_eligibility_asserted",
                     )
-                    if tuple(
-                        str(row[0]) for row in conn.execute(
-                            f"DESCRIBE {source_table}"
-                        ).fetchall()
-                    ) != expected_source_columns:
+                    if (
+                        tuple(str(row[0]) for row in conn.execute(f"DESCRIBE {source_table}").fetchall())
+                        != expected_source_columns
+                    ):
                         raise ValueError("CAPTURED_RV_SOURCE_FILES_SCHEMA_MISMATCH")
-                    if tuple(
-                        str(row[0]) for row in conn.execute(
-                            f"DESCRIBE {measurement_table}"
-                        ).fetchall()
-                    ) != expected_measurement_columns:
+                    if (
+                        tuple(str(row[0]) for row in conn.execute(f"DESCRIBE {measurement_table}").fetchall())
+                        != expected_measurement_columns
+                    ):
                         raise ValueError("CAPTURED_RV_MEASUREMENTS_SCHEMA_MISMATCH")
 
                     def optional_clock(value: object) -> datetime | None:
@@ -5074,8 +5029,7 @@ class MedallionCaptureConsumer:
                             if previous is not None and previous != values:
                                 raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_CONFLICT")
                         missing_sources = [
-                            values for values in source_file_values
-                            if str(values[1]) not in existing_sources
+                            values for values in source_file_values if str(values[1]) not in existing_sources
                         ]
                         if missing_sources:
                             conn.executemany(
@@ -5092,9 +5046,7 @@ class MedallionCaptureConsumer:
                             f"AND measurement_name='spot.latest_feature.rv_1m_30'",
                             [source_ids],
                         ).fetchall()
-                        existing_measurements = {
-                            str(row[0]): tuple(row) for row in existing_measurement_rows
-                        }
+                        existing_measurements = {str(row[0]): tuple(row) for row in existing_measurement_rows}
                         if len(existing_measurements) != len(existing_measurement_rows):
                             raise ValueError("CAPTURED_RV_DUPLICATE_MEASUREMENT_RECEIPT")
                         for values in measurement_values:
@@ -5102,8 +5054,7 @@ class MedallionCaptureConsumer:
                             if previous is not None and previous != values:
                                 raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_CONFLICT")
                         missing_measurements = [
-                            values for values in measurement_values
-                            if str(values[0]) not in existing_measurements
+                            values for values in measurement_values if str(values[0]) not in existing_measurements
                         ]
                         if missing_measurements:
                             conn.executemany(
@@ -5112,14 +5063,10 @@ class MedallionCaptureConsumer:
                                 missing_measurements,
                             )
                         source_receipt_count = conn.execute(
-                            f"SELECT count(*) FROM {source_table} "
-                            "WHERE snapshot_id IN (SELECT unnest(?))",
+                            f"SELECT count(*) FROM {source_table} WHERE snapshot_id IN (SELECT unnest(?))",
                             [source_ids],
                         ).fetchone()
-                        if (
-                            source_receipt_count is None
-                            or source_receipt_count[0] != len(source_file_values)
-                        ):
+                        if source_receipt_count is None or source_receipt_count[0] != len(source_file_values):
                             raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_COUNT_MISMATCH")
                         measurement_receipt_count = conn.execute(
                             f"SELECT count(*) FROM {measurement_table} "
@@ -5127,10 +5074,7 @@ class MedallionCaptureConsumer:
                             "AND measurement_name='spot.latest_feature.rv_1m_30'",
                             [source_ids],
                         ).fetchone()
-                        if (
-                            measurement_receipt_count is None
-                            or measurement_receipt_count[0] != len(measurement_values)
-                        ):
+                        if measurement_receipt_count is None or measurement_receipt_count[0] != len(measurement_values):
                             raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_COUNT_MISMATCH")
                         conn.execute("COMMIT")
                     except BaseException:
@@ -5152,9 +5096,7 @@ class MedallionCaptureConsumer:
                 result["report_sha256"] = hashlib.sha256(
                     json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest()
-                manifests.put(
-                    json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
-                )
+                manifests.put(json.dumps(result, sort_keys=True, separators=(",", ":")).encode())
                 return result
             finally:
                 conn.close()
@@ -5818,8 +5760,6 @@ def configured_consumer(
             Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
         ),
         india_vix_history_path=(
-            configured.india_vix_history_csv.expanduser()
-            if configured.india_vix_history_csv is not None
-            else None
+            configured.india_vix_history_csv.expanduser() if configured.india_vix_history_csv is not None else None
         ),
     )

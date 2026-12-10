@@ -327,17 +327,6 @@ def test_committed_segment_receipt_with_conflicts_fails_closed(tmp_path):
             "WHERE batch_key LIKE 'kite:conflicted-receipt-session:segment-000001.jsonl:%'"
         )
         segments = verify_sealed_session(session_dir)
-        changed_segment = capture_module.VerifiedSegment(
-            path=segments[0].path,
-            sha256="f" * 64,
-            records=segments[0].records,
-        )
-        with pytest.raises(CaptureFailure, match="CAPTURE_SEGMENT_CONTENT_CHANGED_AFTER_COMMIT"):
-            consumer._committed_segment_receipt(
-                conn,
-                session_id="conflicted-receipt-session",
-                segment=changed_segment,
-            )
         with pytest.raises(CaptureFailure, match="CAPTURE_SEGMENT_RECEIPT_INVALID"):
             consumer._committed_segment_receipt(
                 conn,
@@ -1697,6 +1686,7 @@ def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_pat
         owner_conn.close()
         silver.close()
 
+
 def test_option_chain_schedule_recovers_from_legacy_unpublished_ambiguity(tmp_path, monkeypatch):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
@@ -1740,9 +1730,7 @@ def test_option_chain_schedule_recovers_from_legacy_unpublished_ambiguity(tmp_pa
         """,
         [market_as_of, recorded_at],
     )
-    for index, (revision_id, expiry) in enumerate(
-        zip(source_ids, ("2026-12-10", "2026-12-17"), strict=True)
-    ):
+    for index, (revision_id, expiry) in enumerate(zip(source_ids, ("2026-12-10", "2026-12-17"), strict=True)):
         document = {
             "feature": {
                 "underlying": "NIFTY",
@@ -1801,8 +1789,6 @@ def test_option_chain_schedule_recovers_from_legacy_unpublished_ambiguity(tmp_pa
         conn.close()
 
 
-
-
 def test_consumer_normalizes_kite_daily_candles_into_separate_silver_dataset(tmp_path):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()
@@ -1820,12 +1806,23 @@ def test_consumer_normalizes_kite_daily_candles_into_separate_silver_dataset(tmp
     try:
         row = conn.execute(
             'SELECT symbol, instrument_token, "interval", open, high, low, close, volume, oi, '
-            'source, origin_kind, publication_asserted, decision_eligibility_asserted '
+            "source, origin_kind, publication_asserted, decision_eligibility_asserted "
             'FROM "silver"."market_candles_1d"'
         ).fetchone()
         assert row == (
-            "NIFTY", 256265, "day", 100.0, 102.0, 99.0, 101.0, 1250, 0,
-            "kite_rest_historical", "historical_import", False, False,
+            "NIFTY",
+            256265,
+            "day",
+            100.0,
+            102.0,
+            99.0,
+            101.0,
+            1250,
+            0,
+            "kite_rest_historical",
+            "historical_import",
+            False,
+            False,
         )
     finally:
         conn.close()

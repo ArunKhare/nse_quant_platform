@@ -5,8 +5,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import scripts.export_daily_rv as export_daily_rv
 
-from scripts import check_iv_capture, export_daily_rv, export_replay
+import scripts.check_iv_capture as check_iv_capture
+import scripts.export_replay as export_replay
 
 
 class _Result:
@@ -43,15 +45,18 @@ def test_daily_rv_export_uses_named_read_only_market_store(monkeypatch, tmp_path
     trade_date = date(2026, 11, 27)
     store = _Store(
         frame=pd.DataFrame(
-            [{
-                "underlying": "NIFTY",
-                "trade_date": trade_date,
-                "realized_volatility": 0.12,
-                "observation_count": 375,
-            }]
+            [
+                {
+                    "underlying": "NIFTY",
+                    "trade_date": trade_date,
+                    "realized_volatility": 0.12,
+                    "observation_count": 375,
+                }
+            ]
         )
     )
     calls: list[dict[str, object]] = []
+
     def open_store(**kwargs):
         calls.append(kwargs)
         return store
@@ -79,6 +84,7 @@ def test_iv_capture_check_uses_named_read_only_market_store(monkeypatch) -> None
     store = _Store(row=(1,))
     calls: list[dict[str, object]] = []
     notifications: list[str] = []
+
     def open_store(**kwargs):
         calls.append(kwargs)
         return store
@@ -105,6 +111,7 @@ def test_replay_export_uses_named_read_only_market_store(monkeypatch) -> None:
     store = _Store()
     calls: list[dict[str, object]] = []
     exporter_stores: list[object] = []
+
     def open_store(**kwargs):
         calls.append(kwargs)
         return store
