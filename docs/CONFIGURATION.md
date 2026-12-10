@@ -167,9 +167,11 @@ analytics setting.
 ## Provider-neutral acquisition admission
 
 `market_data.acquisition.max_in_flight_requests` is the shared concurrency
-ceiling for synchronous provider request/response calls. It defaults to 1 and
+ceiling for synchronous provider data request/response calls. It defaults to 1 and
 is bounded from 1 through 16. The shared `ProviderRequestLimiter` is wired
-into all Kite REST request paths; additional provider adapters must use the same
+into Kite instrument, quote and historical-data REST calls; authentication
+requests remain governed by the separate Kite authentication timeout. Additional
+provider adapters must use the same
 contract rather than introducing independent global concurrency settings.
 The live WebSocket connection is a long-lived streaming transport and is not
 counted as an in-flight request by this limiter.
