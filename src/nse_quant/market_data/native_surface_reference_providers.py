@@ -30,7 +30,6 @@ FORWARD_DATASET = "forward_observation"
 NSE_PROVIDER_ID = "nse_fo_contract_master"
 KITE_FORWARD_PROVIDER_ID = "kite_matched_futures_forward"
 MAX_CONTRACT_MASTER_BYTES = 16_000_000
-MAX_FORWARD_AGE = timedelta(minutes=5)
 NSE_CONTRACT_MASTER_URL = "https://nsearchives.nseindia.com/content/fo/{filename}"
 NSE_OFFICIAL_HOSTS = {"nsearchives.nseindia.com", "www.nseindia.com", "nseindia.com"}
 
@@ -163,12 +162,11 @@ def nse_contract_master_fetcher(
             },
         )
         with limiter:
-            response_context = opener(request, timeout=effective_timeout)
-        with response_context as response:
-            final = urlparse(response.geturl())
-            if final.scheme != "https" or final.hostname not in NSE_OFFICIAL_HOSTS:
-                raise ValueError("NSE_CONTRACT_MASTER_REDIRECT_NOT_OFFICIAL")
-            raw = response.read(MAX_CONTRACT_MASTER_BYTES + 1)
+            with opener(request, timeout=effective_timeout) as response:
+                final = urlparse(response.geturl())
+                if final.scheme != "https" or final.hostname not in NSE_OFFICIAL_HOSTS:
+                    raise ValueError("NSE_CONTRACT_MASTER_REDIRECT_NOT_OFFICIAL")
+                raw = response.read(MAX_CONTRACT_MASTER_BYTES + 1)
         if not raw or len(raw) > MAX_CONTRACT_MASTER_BYTES:
             raise ValueError("NSE_CONTRACT_MASTER_RESPONSE_BOUND")
         first_seen = observed_clock()
