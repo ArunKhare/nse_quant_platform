@@ -3,7 +3,7 @@
 **Audit date:** 2026-12-10  
 **Inspected branch:** `feat/medallion-feature-store`  
 **Inspected head:** `78880f8fa39e8f464d51e07b4071b7488cc918cf`  
-**Disposition:** Dependency audit and staged retirement manifest. No production code or source data is deleted by this audit.
+**Disposition:** Staged retirement record. The legacy-derived daily-RV and underlying-IV adapters and adapter-only tests are retired in PR #19; source databases and source rows remain untouched.
 
 ## 1. Retirement rule
 
@@ -51,32 +51,33 @@ These modules implement calculations or research publication over retained legac
 
 **Observed broken dependency:** `legacy_market_gold_bundle.py` imports `legacy_spot_features_gold` and `legacy_market_regimes_gold`, but neither module exists in the inspected branch tree. Its import chain also feeds `legacy_market_publication.py`, which is imported by the legacy return-store/publication chain. This is strong evidence that the old bundle/publication path is not a viable target runtime. It is not, by itself, proof that no external script imports the module.
 
-### 3.2 Legacy-derived RV and underlying-IV preservation packages
+### 3.2 Legacy-derived RV and underlying-IV preservation packages — retired
 
-These source tables contain already-calculated legacy RV/IV values. They are not the approved capture-time RV observations and are not provider-native raw measurements. They must not be imported into the target as native RV or IV.
+The daily-RV and underlying-IV adapter packages were removed in PR #19
+after the inventory disposition changed to
+`EXCLUDED_LEGACY_DERIVED_OUTPUT`. Removed production modules:
 
-| Production paths proposed for retirement | Paired tests proposed for retirement |
-|---|---|
-| `src/nse_quant/data_platform/legacy_daily_rv.py` | `tests/data_platform/test_legacy_daily_rv_bronze_native.py` |
-| `src/nse_quant/data_platform/legacy_daily_rv_bronze.py` | `tests/data_platform/test_legacy_daily_rv_gold.py` |
-| `src/nse_quant/data_platform/legacy_daily_rv_silver_store.py` | `tests/data_platform/test_legacy_daily_rv_observations_bronze.py` |
-| `src/nse_quant/data_platform/legacy_daily_rv_gold.py` | `tests/data_platform/test_legacy_daily_rv_observations_silver.py` |
-| `src/nse_quant/data_platform/legacy_daily_rv_observations.py` | `tests/data_platform/test_legacy_daily_rv_silver_native.py` |
-| `src/nse_quant/data_platform/legacy_daily_rv_observations_bronze.py` | `tests/data_platform/test_legacy_silver_spot_candles_daily_rv.py` — inspect and split first; retain its provider-candle assertions. |
-| `src/nse_quant/data_platform/legacy_daily_rv_observations_silver.py` | |
-| `src/nse_quant/data_platform/legacy_daily_rv_observations_silver_store.py` | |
-| `src/nse_quant/data_platform/legacy_underlying_iv.py` | `tests/data_platform/test_legacy_underlying_iv_gold.py` |
-| `src/nse_quant/data_platform/legacy_underlying_iv_bronze.py` | `tests/data_platform/test_legacy_underlying_iv_migration.py` |
-| `src/nse_quant/data_platform/legacy_underlying_iv_silver_store.py` | `tests/data_platform/test_legacy_underlying_iv_observations_bronze.py` |
-| `src/nse_quant/data_platform/legacy_underlying_iv_gold.py` | `tests/data_platform/test_legacy_underlying_iv_observations_silver.py` |
-| `src/nse_quant/data_platform/legacy_underlying_iv_observations.py` | |
-| `src/nse_quant/data_platform/legacy_underlying_iv_observations_bronze.py` | |
-| `src/nse_quant/data_platform/legacy_underlying_iv_observations_silver.py` | |
+- `legacy_daily_rv.py`, `legacy_daily_rv_bronze.py`, `legacy_daily_rv_gold.py`
+- `legacy_daily_rv_observations.py`, `legacy_daily_rv_observations_bronze.py`
+- `legacy_daily_rv_observations_silver.py`, `legacy_daily_rv_observations_silver_store.py`
+- `legacy_daily_rv_silver_store.py`
+- `legacy_underlying_iv.py`, `legacy_underlying_iv_bronze.py`, `legacy_underlying_iv_gold.py`
+- `legacy_underlying_iv_observations.py`, `legacy_underlying_iv_observations_bronze.py`
+- `legacy_underlying_iv_observations_silver.py`, `legacy_underlying_iv_silver_store.py`
 
-Also review `src/nse_quant/data_platform/legacy_spot_features.py`: it serializes retained calculated spot features and has no matching native feature contract. It is a deletion candidate only after the call-site scan confirms it is not used by a retained audit or migration reader.
+Their dedicated adapter tests and the legacy daily-RV build/export scripts
+were also removed. The mixed provider-candle/RV Silver test was reduced to
+retain provider-candle Bronze-to-Silver, tamper-detection, first-write and
+same-file-alias assertions.
 
-**Data-retention rule:** deleting these adapters/tests does not delete or mutate the legacy database tables or files. Inventory should record these source families as explicitly excluded/non-migrated, rather than treating them as required target Bronze families. The 492 replay-verified market-state RV values remain a separate approved capture-time source lineage; the eight absent values remain absent.
+This removes application migration adapters, not source evidence. The
+original `daily_rv_observations` and `underlying_iv_observations` tables,
+source databases, snapshots, manifests and audit artifacts are not deleted.
+The captured-RV market-state snapshot importer and its 492 replay-verified
+measurements plus eight explicit absences remain separate and in scope.
 
+Also reviewed `legacy_spot_features.py`; it remains a separate candidate
+until its retained reader/call-site dependencies are verified.
 ## 4. Preserve source and operational evidence
 
 The following source-preservation and operational-history areas are not in the derived-analytics deletion set:
@@ -121,4 +122,4 @@ Do not delete a candidate if the grep reveals a retained migration, external CLI
 
 This audit authorizes planning and review of the listed code retirement only. It does not authorize deleting legacy source data, retiring Kite capture/market-state handoff, removing the Medallion compatibility importer, cutting over operational writers, enabling decision eligibility, or live execution.
 
-The first safe deletion tranche is the legacy-derived Gold/return-window/publication chain after the exact-checkout call-site scan. The legacy daily-RV and underlying-IV preservation packages should be removed from target migration scope only after the inventory disposition and documentation changes are implemented together.
+The first legacy Gold/return-window/publication tranche and the legacy-derived daily-RV/underlying-IV adapter packages are retired in this continuing PR. Remaining candidates require independent call-site and replacement-contract verification.
