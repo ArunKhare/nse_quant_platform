@@ -217,18 +217,21 @@ def manual_request_token(kite, settings: Settings | None = None):
 
     logger.info("Binding local loopback interception server to http://%s:%s", host, port)
     httpd = TokenReceiverServer((host, port), TokenReceiverHandler)
+    httpd.timeout = settings.market_data.kite.authentication_timeout_seconds
     httpd.captured_token = None
 
     print("Complete Kite login in your browser. Login URL:", url)
     webbrowser.open(url)
 
-    # Process exactly one request (intercepting the callback matching your custom path)
-    httpd.handle_request()
-    token = httpd.captured_token
-    httpd.server_close()
+    # Bound the callback wait; authentication must fail closed on timeout.
+    try:
+        httpd.handle_request()
+        token = httpd.captured_token
+    finally:
+        httpd.server_close()
 
     if not token:
-        raise AuthError("Browser authorization completed but no request_token was captured.")
+        raise AuthError("Browser authorization timed out or returned no request_token.")
 
     logger.info("Successfully intercepted request token via dynamic callback loop.")
     return token
