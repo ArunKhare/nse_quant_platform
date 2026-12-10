@@ -246,16 +246,14 @@ def read_recording_bytes(
             f"CASE WHEN length(scope_ref)<=71 THEN scope_ref END,created_at FROM {jobs} "
             "WHERE scope_ref=? OR job_id=?",
             ["sha256:" + scope, row[12]],
-            1,
-        , rejected=codec.Rejected)
+            1, rejected=codec.Rejected)
         history = common._metadata(
             bronze,
             "SELECT event_index,CASE WHEN length(state)<=32 THEN state END,recorded_at,"
             "CASE WHEN reason_code IS NULL THEN NULL ELSE 'PRESENT' END "
             f"FROM {events} WHERE job_id=? ORDER BY event_index",
             [row[12]],
-            3,
-        , rejected=codec.Rejected)
+            3, rejected=codec.Rejected)
         batch = common._metadata(
             bronze,
             "SELECT CASE WHEN length(batch_fingerprint)<=64 THEN batch_fingerprint END,"
@@ -264,8 +262,7 @@ def read_recording_bytes(
             "CASE WHEN length(job_id)<=128 THEN job_id END,committed_at "
             f"FROM {batches} WHERE batch_key=? OR job_id=?",
             [scope, row[12]],
-            1,
-        , rejected=codec.Rejected)
+            1, rejected=codec.Rejected)
         artifact = bronze.execute(
             "SELECT CASE WHEN octet_length(artifact_bytes)<=? THEN artifact_bytes END,"
             "CASE WHEN length(first_job_id)<=128 THEN first_job_id END,recorded_at "
