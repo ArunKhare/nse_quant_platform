@@ -258,13 +258,14 @@ def test_nse_contract_master_fetcher_downloads_only_the_exact_session_file():
         date(2026, 11, 30),
         clock=lambda: first_seen,
         opener=opener,
+        timeout_seconds=11,
     )
     raw, release_id, seen_at = fetch()
     assert raw == b"official-gzip-bytes"
     assert release_id == "NSE_FO_contract_30112026.csv.gz"
     assert seen_at == first_seen
     assert requests[0][0].full_url.endswith("/NSE_FO_contract_30112026.csv.gz")
-    assert requests[0][1] == 20
+    assert requests[0][1] == 11
 
 
 def test_nse_contract_master_fetcher_rejects_non_nse_redirect():
