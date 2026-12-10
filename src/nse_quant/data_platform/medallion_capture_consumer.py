@@ -134,6 +134,7 @@ _CAPTURE_COMMANDS = {
     "capture.kite_source_observations@1",
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
+CAPTURED_RV_MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 
 
 class MedallionOwnerAlreadyRunning(RuntimeError):
@@ -4559,6 +4560,8 @@ class MedallionCaptureConsumer:
             for event in events
         ):
             raise ValueError("CAPTURED_RV_SOURCE_EVENT_CONTRACT_MISMATCH")
+        if any(len(event.payload) > CAPTURED_RV_MAX_SNAPSHOT_BYTES for event in events):
+            raise ValueError("CAPTURED_RV_SNAPSHOT_PAYLOAD_BYTE_BOUND")
         if not batch_key or len(batch_key) > 128:
             raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
         expected_batch_key = (
@@ -4716,6 +4719,7 @@ class MedallionCaptureConsumer:
                         input_artifact=input_artifact,
                         job_id=job,
                         max_events=10_000,
+                        max_payload_bytes=CAPTURED_RV_MAX_SNAPSHOT_BYTES,
                     )
                     if receipt.conflict_variants:
                         raise ValueError("CAPTURED_RV_BRONZE_CONFLICT_VARIANTS")
