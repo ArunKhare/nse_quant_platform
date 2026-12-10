@@ -1,7 +1,8 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data.kite_provider import (
     InstrumentResolutionError,
