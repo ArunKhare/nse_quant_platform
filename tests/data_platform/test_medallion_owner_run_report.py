@@ -30,16 +30,22 @@ def test_run_summary_aggregates_nested_receipts_and_classifies_partial() -> None
                 "status": "INGESTED",
                 "session_id": "session-1",
                 "record_count": 250,
-                "segment_count": 2,
-                "segments": [
+                "receipts": [
                     {
                         "status": "PASS",
                         "receipt": {
                             "inserted_variants": 240,
+                            "exact_retries": 0,
+                            "conflict_variants": 0,
+                        },
+                    },
+                    {
+                        "receipt": {
+                            "inserted_variants": 0,
                             "exact_retries": 10,
                             "conflict_variants": 0,
                         },
-                    }
+                    },
                 ],
             },
             {
