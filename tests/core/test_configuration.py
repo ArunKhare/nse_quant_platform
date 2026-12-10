@@ -26,7 +26,7 @@ def test_yaml_load(tmp_path: Path):
     effective_exits = settings.get_effective_exit_settings("iron_condor_monitor")
 
     assert effective_risk.max_open_positions == 1
-    assert effective_exits.iv_collapse_pct == 20
+    assert effective_exits.expected_move_violation_buffer == 1.25
 
 
 def test_live_mode_is_blocked():
