@@ -4642,6 +4642,9 @@ class MedallionCaptureConsumer:
                     "writer_cutover_authorized": False,
                     "sidecar_retirement_authorized": False,
                 }
+                result["report_sha256"] = hashlib.sha256(
+                    json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest()
                 manifests.put(
                     json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
                 )
