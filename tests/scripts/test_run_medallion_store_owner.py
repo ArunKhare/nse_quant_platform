@@ -29,6 +29,8 @@ def test_owner_once_writes_console_output_to_rotating_log(
             "--log-file",
             str(log_path),
             "--disable-native-surface",
+            "--report-dir",
+            str(tmp_path / "reports" / "medallion" / "owner-runs"),
         ]
     )
 
@@ -52,7 +54,17 @@ def test_owner_log_path_is_explicitly_reported(tmp_path: Path, monkeypatch, caps
     log_path = tmp_path / "owner.log"
     monkeypatch.setattr(owner, "configured_consumer", lambda **_: _FakeConsumer())
 
-    owner.main(["--code-revision", "abc", "--once", "--log-file", str(log_path)])
+    owner.main(
+        [
+            "--code-revision",
+            "abc",
+            "--once",
+            "--log-file",
+            str(log_path),
+            "--report-dir",
+            str(tmp_path / "reports"),
+        ]
+    )
 
     captured = capsys.readouterr()
     start_line = next(line for line in captured.out.splitlines() if "OWNER_STARTING" in line)
@@ -81,6 +93,8 @@ def test_owner_persists_failure_reason_and_traceback(
                 "--once",
                 "--log-file",
                 str(log_path),
+                "--report-dir",
+                str(tmp_path / "reports" / "medallion" / "owner-runs"),
             ]
         )
 
