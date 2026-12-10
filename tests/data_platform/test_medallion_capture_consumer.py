@@ -45,6 +45,7 @@ from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
     RawFrameJournal,
     RawFrameJournalWorker,
+    verify_sealed_session,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as NATIVE_CODEC_VERSION,
@@ -272,7 +273,18 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
         conn.close()
 
     monkeypatch.setattr(BronzeEventStore, "append_batch", original_append)
+    original_prepare = consumer._prepare_segment_events
+    prepared_segments: list[str] = []
+
+    def track_uncommitted_segments(segment, **kwargs):
+        prepared_segments.append(segment.path.name)
+        if segment.path.name == "segment-000001.jsonl":
+            raise AssertionError("A validated committed segment must not be prepared again")
+        return original_prepare(segment, **kwargs)
+
+    monkeypatch.setattr(consumer, "_prepare_segment_events", track_uncommitted_segments)
     outcomes = consumer.run_once()
+    assert prepared_segments == ["segment-000002.jsonl"]
     recovered = next(item for item in outcomes if item["status"] == "INGESTED")
     receipts = cast(list[dict[str, object]], recovered["receipts"])
     first_receipt = cast(dict[str, object], receipts[0]["receipt"])
@@ -285,6 +297,33 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
         variants = qualified_bronze_name(conn, "event_variants")
         assert conn.execute(f"SELECT count(*) FROM {variants}").fetchone() == (2,)
         assert conn.execute(f"SELECT count(*) FROM {qualified_bronze_name(conn, 'ingest_batches')}").fetchone() == (2,)
+    finally:
+        conn.close()
+
+
+def test_committed_segment_receipt_with_conflicts_fails_closed(tmp_path):
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir()
+    session_dir = _capture_session(journal_root, "conflicted-receipt-session", records=1)
+    consumer = _consumer(tmp_path, journal_root)
+    first = consumer.run_once()
+    assert any(item.get("session_id") == "conflicted-receipt-session" for item in first)
+
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    conn = duckdb.connect(str(db_path))
+    try:
+        batches = qualified_bronze_name(conn, "ingest_batches")
+        conn.execute(
+            f"UPDATE {batches} SET conflict_variants = 1 "
+            "WHERE batch_key LIKE 'kite:conflicted-receipt-session:segment-000001.jsonl:%'"
+        )
+        segments = verify_sealed_session(session_dir)
+        with pytest.raises(CaptureFailure, match="CAPTURE_SEGMENT_RECEIPT_INVALID"):
+            consumer._committed_segment_receipt(
+                conn,
+                session_id="conflicted-receipt-session",
+                segment=segments[0],
+            )
     finally:
         conn.close()
 
