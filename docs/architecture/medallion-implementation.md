@@ -79,6 +79,30 @@ a second writer against the unified Medallion file. Consumer QA and sustained
 Windows crash/restart acceptance remain pending; no production cutover is
 authorized by this implementation.
 
+
+## 1A. Bounded payload capacity
+
+The configured payload limits are per-write memory guardrails, not estimates of
+the machine's total storage capacity. The standard Bronze policy permits a
+4 MiB maximum for one event and a 256 MiB aggregate for all event payloads plus
+the immutable input artifact in one append batch. The aggregate check runs
+before the write transaction, alongside the existing event-count and
+per-event checks. The maximum configurable per-event limit is 64 MiB and the
+aggregate limit is capped at 2 GiB; the aggregate must be at least as large as
+the per-event limit.
+
+Silver's configured revision ceiling is 8 MiB by default (bounded to 256 MiB).
+The native option-chain Silver projection checks the exact source snapshot
+revision bytes against this setting before decoding or preparing normalized
+quote rows. Source-link and original-first-write requirements remain enabled.
+
+The captured-RV historical import has a separate, explicit 16 MiB per-snapshot
+bound and 512 MiB aggregate import budget. This exception is limited to the
+audited historical migration path; it does not raise the live Bronze capture
+default. The owner should still be run with bounded worker concurrency and
+monitored for peak resident memory because serialization, DuckDB buffers and
+prepared row objects add overhead beyond raw payload bytes.
+
 ## 1. First patch: implemented boundaries
 
 New package: nse_quant.data_platform.
