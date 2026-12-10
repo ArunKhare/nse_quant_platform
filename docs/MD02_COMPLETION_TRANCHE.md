@@ -158,8 +158,15 @@ uv run python scripts/migration/inspect_captured_rv_lineage.py \\
 
 The report always sets `import_authorized=false` and
 `decision_eligibility_asserted=false`. A successful inspection is not RV
-migration acceptance; do not populate `bronze.captured_rv_measurements` until
-an explicit field-level mapping and receipt-backed importer are reviewed.
+migration acceptance. The completed source investigation found no native
+captured-RV producer or typed measurement in the inspected option-stream
+lineage; see
+`docs/CAPTURED_RV_SOURCE_GAP.md` for the evidence boundary and disposition.
+Do not populate `bronze.captured_rv_measurements` from legacy calculated
+features, option IV/Greeks, India VIX or derived Gold HAR-RV. The required
+`captured_rv` family intentionally remains absent from declared inventory
+sources and therefore remains in `missing_required_families` until a genuine
+source contract is implemented and inventoried.
 
 ### 2.6 Retained legacy RV/IV Bronze families
 
@@ -176,10 +183,12 @@ families in this tranche: the retained snapshots have different field
 semantics and do not prove provider availability, economic validity, sampling
 semantics or a canonical volatility methodology. A future import requires a
 separate field-level mapping, an explicit legacy-evidence dataset contract and
-an exact source-to-target replay test. The `captured_rv` family is inventoried
-independently; if it contains actual live-stream captured RV, its units, window,
-as-of clocks, calculation identity and source lineage must be reviewed before
-an import adapter is approved.
+an exact source-to-target replay test. The `captured_rv` family is distinct
+from these legacy preservation packages. The current source investigation
+found no native captured-RV producer or typed measurement in the inspected
+option-stream payloads. Keep the required family missing from declared
+inventory sources until a real producer and durable source contract exist;
+do not satisfy it by reclassifying legacy RV/IV snapshots or derived analytics.
 ### 2.7 MD2-03 through MD2-06 acceptance runner
 
 The implementation tranche is complete; the remaining acceptance work is split
