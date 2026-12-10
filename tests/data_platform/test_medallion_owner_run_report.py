@@ -68,7 +68,10 @@ def test_run_summary_aggregates_nested_receipts_and_classifies_partial() -> None
         "sessions": 1,
         "segments": 2,
     }
-    assert summary["warnings"][0]["status"] == "BLOCKED"
+    warnings = summary["warnings"]
+    assert isinstance(warnings, list)
+    assert warnings and isinstance(warnings[0], dict)
+    assert warnings[0]["status"] == "BLOCKED"
 
 
 def test_run_summary_marks_process_failure_and_interruption() -> None:
