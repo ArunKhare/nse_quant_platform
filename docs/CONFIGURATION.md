@@ -81,8 +81,8 @@ analytics setting.
 
 ## Change rules
 
-- Update typed model, canonical YAML, runtime propagation, tests and this
- document together.
+- Update the typed model, canonical YAML, runtime propagation, tests and this
+  document together.
 - Preserve fail-closed safety constraints. Live order execution remains
   prohibited in this milestone.
 - Never put credentials in YAML or commit a real `.env`.
