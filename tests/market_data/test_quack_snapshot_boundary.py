@@ -81,9 +81,22 @@ class PublisherTests(unittest.TestCase):
             token="B" * 43,
             service="native_surface_iv30",
         )
+        # Restarting/reinitializing the same service on the same owner
+        # connection must not fail because its authorization macro exists.
+        serve(
+            connection,
+            port=12346,
+            token="B" * 43,
+            service="native_surface_iv30",
+        )
         statements = "\\n".join(connection.statements)
-        self.assertIn("CREATE MACRO market_snapshot_authorize_market_state_snapshot", statements)
-        self.assertIn("CREATE MACRO market_snapshot_authorize_native_surface_iv30", statements)
+        self.assertIn("CREATE OR REPLACE MACRO market_snapshot_authorize_market_state_snapshot", statements)
+        self.assertIn("CREATE OR REPLACE MACRO market_snapshot_authorize_native_surface_iv30", statements)
+        self.assertEqual(
+            sum("CREATE OR REPLACE MACRO market_snapshot_authorize_native_surface_iv30" in item
+                for item in connection.statements),
+            2,
+        )
         self.assertIn(
             "SET GLOBAL quack_authorization_function='market_snapshot_authorize_market_state_snapshot'",
             statements,
