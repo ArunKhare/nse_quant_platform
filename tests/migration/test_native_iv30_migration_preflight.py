@@ -13,7 +13,8 @@ from scripts.migration.migrate_native_iv30_sidecars_to_medallion import _load_an
 def _fixture(tmp_path: Path):
     stores = {
         "native_iv30_bronze": tmp_path / "bronze.duckdb",
-        "native_iv30_silver": tmp_path / "silver.duckdb",
+        "native_iv30_silver": tmp_path / "owner.duckdb",
+        "native_iv30_silver_sidecar": tmp_path / "silver-sidecar.duckdb",
         "black76_gold": tmp_path / "owner.duckdb",
     }
     for family, store_path in stores.items():
@@ -50,7 +51,7 @@ def _validate(report_path, stores):
     return _load_and_validate_inventory(
         report_path,
         source_bronze=stores["native_iv30_bronze"],
-        source_silver=stores["native_iv30_silver"],
+        source_silver=stores["native_iv30_silver_sidecar"],
         owner_db=stores["black76_gold"],
     )
 

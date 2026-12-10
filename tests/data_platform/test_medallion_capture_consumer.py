@@ -1609,7 +1609,7 @@ def test_one_shot_owner_never_records_surface_without_rbi_assessment_pin(tmp_pat
     consumer.trading_calendar = cast(Any, Calendar())
     silver = duckdb.connect(":memory:")
     owner_conn = duckdb.connect(":memory:")
-    monkeypatch.setattr(consumer, "_open_reference_silver", lambda: silver)
+    monkeypatch.setattr(consumer, "_open_reference_silver", lambda _owner_connection: silver)
     monkeypatch.setattr(
         consumer,
         "_run_rbi_reference_data_cycle",
