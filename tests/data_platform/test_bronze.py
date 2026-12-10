@@ -171,6 +171,21 @@ def test_naive_time_and_nonbyte_payload_rejected():
         replace(event(), payload="not-bytes")
 
 
+def test_aggregate_batch_payload_limit_rejects_before_writes(store):
+    with pytest.raises(ValueError, match="aggregate limit"):
+        store.append_batch(
+            (replace(event(), payload=b"12345"),),
+            batch_key="oversized-batch",
+            input_artifact=b"artifact",
+            job_id="job",
+            max_payload_bytes=10,
+            max_batch_payload_bytes=10,
+        )
+    assert count(store) == 0
+    assert count(store, "input_artifacts") == 0
+    assert count(store, "ingest_batches") == 0
+
+
 def test_limits_reject_before_writes(store):
     with pytest.raises(ValueError):
         store.append_batch(
