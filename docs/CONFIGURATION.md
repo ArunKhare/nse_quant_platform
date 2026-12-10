@@ -263,3 +263,35 @@ closing the log stream.
 The owner is intentionally continuous unless `--once` is supplied. Stop it
 with Ctrl+C; the launcher records the stop and exit events. Do not start a
 second owner while the first holds the governed store lock.
+
+## Medallion owner run reports
+
+Every owner invocation writes a durable report beneath
+`reports/medallion/owner-runs/<run_id>/` by default. Override the root with
+`--report-dir <path>`. Each run directory contains:
+
+- `summary.json` — canonical machine-readable outcome records, status counts,
+  ingestion totals, run identity, revision, timestamps, duration, warnings and
+  failures.
+- `summary.md` — an operator-readable rendering of the same summary.
+
+Both files are written through temporary files followed by atomic replacement.
+Run IDs combine a UTC timestamp and random suffix so reports from separate
+invocations do not overwrite one another. Reports are append-only by run ID;
+retention and archival are operator-managed.
+
+The report status is independent of process exit status. `SUCCESS` means no
+known failure or warning outcome was returned. `PARTIAL` means the owner
+completed its pass but one or more returned outcomes were blocked, rejected,
+not ingested, or failed. `FAILED` means the invocation raised an unhandled
+exception. `INTERRUPTED` records an operator interruption. A one-shot owner
+returns exit code 2 for `PARTIAL` or `FAILED`, zero for `SUCCESS`, and 130
+for an interruption.
+
+Continuous mode writes a terminal invocation report when it stops or fails;
+its current report contains process lifecycle metadata rather than a complete
+history of every polling cycle. The rotating owner log remains the detailed
+live telemetry source. Do not interpret a successful process exit or report
+write as proof of publication, decision eligibility, or live execution
+authority.
+
