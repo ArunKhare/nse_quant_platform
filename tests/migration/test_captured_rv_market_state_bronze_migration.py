@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.migration.migrate_captured_rv_market_state_to_bronze import (
+    prepare_import,
+)
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _write_csv(path: Path, fieldnames: list[str], rows: list[dict[str, str]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _snapshot(
+    root: Path,
+    snapshot_id: str,
+    *,
+    rv: float | None,
+) -> bytes:
+    snapshot_dir = root / "snapshots"
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    artifact_dir = root / "history"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    parquet = artifact_dir / "candles.parquet"
+    parquet.write_bytes(b"immutable-parquet-placeholder")
+    parquet_hash = _sha(parquet.read_bytes())
+    manifest = {
+        "datasets": {
+            "spot_candles_1m": {
+                "files": [
+                    {
+                        "path": "history/candles.parquet",
+                        "sha256": parquet_hash,
+                    }
+                ]
+            }
+        }
+    }
+    manifest_raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    manifest_path = artifact_dir / f"{snapshot_id}.manifest.json"
+    manifest_path.write_bytes(manifest_raw)
+    document = {
+        "snapshot_id": snapshot_id,
+        "run_id": f"run-{snapshot_id}",
+        "source_ts": "2026-12-09T10:00:00+05:30",
+        "published_at": "2026-12-09T10:00:01+05:30",
+        "spot": {
+            "latest_feature": {
+                "symbol": "NIFTY",
+                "rv_1m_30": rv,
+                "ts": "2026-12-09T10:00:00+05:30",
+                "refreshed_at": "2026-12-09T10:00:01+05:30",
+            }
+        },
+        "option_features": {"feature_id": "NIFTY:ATM"},
+        "history_manifest": {
+            "manifest_path": "history/" + manifest_path.name,
+            "sha256": _sha(manifest_raw),
+        },
+    }
+    raw = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    (snapshot_dir / f"{snapshot_id}.json").write_bytes(raw)
+    return raw
+
+
+def test_prepare_import_requires_full_replay_coverage_and_preserves_absences(tmp_path: Path) -> None:
+    root = tmp_path / "market_state"
+    first_raw = _snapshot(root, "snapshot-1", rv=0.12)
+    _snapshot(root, "snapshot-2", rv=None)
+    replay = tmp_path / "replay.csv"
+    recovery = tmp_path / "recovery.csv"
+    _write_csv(
+        replay,
+        ["snapshot_id", "status", "captured_rv_1m_30"],
+        [
+            {
+                "snapshot_id": "snapshot-1",
+                "status": "MATCH",
+                "captured_rv_1m_30": "0.12",
+            },
+            {
+                "snapshot_id": "snapshot-2",
+                "status": "NO_CAPTURED_RV",
+                "captured_rv_1m_30": "",
+            },
+        ],
+    )
+    _write_csv(recovery, ["snapshot_id", "status"], [])
+
+    events, artifact, summary = prepare_import(
+        root=root,
+        replay_audit=replay,
+        recovery_audit=recovery,
+    )
+
+    assert len(events) == 2
+    assert events[0].payload == first_raw
+    assert events[0].origin_kind == "legacy_snapshot"
+    assert events[0].source == "market_state_snapshot"
+    assert summary["measurement_count"] == 1
+    assert summary["absent_measurement_count"] == 1
+    manifest = json.loads(artifact)
+    assert manifest["source_files"][0]["measurement_status"] == "REPLAY_VERIFIED"
+    assert manifest["source_files"][1]["measurement_status"] == "MISSING_CAPTURED_VALUE"
+    assert manifest["decision_eligibility_asserted"] is False
+
+
+def test_prepare_import_rejects_missing_recovery_parity(tmp_path: Path) -> None:
+    root = tmp_path / "market_state"
+    _snapshot(root, "snapshot-1", rv=0.12)
+    replay = tmp_path / "replay.csv"
+    recovery = tmp_path / "recovery.csv"
+    _write_csv(
+        replay,
+        ["snapshot_id", "status", "captured_rv_1m_30"],
+        [{"snapshot_id": "snapshot-1", "status": "INSUFFICIENT", "captured_rv_1m_30": "0.12"}],
+    )
+    _write_csv(recovery, ["snapshot_id", "status"], [])
+
+    with pytest.raises(ValueError, match="RECOVERY_AUDIT_COVERAGE"):
+        prepare_import(root=root, replay_audit=replay, recovery_audit=recovery)
+
+
+def test_prepare_import_rejects_source_hash_drift(tmp_path: Path) -> None:
+    root = tmp_path / "market_state"
+    _snapshot(root, "snapshot-1", rv=0.12)
+    (root / "history" / "candles.parquet").write_bytes(b"changed")
+    replay = tmp_path / "replay.csv"
+    recovery = tmp_path / "recovery.csv"
+    _write_csv(
+        replay,
+        ["snapshot_id", "status", "captured_rv_1m_30"],
+        [{"snapshot_id": "snapshot-1", "status": "MATCH", "captured_rv_1m_30": "0.12"}],
+    )
+    _write_csv(recovery, ["snapshot_id", "status"], [])
+
+    with pytest.raises(ValueError, match="PARQUET_HASH_MISMATCH"):
+        prepare_import(root=root, replay_audit=replay, recovery_audit=recovery)
