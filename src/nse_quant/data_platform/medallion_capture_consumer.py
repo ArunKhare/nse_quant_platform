@@ -53,7 +53,7 @@ from nse_quant.data_platform.analytics_warmup_store import (
     initialize_analytics_warmup_store,
 )
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, qualified_bronze_name
+from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, BronzeReceipt, qualified_bronze_name
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 from nse_quant.data_platform.manifests import ManifestStore
@@ -453,6 +453,116 @@ class MedallionCaptureConsumer:
             )
         return preserved
 
+    def _committed_segment_receipt(
+        self,
+        conn: duckdb.DuckDBPyConnection,
+        *,
+        session_id: str,
+        segment: VerifiedSegment,
+    ) -> tuple[str, BronzeReceipt] | None:
+        """Return a validated durable receipt for an already committed segment.
+
+        A segment is skipped only when the exact session/name/checksum batch has
+        a matching Bronze artifact, internally consistent batch counts, matching
+        first-write rows, and a successful audit job. Interrupted or incomplete
+        audit transitions fall back to append_batch's full fingerprint check.
+        """
+        batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+        prefix = f"kite:{session_id}:{segment.path.name}:"
+        batches = qualified_bronze_name(conn, "ingest_batches")
+        variants = qualified_bronze_name(conn, "event_variants")
+        artifacts = qualified_bronze_name(conn, "input_artifacts")
+        rows = conn.execute(
+            f"""
+            SELECT batch_key, batch_fingerprint, input_file_hash, input_events,
+                   inserted_variants, exact_retries, conflict_variants,
+                   last_sequence, job_id
+            FROM {batches}
+            WHERE starts_with(batch_key, ?)
+            ORDER BY batch_key
+            """,
+            [prefix],
+        ).fetchall()
+        if not rows:
+            return None
+        if len(rows) != 1 or rows[0][0] != batch_key:
+            raise CaptureFailure("CAPTURE_SEGMENT_CONTENT_CHANGED_AFTER_COMMIT")
+        (
+            stored_batch_key,
+            fingerprint,
+            input_file_hash,
+            input_events,
+            inserted,
+            retries,
+            conflicts,
+            last_sequence,
+            job_id,
+        ) = rows[0]
+        if (
+            stored_batch_key != batch_key
+            or not isinstance(fingerprint, str)
+            or len(fingerprint) != 64
+            or input_file_hash != segment.sha256
+            or input_events != segment.records
+            or type(inserted) is not int
+            or type(retries) is not int
+            or type(conflicts) is not int
+            or inserted < 0
+            or retries < 0
+            or conflicts < 0
+            or inserted + retries + conflicts != segment.records
+            or conflicts != 0
+            or not isinstance(job_id, str)
+            or not job_id
+        ):
+            raise CaptureFailure("CAPTURE_SEGMENT_RECEIPT_INVALID")
+        artifact = conn.execute(
+            f"SELECT artifact_bytes FROM {artifacts} WHERE artifact_hash = ?",
+            [input_file_hash],
+        ).fetchone()
+        if artifact is None or hashlib.sha256(bytes(artifact[0])).hexdigest() != segment.sha256:
+            raise CaptureFailure("CAPTURE_SEGMENT_ARTIFACT_RECEIPT_INVALID")
+        first_write_count = conn.execute(
+            f"SELECT count(*) FROM {variants} WHERE first_batch_key = ?",
+            [batch_key],
+        ).fetchone()
+        if first_write_count is None or first_write_count[0] != inserted:
+            raise CaptureFailure("CAPTURE_SEGMENT_FIRST_WRITE_COUNT_MISMATCH")
+        segment_plan = {
+            "session_id": session_id,
+            "segment": segment.path.name,
+            "sha256": segment.sha256,
+        }
+        segment_bytes = json.dumps(segment_plan, sort_keys=True, separators=(",", ":")).encode()
+        expected_scope = "sha256:" + hashlib.sha256(segment_bytes).hexdigest()
+        audit = conn.execute(
+            """
+            SELECT j.command_name, j.scope_ref,
+                   (SELECT e.state FROM medallion_audit.job_events AS e
+                    WHERE e.job_id = j.job_id
+                    ORDER BY e.event_index DESC LIMIT 1)
+            FROM medallion_audit.jobs AS j
+            WHERE j.job_id = ?
+            """,
+            [job_id],
+        ).fetchone()
+        if audit is None or audit[0] != "medallion.ingest_kite_segment@1" or audit[1] != expected_scope:
+            raise CaptureFailure("CAPTURE_SEGMENT_AUDIT_RECEIPT_INVALID")
+        # A crash between the Bronze transaction and the audit SUCCEEDED
+        # transition is recoverable: replay through append_batch, which verifies
+        # the full event fingerprint before returning an exact retry.
+        if audit[2] != "SUCCEEDED":
+            return None
+        return job_id, BronzeReceipt(
+            batch_key=batch_key,
+            batch_fingerprint=fingerprint,
+            inserted_variants=inserted,
+            exact_retries=retries,
+            conflict_variants=conflicts,
+            last_sequence=last_sequence,
+            already_committed=True,
+        )
+
     def _ingest_session(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -506,7 +616,13 @@ class MedallionCaptureConsumer:
             # Prepare at most N immutable segments concurrently. Futures are
             # consumed in journal order, so the single DuckDB writer preserves
             # deterministic batch ordering and never shares its connection.
-            pending: deque[tuple[VerifiedSegment, Future[tuple[bytes, tuple[BronzeEvent, ...]]]]] = deque()
+            pending: deque[
+                tuple[
+                    VerifiedSegment,
+                    Future[tuple[bytes, tuple[BronzeEvent, ...]]] | None,
+                    tuple[str, BronzeReceipt] | None,
+                ]
+            ] = deque()
             next_segment = 0
             first_sequences: list[int] = []
             sequence = 1
@@ -520,18 +636,25 @@ class MedallionCaptureConsumer:
                 while next_segment < len(segments) or pending:
                     while next_segment < len(segments) and len(pending) < self.segment_prepare_workers:
                         segment = segments[next_segment]
-                        future = executor.submit(
-                            self._prepare_segment_events,
-                            segment,
+                        committed = self._committed_segment_receipt(
+                            conn,
                             session_id=session_id,
-                            first_sequence=first_sequences[next_segment],
-                            expected_source=session_source,
-                            expected_origin=session_origin,
+                            segment=segment,
                         )
-                        pending.append((segment, future))
+                        if committed is not None:
+                            pending.append((segment, None, committed))
+                        else:
+                            future = executor.submit(
+                                self._prepare_segment_events,
+                                segment,
+                                session_id=session_id,
+                                first_sequence=first_sequences[next_segment],
+                                expected_source=session_source,
+                                expected_origin=session_origin,
+                            )
+                            pending.append((segment, future, None))
                         next_segment += 1
-                    segment, future = pending.popleft()
-                    raw, events = future.result()
+                    segment, future, committed = pending.popleft()
                     segment_plan = {
                         "session_id": session_id,
                         "segment": segment.path.name,
@@ -539,60 +662,35 @@ class MedallionCaptureConsumer:
                     }
                     segment_bytes = json.dumps(segment_plan, sort_keys=True, separators=(",", ":")).encode()
                     manifests.put(segment_bytes)
-                    child = ledger.plan_job(
-                        command_name="medallion.ingest_kite_segment@1",
-                        actor_id=self.actor,
-                        scope_ref="sha256:" + hashlib.sha256(segment_bytes).hexdigest(),
-                        code_revision=self.code_revision,
-                        parent_job_id=parent,
-                        config_hash=_INGEST_CONFIG_HASH,
-                    )
-                    with ledger.execution(child):
-                        batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
-                        segment_started = time.monotonic()
-                        print(
-                            json.dumps(
-                                {
-                                    "event": "CAPTURE_SEGMENT_INGESTION_STARTED",
-                                    "timestamp": datetime.now(UTC).isoformat(),
-                                    "session_id": session_id,
-                                    "segment": segment.path.name,
-                                    "records": len(events),
-                                    "payload_bytes": len(raw),
-                                },
-                                sort_keys=True,
-                            ),
-                            flush=True,
+                    if committed is not None:
+                        child, receipt = committed
+                    else:
+                        if future is None:
+                            raise RuntimeError("Capture segment preparation future is missing")
+                        raw, events = future.result()
+                        child = ledger.plan_job(
+                            command_name="medallion.ingest_kite_segment@1",
+                            actor_id=self.actor,
+                            scope_ref="sha256:" + hashlib.sha256(segment_bytes).hexdigest(),
+                            code_revision=self.code_revision,
+                            parent_job_id=parent,
+                            config_hash=_INGEST_CONFIG_HASH,
                         )
-                        receipt = store.append_batch(
-                            events,
-                            batch_key=batch_key,
-                            input_artifact=raw,
-                            job_id=child,
-                        )
-                        print(
-                            json.dumps(
-                                {
-                                    "event": "CAPTURE_SEGMENT_INGESTED",
-                                    "timestamp": datetime.now(UTC).isoformat(),
-                                    "session_id": session_id,
-                                    "segment": segment.path.name,
-                                    "inserted": receipt.inserted_variants,
-                                    "exact_retries": receipt.exact_retries,
-                                    "conflicts": receipt.conflict_variants,
-                                    "elapsed_seconds": round(time.monotonic() - segment_started, 3),
-                                },
-                                sort_keys=True,
-                            ),
-                            flush=True,
-                        )
-                        session_item: dict[str, object] = {
-                            "child_job_id": child,
-                            "segment": segment.path.name,
-                            "receipt": asdict(receipt),
-                        }
-                        receipts.append(session_item)
-                        manifests.put(json.dumps(session_item, sort_keys=True, separators=(",", ":")).encode())
+                        with ledger.execution(child):
+                            batch_key = f"kite:{session_id}:{segment.path.name}:{segment.sha256}"
+                            receipt = store.append_batch(
+                                events,
+                                batch_key=batch_key,
+                                input_artifact=raw,
+                                job_id=child,
+                            )
+                    session_item: dict[str, object] = {
+                        "child_job_id": child,
+                        "segment": segment.path.name,
+                        "receipt": asdict(receipt),
+                    }
+                    receipts.append(session_item)
+                    manifests.put(json.dumps(session_item, sort_keys=True, separators=(",", ":")).encode())
             table = qualified_bronze_name(conn, "event_variants")
             conflicts = conn.execute(
                 f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
@@ -776,7 +874,16 @@ class MedallionCaptureConsumer:
                     if native_silver.get("status") != "FAILED":
                         self._completed_session_ids.add(session_id)
                     continue
-                segments = verify_sealed_session(session_dir)
+                segments = verify_sealed_session(
+                    session_dir,
+                    trusted_segment_receipt=lambda segment: self._committed_segment_receipt(
+                        conn,
+                        session_id=session_id,
+                        segment=segment,
+                    )
+                    is not None,
+                    acknowledgement_manifest_root=manifests.root,
+                )
                 if not segments:
                     outcomes.append({"status": "EMPTY_SESSION", "session": session_dir.name})
                     continue
