@@ -3,11 +3,13 @@
 This command no longer writes legacy DuckDBStore tables. Each symbol/interval
 is captured as an audited Bronze journal session for the Medallion owner.
 """
+
 from __future__ import annotations
 
 import argparse
-from nse_quant.core.settings import get_settings
 from importlib import import_module
+
+from nse_quant.core.settings import get_settings
 
 
 def _load_capture_module():
@@ -25,15 +27,16 @@ capture_historical_candles = _capture_module.capture_historical_candles
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Capture historical NSE spot candles into Medallion Bronze"
-    )
+    parser = argparse.ArgumentParser(description="Capture historical NSE spot candles into Medallion Bronze")
     parser.add_argument(
-        "--symbol", action="append", default=None,
+        "--symbol",
+        action="append",
+        default=None,
         help="Underlying symbol; repeat for multiple symbols",
     )
     parser.add_argument(
-        "--intervals", default="1m,day",
+        "--intervals",
+        default="1m,day",
         help="Comma-separated provider-native intervals: 1m,day",
     )
     parser.add_argument("--from", dest="from_dt", required=True, help="Start datetime in ISO format")

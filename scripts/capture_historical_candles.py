@@ -3,14 +3,16 @@
 This is the supported historical backfill path. It never writes legacy spot_candles
 or DuckDBStore tables; the Medallion capture consumer owns Bronze-to-Silver ingestion.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, time, timedelta
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
@@ -49,8 +51,10 @@ def capture_historical_candles(
     if not (settings.medallion.enabled and settings.medallion.bronze.enabled):
         raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_REQUIRES_MEDALLION_BRONZE_ENABLED")
     if (
-        start.tzinfo is None or start.utcoffset() is None
-        or end.tzinfo is None or end.utcoffset() is None
+        start.tzinfo is None
+        or start.utcoffset() is None
+        or end.tzinfo is None
+        or end.utcoffset() is None
         or end < start
     ):
         raise ValueError("HISTORICAL_CANDLE_DATE_RANGE_INVALID")
@@ -96,9 +100,7 @@ def capture_historical_candles(
             session: ProviderCandleCaptureSession | None = None
             submitted = 0
             try:
-                for chunk_start, chunk_end in iter_historical_candle_ranges(
-                    start, end_exclusive, max_days=max_days
-                ):
+                for chunk_start, chunk_end in iter_historical_candle_ranges(start, end_exclusive, max_days=max_days):
                     candles = provider.get_historical_candles(
                         symbol=symbol,
                         interval=interval,
@@ -116,10 +118,7 @@ def capture_historical_candles(
                         raise ValueError("HISTORICAL_CANDLE_PROVIDER_IDENTITY_MISMATCH")
                     if session is None:
                         session_id = f"historical-candles-{uuid.uuid4().hex}"
-                        chunk_key = (
-                            "historical_day_chunk_days" if interval == "day"
-                            else "historical_1m_chunk_days"
-                        )
+                        chunk_key = "historical_day_chunk_days" if interval == "day" else "historical_1m_chunk_days"
                         session = ProviderCandleCaptureSession(
                             journal_root=journal_root,
                             session_id=session_id,
@@ -131,29 +130,37 @@ def capture_historical_candles(
                                     settings.market_data.kite.historical_request_min_interval_seconds
                                 ),
                                 chunk_key: max_days,
-                                "max_in_flight_requests": (
-                                    settings.market_data.acquisition.max_in_flight_requests
-                                ),
+                                "max_in_flight_requests": (settings.market_data.acquisition.max_in_flight_requests),
                             },
                         )
-                    submitted += session.submit_candles(
-                        candles, symbol=symbol, instrument_token=token
-                    )
+                    submitted += session.submit_candles(candles, symbol=symbol, instrument_token=token)
                 if session is None:
-                    results.append({
-                        "status": "EMPTY", "symbol": symbol, "interval": interval,
-                        "submitted": 0, "durable": 0, "decision_eligibility_asserted": False,
-                    })
+                    results.append(
+                        {
+                            "status": "EMPTY",
+                            "symbol": symbol,
+                            "interval": interval,
+                            "submitted": 0,
+                            "durable": 0,
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
                     continue
                 if not session.close(clean=True):
                     raise RuntimeError("HISTORICAL_CANDLE_CAPTURE_NOT_DURABLE")
-                results.append({
-                    "status": "CLOSED", "symbol": symbol, "interval": interval,
-                    "session_id": session.session_id, "submitted": submitted,
-                    "durable": session.durable_count, "audit_job_id": session.job_id,
-                    "next_step": "medallion_capture_consumer",
-                    "decision_eligibility_asserted": False,
-                })
+                results.append(
+                    {
+                        "status": "CLOSED",
+                        "symbol": symbol,
+                        "interval": interval,
+                        "session_id": session.session_id,
+                        "submitted": submitted,
+                        "durable": session.durable_count,
+                        "audit_job_id": session.job_id,
+                        "next_step": "medallion_capture_consumer",
+                        "decision_eligibility_asserted": False,
+                    }
+                )
             except BaseException:
                 if session is not None and not session._closed:
                     session.close(clean=False)
@@ -162,9 +169,7 @@ def capture_historical_candles(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Capture Kite 1m/daily historical candles into Medallion Bronze."
-    )
+    parser = argparse.ArgumentParser(description="Capture Kite 1m/daily historical candles into Medallion Bronze.")
     parser.add_argument("--symbol", action="append", required=True, help="NSE symbol; repeatable")
     parser.add_argument("--intervals", default="1m", help="Comma-separated: 1m,day")
     parser.add_argument("--from", dest="from_dt", required=True, help="Inclusive ISO datetime")
