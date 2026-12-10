@@ -1,8 +1,8 @@
 # Captured-RV Source Gap
 
 **Disposition date:** 2026-12-10  
-**Status:** Source investigation closed for inspected option-stream contracts; native captured-RV source not found.  
-**Migration status:** Required family remains missing; no migration or cutover acceptance.
+**Status:** Provider-native RV field not found in inspected option-stream contracts; separate locally computed capture-time RV lineage identified and replay-verified.  
+**Migration status:** Source replay is verified for 492 captured values; Bronze import, inventory reconciliation, and cutover acceptance remain outstanding.
 
 ## Finding
 
@@ -65,33 +65,39 @@ snapshot, not provider-supplied RV measurements.
 A 500-snapshot audit found:
 
 - Captured `spot.latest_feature.rv_1m_30`: 492 present, 8 absent.
-- Exact replay matches: 367.
+- Exact replay matches before recovery: 367.
+- Recovered exact replay matches: 125.
+- Total captured values replay-verified: 492/492.
 - Replay mismatches: 0.
-- Insufficient retained candle history: 125.
+- Unresolved replay cases among values present: 0.
 
 The replay used the active `DuckDBStore.refresh_latest_spot_feature` method:
 up to 51 completed 1-minute closes, simple percentage returns, sample
-standard deviation, and annualization by `sqrt(252 * 375)`. All 367
-observations in the initial full-window subset reproduced the captured value
-within numerical tolerance. The remaining 125 require the corrected
-variable-length replay and operational-store overlap audit.
+standard deviation, and annualization by `sqrt(252 * 375)`. The production
+refresh selects **up to** 51 closes and computes RV whenever at least 3
+closes (2 returns) are available; a full 51-close window is not required.
 
-The initial audit classified 125 cases as insufficient because it
-required a full 51-close window. That requirement was too strict: the
-production refresh selects **up to** 51 closes and computes RV whenever at
-least 3 closes (2 returns) are available. The 125 cases are therefore not
-automatically unreplayable. A corrected recovery audit now uses the actual
-variable-length production behavior and checks the operational database
-against the immutable snapshot's overlapping candle records. Eight snapshots
-have no captured RV value and must remain explicit absences.
+The initial audit classified 125 cases as insufficient because it required
+a full 51-close window. The corrected read-only recovery audit uses the
+actual variable-length production behavior and checks the operational
+database against the immutable snapshot's overlapping candle records. The
+user-run recovery result on 2026-12-10 was:
 
-A read-only recovery audit has been added at
-`scripts/inspect/audit_captured_rv_recovery.py`. It compares the retained
-snapshot candles with the operational `spot_candles` rows, uses the original
-feature `refreshed_at` cutoff, verifies overlapping OHLCV records, and
-replays the active variable-length calculation. Its result is still pending;
-no recovered history, migration parity, or acceptance is claimed by this
-document.
+- `REPLAY_MATCH_FULL_INPUT_VERIFIED`: 125
+- Partial-overlap matches: 0
+- No-overlap matches: 0
+- Still insufficient: 0
+
+Thus all 492 snapshots that contain a captured `rv_1m_30` value now have
+replay parity, with no mismatches. The remaining 8 snapshots have no
+captured RV value and must remain explicit absences; do not synthesize them.
+
+The recovery audit at `scripts/inspect/audit_captured_rv_recovery.py`
+compares the retained snapshot candles with operational `spot_candles` rows,
+uses the original feature `refreshed_at` cutoff, verifies overlapping OHLCV
+records, and replays the active variable-length calculation. The recovery
+CSV is a local audit artifact; it is not itself a Medallion migration receipt
+or proof that Bronze has been populated.
 
 Accordingly, the earlier conclusion is narrowed to:
 **NO_PROVIDER_NATIVE_RV_FIELD_FOUND_IN_INSPECTED_OPTION_STREAM_LINEAGE**.
@@ -101,12 +107,16 @@ methodology, input-window, and receipt contract.
 
 ## Inventory and migration disposition
 
-The source investigation is closed with the finding **NO_NATIVE_SOURCE_FOUND
-IN_INSPECTED_OPTION_STREAM_LINEAGE**. The required inventory family
-`captured_rv` remains absent from declared source families and remains in
-`missing_required_families`. This is intentional: a negative source finding
-must not be converted into a successful migration, a fabricated empty source,
-or an inventory-complete status.
+The provider-native source investigation is closed with the finding
+**NO_PROVIDER_NATIVE_RV_FIELD_FOUND_IN_INSPECTED_OPTION_STREAM_LINEAGE**.
+The separate market-state snapshot source is now identified and its 492
+present values have replay parity, but the `captured_rv` family is not yet
+satisfied for migration/inventory purposes. The immutable source files have
+not yet been imported into the unified Bronze target, source-file and
+measurement receipts have not been reconciled, and the eight explicit
+absences must be represented in the source audit rather than as fabricated
+measurements. Do not mark the migration or inventory gate complete from
+replay parity alone.
 
 Do not:
 
@@ -117,9 +127,12 @@ Do not:
 - Authorize sidecar retirement, writer cutover, publication disablement or
   decision eligibility from this investigation.
 
-Preserve the legacy snapshots as historical audit evidence with their original
-provenance. Continue to compute current analytical RV from governed canonical
-market candles in the Medallion analytical plane.
+Preserve the market-state snapshots as immutable source evidence with their
+original provenance and hashes. Import only the captured `spot.latest_feature.rv_1m_30`
+measurements and their source-file lineage under a clearly identified local
+capture-time feature contract; do not relabel them as provider-supplied RV.
+Continue to compute current analytical RV from governed canonical market
+candles in the Medallion analytical plane.
 
 ## Future producer contract
 
