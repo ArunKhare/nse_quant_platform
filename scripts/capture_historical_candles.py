@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Sequence
 
+from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
@@ -26,6 +27,11 @@ from nse_quant.market_data.provider_registry import (
     ProviderRequest,
     select_provider_for_requests,
 )
+
+
+def _exchange_datetime(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=IST) if parsed.tzinfo is None else parsed.astimezone(IST)
 
 
 def capture_historical_candles(
@@ -84,7 +90,6 @@ def capture_historical_candles(
                 for chunk_start, chunk_end in iter_historical_candle_ranges(
                     start, end_exclusive, max_days=max_days
                 ):
-                    # The public CLI bounds are inclusive; the range iterator is exclusive.
                     candles = provider.get_historical_candles(
                         symbol=symbol,
                         interval=interval,
@@ -160,8 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     results = capture_historical_candles(
         symbols=args.symbol,
         intervals=intervals,
-        start=datetime.fromisoformat(args.from_dt),
-        end=datetime.fromisoformat(args.to_dt),
+        start=_exchange_datetime(args.from_dt),
+        end=_exchange_datetime(args.to_dt),
     )
     print(json.dumps(results, sort_keys=True, default=str))
     return 0
