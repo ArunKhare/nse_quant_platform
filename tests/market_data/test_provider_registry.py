@@ -11,6 +11,7 @@ import pytest
 from nse_quant.core.models import ChainSnapshot
 from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
+from nse_quant.market_data.acquisition import ProviderRequestLimiter
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     HistoricalCandleProvider,
@@ -114,7 +115,10 @@ def test_interval_must_be_declared() -> None:
 
 def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = SimpleNamespace(
-        market_data=SimpleNamespace(candle_intervals={"1m": object(), "5m": object()}),
+        market_data=SimpleNamespace(
+            candle_intervals={"1m": object(), "5m": object()},
+            acquisition=SimpleNamespace(max_in_flight_requests=1),
+        ),
         universe=SimpleNamespace(underlying="NIFTY"),
     )
     monkeypatch.setattr(kite_provider_module, "get_settings", lambda: settings)
@@ -295,3 +299,18 @@ def test_provider_selection_requires_at_least_one_capability() -> None:
 
     with pytest.raises(ProviderRegistryError, match="at_least_one_request"):
         select_provider_for_requests(registry, "kite", ())
+
+
+
+@pytest.mark.parametrize("limit", [0, 17, True, 1.5, "2"])
+def test_provider_request_limiter_rejects_invalid_limits(limit: object) -> None:
+    with pytest.raises(ValueError, match="max_in_flight_requests"):
+        ProviderRequestLimiter(limit)  # type: ignore[arg-type]
+
+
+def test_provider_request_limiter_admits_request_context() -> None:
+    limiter = ProviderRequestLimiter(1)
+    with limiter:
+        assert limiter.max_in_flight_requests == 1
+    with limiter:
+        assert limiter.max_in_flight_requests == 1
