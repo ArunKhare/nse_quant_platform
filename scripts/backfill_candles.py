@@ -8,13 +8,19 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta
 
-try:
-    from scripts import capture_historical_candles as _capture_module
-except ModuleNotFoundError as exc:
-    if exc.name not in {"scripts", "scripts.capture_historical_candles"}:
-        raise
-    import capture_historical_candles as _capture_module
+from importlib import import_module
 
+
+def _load_capture_module():
+    try:
+        return import_module("scripts.capture_historical_candles")
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"scripts", "scripts.capture_historical_candles"}:
+            raise
+        return import_module("capture_historical_candles")
+
+
+_capture_module = _load_capture_module()
 _exchange_datetime = _capture_module._exchange_datetime
 capture_historical_candles = _capture_module.capture_historical_candles
 
