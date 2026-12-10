@@ -96,3 +96,38 @@ def test_owner_persists_failure_reason_and_traceback(
     summary = json.loads(reports[0].read_text(encoding="utf-8"))
     assert summary["status"] == "FAILED"
     assert summary["error"]["type"] == "RuntimeError"
+
+
+def test_owner_returns_partial_exit_code_and_persists_warning_summary(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    class _PartialConsumer:
+        def run_once(self) -> list[dict[str, object]]:
+            return [
+                {
+                    "status": "BLOCKED",
+                    "family": "analytics_warmup",
+                    "reason": "governed calendar unavailable",
+                }
+            ]
+
+    monkeypatch.setattr(owner, "configured_consumer", lambda **_: _PartialConsumer())
+    result = owner.main(
+        [
+            "--code-revision",
+            "test-revision",
+            "--once",
+            "--log-file",
+            str(tmp_path / "owner.log"),
+            "--report-dir",
+            str(tmp_path / "reports"),
+        ]
+    )
+
+    reports = list((tmp_path / "reports").glob("*/summary.json"))
+    assert result == 2
+    assert len(reports) == 1
+    summary = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert summary["status"] == "PARTIAL"
+    assert summary["warnings"][0]["reason"] == "governed calendar unavailable"
