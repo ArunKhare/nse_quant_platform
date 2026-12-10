@@ -338,16 +338,20 @@ class KiteAcquisitionSettings(StrictSettingsModel):
     historical_1m_chunk_days: int = Field(default=60, ge=1, le=60, strict=True)
     historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
     candle_poll_seconds: int = Field(default=60, ge=30, le=3600, strict=True)
+    authentication_timeout_seconds: int = Field(default=10, ge=1, le=120, strict=True)
+    websocket_connect_timeout_seconds: int = Field(default=30, ge=1, le=300, strict=True)
+    websocket_reconnect_max_tries: int = Field(default=50, ge=0, le=1000, strict=True)
+    websocket_reconnect_max_delay_seconds: int = Field(default=60, ge=1, le=300, strict=True)
 
     @field_validator("historical_request_min_interval_seconds", mode="before")
     @classmethod
     def parse_request_interval(cls, value: object) -> object:
-        if type(value) is str:
+        if isinstance(value, str):
             try:
-                value = float(value)
+                return float(value)
             except ValueError as exc:
                 raise ValueError("kite historical request interval must be numeric") from exc
-        if type(value) not in (int, float):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("kite historical request interval must be numeric")
         return float(value)
 
