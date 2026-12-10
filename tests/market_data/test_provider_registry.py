@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from threading import Event, Thread
 from typing import Any
 from unittest.mock import Mock
 
@@ -320,3 +321,35 @@ def test_provider_request_limiter_admits_request_context() -> None:
 def test_provider_adapters_reuse_one_process_wide_request_limiter() -> None:
     limiter = get_shared_provider_request_limiter(1)
     assert get_shared_provider_request_limiter(1) is limiter
+
+
+
+def test_provider_request_limiter_blocks_excess_in_flight_calls() -> None:
+    limiter = ProviderRequestLimiter(1)
+    first_entered = Event()
+    release_first = Event()
+    second_entered = Event()
+
+    def first_request() -> None:
+        with limiter:
+            first_entered.set()
+            release_first.wait(timeout=2)
+
+    def second_request() -> None:
+        with limiter:
+            second_entered.set()
+
+    first = Thread(target=first_request)
+    second = Thread(target=second_request)
+    first.start()
+    assert first_entered.wait(timeout=1)
+    second.start()
+    try:
+        assert not second_entered.wait(timeout=0.05)
+    finally:
+        release_first.set()
+    first.join(timeout=1)
+    second.join(timeout=1)
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert second_entered.is_set()
