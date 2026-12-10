@@ -181,6 +181,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert roots == [
         ("kite_capture_journal", journal_root),
         ("immutable_market_state_snapshots", market_state_root),
+        ("captured_rv", market_state_root / "snapshots"),
     ]
 
     report = build_inventory(
