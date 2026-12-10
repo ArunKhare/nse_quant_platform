@@ -155,36 +155,3 @@ def configured_native_iv30_provider(settings: Any) -> NativeSurfaceIV30Provider 
         observation_id=observation_id,
         expected_sha256=expected_sha256,
     )
-
-
-
-def configured_medallion_native_iv30_provider(settings: Any) -> NativeSurfaceIV30Provider | None:
-    """Create an exact-pin read-only provider over unified medallion.duckdb.
-
-    The MedallionCaptureConsumer remains the only writer; this factory never
-    initializes the database or discovers a latest recording.
-    """
-    configured = getattr(settings, "native_iv30", None)
-    observation_id = getattr(configured, "observation_id", None)
-    expected_sha256 = getattr(configured, "expected_sha256", None)
-    if observation_id is None and expected_sha256 is None:
-        return None
-    if not isinstance(observation_id, str) or not isinstance(expected_sha256, str):
-        raise ValueError("NATIVE_IV30_COMPLETE_CONFIGURED_PIN_REQUIRED")
-    medallion = getattr(settings, "medallion", None)
-    if medallion is None or medallion.enabled is not True:
-        raise ValueError("MEDALLION_STORAGE_MUST_BE_ENABLED")
-    path = (Path(medallion.root_path).expanduser().resolve() / "medallion.duckdb").resolve()
-
-    @contextmanager
-    def reader() -> Iterator[duckdb.DuckDBPyConnection]:
-        if not path.is_file():
-            raise FileNotFoundError("MEDALLION_DATABASE_NOT_INITIALIZED")
-        with duckdb.connect(str(path), read_only=True) as conn:
-            yield conn
-
-    return NativeSurfaceIV30Provider(
-        medallion_reader=reader,
-        observation_id=observation_id,
-        expected_sha256=expected_sha256,
-    )

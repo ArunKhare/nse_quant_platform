@@ -128,8 +128,7 @@ def assemble(
     session_freeze: dict[str, Any] | None = None,
 ) -> bytes:
     """Project reviewed native records; never use caller-supplied premium rows."""
-    if not owner_connection:
-        base.readonly(bronze)
+    base.readonly(bronze)
     if not 1 <= len(snapshots) <= 16 or set(artifacts) != {"calendar", "forward", "rate"}:
         raise ValueError("EXACT_SURFACE_SOURCE_SET_REQUIRED")
     parts = {kind: _artifact(raw, pin, kind) for kind, (raw, pin) in artifacts.items()}
@@ -157,8 +156,7 @@ def assemble(
     for pins in ordered:
         if set(pins) != PIN_FIELDS:
             raise ValueError("EXACT_NATIVE_SNAPSHOT_PINS_REQUIRED")
-        reader = read_option_chain_snapshot_bronze_owner if owner_connection else read_option_chain_snapshot_bronze
-        for raw in reader(bronze, **pins):
+        for raw in read_option_chain_snapshot_bronze(bronze, **pins):
             row = json.loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]
@@ -289,8 +287,7 @@ def persist(
     same_database: bool = False,
     session_freeze: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Retain immutable variants; same_database is reserved for the Medallion owner."""
-
+    """Retain competing valid observations, quarantine the identity, never overwrite."""
     common.execution(actor_id, code_revision)
     if same_database:
         bronze_tables = target.execute(
