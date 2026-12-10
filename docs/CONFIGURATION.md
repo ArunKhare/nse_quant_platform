@@ -218,8 +218,12 @@ names; an explicit CLI value takes precedence over the configured polling cadenc
 The Kite provider enforces the configured historical chunk limit and shared
 minimum start-to-start request interval inside `get_historical_candles`, so
 scripts and runtime callers cannot bypass those controls by requesting a larger
-range. Daily Bronze capture and explicit backfill scripts also partition their
-work using the same typed chunk settings. The kite_stream --candle-poll-seconds argument is an explicit runtime
+range. The `capture_historical_candles.py` CLI writes provider-returned 1m and
+daily records to audited Bronze journals; the capture consumer is the sole
+Bronze-to-Silver writer. The compatibility `backfill_candles.py` and
+`import_candle.py` commands delegate to this path and must not write legacy
+`DuckDBStore`/ `spot_candles` storage. The daily rolling refresh remains owned by
+`capture_daily_candles.py`. The kite_stream --candle-poll-seconds argument is an explicit runtime
 override; when omitted, the typed configuration value is used. These settings
 control acquisition load and request partitioning only. They do not alter
 candle validation, source provenance, publication status, evidence readiness,
