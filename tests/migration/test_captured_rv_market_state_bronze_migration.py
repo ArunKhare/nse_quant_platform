@@ -62,6 +62,7 @@ def _snapshot(
         "run_id": f"run-{snapshot_id}",
         "source_ts": "2026-12-09T10:00:00+05:30",
         "published_at": "2026-12-09T10:00:01+05:30",
+        "decision_eligibility_asserted": False,
         "spot": {
             "latest_feature": {
                 "symbol": "NIFTY",
