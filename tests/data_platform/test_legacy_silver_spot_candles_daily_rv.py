@@ -1,6 +1,6 @@
 """Actual provider-candle Bronze -> persisted Silver chain."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import duckdb
 import pytest
@@ -13,7 +13,6 @@ from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
 AT = datetime(2026, 1, 1, 9, 15, tzinfo=UTC)
-DAY = date(2026, 1, 1)
 REVISION = "a" * 40
 
 
@@ -54,7 +53,6 @@ def seed_candles(path):
         legacy.close()
 
 
-
 def bronze_candles(tmp_path):
     legacy, bronze = tmp_path / "candles.duckdb", tmp_path / "candles_bronze.duckdb"
     seed_candles(legacy)
@@ -80,7 +78,6 @@ def bronze_candles(tmp_path):
     )
 
 
-
 def chain_candles(tmp_path):
     bronze_path, pins = bronze_candles(tmp_path)
     silver_path = tmp_path / "candles_silver.duckdb"
@@ -99,8 +96,6 @@ def chain_candles(tmp_path):
             code_revision=REVISION,
         )
     return bronze_path, silver_path, pins, receipt
-
-
 
 
 def test_spot_candles_bronze_to_silver_chain(tmp_path):
@@ -129,7 +124,6 @@ def test_spot_candles_bronze_to_silver_chain(tmp_path):
         )
 
 
-
 @pytest.mark.parametrize(
     "kind", ["context", "records", "audit", "clock"], ids=["context", "records", "audit", "clock"]
 )
@@ -154,9 +148,8 @@ def test_spot_candles_silver_tampering(tmp_path, kind):
         )
 
 
-
 def test_silver_first_write_original_obligation(tmp_path):
-    bronze_path, silver_path, pins, receipt = chain_candles(tmp_path)
+    bronze_path, silver_path, pins, _receipt = chain_candles(tmp_path)
     with (
         duckdb.connect(str(bronze_path), read_only=True) as bronze,
         duckdb.connect(str(silver_path)) as target,
@@ -171,7 +164,6 @@ def test_silver_first_write_original_obligation(tmp_path):
                 actor_id="other",
                 code_revision="b" * 40,
             )
-
 
 
 def test_same_file_alias_separate_target(tmp_path):
