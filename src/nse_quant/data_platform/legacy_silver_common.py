@@ -66,14 +66,23 @@ def readonly(connection: Any) -> None:
 
 
 def metadata(
-    connection: Any, sql: str, parameters: list[Any], expected: int
+    connection: Any,
+    sql: str,
+    parameters: list[Any],
+    expected: int,
+    *,
+    transactional: bool = True,
 ) -> list[tuple[Any, ...]]:
-    connection.execute("BEGIN TRANSACTION")
+    """Read bounded metadata, optionally inside the caller's snapshot transaction."""
+    if transactional:
+        connection.execute("BEGIN TRANSACTION")
     try:
         rows = connection.execute(sql, parameters).fetchall()
-        connection.execute("COMMIT")
+        if transactional:
+            connection.execute("COMMIT")
     except BaseException:
-        connection.execute("ROLLBACK")
+        if transactional:
+            connection.execute("ROLLBACK")
         raise
     if expected >= 0 and len(rows) != expected:
         raise Rejected("SILVER_METADATA_COVERAGE_MISMATCH")
