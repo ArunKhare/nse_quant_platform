@@ -661,6 +661,13 @@ class MedallionBronzeSettings(MedallionLayerSettings):
     )
     require_original_first_write: bool = True
 
+    @field_validator("max_payload_bytes", "max_batch_payload_bytes", mode="before")
+    @classmethod
+    def parse_byte_limits(cls, value: object) -> object:
+        if type(value) is str and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        return value
+
     @model_validator(mode="after")
     def validate_batch_capacity(self) -> Self:
         if self.max_batch_payload_bytes < self.max_payload_bytes:
@@ -670,6 +677,13 @@ class MedallionBronzeSettings(MedallionLayerSettings):
 class MedallionSilverSettings(MedallionLayerSettings):
     max_revision_bytes: int = Field(default=8 * 1024 * 1024, ge=1, le=256 * 1024 * 1024, strict=True)
     require_source_link: bool = True
+
+    @field_validator("max_revision_bytes", mode="before")
+    @classmethod
+    def parse_revision_byte_limit(cls, value: object) -> object:
+        if type(value) is str and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        return value
 
 class MedallionGoldSettings(MedallionLayerSettings):
     require_versioned_build: bool = True
