@@ -966,3 +966,43 @@ uv run pytest -q tests/data_platform/test_medallion_decision_context_source_inve
 uv run ruff check scripts/inspect/inspect_medallion_decision_context_sources.py tests/data_platform/test_medallion_decision_context_source_inventory.py
 uv run mypy scripts/inspect/inspect_medallion_decision_context_sources.py
 ```
+## 15. Logical legacy source-family inventory
+
+`scripts/migration/inventory_medallion_sources.py` inventories legacy SQL
+tables as explicit logical families while retaining their shared physical
+DuckDB identity. The following families are table-scoped aliases of the
+configured legacy market-data database:
+
+- `option_stream_historical_bronze` → `main.option_stream`
+- `legacy_daily_rv_bronze` and `legacy_daily_rv_observations_bronze` →
+  `main.daily_rv_observations`
+- `legacy_underlying_iv_observations_bronze` →
+  `main.underlying_iv_observations`
+
+These entries are classified `LEGACY_SQL_SOURCE_NOT_BRONZE` and
+`LOGICAL_TABLE_ALIAS`. Their presence proves only that the source table was
+inspected; it does not claim that its rows have been migrated into canonical
+Bronze, replayed, or accepted as market truth. The inventory reports the
+table-scoped row counts and columns while preserving the shared database hash.
+The option-stream parity verifier excludes this legacy SQL alias from the
+native Bronze sidecar path set; it must not be mistaken for a second native
+Bronze database.
+
+The configured `native_iv30_silver_sidecar` remains a separate required
+source family. A missing configured path is unresolved until an operator
+confirms its disposition and the unified Silver lineage is reconciled. Do not
+mark it absent merely because the unified Silver target exists.
+
+Ownership, writer, reader and writer-lock metadata remain mandatory. Do not
+populate them with guessed process names or use `OPERATOR_DECLARED` as a
+substitute for identifying the actual writer and consumers. The acceptance
+command remains fail-closed; no inventory result grants writer cutover,
+sidecar retirement, decision eligibility or live execution.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_source_inventory.py
+uv run ruff check scripts/migration/inventory_medallion_sources.py scripts/migration/accept_medallion_migration.py tests/data_platform/test_medallion_source_inventory.py
+uv run mypy scripts/migration/inventory_medallion_sources.py scripts/migration/accept_medallion_migration.py
+```
