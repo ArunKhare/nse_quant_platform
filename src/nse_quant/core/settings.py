@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Self
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from nse_quant.core.evidence import EvidenceMode
@@ -332,7 +332,6 @@ class CandleIntervalSettings(BaseModel):
 class MarketDataSettings(BaseModel):
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
     default_symbol: str = "NIFTY"
-    risk_free_rate: float = 0.065
 
     index_symbols: list[str] = Field(
         default_factory=lambda: [
@@ -613,13 +612,6 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise TypeError(f"{path} must contain a mapping")
     return value
-
-class LLMEnrichmentSettings(BaseModel):
-    enabled: bool = False
-    provider: str = "manual"
-    max_headline_length: int = Field(default=512, ge=1)
-    min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    allowed_symbols: list[str] = Field(default_factory=list)
 
 class MedallionExecutionMode(StrEnum):
     PAPER = "paper"
@@ -1009,7 +1001,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="ignore",
+        extra="forbid",
         env_nested_delimiter="__",  # Allows setting secrets via SECRETS__KITE_API_KEY
     )
 
@@ -1025,6 +1017,10 @@ class Settings(BaseSettings):
         """Apply deployment environment overrides above YAML-supplied init values."""
         return env_settings, dotenv_settings, init_settings, file_secret_settings
 
+    india_vix_history_csv: Path | None = Field(
+        default=None,
+        validation_alias=AliasChoices("india_vix_history_csv", "NSE_INDIA_VIX_HISTORY_CSV"),
+    )
     safety: SafetySettings = Field(default_factory=SafetySettings)
     universe: UniverseSettings = Field(default_factory=UniverseSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)
