@@ -243,15 +243,20 @@ the surface path was migrated or exercised. Establish the expected non-zero
 surface scope from the operator's actual capture/session evidence; do not invent
 a minimum row count or turn an empty source into synthetic observations.
 
-The current owner wiring deliberately opens a separate reference-data Silver
-database. Unless explicitly overridden, `MedallionCaptureConsumer` resolves it
-to `<medallion_db parent>/silver/reference_data.duckdb`; it is not the unified
-`medallion.duckdb` connection. The owner initializes the RBI reference Silver
-schema there and the reference pipeline writes normalized expiry-calendar,
-forward-observation and risk-free-rate-proxy assessments to that connection.
-The corresponding Bronze acquisitions use the owner connection. Thus the
-reference workflow currently spans the unified owner Bronze and a separate
-reference-data Silver file.
+The current configured owner factory passes the unified
+`settings.root_path / "medallion.duckdb"` path as both `medallion_db` and
+`reference_silver_db` to `MedallionCaptureConsumer`. Reference Silver
+initialization and normalization therefore use the same unified owner
+connection for this branch. The former
+`<medallion_db parent>/silver/reference_data.duckdb` path is a transitional
+sidecar/migration source, not the configured runtime writer target. This
+matches `docs/MEDALLION_OPERATIONAL_GUIDE.md` and
+`docs/MD02_COMPLETION_TRANCHE.md`.
+
+This code-wiring finding does not prove that historical sidecar contents have
+been migrated or reconciled. The sidecar must remain available read-only until
+its actual inventory, source/audit receipts, assessment revisions, source pins,
+session-freeze lineage, target parity, backup/restore and rollback are accepted.
 
 Reference acquisition is conditional, not an automatic consequence of native
 option-chain Bronze ingestion. The one-shot owner path requires a configured

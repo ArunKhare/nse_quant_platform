@@ -207,6 +207,7 @@ regimes and RV projections; these are not canonical current Gold inputs.
 - `docs/MARKET_DATA_MIGRATION_PLAN.md` — complete source inventory, migration and retirement acceptance.
 - `docs/MD01_OPERATIONAL_ACCEPTANCE.md` — capture/owner backup and restore acceptance.
 - `docs/OPERATIONS.md` — operator-facing stream status file.
+- `docs/PRODUCTION_OPT_IN_READINESS_REGISTER.md` — five-switch production opt-in evidence, acceptance and authorization register.
 
 ## Daily operations
 
