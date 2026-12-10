@@ -198,7 +198,7 @@ def manual_request_token(kite, settings: Settings | None = None):
 
     # Attempt to extract target port out of local settings layer if configured
     try:
-        redirect_url = getattr(settings.secrets, "kite_redirect_url", None)
+        redirect_url = settings.secrets.kite_redirect_uri
         if redirect_url:
             parsed_target = urlparse(redirect_url)
             if parsed_target.port:
