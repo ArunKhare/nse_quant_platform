@@ -135,6 +135,33 @@ retains sequential preparation. The maximum accepted setting is eight to
 prevent unbounded per-owner concurrency. Provider acquisition concurrency is
 separate and remains governed by the existing provider-specific controls.
 
+### Durable segment receipt reuse and conflict handling
+
+Before preparing a segment for Bronze append, the owner checks the unified
+Bronze `ingest_batches` receipt using the complete identity
+(`capture_session_id`, segment filename and sealed SHA-256). A segment is
+skipped only when the receipt's input hash and record count match the verified
+seal, the content-addressed input artifact is present and hashes correctly,
+the stored first-write count matches the batch receipt, the batch counts
+reconcile with zero conflicts, and the corresponding segment audit job is
+successful. The existing receipt is then carried into the parent session
+manifest; no duplicate Bronze append or segment preparation is performed.
+
+A missing receipt remains eligible for normal preparation and append. An
+incomplete audit transition is recovered through the existing full
+`append_batch` fingerprint check rather than being trusted as a completed
+checkpoint. A receipt with inconsistent counts, missing/mismatched source
+artifact, invalid audit lineage, recorded conflicting variants, or a different
+checksum already committed under the same session/segment name fails closed.
+The owner never treats a filename alone as proof of completion and never
+silently overwrites a prior segment identity.
+
+The journal's sealed-session verification remains mandatory before receipt
+reuse. This optimization does not delete or compact source journals, weaken
+source checksum/acknowledgement validation, resolve pre-existing conflicting
+event variants, or authorize journal retirement. Bronze conflict variants
+continue to block downstream normalization until independently reconciled.
+
 ## Target live capture route
 
 ```text
