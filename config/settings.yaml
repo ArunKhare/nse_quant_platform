@@ -375,7 +375,6 @@ medallion:
     enabled: true
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
-    instruments: []
     policies:
       - policy_id: mtf-1m
         policy_version: "1.0.0"
