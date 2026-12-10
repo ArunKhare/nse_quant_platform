@@ -348,14 +348,16 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
     scoped_table = LOGICAL_TABLE_FAMILY_SCOPES.get(family)
     if scoped_table is not None:
         wanted_schema, wanted_table = scoped_table[0].split(".", 1)
-        observed = any(
+        scope_table_observed = any(
             str(schema) == wanted_schema and str(table) == wanted_table
             for schema, table, _table_type in tables
         )
         result["source_role"] = scoped_table[1]
         result["source_table_scope"] = scoped_table[0]
-        result["source_table_status"] = "INSPECTED" if observed else "NOT_FOUND"
-        if not observed:
+        result["source_table_status"] = (
+            "INSPECTED" if scope_table_observed else "NOT_FOUND"
+        )
+        if not scope_table_observed:
             result["status"] = "SOURCE_TABLE_NOT_FOUND"
     elif family == "option_stream_live_bronze":
         result["source_role"] = "NATIVE_BRONZE_DATABASE"
