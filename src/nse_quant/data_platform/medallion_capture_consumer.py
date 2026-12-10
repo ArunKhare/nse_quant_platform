@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import math
 import os
 import time
 from collections import deque
@@ -133,6 +134,8 @@ _CAPTURE_COMMANDS = {
     "capture.kite_source_observations@1",
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
+CAPTURED_RV_MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+CAPTURED_RV_MAX_BATCH_BYTES = 512 * 1024 * 1024
 
 
 class MedallionOwnerAlreadyRunning(RuntimeError):
@@ -593,6 +596,20 @@ class MedallionCaptureConsumer:
             scope_ref="sha256:" + plan_hash,
             code_revision=self.code_revision,
             config_hash=_INGEST_CONFIG_HASH,
+        )
+        print(
+            json.dumps(
+                {
+                    "event": "CAPTURE_SESSION_INGESTION_STARTED",
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "session_id": session_id,
+                    "source": session_source,
+                    "segment_count": len(segments),
+                    "record_count": sum(item.records for item in segments),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
         )
         receipts: list[dict[str, object]] = []
         with ledger.execution(parent):
@@ -1263,10 +1280,7 @@ class MedallionCaptureConsumer:
             # Option-stream Silver and feature Gold are now initialized in the
             # same database owned by this process. Source Bronze remains a
             # separate append-only input and is read-only during each batch.
-            try:
-                from migration.build_option_stream_silver import ensure_silver
-            except ModuleNotFoundError:
-                from scripts.migration.build_option_stream_silver import ensure_silver
+            from nse_quant.data_platform.option_stream_silver import ensure_silver
 
             ensure_silver(conn)
             initialize_option_chain_gold(conn)
@@ -4673,6 +4687,441 @@ class MedallionCaptureConsumer:
             "gold_built": gold_built,
         }
 
+    def import_captured_rv_market_state_batch(
+        self,
+        *,
+        events: tuple[BronzeEvent, ...],
+        input_artifact: bytes,
+        batch_key: str,
+        source_snapshot_count: int,
+        captured_measurement_count: int,
+        absent_measurement_count: int,
+    ) -> dict[str, object]:
+        """Import verified immutable market-state snapshots through the exclusive owner."""
+        if not events or len(events) != source_snapshot_count:
+            raise ValueError("CAPTURED_RV_SOURCE_EVENT_COUNT_MISMATCH")
+        if captured_measurement_count + absent_measurement_count != source_snapshot_count:
+            raise ValueError("CAPTURED_RV_MEASUREMENT_DISPOSITION_MISMATCH")
+        if not input_artifact or len(input_artifact) > 16_777_216:
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_BYTE_BOUND")
+        if len({event.capture_event_id for event in events}) != len(events):
+            raise ValueError("CAPTURED_RV_DUPLICATE_SOURCE_EVENT_ID")
+        if any(
+            event.source != "market_state_snapshot"
+            or event.payload_format != "market-state-snapshot@1"
+            or event.origin_kind != "legacy_snapshot"
+            for event in events
+        ):
+            raise ValueError("CAPTURED_RV_SOURCE_EVENT_CONTRACT_MISMATCH")
+        if any(len(event.payload) > CAPTURED_RV_MAX_SNAPSHOT_BYTES for event in events):
+            raise ValueError("CAPTURED_RV_SNAPSHOT_PAYLOAD_BYTE_BOUND")
+        if not batch_key or len(batch_key) > 128:
+            raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
+        expected_batch_key = (
+            "captured-rv-market-state-v1-"
+            + hashlib.sha256(input_artifact).hexdigest()
+        )
+        if batch_key != expected_batch_key:
+            raise ValueError("CAPTURED_RV_BATCH_KEY_SOURCE_MANIFEST_MISMATCH")
+        source_manifest = json.loads(input_artifact)
+        source_rows = source_manifest.get("source_files")
+        if (
+            source_manifest.get("schema_version")
+            != "captured-rv-market-state-source-manifest@1"
+            or source_manifest.get("snapshot_count") != source_snapshot_count
+            or source_manifest.get("measurement_count") != captured_measurement_count
+            or source_manifest.get("absent_measurement_count") != absent_measurement_count
+            or source_manifest.get("decision_eligibility_asserted") is not False
+            or not isinstance(source_rows, list)
+            or len(source_rows) != len(events)
+        ):
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_CONTRACT_MISMATCH")
+        source_snapshot_ids = [
+            str(item.get("snapshot_id"))
+            for item in source_rows
+            if isinstance(item, dict)
+        ]
+        if len(source_snapshot_ids) != len(source_rows) or len(set(source_snapshot_ids)) != len(events):
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_IDENTITY_MISMATCH")
+        source_statuses = [item.get("measurement_status") for item in source_rows]
+        if (
+            source_statuses.count("REPLAY_VERIFIED") != captured_measurement_count
+            or source_statuses.count("MISSING_CAPTURED_VALUE") != absent_measurement_count
+        ):
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_MEASUREMENT_COUNTS_MISMATCH")
+        source_rows_by_id = {
+            str(item["snapshot_id"]): item for item in source_rows
+        }
+        for event in events:
+            item = source_rows_by_id.get(event.source_record_id)
+            if (
+                item is None
+                or item.get("source_sha256") != event.payload_hash
+                or item.get("decision_eligibility_asserted") is not False
+                or item.get("measurement_name") != "spot.latest_feature.rv_1m_30"
+            ):
+                raise ValueError("CAPTURED_RV_EVENT_SOURCE_MANIFEST_BINDING_MISMATCH")
+            status = item.get("measurement_status")
+            value = item.get("measurement_value")
+            source_document = json.loads(event.payload)
+            if (
+                not isinstance(source_document, dict)
+                or source_document.get("snapshot_id") != event.source_record_id
+                or source_document.get("run_id") != event.capture_session_id
+                or source_document.get("source_ts") != item.get("source_ts")
+                or source_document.get("published_at") != item.get("published_at")
+                or source_document.get("decision_eligibility_asserted") is not False
+            ):
+                raise ValueError("CAPTURED_RV_EVENT_PAYLOAD_IDENTITY_MISMATCH")
+            spot_document = source_document.get("spot") or {}
+            feature_document = (
+                spot_document.get("latest_feature") or {}
+                if isinstance(spot_document, dict)
+                else {}
+            )
+            if not isinstance(feature_document, dict):
+                raise ValueError("CAPTURED_RV_EVENT_FEATURE_INVALID")
+            payload_rv = feature_document.get("rv_1m_30")
+            if status == "REPLAY_VERIFIED":
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                    or float(value) < 0
+                    or item.get("methodology_status") != "REPLAY_VERIFIED"
+                    or payload_rv is None
+                    or not math.isclose(
+                        float(value),
+                        float(payload_rv),
+                        rel_tol=1e-12,
+                        abs_tol=1e-14,
+                    )
+                ):
+                    raise ValueError("CAPTURED_RV_MEASUREMENT_VALUE_INVALID")
+            elif status == "MISSING_CAPTURED_VALUE":
+                if (
+                    value is not None
+                    or payload_rv is not None
+                    or item.get("methodology_status") != "NO_CAPTURED_VALUE"
+                ):
+                    raise ValueError("CAPTURED_RV_ABSENCE_RECORD_INVALID")
+            else:
+                raise ValueError("CAPTURED_RV_MEASUREMENT_STATUS_INVALID")
+
+        plan = {
+            "command": "migrate.captured_rv_market_state_snapshots@1",
+            "batch_key": batch_key,
+            "source_snapshot_count": source_snapshot_count,
+            "captured_measurement_count": captured_measurement_count,
+            "absent_measurement_count": absent_measurement_count,
+            "input_artifact_sha256": hashlib.sha256(input_artifact).hexdigest(),
+            "target_db": str(self.medallion_db),
+            "actor": self.actor,
+            "code_revision": self.code_revision,
+            "decision_eligibility_asserted": False,
+        }
+        plan_bytes = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+        plan_hash = hashlib.sha256(plan_bytes).hexdigest()
+
+        with self._owner_lock():
+            conn, store, ledger = self._open_store()
+            try:
+                manifests = ManifestStore(self.manifest_root)
+                manifests.put(plan_bytes)
+                ledger.register_contract(
+                    DatasetContract(
+                        name="bronze.event_variants",
+                        version="1",
+                        layer=Layer.BRONZE,
+                        write_policy=WritePolicy.APPEND_OBSERVATIONS,
+                        entity_keys=("capture_event_id", "envelope_hash"),
+                        required_columns=(
+                            "capture_event_id",
+                            "envelope_hash",
+                            "received_at",
+                            "recorded_at",
+                            "source",
+                            "payload_hash",
+                        ),
+                        owner="capture",
+                    )
+                )
+                variants = store.object_name("event_variants")
+                for event in events:
+                    existing = conn.execute(
+                        f"SELECT envelope_hash FROM {variants} WHERE capture_event_id=?",
+                        [event.capture_event_id],
+                    ).fetchall()
+                    if len(existing) > 1 or (
+                        existing and existing[0][0] != event.envelope_hash
+                    ):
+                        raise ValueError("CAPTURED_RV_EXISTING_SOURCE_EVENT_CONFLICT")
+                job = ledger.plan_job(
+                    command_name="migrate.captured_rv_market_state_snapshots@1",
+                    actor_id=self.actor,
+                    scope_ref="sha256:" + plan_hash,
+                    code_revision=self.code_revision,
+                    config_hash=hashlib.sha256(
+                        b"captured-rv-market-state-snapshot-v1;immutable-source;no-decision-eligibility"
+                    ).hexdigest(),
+                )
+                with ledger.execution(job):
+                    receipt = store.append_batch(
+                        events,
+                        batch_key=batch_key,
+                        input_artifact=input_artifact,
+                        job_id=job,
+                        max_events=10_000,
+                        max_payload_bytes=CAPTURED_RV_MAX_SNAPSHOT_BYTES,
+                        max_batch_payload_bytes=CAPTURED_RV_MAX_BATCH_BYTES,
+                    )
+                    if receipt.conflict_variants:
+                        raise ValueError("CAPTURED_RV_BRONZE_CONFLICT_VARIANTS")
+                    if receipt.inserted_variants + receipt.exact_retries != len(events):
+                        raise ValueError("CAPTURED_RV_BRONZE_RECEIPT_COUNT_MISMATCH")
+
+                    batch_record = conn.execute(
+                        f"SELECT job_id, committed_at FROM {store.object_name('ingest_batches')} "
+                        "WHERE batch_key=?",
+                        [batch_key],
+                    ).fetchone()
+                    if batch_record is None:
+                        raise ValueError("CAPTURED_RV_BRONZE_BATCH_RECEIPT_MISSING")
+                    first_job_id = str(batch_record[0])
+                    imported_at = batch_record[1]
+                    events_by_snapshot = {
+                        event.source_record_id: event for event in events
+                    }
+                    if len(events_by_snapshot) != len(events):
+                        raise ValueError("CAPTURED_RV_DUPLICATE_SNAPSHOT_ID")
+
+                    source_table = "bronze.captured_rv_source_files"
+                    measurement_table = "bronze.captured_rv_measurements"
+                    conn.execute(
+                        f"""
+                        CREATE TABLE IF NOT EXISTS {source_table} (
+                            relative_path VARCHAR PRIMARY KEY,
+                            snapshot_id VARCHAR NOT NULL,
+                            file_size_bytes BIGINT NOT NULL,
+                            file_mtime_ns BIGINT NOT NULL,
+                            source_sha256 VARCHAR NOT NULL,
+                            capture_event_id VARCHAR NOT NULL,
+                            envelope_hash VARCHAR NOT NULL,
+                            first_job_id VARCHAR NOT NULL,
+                            imported_at TIMESTAMPTZ NOT NULL
+                        )
+                        """
+                    )
+                    conn.execute(
+                        f"""
+                        CREATE TABLE IF NOT EXISTS {measurement_table} (
+                            snapshot_id VARCHAR NOT NULL,
+                            capture_event_id VARCHAR NOT NULL,
+                            envelope_hash VARCHAR NOT NULL,
+                            measurement_name VARCHAR NOT NULL,
+                            measurement_value DOUBLE,
+                            measurement_status VARCHAR NOT NULL,
+                            measurement_ts TIMESTAMPTZ,
+                            refreshed_at TIMESTAMPTZ,
+                            source_ts TIMESTAMPTZ NOT NULL,
+                            published_at TIMESTAMPTZ NOT NULL,
+                            run_id VARCHAR NOT NULL,
+                            method_id VARCHAR NOT NULL,
+                            methodology_status VARCHAR NOT NULL,
+                            source_sha256 VARCHAR NOT NULL,
+                            first_job_id VARCHAR NOT NULL,
+                            decision_eligibility_asserted BOOLEAN NOT NULL
+                                CHECK (decision_eligibility_asserted = FALSE),
+                            PRIMARY KEY (snapshot_id, measurement_name)
+                        )
+                        """
+                    )
+                    expected_source_columns = (
+                        "relative_path", "snapshot_id", "file_size_bytes",
+                        "file_mtime_ns", "source_sha256", "capture_event_id",
+                        "envelope_hash", "first_job_id", "imported_at",
+                    )
+                    expected_measurement_columns = (
+                        "snapshot_id", "capture_event_id", "envelope_hash",
+                        "measurement_name", "measurement_value", "measurement_status",
+                        "measurement_ts", "refreshed_at", "source_ts", "published_at",
+                        "run_id", "method_id", "methodology_status", "source_sha256",
+                        "first_job_id", "decision_eligibility_asserted",
+                    )
+                    if tuple(
+                        str(row[0]) for row in conn.execute(
+                            f"DESCRIBE {source_table}"
+                        ).fetchall()
+                    ) != expected_source_columns:
+                        raise ValueError("CAPTURED_RV_SOURCE_FILES_SCHEMA_MISMATCH")
+                    if tuple(
+                        str(row[0]) for row in conn.execute(
+                            f"DESCRIBE {measurement_table}"
+                        ).fetchall()
+                    ) != expected_measurement_columns:
+                        raise ValueError("CAPTURED_RV_MEASUREMENTS_SCHEMA_MISMATCH")
+
+                    def optional_clock(value: object) -> datetime | None:
+                        if value is None or value == "":
+                            return None
+                        if not isinstance(value, str):
+                            raise ValueError("CAPTURED_RV_OPTIONAL_CLOCK_INVALID")
+                        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                        if parsed.tzinfo is None or parsed.utcoffset() is None:
+                            raise ValueError("CAPTURED_RV_OPTIONAL_CLOCK_MUST_BE_AWARE")
+                        return parsed
+
+                    source_file_values: list[tuple[object, ...]] = []
+                    measurement_values: list[tuple[object, ...]] = []
+                    for item in source_rows:
+                        if not isinstance(item, dict):
+                            raise ValueError("CAPTURED_RV_SOURCE_FILE_ROW_INVALID")
+                        snapshot_id = item.get("snapshot_id")
+                        event = events_by_snapshot.get(str(snapshot_id))
+                        if event is None or item.get("source_sha256") != event.payload_hash:
+                            raise ValueError("CAPTURED_RV_SOURCE_FILE_EVENT_BINDING_MISMATCH")
+                        if item.get("decision_eligibility_asserted") is not False:
+                            raise ValueError("CAPTURED_RV_DECISION_ELIGIBILITY_ASSERTED")
+                        source_file_values.append(
+                            (
+                                str(item["relative_path"]),
+                                str(snapshot_id),
+                                int(item["file_size_bytes"]),
+                                int(item["file_mtime_ns"]),
+                                str(item["source_sha256"]),
+                                event.capture_event_id,
+                                event.envelope_hash,
+                                first_job_id,
+                                imported_at,
+                            )
+                        )
+                        measurement_values.append(
+                            (
+                                str(snapshot_id),
+                                event.capture_event_id,
+                                event.envelope_hash,
+                                str(item["measurement_name"]),
+                                (
+                                    float(item["measurement_value"])
+                                    if item.get("measurement_value") is not None
+                                    else None
+                                ),
+                                str(item["measurement_status"]),
+                                optional_clock(item.get("measurement_ts")),
+                                optional_clock(item.get("refreshed_at")),
+                                optional_clock(item.get("source_ts")),
+                                optional_clock(item.get("published_at")),
+                                str(item["run_id"]),
+                                str(item["method_id"]),
+                                str(item["methodology_status"]),
+                                str(item["source_sha256"]),
+                                first_job_id,
+                                False,
+                            )
+                        )
+
+                    conn.execute("BEGIN TRANSACTION")
+                    try:
+                        source_ids = [str(item["snapshot_id"]) for item in source_rows]
+                        existing_source_rows = conn.execute(
+                            f"SELECT relative_path, snapshot_id, file_size_bytes, file_mtime_ns, "
+                            f"source_sha256, capture_event_id, envelope_hash, first_job_id, imported_at "
+                            f"FROM {source_table} WHERE snapshot_id IN (SELECT unnest(?))",
+                            [source_ids],
+                        ).fetchall()
+                        existing_sources = {str(row[1]): tuple(row) for row in existing_source_rows}
+                        if len(existing_sources) != len(existing_source_rows):
+                            raise ValueError("CAPTURED_RV_DUPLICATE_SOURCE_FILE_RECEIPT")
+                        for values in source_file_values:
+                            previous = existing_sources.get(str(values[1]))
+                            if previous is not None and previous != values:
+                                raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_CONFLICT")
+                        missing_sources = [
+                            values for values in source_file_values
+                            if str(values[1]) not in existing_sources
+                        ]
+                        if missing_sources:
+                            conn.executemany(
+                                f"INSERT INTO {source_table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                missing_sources,
+                            )
+
+                        existing_measurement_rows = conn.execute(
+                            f"SELECT snapshot_id, capture_event_id, envelope_hash, measurement_name, "
+                            f"measurement_value, measurement_status, measurement_ts, refreshed_at, "
+                            f"source_ts, published_at, run_id, method_id, methodology_status, "
+                            f"source_sha256, first_job_id, decision_eligibility_asserted "
+                            f"FROM {measurement_table} WHERE snapshot_id IN (SELECT unnest(?)) "
+                            f"AND measurement_name='spot.latest_feature.rv_1m_30'",
+                            [source_ids],
+                        ).fetchall()
+                        existing_measurements = {
+                            str(row[0]): tuple(row) for row in existing_measurement_rows
+                        }
+                        if len(existing_measurements) != len(existing_measurement_rows):
+                            raise ValueError("CAPTURED_RV_DUPLICATE_MEASUREMENT_RECEIPT")
+                        for values in measurement_values:
+                            previous = existing_measurements.get(str(values[0]))
+                            if previous is not None and previous != values:
+                                raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_CONFLICT")
+                        missing_measurements = [
+                            values for values in measurement_values
+                            if str(values[0]) not in existing_measurements
+                        ]
+                        if missing_measurements:
+                            conn.executemany(
+                                f"INSERT INTO {measurement_table} VALUES "
+                                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                missing_measurements,
+                            )
+                        source_receipt_count = conn.execute(
+                            f"SELECT count(*) FROM {source_table} "
+                            "WHERE snapshot_id IN (SELECT unnest(?))",
+                            [source_ids],
+                        ).fetchone()
+                        if (
+                            source_receipt_count is None
+                            or source_receipt_count[0] != len(source_file_values)
+                        ):
+                            raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_COUNT_MISMATCH")
+                        measurement_receipt_count = conn.execute(
+                            f"SELECT count(*) FROM {measurement_table} "
+                            "WHERE snapshot_id IN (SELECT unnest(?)) "
+                            "AND measurement_name='spot.latest_feature.rv_1m_30'",
+                            [source_ids],
+                        ).fetchone()
+                        if (
+                            measurement_receipt_count is None
+                            or measurement_receipt_count[0] != len(measurement_values)
+                        ):
+                            raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_COUNT_MISMATCH")
+                        conn.execute("COMMIT")
+                    except BaseException:
+                        conn.execute("ROLLBACK")
+                        raise
+                result: dict[str, object] = {
+                    **plan,
+                    "job_id": job,
+                    "receipt": asdict(receipt),
+                    "source_file_rows": len(source_file_values),
+                    "measurement_rows": len(measurement_values),
+                    "captured_measurement_rows": captured_measurement_count,
+                    "absent_measurement_rows": absent_measurement_count,
+                    "status": "PASS",
+                    "decision_eligibility_asserted": False,
+                    "writer_cutover_authorized": False,
+                    "sidecar_retirement_authorized": False,
+                }
+                result["report_sha256"] = hashlib.sha256(
+                    json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest()
+                manifests.put(
+                    json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                )
+                return result
+            finally:
+                conn.close()
+
     def process_historical_option_stream_bronze(
         self,
         *,
@@ -5332,8 +5781,8 @@ def configured_consumer(
             Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
         ),
         india_vix_history_path=(
-            Path(os.environ["NSE_INDIA_VIX_HISTORY_CSV"]).expanduser()
-            if os.environ.get("NSE_INDIA_VIX_HISTORY_CSV")
+            configured.india_vix_history_csv.expanduser()
+            if configured.india_vix_history_csv is not None
             else None
         ),
     )

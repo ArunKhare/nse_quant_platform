@@ -19,6 +19,28 @@ RESEARCH_BLACK76_READ_SQL = "SELECT payload FROM research_black76_surface_slot W
 NATIVE_SURFACE_IV30_READ_SQL = "SELECT payload FROM native_surface_iv30_slot WHERE slot = 1"
 MARKET_STATE_READ_SQL = "SELECT payload FROM market_state_snapshot_slot WHERE slot = 1"
 
+# Quack's authorization callback is GLOBAL to the DuckDB instance, not scoped
+# to an individual listener. All loopback snapshot listeners hosted by the
+# unified owner therefore share one exact-query allowlist.
+QUACK_AUTHORIZATION_MACRO = "market_snapshot_authorize_governed_snapshot_reads"
+AUTHORIZED_QUACK_READ_SQL = (
+    READ_SQL,
+    GOLD_FEATURE_READ_SQL,
+    RESEARCH_GOLD_READ_SQL,
+    RESEARCH_BLACK76_READ_SQL,
+    NATIVE_SURFACE_IV30_READ_SQL,
+    MARKET_STATE_READ_SQL,
+)
+
+
+def _authorization_macro_statement() -> str:
+    """Build the one instance-wide allowlist for governed snapshot reads."""
+    literals = ", ".join("'" + statement.replace("'", "''") + "'" for statement in AUTHORIZED_QUACK_READ_SQL)
+    return (
+        f"CREATE OR REPLACE MACRO {QUACK_AUTHORIZATION_MACRO}(sid, query) "
+        f"AS (query IN ({literals}))"
+    )
+
 
 class SnapshotPublisher:
     """One process/thread owns connection and serializes publish/start/stop calls."""
@@ -106,17 +128,14 @@ def serve(
     connection.execute(f"SET threads = {threads}")
     connection.execute("LOAD httpfs")
     connection.execute("LOAD quack")
-    authorized_sql = {
-        "market_snapshot": READ_SQL,
-        "gold_feature_snapshot": GOLD_FEATURE_READ_SQL,
-        "research_gold_option_chain": RESEARCH_GOLD_READ_SQL,
-        "research_black76_surface": RESEARCH_BLACK76_READ_SQL,
-        "native_surface_iv30": NATIVE_SURFACE_IV30_READ_SQL,
-        "market_state_snapshot": MARKET_STATE_READ_SQL,
-    }[service]
-    query = authorized_sql.replace("'", "''")
-    connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
-    connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
+    # Quack evaluates one instance-wide callback for every listener. Replacing
+    # it with a per-service macro makes the most recently started listener
+    # silently revoke the earlier listener's query. Install the complete,
+    # exact-query allowlist each time so startup order and retries are safe.
+    connection.execute(_authorization_macro_statement())
+    connection.execute(
+        f"SET GLOBAL quack_authorization_function='{QUACK_AUTHORIZATION_MACRO}'"
+    )
     uri = f"quack:127.0.0.1:{port}"
     connection.execute("CALL quack_serve(?, token => ?)", [uri, token]).fetchall()
     return uri, token

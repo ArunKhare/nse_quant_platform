@@ -44,11 +44,6 @@ analytics:
   atr14_window: 14
 
 risk:
-  event_policy:
-    enabled: false
-    reduce_size_on_high_volatility: false
-    max_size_reduction_pct: 50.0
-    review_iv_crush_threshold: -0.02
   max_lots_per_order: 2
   max_open_positions: 3
   max_notional_exposure: 2000000
@@ -61,8 +56,6 @@ risk:
   min_volume: 500
 
 exits:
-  theta_decay_target_pct: 50
-  iv_collapse_pct: 20
   data_quality_max_age_seconds: 30
   expected_move_violation_buffer: 1.25
 
@@ -76,7 +69,7 @@ notifier:
     uri: "https://api.telegram.org/bot{token}/sendMessage"
     enabled: true
     message_length_limit: 4096
-  researchalerts:
+  research_alerts:
     enabled: true
 
 market_data:
@@ -105,25 +98,6 @@ market_data:
       kite_interval: day
 
 research:
-  llm_enrichment_links:
-    enabled: false
-    max_link_window_minutes: 60
-  event_risk:
-    enabled: false
-    block_new_entries: false
-    blackout_minutes_before: 30
-    blackout_minutes_after: 30
-    allowed_event_types: ["RBI_POLICY"]
-    max_events: 10
-  event_ingestion:
-    enabled: false
-    allowed_sources: ["manual_review"]
-    max_payload_bytes: 65536
-  news_enrichment:
-    enabled: false
-    allowed_symbols: ["NIFTY", "BANKNIFTY"]
-    max_headline_length: 512
-    min_relevance_confidence: 0.0
   event_outcomes:
     adverse_return_threshold_pct: -1.0
     iv_crush_threshold: -0.02
@@ -132,15 +106,14 @@ research:
   enforce_regime_policy: false
   enforce_strategy_eligibility: true
   min_history_observations: 1
+  backtest_readiness:
+    min_complete_days: 20
+    min_iv_rv_aligned_days: 10
+    min_regime_days: 10
   enable_parameter_experiments: true
 
 debug:
   enable_option_stream_diagnostics: true
-
-backtest_readiness:
-    min_complete_days: 20
-    min_iv_rv_aligned_days: 10
-    min_regime_days: 10
 
 strategies:
   iron_condor_monitor:
@@ -187,8 +160,6 @@ strategies:
     exits:
       profit_target_pct: 50
       stop_loss_credit_multiple: 2.0
-      theta_decay_target_pct: 50
-      iv_collapse_pct: 20
       data_quality_max_age_seconds: 30
       expected_move_violation_buffer: 1.25
 
@@ -212,14 +183,14 @@ evidence:
       enabled: false
       observation_windows: [5, 15, 30, 60]
       max_reactions: 1000
-    technical_indicator:
+    technical_indicators:
       enabled: true
       timeframes: [1m, 15m, 60m]
       history_limit: 6000
       rsi_period: 14
       adx_period: 14
       ema_periods: [9, 20, 50, 200]
-    volumeflow:
+    volume_flow:
       enabled: true
       timeframes: ["1m", "15m", "60m"]
       history_limit: 6000
@@ -251,25 +222,21 @@ evidence:
       term_structure_tolerance: 0.002
       max_term_observation_age_seconds: 300
       max_term_observation_gap_seconds: 30
-llm_enrichment:
-    enabled: false
-    provider: "manual"
-    max_headline_length: 512
-    min_confidence: 0
-    allowed_symbols: []
-
 medallion:
   enabled: true
   root_path: data/medallion
   bronze:
     enabled: true
     root_path: data/medallion/bronze
-    max_payload_bytes: 262144
+    # 4 MiB per event, 256 MiB aggregate event + input-artifact budget.
+    max_payload_bytes: 4194304
+    max_batch_payload_bytes: 268435456
     require_original_first_write: true
   silver:
     enabled: true
     root_path: data/medallion/silver
-    max_revision_bytes: 262144
+    # Per-revision serialization ceiling; writer enforcement is a separate gate.
+    max_revision_bytes: 8388608
     require_source_link: true
   gold:
     enabled: true

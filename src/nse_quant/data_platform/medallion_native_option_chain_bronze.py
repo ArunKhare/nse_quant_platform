@@ -346,8 +346,9 @@ def _read_recording_bytes_unchecked(
         SELECT count(DISTINCT first_batch_key), count(*)
         FROM bronze.event_variants
         WHERE capture_session_id = ?
+          AND source = ?
         """,
-        [session_id],
+        [session_id, SOURCE],
     ).fetchone()
     if session_counts != (segment_count, record_count):
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_COUNTS_MISMATCH")

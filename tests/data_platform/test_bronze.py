@@ -66,6 +66,33 @@ def test_unified_medallion_schemas_are_allowed():
     finally:
         conn.close()
 
+def test_native_surface_quack_transport_slot_is_allowed_in_main_schema():
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute(
+            "CREATE TABLE main.native_surface_iv30_slot "
+            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+        )
+        store = BronzeEventStore(conn)
+        store.initialize()
+        store.verify_target()
+    finally:
+        conn.close()
+
+
+def test_unrecognized_main_schema_table_remains_rejected():
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("CREATE TABLE main.unexpected AS SELECT 1 AS value")
+        with pytest.raises(ValueError, match="governed Medallion"):
+            BronzeEventStore(conn).initialize()
+        assert conn.execute("SELECT * FROM main.unexpected").fetchall() == [(1,)]
+        assert conn.execute(
+            "SELECT schema_name FROM information_schema.schemata WHERE schema_name='bronze'"
+        ).fetchall() == []
+    finally:
+        conn.close()
+
 
 def test_constructor_has_no_writes():
     conn = duckdb.connect(":memory:")
@@ -169,6 +196,21 @@ def test_naive_time_and_nonbyte_payload_rejected():
         replace(event(), received_at=datetime(2026, 10, 30))
     with pytest.raises(TypeError):
         replace(event(), payload="not-bytes")
+
+
+def test_aggregate_batch_payload_limit_rejects_before_writes(store):
+    with pytest.raises(ValueError, match="aggregate limit"):
+        store.append_batch(
+            (replace(event(), payload=b"12345"),),
+            batch_key="oversized-batch",
+            input_artifact=b"artifact",
+            job_id="job",
+            max_payload_bytes=10,
+            max_batch_payload_bytes=10,
+        )
+    assert count(store) == 0
+    assert count(store, "input_artifacts") == 0
+    assert count(store, "ingest_batches") == 0
 
 
 def test_limits_reject_before_writes(store):
@@ -290,3 +332,28 @@ def test_import_plan_does_not_create_db_or_manifests(tmp_path, capsys):
     )
     assert '"PLANNED"' in capsys.readouterr().out
     assert not database.exists() and not manifests.exists()
+
+def test_immutable_event_hashes_and_envelope_are_computed_once(monkeypatch):
+    import nse_quant.data_platform.bronze as bronze_module
+
+    original_sha256 = bronze_module.sha256
+    calls = 0
+
+    def counted_sha256(payload: bytes) -> str:
+        nonlocal calls
+        calls += 1
+        return original_sha256(payload)
+
+    monkeypatch.setattr(bronze_module, "sha256", counted_sha256)
+    value = event()
+
+    event_id = value.capture_event_id
+    payload_hash = value.payload_hash
+    envelope_json = value.envelope_json
+    envelope_hash = value.envelope_hash
+
+    assert value.capture_event_id == event_id
+    assert value.payload_hash == payload_hash
+    assert value.envelope_json == envelope_json
+    assert value.envelope_hash == envelope_hash
+    assert calls == 3

@@ -10,6 +10,7 @@ from nse_quant.data_platform.native_surface_reference_normalizers import (
     MatchedForwardNormalizer,
     NSEExpiryCalendarNormalizer,
 )
+from nse_quant.market_data.acquisition import ProviderRequestLimiter
 from nse_quant.market_data.native_surface_reference_providers import (
     KiteMatchedFuturesForwardProvider,
     NSEExpiryCalendarProvider,
@@ -140,7 +141,19 @@ def test_kite_matched_forward_provider_emits_independent_future_observation():
         assert kite.requested == ["NFO:NIFTY26DECFUT"]
         return received
 
-    provider = KiteMatchedFuturesForwardProvider(kite, clock=receipt_clock)
+    class CountingLimiter(ProviderRequestLimiter):
+        def __init__(self):
+            super().__init__(1)
+            self.entries = 0
+
+        def __enter__(self):
+            self.entries += 1
+            return super().__enter__()
+
+    limiter = CountingLimiter()
+    provider = KiteMatchedFuturesForwardProvider(
+        kite, clock=receipt_clock, request_limiter=limiter
+    )
     payloads = provider.fetch_reference_data(
         "forward_observation",
         "NIFTY",
@@ -150,6 +163,7 @@ def test_kite_matched_forward_provider_emits_independent_future_observation():
 
     assert len(payloads) == 1
     assert kite.requested == ["NFO:NIFTY26DECFUT"]
+    assert limiter.entries == 2
     payload = payloads[0]
     normalized = MatchedForwardNormalizer().normalize(
         dataset="forward_observation",
@@ -258,13 +272,14 @@ def test_nse_contract_master_fetcher_downloads_only_the_exact_session_file():
         date(2026, 11, 30),
         clock=lambda: first_seen,
         opener=opener,
+        timeout_seconds=11,
     )
     raw, release_id, seen_at = fetch()
     assert raw == b"official-gzip-bytes"
     assert release_id == "NSE_FO_contract_30112026.csv.gz"
     assert seen_at == first_seen
     assert requests[0][0].full_url.endswith("/NSE_FO_contract_30112026.csv.gz")
-    assert requests[0][1] == 20
+    assert requests[0][1] == 11
 
 
 def test_nse_contract_master_fetcher_rejects_non_nse_redirect():

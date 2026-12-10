@@ -1,8 +1,8 @@
 # Captured-RV Source Gap
 
 **Disposition date:** 2026-12-10  
-**Status:** Source investigation closed for inspected option-stream contracts; native captured-RV source not found.  
-**Migration status:** Required family remains missing; no migration or cutover acceptance.
+**Status:** Provider-native RV field not found in inspected option-stream contracts; separate locally computed capture-time RV lineage identified and replay-verified.  
+**Migration status:** Source replay is verified for 492 captured values; Bronze import, inventory reconciliation, and cutover acceptance remain outstanding.
 
 ## Finding
 
@@ -54,14 +54,133 @@ The captured-RV Bronze target tables
 Their existence is schema readiness only; it is not evidence of a source or
 migration.
 
+## Additional capture-time snapshot lineage identified — 2026-12-10
+
+A separate candidate lineage has since been identified in immutable market-state
+snapshot JSON files under `data/market_state/snapshots`. This does not change
+the finding above about the inspected provider-native option-stream contract:
+the values are locally computed spot features captured in the market-state
+snapshot, not provider-supplied RV measurements.
+
+A 500-snapshot audit found:
+
+- Captured `spot.latest_feature.rv_1m_30`: 492 present, 8 absent.
+- Exact replay matches before recovery: 367.
+- Recovered exact replay matches: 125.
+- Total captured values replay-verified: 492/492.
+- Replay mismatches: 0.
+- Unresolved replay cases among values present: 0.
+
+The replay used the active `DuckDBStore.refresh_latest_spot_feature` method:
+up to 51 completed 1-minute closes, simple percentage returns, sample
+standard deviation, and annualization by `sqrt(252 * 375)`. The production
+refresh selects **up to** 51 closes and computes RV whenever at least 3
+closes (2 returns) are available; a full 51-close window is not required.
+
+The initial audit classified 125 cases as insufficient because it required
+a full 51-close window. The corrected read-only recovery audit uses the
+actual variable-length production behavior and checks the operational
+database against the immutable snapshot's overlapping candle records. The
+user-run recovery result on 2026-12-10 was:
+
+- `REPLAY_MATCH_FULL_INPUT_VERIFIED`: 125
+- Partial-overlap matches: 0
+- No-overlap matches: 0
+- Still insufficient: 0
+
+Thus all 492 snapshots that contain a captured `rv_1m_30` value now have
+replay parity, with no mismatches. The remaining 8 snapshots have no
+captured RV value and must remain explicit absences; do not synthesize them.
+
+The recovery audit at `scripts/inspect/audit_captured_rv_recovery.py`
+compares the retained snapshot candles with operational `spot_candles` rows,
+uses the original feature `refreshed_at` cutoff, verifies overlapping OHLCV
+records, and replays the active variable-length calculation. The recovery
+CSV is a local audit artifact; it is not itself a Medallion migration receipt
+or proof that Bronze has been populated.
+
+Accordingly, the earlier conclusion is narrowed to:
+**NO_PROVIDER_NATIVE_RV_FIELD_FOUND_IN_INSPECTED_OPTION_STREAM_LINEAGE**.
+The market-state snapshot lineage is a separate, locally computed
+capture-time RV candidate and must be assessed under its own producer,
+methodology, input-window, and receipt contract.
+
+## Bronze import implementation — 2026-12-10
+
+A bounded importer is now available at
+`scripts/migration/migrate_captured_rv_market_state_to_bronze.py`. It
+requires both the initial replay CSV and the 125-row recovery CSV. It fails
+closed unless every snapshot file is represented exactly once, all 125
+previously-insufficient cases have
+`REPLAY_MATCH_FULL_INPUT_VERIFIED`, the remaining replay rows are
+`MATCH` or `NO_CAPTURED_RV`, and all snapshot, history-manifest and
+referenced 1-minute Parquet hashes verify.
+
+The importer preserves each exact source JSON byte sequence as a
+`market_state_snapshot` event in the unified `bronze.event_variants`
+catalog. It also writes the typed Bronze lineage tables
+`bronze.captured_rv_source_files` (one row per source file) and
+`bronze.captured_rv_measurements` (one row per snapshot, including explicit
+missing-value dispositions). Its deterministic input-artifact manifest
+records each source path, snapshot ID, file size/mtime, source SHA-256,
+history-manifest SHA-256, measurement disposition/value, source clocks, run
+ID and methodology ID. The manifest itself is retained in Bronze
+`input_artifacts`; the normal `ingest_batches` receipt and Medallion audit
+job bind the batch to the target. All writes go through
+`MedallionCaptureConsumer` under the exclusive owner lock. This is raw
+Bronze preservation plus a typed capture-time measurement projection; it
+does not publish Silver or Gold, recalculate RV, assert decision eligibility,
+or authorize cutover.
+
+The expected source disposition for the current audit is 500 snapshot events:
+492 `REPLAY_VERIFIED` captured values and 8 explicit
+`MISSING_CAPTURED_VALUE` source records. The eight absences are retained as
+source evidence; no synthetic zero measurements are created.
+
+Plan first (read-only):
+
+```powershell
+$revision = (git rev-parse HEAD).Trim()
+python scripts/migration/migrate_captured_rv_market_state_to_bronze.py `
+  --root data/market_state `
+  --replay-audit reports/captured-rv-replay-audit.csv `
+  --recovery-audit reports/captured-rv-recovery-audit.csv `
+  --code-revision $revision
+```
+
+After stopping the continuous Medallion owner so the importer can acquire
+its exclusive lock, run the same command with `--execute`. Restart the
+owner after the importer exits. The importer uses the configured owner
+database and manifest root; it does not accept an arbitrary target database.
+A successful receipt must report 500 input events, 500 source-file rows,
+500 measurement rows (492 `REPLAY_VERIFIED`, 8
+`MISSING_CAPTURED_VALUE`), zero conflict variants, and
+`decision_eligibility_asserted=false`. Reruns use the deterministic batch
+identity and must be exact retries, not new source variants.
+
+Before planning or executing the import, run the focused migration tests and
+repository quality gates. The new focused tests are
+`tests/migration/test_captured_rv_market_state_bronze_migration.py` and
+`tests/data_platform/test_medallion_source_inventory.py`; full QA remains
+`ruff check`, `mypy`, and `pytest -q`.
+
+The import implementation and its focused tests are committed, but the local
+migration has not yet been executed. Bronze import/reconciliation remains
+pending until the operator runs the command and verifies the resulting
+receipt and audit job.
+
 ## Inventory and migration disposition
 
-The source investigation is closed with the finding **NO_NATIVE_SOURCE_FOUND
-IN_INSPECTED_OPTION_STREAM_LINEAGE**. The required inventory family
-`captured_rv` remains absent from declared source families and remains in
-`missing_required_families`. This is intentional: a negative source finding
-must not be converted into a successful migration, a fabricated empty source,
-or an inventory-complete status.
+The provider-native source investigation is closed with the finding
+**NO_PROVIDER_NATIVE_RV_FIELD_FOUND_IN_INSPECTED_OPTION_STREAM_LINEAGE**.
+The separate market-state snapshot source is now identified and its 492
+present values have replay parity, but the `captured_rv` family is not yet
+satisfied for migration/inventory purposes. The immutable source files have
+not yet been imported into the unified Bronze target, source-file and
+measurement receipts have not been reconciled, and the eight explicit
+absences must be represented in the source audit rather than as fabricated
+measurements. Do not mark the migration or inventory gate complete from
+replay parity alone.
 
 Do not:
 
@@ -72,9 +191,12 @@ Do not:
 - Authorize sidecar retirement, writer cutover, publication disablement or
   decision eligibility from this investigation.
 
-Preserve the legacy snapshots as historical audit evidence with their original
-provenance. Continue to compute current analytical RV from governed canonical
-market candles in the Medallion analytical plane.
+Preserve the market-state snapshots as immutable source evidence with their
+original provenance and hashes. Import only the captured `spot.latest_feature.rv_1m_30`
+measurements and their source-file lineage under a clearly identified local
+capture-time feature contract; do not relabel them as provider-supplied RV.
+Continue to compute current analytical RV from governed canonical market
+candles in the Medallion analytical plane.
 
 ## Future producer contract
 

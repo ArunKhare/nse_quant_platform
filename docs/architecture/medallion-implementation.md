@@ -79,6 +79,30 @@ a second writer against the unified Medallion file. Consumer QA and sustained
 Windows crash/restart acceptance remain pending; no production cutover is
 authorized by this implementation.
 
+
+## 1A. Bounded payload capacity
+
+The configured payload limits are per-write memory guardrails, not estimates of
+the machine's total storage capacity. The standard Bronze policy permits a
+4 MiB maximum for one event and a 256 MiB aggregate for all event payloads plus
+the immutable input artifact in one append batch. The aggregate check runs
+before the write transaction, alongside the existing event-count and
+per-event checks. The maximum configurable per-event limit is 64 MiB and the
+aggregate limit is capped at 2 GiB; the aggregate must be at least as large as
+the per-event limit.
+
+Silver's configured revision ceiling is 8 MiB by default (bounded to 256 MiB).
+The native option-chain Silver projection checks the exact source snapshot
+revision bytes against this setting before decoding or preparing normalized
+quote rows. Source-link and original-first-write requirements remain enabled.
+
+The captured-RV historical import has a separate, explicit 16 MiB per-snapshot
+bound and 512 MiB aggregate import budget. This exception is limited to the
+audited historical migration path; it does not raise the live Bronze capture
+default. The owner should still be run with bounded worker concurrency and
+monitored for peak resident memory because serialization, DuckDB buffers and
+prepared row objects add overhead beyond raw payload bytes.
+
 ## 1. First patch: implemented boundaries
 
 New package: nse_quant.data_platform.
@@ -941,4 +965,44 @@ Focused validation:
 uv run pytest -q tests/data_platform/test_medallion_decision_context_source_inventory.py
 uv run ruff check scripts/inspect/inspect_medallion_decision_context_sources.py tests/data_platform/test_medallion_decision_context_source_inventory.py
 uv run mypy scripts/inspect/inspect_medallion_decision_context_sources.py
+```
+## 15. Logical legacy source-family inventory
+
+`scripts/migration/inventory_medallion_sources.py` inventories legacy SQL
+tables as explicit logical families while retaining their shared physical
+DuckDB identity. The following families are table-scoped aliases of the
+configured legacy market-data database:
+
+- `option_stream_historical_bronze` → `main.option_stream`
+- `legacy_daily_rv_bronze` and `legacy_daily_rv_observations_bronze` →
+  `main.daily_rv_observations`
+- `legacy_underlying_iv_observations_bronze` →
+  `main.underlying_iv_observations`
+
+These entries are classified `LEGACY_SQL_SOURCE_NOT_BRONZE` and
+`LOGICAL_TABLE_ALIAS`. Their presence proves only that the source table was
+inspected; it does not claim that its rows have been migrated into canonical
+Bronze, replayed, or accepted as market truth. The inventory reports the
+table-scoped row counts and columns while preserving the shared database hash.
+The option-stream parity verifier excludes this legacy SQL alias from the
+native Bronze sidecar path set; it must not be mistaken for a second native
+Bronze database.
+
+The configured `native_iv30_silver_sidecar` remains a separate required
+source family. A missing configured path is unresolved until an operator
+confirms its disposition and the unified Silver lineage is reconciled. Do not
+mark it absent merely because the unified Silver target exists.
+
+Ownership, writer, reader and writer-lock metadata remain mandatory. Do not
+populate them with guessed process names or use `OPERATOR_DECLARED` as a
+substitute for identifying the actual writer and consumers. The acceptance
+command remains fail-closed; no inventory result grants writer cutover,
+sidecar retirement, decision eligibility or live execution.
+
+Focused validation:
+
+```powershell
+uv run pytest -q tests/data_platform/test_medallion_source_inventory.py
+uv run ruff check scripts/migration/inventory_medallion_sources.py scripts/migration/accept_medallion_migration.py tests/data_platform/test_medallion_source_inventory.py
+uv run mypy scripts/migration/inventory_medallion_sources.py scripts/migration/accept_medallion_migration.py
 ```

@@ -9,7 +9,11 @@ import duckdb
 import pytest
 
 from scripts.migration.accept_medallion_migration import _json_digest, accept
-from scripts.migration.inventory_medallion_sources import DEFAULT_REQUIRED, build_inventory
+from scripts.migration.inventory_medallion_sources import (
+    DEFAULT_REQUIRED,
+    LOGICAL_TABLE_FAMILY_SCOPES,
+    build_inventory,
+)
 
 ARTIFACT_FAMILIES = {"kite_capture_journal", "immutable_market_state_snapshots"}
 
@@ -43,18 +47,29 @@ def _complete_inventory(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Path]
                 conn.execute("CREATE TABLE bronze.events (event_id VARCHAR, value INTEGER)")
                 conn.execute("INSERT INTO bronze.events VALUES ('event-1', 42), ('event-2', 84)")
             else:
-                conn.execute("CREATE TABLE inventory_marker (family VARCHAR)")
-                conn.execute("INSERT INTO inventory_marker VALUES (?)", [family])
+                scoped_table = LOGICAL_TABLE_FAMILY_SCOPES.get(family)
+                if scoped_table is not None:
+                    schema, table = scoped_table[0].split(".", 1)
+                    conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+                    conn.execute(
+                        f'CREATE TABLE "{schema}"."{table}" (event_id VARCHAR)'
+                    )
+                    conn.execute(
+                        f'INSERT INTO "{schema}"."{table}" VALUES (?)',
+                        [family],
+                    )
+                else:
+                    conn.execute("CREATE TABLE inventory_marker (family VARCHAR)")
+                    conn.execute("INSERT INTO inventory_marker VALUES (?)", [family])
         databases.append((family, database, dict(metadata)))
         paths[family] = database
     return build_inventory(databases, artifact_roots, DEFAULT_REQUIRED), paths
 
 
 def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
-    bronze_families = (
-        "option_stream_live_bronze",
-        "option_stream_historical_bronze",
-    )
+    # The historical option stream is a logical SQL source inside the
+    # legacy database, not a native Bronze sidecar.
+    bronze_families = ("option_stream_live_bronze",)
     return {
         "schema_version": "medallion-source-family-reconciliation@1",
         "status": "PASS",

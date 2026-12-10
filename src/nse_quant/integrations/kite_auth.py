@@ -17,7 +17,6 @@ from kiteconnect import KiteConnect
 from nse_quant.core.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
-HTTP_TIMEOUT = 10
 MAX_AUTH_REDIRECTS = 5
 FALLBACK_HOST = "127.0.0.1"
 FALLBACK_PORT = 8000
@@ -105,7 +104,7 @@ def extract_request_token(url):
     return values[0] if values else None
 
 
-def follow_authorization_redirects(session, login_url):
+def follow_authorization_redirects(session, login_url, timeout_seconds: int):
     current_url = login_url
     for hop in range(MAX_AUTH_REDIRECTS):
         token = extract_request_token(current_url)
@@ -122,7 +121,7 @@ def follow_authorization_redirects(session, login_url):
             raise AuthError(
                 "Authorization left Kite without a request_token; check app redirect settings"
             )
-        response = session.get(current_url, allow_redirects=False, timeout=HTTP_TIMEOUT)
+        response = session.get(current_url, allow_redirects=False, timeout=timeout_seconds)
         response.raise_for_status()
         logger.info(
             "Authorization hop %d: HTTP %d, path=%s", hop + 1, response.status_code, parsed.path
@@ -138,10 +137,10 @@ def follow_authorization_redirects(session, login_url):
     raise AuthError("Authorization redirect limit reached")
 
 
-def post_auth(session, path, payload, label):
+def post_auth(session, path, payload, label, timeout_seconds: int):
     # FIXED: Cleaned up the 'https://://zerodha.com' typo causing the InvalidURL crash
     response = session.post(
-        "https://kite.zerodha.com" + path, data=payload, allow_redirects=False, timeout=HTTP_TIMEOUT
+        "https://kite.zerodha.com" + path, data=payload, allow_redirects=False, timeout=timeout_seconds
     )
     if response.status_code != 200:
         raise AuthError(f"{label} returned HTTP {response.status_code}")
@@ -170,6 +169,7 @@ def headless_request_token(kite, settings: Settings | None = None):
                 "password": secrets.kite_password,
             },
             "Password validation",
+            settings.market_data.kite.authentication_timeout_seconds,
         )
         request_id = data.get("request_id")
         if not request_id:
@@ -184,9 +184,14 @@ def headless_request_token(kite, settings: Settings | None = None):
                 "twofa_value": pyotp.TOTP(secret).now(),
             },
             "TOTP validation",
+            settings.market_data.kite.authentication_timeout_seconds,
         )
         logger.info("Step 2/2: Two-factor verification cleared")
-        return follow_authorization_redirects(session, kite.login_url())
+        return follow_authorization_redirects(
+            session,
+            kite.login_url(),
+            settings.market_data.kite.authentication_timeout_seconds,
+        )
 
 
 def manual_request_token(kite, settings: Settings | None = None):
@@ -198,7 +203,7 @@ def manual_request_token(kite, settings: Settings | None = None):
 
     # Attempt to extract target port out of local settings layer if configured
     try:
-        redirect_url = getattr(settings.secrets, "kite_redirect_url", None)
+        redirect_url = settings.secrets.kite_redirect_uri
         if redirect_url:
             parsed_target = urlparse(redirect_url)
             if parsed_target.port:
@@ -212,18 +217,21 @@ def manual_request_token(kite, settings: Settings | None = None):
 
     logger.info("Binding local loopback interception server to http://%s:%s", host, port)
     httpd = TokenReceiverServer((host, port), TokenReceiverHandler)
+    httpd.timeout = settings.market_data.kite.authentication_timeout_seconds
     httpd.captured_token = None
 
     print("Complete Kite login in your browser. Login URL:", url)
     webbrowser.open(url)
 
-    # Process exactly one request (intercepting the callback matching your custom path)
-    httpd.handle_request()
-    token = httpd.captured_token
-    httpd.server_close()
+    # Bound the callback wait; authentication must fail closed on timeout.
+    try:
+        httpd.handle_request()
+        token = httpd.captured_token
+    finally:
+        httpd.server_close()
 
     if not token:
-        raise AuthError("Browser authorization completed but no request_token was captured.")
+        raise AuthError("Browser authorization timed out or returned no request_token.")
 
     logger.info("Successfully intercepted request token via dynamic callback loop.")
     return token
@@ -234,7 +242,10 @@ def get_authenticated_kite(mode=None, settings: Settings | None = None):
     secrets = settings.secrets
     if not secrets.kite_api_key or not secrets.kite_api_secret:
         raise AuthError("KITE_API_KEY or KITE_API_SECRET is missing")
-    kite = KiteConnect(api_key=secrets.kite_api_key, timeout=HTTP_TIMEOUT)
+    kite = KiteConnect(
+        api_key=secrets.kite_api_key,
+        timeout=settings.market_data.kite.authentication_timeout_seconds,
+    )
     if secrets.kite_access_token:
         kite.set_access_token(secrets.kite_access_token)
         kite.profile()

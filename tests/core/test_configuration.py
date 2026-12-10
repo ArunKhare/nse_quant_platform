@@ -4,7 +4,9 @@ import pytest
 import yaml
 
 from nse_quant.core.settings import (
+    KiteAcquisitionSettings,
     MedallionIngestionSettings,
+    ReferenceProviderAcquisitionSettings,
     Settings,
     get_settings,
     load_settings,
@@ -26,7 +28,7 @@ def test_yaml_load(tmp_path: Path):
     effective_exits = settings.get_effective_exit_settings("iron_condor_monitor")
 
     assert effective_risk.max_open_positions == 1
-    assert effective_exits.iv_collapse_pct == 20
+    assert effective_exits.expected_move_violation_buffer == 1.25
 
 
 def test_live_mode_is_blocked():
@@ -70,10 +72,7 @@ def test_min_iv_rank_defaults_to_global(test_settings):
     profile = test_settings.strategies["iron_condor_monitor"]
     profile.min_iv_rank = None
 
-    assert (
-        test_settings.get_effective_min_iv_rank("iron_condor_monitor")
-        == test_settings.analytics.min_iv_rank
-    )
+    assert test_settings.get_effective_min_iv_rank("iron_condor_monitor") == test_settings.analytics.min_iv_rank
 
 
 def test_min_iv_rank_strategy_override_wins(test_settings):
@@ -171,6 +170,60 @@ def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
     ]
 
 
+def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("analytics:\n  risk_free_rate: 0.07\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "kite_api_key=test-kite-key\n"
+        "kite_api_secret=test-kite-secret\n"
+        "kite_user_id=test-user\n"
+        "kite_password=test-password\n"
+        "kite_totp_secret=TESTTOTPSEED\n"
+        "kite_auth_mode=headless\n"
+        "kite_redirect_uri=http://127.0.0.1:8123/kite/callback\n"
+        "telegram_bot_token=test-telegram-token\n"
+        "telegram_chat_id=test-chat\n"
+        "google_sheet_title=trading_journal\n"
+        "google_creds_file=credentials.json\n"
+        "risk_free_rate=0.08\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "KITE_API_KEY",
+        "KITE_API_SECRET",
+        "KITE_USER_ID",
+        "KITE_PASSWORD",
+        "KITE_TOTP_SECRET",
+        "KITE_AUTH_MODE",
+        "KITE_REDIRECT_URI",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_SHEET_TITLE", raising=False)
+    monkeypatch.delenv("GOOGLE_CREDS_FILE", raising=False)
+    monkeypatch.delenv("RISK_FREE_RATE", raising=False)
+
+    settings = load_settings(configured)
+
+    # Flat Kite credentials remain owned by the dedicated secret model.
+    assert settings.secrets.kite_api_key == "test-kite-key"
+    assert settings.secrets.kite_api_secret == "test-kite-secret"
+    assert settings.secrets.kite_user_id == "test-user"
+    assert settings.secrets.kite_password == "test-password"
+    assert settings.secrets.kite_totp_secret == "TESTTOTPSEED"
+    assert settings.secrets.kite_auth_mode == "headless"
+    assert settings.secrets.kite_redirect_uri == "http://127.0.0.1:8123/kite/callback"
+    assert settings.secrets.telegram_bot_token == "test-telegram-token"
+    assert settings.secrets.telegram_chat_id == "test-chat"
+    # Unowned legacy flat keys cannot override the canonical analytics field.
+    assert settings.analytics.risk_free_rate == 0.07
+
 
 def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     configured = tmp_path / "deployment.yaml"
@@ -182,6 +235,28 @@ def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp
     settings = load_settings(configured)
 
     assert settings.runtime.stale_seconds == 84
+
+
+def test_process_environment_precedes_dotenv_and_yaml_without_exposing_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("analytics:\n  risk_free_rate: 0.07\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "ANALYTICS__RISK_FREE_RATE=0.08\nKITE_API_SECRET=dotenv-secret\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANALYTICS__RISK_FREE_RATE", "0.09")
+    monkeypatch.setenv("KITE_API_SECRET", "process-secret")
+
+    settings = load_settings(configured)
+
+    assert settings.analytics.risk_free_rate == 0.09
+    assert settings.secrets.kite_api_secret == "process-secret"
+    assert "process-secret" not in repr(settings)
+    assert "dotenv-secret" not in repr(settings)
 
 
 def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
@@ -201,12 +276,219 @@ def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
 
     for invalid in (0, 9, True, 2.5):
         with pytest.raises(ValueError):
-            MedallionIngestionSettings.model_validate(
-                {"segment_prepare_workers": invalid}
-            )
+            MedallionIngestionSettings.model_validate({"segment_prepare_workers": invalid})
+
+
+def test_medallion_payload_limits_are_bounded_and_overridable() -> None:
+    settings = Settings.model_validate(
+        {
+            "medallion": {
+                "bronze": {
+                    "max_payload_bytes": 4 * 1024 * 1024,
+                    "max_batch_payload_bytes": 256 * 1024 * 1024,
+                    "require_original_first_write": True,
+                },
+                "silver": {"max_revision_bytes": 8 * 1024 * 1024, "require_source_link": True},
+            }
+        }
+    )
+    assert settings.medallion.bronze.max_payload_bytes == 4 * 1024 * 1024
+    assert settings.medallion.bronze.max_batch_payload_bytes == 256 * 1024 * 1024
+    assert settings.medallion.silver.max_revision_bytes == 8 * 1024 * 1024
+    assert settings.medallion.bronze.require_original_first_write is True
+    assert settings.medallion.silver.require_source_link is True
+
+    with pytest.raises(ValueError, match="max_batch_payload_bytes"):
+        Settings.model_validate(
+            {
+                "medallion": {
+                    "bronze": {
+                        "max_payload_bytes": 8 * 1024 * 1024,
+                        "max_batch_payload_bytes": 4 * 1024 * 1024,
+                    }
+                }
+            }
+        )
+    with pytest.raises(ValueError):
+        Settings.model_validate({"medallion": {"bronze": {"max_payload_bytes": 65 * 1024 * 1024}}})
+    with pytest.raises(ValueError):
+        Settings.model_validate({"medallion": {"silver": {"max_revision_bytes": 257 * 1024 * 1024}}})
+
+
+def test_medallion_payload_limits_accept_environment_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("medallion: {}\n", encoding="utf-8")
+    monkeypatch.setenv("MEDALLION__BRONZE__MAX_PAYLOAD_BYTES", "5242880")
+    monkeypatch.setenv("MEDALLION__BRONZE__MAX_BATCH_PAYLOAD_BYTES", "268435456")
+    monkeypatch.setenv("MEDALLION__SILVER__MAX_REVISION_BYTES", "10485760")
+
+    settings = load_settings(configured)
+
+    assert settings.medallion.bronze.max_payload_bytes == 5 * 1024 * 1024
+    assert settings.medallion.bronze.max_batch_payload_bytes == 256 * 1024 * 1024
+    assert settings.medallion.silver.max_revision_bytes == 10 * 1024 * 1024
 
 
 def test_medallion_ingestion_worker_setting_defaults_to_two() -> None:
     settings = Settings.model_validate({})
 
     assert settings.medallion.ingestion.segment_prepare_workers == 2
+
+
+def test_committed_yaml_files_validate_against_typed_settings() -> None:
+    for path in (
+        Path("config/settings.yaml"),
+        Path("config/settings.test.yaml"),
+        Path("config/settings.example.yaml"),
+    ):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        settings = Settings.model_validate(data)
+        assert settings.safety.trading_enabled is False
+
+    test_settings = load_settings(Path("config/settings.test.yaml"))
+    assert test_settings.notifier.research_alerts.enabled is True
+    assert test_settings.research.backtest_readiness.min_complete_days == 20
+
+
+def test_unknown_top_level_yaml_keys_are_rejected() -> None:
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        Settings.model_validate({"legacy_or_typo_setting": {"enabled": True}})
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"analytics": {"risk_free_rtae": 0.07}},
+        {"market_data": {"india_vix": {"max_age_second": 300}}},
+        {"evidence": {"plugins": {"technical_indicators": {"histroy_limit": 6000}}}},
+        {"medallion": {"bronze": {"max_payload_byte": 1024}}},
+        {"secrets": {"unowned_credential": "must-not-be-accepted"}},
+        {
+            "strategies": {
+                "iron_condor_monitor": {
+                    "strategy_type": "iron_condor",
+                    "risk": {"max_open_position": 1},
+                }
+            }
+        },
+    ],
+)
+def test_unknown_nested_settings_keys_are_rejected(payload: dict) -> None:
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        Settings.model_validate(payload)
+
+
+def test_india_vix_history_csv_environment_value_is_typed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("safety: {}\n", encoding="utf-8")
+    csv_path = tmp_path / "india-vix.csv"
+    monkeypatch.setenv("NSE_INDIA_VIX_HISTORY_CSV", str(csv_path))
+
+    settings = load_settings(configured)
+
+    assert settings.india_vix_history_csv == csv_path
+
+
+def test_kite_acquisition_settings_are_bounded_and_typed() -> None:
+    configured = KiteAcquisitionSettings(
+        historical_request_min_interval_seconds=0.5,
+        historical_1m_chunk_days=30,
+        historical_day_chunk_days=1000,
+        candle_poll_seconds=90,
+    )
+    assert configured.historical_request_min_interval_seconds == 0.5
+    assert configured.historical_1m_chunk_days == 30
+    assert configured.historical_day_chunk_days == 1000
+    assert configured.candle_poll_seconds == 90
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("historical_1m_chunk_days", 61),
+        ("historical_1m_chunk_days", 0),
+        ("historical_day_chunk_days", 2001),
+        ("historical_day_chunk_days", 0),
+        ("candle_poll_seconds", 29),
+        ("candle_poll_seconds", 3601),
+        ("candle_poll_seconds", True),
+        ("candle_poll_seconds", 90.5),
+        ("historical_request_min_interval_seconds", -0.1),
+        ("historical_request_min_interval_seconds", 60.1),
+        ("historical_request_min_interval_seconds", True),
+        ("historical_request_min_interval_seconds", "invalid"),
+    ],
+)
+def test_kite_acquisition_settings_reject_invalid_values(field: str, value: object) -> None:
+    with pytest.raises(ValueError):
+        KiteAcquisitionSettings.model_validate({field: value})
+
+
+def test_kite_acquisition_settings_load_from_yaml_and_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text(
+        "market_data:\n  kite:\n    historical_1m_chunk_days: 45\n    candle_poll_seconds: 90\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MARKET_DATA__KITE__CANDLE_POLL_SECONDS", "120")
+
+    settings = load_settings(configured)
+
+    assert settings.market_data.kite.historical_1m_chunk_days == 45
+    assert settings.market_data.kite.candle_poll_seconds == 120
+
+
+
+def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None:
+    configured = ReferenceProviderAcquisitionSettings(
+        rbi_http_timeout_seconds="15",
+        nse_http_timeout_seconds=25,
+        kite_forward_max_quote_age_seconds="180",
+    )
+    assert configured.rbi_http_timeout_seconds == 15
+    assert configured.nse_http_timeout_seconds == 25
+    assert configured.kite_forward_max_quote_age_seconds == 180
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rbi_http_timeout_seconds", 0),
+        ("rbi_http_timeout_seconds", 121),
+        ("nse_http_timeout_seconds", True),
+        ("nse_http_timeout_seconds", "1.5"),
+        ("kite_forward_max_quote_age_seconds", 0),
+        ("kite_forward_max_quote_age_seconds", 3601),
+    ],
+)
+def test_reference_provider_acquisition_settings_reject_invalid_values(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError):
+        ReferenceProviderAcquisitionSettings.model_validate({field: value})
+
+
+def test_reference_provider_acquisition_settings_load_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("market_data: {}\n", encoding="utf-8")
+    monkeypatch.setenv("MARKET_DATA__REFERENCE__RBI_HTTP_TIMEOUT_SECONDS", "12")
+    monkeypatch.setenv("MARKET_DATA__REFERENCE__NSE_HTTP_TIMEOUT_SECONDS", "18")
+    monkeypatch.setenv("MARKET_DATA__REFERENCE__KITE_FORWARD_MAX_QUOTE_AGE_SECONDS", "240")
+
+    settings = load_settings(configured)
+
+    assert settings.market_data.reference.rbi_http_timeout_seconds == 12
+    assert settings.market_data.reference.nse_http_timeout_seconds == 18
+    assert settings.market_data.reference.kite_forward_max_quote_age_seconds == 240

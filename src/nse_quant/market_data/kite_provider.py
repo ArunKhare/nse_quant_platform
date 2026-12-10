@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -10,8 +10,16 @@ import pandas as pd
 
 from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
-from nse_quant.core.settings import get_settings
+from nse_quant.core.settings import (
+    KiteAcquisitionSettings,
+    ProviderAcquisitionSettings,
+    get_settings,
+)
 from nse_quant.market_data import chain
+from nse_quant.market_data.acquisition import (
+    get_shared_kite_historical_request_pacer,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.provider_registry import ProviderCapability, kite_market_data_capabilities
 
@@ -26,8 +34,24 @@ class KiteMarketDataProvider:
         self._provider_id = "kite"
         market_data_settings = getattr(self.settings, "market_data", None)
         configured_intervals = getattr(market_data_settings, "candle_intervals", {})
+        acquisition_settings = getattr(market_data_settings, "acquisition", None)
+        kite_acquisition_settings = getattr(market_data_settings, "kite", None)
+        # Production Settings always supplies these governed sections. Keep the
+        # adapter constructible with partial settings objects used by isolated
+        # provider tests and lightweight integrations, using the same validated
+        # model defaults as the central settings schema.
+        if acquisition_settings is None:
+            acquisition_settings = ProviderAcquisitionSettings()
+        if kite_acquisition_settings is None:
+            kite_acquisition_settings = KiteAcquisitionSettings()
         self._capabilities = kite_market_data_capabilities(tuple(sorted(configured_intervals)))
         self.kite = kite
+        self._request_limiter = get_shared_provider_request_limiter(
+            acquisition_settings.max_in_flight_requests
+        )
+        self._historical_request_pacer = get_shared_kite_historical_request_pacer(
+            kite_acquisition_settings.historical_request_min_interval_seconds
+        )
         self.underlying = underlying or self.settings.universe.underlying
         self._instruments: list[dict[str, Any]] | None = None
         # self._index_instruments: list[dict[str, Any]] | None = None
@@ -50,7 +74,8 @@ class KiteMarketDataProvider:
 
     def _load_nse_instruments(self) -> list[dict[str, Any]]:
         if "NSE" not in self._instrument_cache:
-            self._instrument_cache["NSE"] = self.kite.instruments("NSE")
+            with self._request_limiter:
+                self._instrument_cache["NSE"] = self.kite.instruments("NSE")
         return self._instrument_cache["NSE"]
 
     def _load_nfo_instruments(self) -> list[dict[str, Any]]:
@@ -101,10 +126,12 @@ class KiteMarketDataProvider:
 
     def refresh_instruments(self) -> None:
         """Load and cache NFO option instruments."""
-        self._instruments = self.kite.instruments("NFO")
+        with self._request_limiter:
+            self._instruments = self.kite.instruments("NFO")
 
     def refresh_index_instruments(self) -> None:
-        self._index_instruments = self.kite.instruments("NSE")
+        with self._request_limiter:
+            self._index_instruments = self.kite.instruments("NSE")
 
     def get_index_instrument_token(self, symbol: str) -> int:
         if self._index_instruments is None:
@@ -126,7 +153,8 @@ class KiteMarketDataProvider:
 
     def get_spot(self) -> float:
         key = self.get_spot_key(self.underlying)
-        quote = self.kite.quote([key])[key]
+        with self._request_limiter:
+            quote = self.kite.quote([key])[key]
         return float(quote["last_price"])
 
     def get_spot_key(self, symbol: str) -> str:
@@ -152,7 +180,10 @@ class KiteMarketDataProvider:
             expiry,
             self.settings.universe.strikes_per_side,
         )
-        raw = self.kite.quote([f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments])
+        with self._request_limiter:
+            raw = self.kite.quote(
+                [f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments]
+            )
         ticks: dict[int, dict[str, Any]] = {}
         received_at = datetime.now(UTC)
         for instrument in option_instruments:
@@ -213,7 +244,10 @@ class KiteMarketDataProvider:
         acquisition_id = uuid4().hex
         snapshots: list[ChainSnapshot] = []
         for expiry, option_instruments in chains:
-            raw = self.kite.quote([f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments])
+            with self._request_limiter:
+                raw = self.kite.quote(
+                    [f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments]
+                )
             received_at = datetime.now(UTC)
             ticks: dict[int, dict[str, Any]] = {}
             for instrument in option_instruments:
@@ -254,19 +288,36 @@ class KiteMarketDataProvider:
         instrument_token = self.resolve_spot_instrument_token(symbol)
         from_ist = from_dt.replace(tzinfo=IST) if from_dt.tzinfo is None else from_dt.astimezone(IST)
         to_ist = to_dt.replace(tzinfo=IST) if to_dt.tzinfo is None else to_dt.astimezone(IST)
-        if interval == "day":
-            # Kite's daily endpoint expects date-only bounds; minute requests need exchange-local clocks.
-            from_date: str | datetime = from_ist.date().isoformat()
-            to_date: str | datetime = to_ist.date().isoformat()
-        else:
-            from_date = from_ist
-            to_date = to_ist
-        raw: list[dict[str, Any]] = self.kite.historical_data(
-            instrument_token=instrument_token,
-            from_date=from_date,
-            to_date=to_date,
-            interval=kite_interval,
+        if to_ist < from_ist:
+            raise ValueError("historical_candle_range_invalid")
+        max_days = (
+            self.settings.market_data.kite.historical_day_chunk_days
+            if interval == "day"
+            else self.settings.market_data.kite.historical_1m_chunk_days
         )
+        end_exclusive = to_ist + timedelta(microseconds=1)
+        cursor = from_ist
+        raw: list[dict[str, Any]] = []
+        while cursor < end_exclusive:
+            chunk_end_exclusive = min(cursor + timedelta(days=max_days), end_exclusive)
+            request_end = chunk_end_exclusive - timedelta(microseconds=1)
+            if interval == "day":
+                # Daily bounds are date-only; minute requests use exchange-local clocks.
+                from_date: str | datetime = cursor.date().isoformat()
+                to_date: str | datetime = request_end.date().isoformat()
+            else:
+                from_date = cursor
+                to_date = request_end
+            with self._request_limiter:
+                self._historical_request_pacer.wait()
+                chunk: list[dict[str, Any]] = self.kite.historical_data(
+                    instrument_token=instrument_token,
+                    from_date=from_date,
+                    to_date=to_date,
+                    interval=kite_interval,
+                )
+            raw.extend(chunk)
+            cursor = chunk_end_exclusive
         for candle in raw:
             candle["symbol"] = symbol
             candle["interval"] = interval

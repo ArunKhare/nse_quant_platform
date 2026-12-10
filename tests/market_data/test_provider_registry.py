@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from threading import Event, Thread
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -9,7 +10,13 @@ from unittest.mock import Mock
 import pytest
 
 from nse_quant.core.models import ChainSnapshot
+from nse_quant.core.settings import KiteAcquisitionSettings, ProviderAcquisitionSettings
 from nse_quant.market_data import kite_provider as kite_provider_module
+from nse_quant.market_data.acquisition import (
+    KiteHistoricalRequestPacer,
+    ProviderRequestLimiter,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
@@ -114,7 +121,10 @@ def test_interval_must_be_declared() -> None:
 
 def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = SimpleNamespace(
-        market_data=SimpleNamespace(candle_intervals={"1m": object(), "5m": object()}),
+        market_data=SimpleNamespace(
+            candle_intervals={"1m": object(), "5m": object()},
+            acquisition=SimpleNamespace(max_in_flight_requests=1),
+        ),
         universe=SimpleNamespace(underlying="NIFTY"),
     )
     monkeypatch.setattr(kite_provider_module, "get_settings", lambda: settings)
@@ -295,3 +305,104 @@ def test_provider_selection_requires_at_least_one_capability() -> None:
 
     with pytest.raises(ProviderRegistryError, match="at_least_one_request"):
         select_provider_for_requests(registry, "kite", ())
+
+
+@pytest.mark.parametrize("limit", [0, 17, True, 1.5, "2"])
+def test_provider_request_limiter_rejects_invalid_limits(limit: object) -> None:
+    with pytest.raises(ValueError, match="max_in_flight_requests"):
+        ProviderRequestLimiter(limit)
+
+
+def test_provider_request_limiter_admits_request_context() -> None:
+    limiter = ProviderRequestLimiter(1)
+    with limiter:
+        assert limiter.max_in_flight_requests == 1
+    with limiter:
+        assert limiter.max_in_flight_requests == 1
+
+
+def test_provider_adapters_reuse_one_process_wide_request_limiter() -> None:
+    limiter = get_shared_provider_request_limiter(1)
+    assert get_shared_provider_request_limiter(1) is limiter
+
+
+def test_provider_request_limiter_blocks_excess_in_flight_calls() -> None:
+    limiter = ProviderRequestLimiter(1)
+    first_entered = Event()
+    release_first = Event()
+    second_entered = Event()
+
+    def first_request() -> None:
+        with limiter:
+            first_entered.set()
+            release_first.wait(timeout=2)
+
+    def second_request() -> None:
+        with limiter:
+            second_entered.set()
+
+    first = Thread(target=first_request)
+    second = Thread(target=second_request)
+    first.start()
+    assert first_entered.wait(timeout=1)
+    second.start()
+    try:
+        assert not second_entered.wait(timeout=0.05)
+    finally:
+        release_first.set()
+    first.join(timeout=1)
+    second.join(timeout=1)
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert second_entered.is_set()
+
+
+def test_process_wide_limiter_rejects_conflicting_configuration() -> None:
+    limiter = get_shared_provider_request_limiter(1)
+    assert limiter.max_in_flight_requests == 1
+    with pytest.raises(ValueError, match="configuration_conflict"):
+        get_shared_provider_request_limiter(2)
+
+
+def test_provider_acquisition_settings_parse_nested_environment_strings() -> None:
+    settings = ProviderAcquisitionSettings(max_in_flight_requests="2")
+    assert settings.max_in_flight_requests == 2
+    kite = KiteAcquisitionSettings(
+        authentication_timeout_seconds="15",
+        websocket_reconnect_max_tries="0",
+    )
+    assert kite.authentication_timeout_seconds == 15
+    assert kite.websocket_reconnect_max_tries == 0
+
+
+@pytest.mark.parametrize("value", [True, 0, 17, "1.5", ""])
+def test_provider_acquisition_limit_rejects_invalid_values(value: object) -> None:
+    with pytest.raises(ValueError):
+        ProviderAcquisitionSettings(max_in_flight_requests=value)
+
+
+def test_kite_historical_request_pacer_enforces_shared_minimum_interval() -> None:
+    current = [10.0]
+    delays: list[float] = []
+
+    def clock() -> float:
+        return current[0]
+
+    def sleeper(seconds: float) -> None:
+        delays.append(seconds)
+        current[0] += seconds
+
+    pacer = KiteHistoricalRequestPacer(0.34, clock=clock, sleeper=sleeper)
+
+    pacer.wait()
+    pacer.wait()
+    pacer.wait()
+
+    assert delays == pytest.approx([0.34, 0.34])
+    assert current[0] == pytest.approx(10.68)
+
+
+@pytest.mark.parametrize("interval", [-0.1, 60.1, True, "0.34"])
+def test_kite_historical_request_pacer_rejects_invalid_intervals(interval: object) -> None:
+    with pytest.raises(ValueError, match="interval"):
+        KiteHistoricalRequestPacer(interval)

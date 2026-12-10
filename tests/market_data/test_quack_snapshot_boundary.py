@@ -5,11 +5,16 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import duckdb
+
 from nse_quant.market_data.quack_snapshot_boundary import (
+    AUTHORIZED_QUACK_READ_SQL,
+    QUACK_AUTHORIZATION_MACRO,
     MarketStateSnapshotPublisher,
     MarketStateSnapshotUnavailable,
     QuackSnapshotSession,
     SnapshotPublisher,
+    _authorization_macro_statement,
     read_market_state_snapshot,
     require_exact_market_state_snapshot,
     serve,
@@ -54,6 +59,81 @@ class PublisherTests(unittest.TestCase):
     def test_unknown_service_is_rejected_before_database_access(self):
         with self.assertRaisesRegex(ValueError, "unsupported_quack_service"):
             serve(None, port=12345, service="unknown")
+
+    def test_services_share_one_global_authorization_macro_on_owner_connection(self):
+        class Result:
+            def fetchall(self):
+                return []
+
+        class Connection:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, sql, _params=None):
+                self.statements.append(sql)
+                return Result()
+
+        connection = Connection()
+        serve(
+            connection,
+            port=12345,
+            token="A" * 43,
+            service="market_state_snapshot",
+        )
+        serve(
+            connection,
+            port=12346,
+            token="B" * 43,
+            service="native_surface_iv30",
+        )
+        # Reinitializing one service must not replace the shared policy with a
+        # narrower per-service allowlist.
+        serve(
+            connection,
+            port=12346,
+            token="B" * 43,
+            service="native_surface_iv30",
+        )
+        macro_statements = [item for item in connection.statements if item.startswith("CREATE OR REPLACE MACRO ")]
+        self.assertEqual(len(macro_statements), 3)
+        self.assertTrue(all(QUACK_AUTHORIZATION_MACRO in item for item in macro_statements))
+        self.assertTrue(all("market_state_snapshot_slot" in item for item in macro_statements))
+        self.assertTrue(all("native_surface_iv30_slot" in item for item in macro_statements))
+        setting_statements = [
+            item for item in connection.statements if item.startswith("SET GLOBAL quack_authorization_function=")
+        ]
+        self.assertEqual(
+            setting_statements,
+            [f"SET GLOBAL quack_authorization_function='{QUACK_AUTHORIZATION_MACRO}'"] * 3,
+        )
+
+    def test_global_authorization_macro_allows_every_governed_slot_and_denies_other_sql(self):
+        connection = duckdb.connect(":memory:")
+        try:
+            connection.execute(_authorization_macro_statement())
+            for query in AUTHORIZED_QUACK_READ_SQL:
+                with self.subTest(query=query):
+                    result = connection.execute(
+                        f"SELECT {QUACK_AUTHORIZATION_MACRO}(?, ?)",
+                        ["test-session", query],
+                    ).fetchone()
+                    self.assertEqual(result, (True,))
+
+            for query in (
+                "SELECT * FROM bronze.event_variants",
+                "SELECT * FROM silver.option_stream_observations",
+                "SELECT 1",
+                "DELETE FROM native_surface_iv30_slot",
+                "SELECT payload FROM native_surface_iv30_slot WHERE slot = 2",
+            ):
+                with self.subTest(query=query):
+                    result = connection.execute(
+                        f"SELECT {QUACK_AUTHORIZATION_MACRO}(?, ?)",
+                        ["test-session", query],
+                    ).fetchone()
+                    self.assertEqual(result, (False,))
+        finally:
+            connection.close()
 
     def test_publisher_rejects_cross_thread_connection_use(self):
         db = sqlite3.connect(":memory:", isolation_level=None)
@@ -129,7 +209,6 @@ class PublisherTests(unittest.TestCase):
             session.execute("SELECT 1")
 
 
-
 class MarketStateQuackTests(unittest.TestCase):
     @staticmethod
     def payload(now: datetime, snapshot_id: str = "snapshot-one") -> dict:
@@ -189,8 +268,7 @@ class MarketStateQuackTests(unittest.TestCase):
     def test_market_state_reader_rejects_stale_or_ineligible_payload(self):
         db = sqlite3.connect(":memory:")
         db.execute(
-            "CREATE TABLE market_state_snapshot_slot "
-            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+            "CREATE TABLE market_state_snapshot_slot (slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
         )
         now = datetime.now(UTC)
         stale = self.payload(now - timedelta(seconds=10))

@@ -2,10 +2,12 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class IndiaVixInputSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
     quote_key: Literal["NSE:INDIA VIX"] = "NSE:INDIA VIX"
     tradingsymbol: Literal["INDIA VIX"] = "INDIA VIX"
