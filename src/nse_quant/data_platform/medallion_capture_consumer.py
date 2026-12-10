@@ -4535,6 +4535,95 @@ class MedallionCaptureConsumer:
             "gold_built": gold_built,
         }
 
+    def import_captured_rv_market_state_batch(
+        self,
+        *,
+        events: tuple[BronzeEvent, ...],
+        input_artifact: bytes,
+        batch_key: str,
+        source_snapshot_count: int,
+        captured_measurement_count: int,
+        absent_measurement_count: int,
+    ) -> dict[str, object]:
+        """Import verified immutable market-state snapshots through the exclusive owner."""
+        if not events or len(events) != source_snapshot_count:
+            raise ValueError("CAPTURED_RV_SOURCE_EVENT_COUNT_MISMATCH")
+        if captured_measurement_count + absent_measurement_count != source_snapshot_count:
+            raise ValueError("CAPTURED_RV_MEASUREMENT_DISPOSITION_MISMATCH")
+        if not input_artifact or len(input_artifact) > 16_777_216:
+            raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_BYTE_BOUND")
+        if len({event.capture_event_id for event in events}) != len(events):
+            raise ValueError("CAPTURED_RV_DUPLICATE_SOURCE_EVENT_ID")
+        if not batch_key or len(batch_key) > 128:
+            raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
+
+        plan = {
+            "command": "migrate.captured_rv_market_state_snapshots@1",
+            "batch_key": batch_key,
+            "source_snapshot_count": source_snapshot_count,
+            "captured_measurement_count": captured_measurement_count,
+            "absent_measurement_count": absent_measurement_count,
+            "input_artifact_sha256": hashlib.sha256(input_artifact).hexdigest(),
+            "target_db": str(self.medallion_db),
+            "actor": self.actor,
+            "code_revision": self.code_revision,
+            "decision_eligibility_asserted": False,
+        }
+        plan_bytes = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+        plan_hash = hashlib.sha256(plan_bytes).hexdigest()
+
+        with self._owner_lock():
+            conn, store, ledger = self._open_store()
+            try:
+                manifests = ManifestStore(self.manifest_root)
+                manifests.put(plan_bytes)
+                variants = store.object_name("event_variants")
+                for event in events:
+                    existing = conn.execute(
+                        f"SELECT envelope_hash FROM {variants} WHERE capture_event_id=?",
+                        [event.capture_event_id],
+                    ).fetchall()
+                    if len(existing) > 1 or (
+                        existing and existing[0][0] != event.envelope_hash
+                    ):
+                        raise ValueError("CAPTURED_RV_EXISTING_SOURCE_EVENT_CONFLICT")
+                job = ledger.plan_job(
+                    command_name="migrate.captured_rv_market_state_snapshots@1",
+                    actor_id=self.actor,
+                    scope_ref="sha256:" + plan_hash,
+                    code_revision=self.code_revision,
+                    config_hash=hashlib.sha256(
+                        b"captured-rv-market-state-snapshot-v1;immutable-source;no-decision-eligibility"
+                    ).hexdigest(),
+                )
+                with ledger.execution(job):
+                    receipt = store.append_batch(
+                        events,
+                        batch_key=batch_key,
+                        input_artifact=input_artifact,
+                        job_id=job,
+                        max_events=10_000,
+                    )
+                    if receipt.conflict_variants:
+                        raise ValueError("CAPTURED_RV_BRONZE_CONFLICT_VARIANTS")
+                    if receipt.inserted_variants + receipt.exact_retries != len(events):
+                        raise ValueError("CAPTURED_RV_BRONZE_RECEIPT_COUNT_MISMATCH")
+                result: dict[str, object] = {
+                    **plan,
+                    "job_id": job,
+                    "receipt": asdict(receipt),
+                    "status": "PASS",
+                    "decision_eligibility_asserted": False,
+                    "writer_cutover_authorized": False,
+                    "sidecar_retirement_authorized": False,
+                }
+                manifests.put(
+                    json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                )
+                return result
+            finally:
+                conn.close()
+
     def process_historical_option_stream_bronze(
         self,
         *,
