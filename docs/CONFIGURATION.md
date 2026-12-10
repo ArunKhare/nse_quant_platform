@@ -30,7 +30,7 @@ Environment and dotenv values override YAML values. Nested settings use
 - Components receive typed settings through construction boundaries; runtime components must not independently parse YAML.
 - Environment overrides must pass through Pydantic validation.
 - Secrets must be excluded from logs, effective-configuration fingerprints and durable evidence payloads.
-- Critical missing or invalid settings fail at startup. Optional capabilities remain disabled unless explicitly enabled; the native-surface Quack endpoint is enabled in the canonical configuration and requires its local authentication token.
+- Critical missing or invalid settings fail at startup. Optional capabilities remain disabled unless explicitly enabled; the native-surface Quack endpoint requires an explicit deployment opt-in and its local authentication token.
 - Configuration identity must be attached to durable evidence when settings affect ingestion, analytics, publication or decisions.
 - Do not turn immutable domain invariants or strategy-versioned parameters into global deployment knobs.
 - Unknown keys are rejected by the root settings model and all YAML-backed nested settings models, including the India VIX input model. Dynamic registries (for example symbol maps, timeframe maps and evidence role maps) retain typed arbitrary keys by design.
@@ -69,7 +69,7 @@ in the untracked local `.env`; never copy actual values into the example.
 
 ## Native-surface Quack endpoint
 
-`native_surface_quack.enabled` is enabled in `config/settings.yaml`. The Medallion owner serves the separate authenticated loopback endpoint on port `8766`; configure `NATIVE_SURFACE_QUACK__TOKEN` in the untracked local `.env` before starting the owner and paper-loop reader. Keep the token identical at both ends. Do not put the token in YAML or commit it. This transport exposes only replay-verified native Black-76 IV30 receipts and does not grant decision eligibility or live-execution authority.
+`native_surface_quack.enabled` is disabled by default in `config/settings.yaml`. To opt in for an accepted deployment, set `NATIVE_SURFACE_QUACK__ENABLED=true` and configure `NATIVE_SURFACE_QUACK__TOKEN` in the untracked local `.env` before starting the owner and paper-loop reader. Keep the token identical at both ends. Do not put the token in YAML or commit it. This transport exposes only replay-verified native Black-76 IV30 receipts and does not grant decision eligibility or live-execution authority.
 
 ### Quack authorization scope
 
