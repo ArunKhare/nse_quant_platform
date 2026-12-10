@@ -241,3 +241,20 @@ age. India VIX, RBI, NSE and Kite reference REST calls share the process-wide
 reference adapters do not create independent concurrency pools. Provider
 selection, source authority, expiry/session semantics and the existing
 fail-closed freshness checks remain unchanged.
+
+## Medallion store-owner observability
+
+The `scripts/run_medallion_store_owner.py` launcher writes stdout and stderr to
+both the console and a rotating UTF-8 log. By default the log is
+`logs/medallion-store-owner.log` relative to the working directory; override
+it with `--log-file <path>`. Rotation occurs at 20 MiB with five backup files.
+The launcher emits a startup record (including PID, revision, mode and log
+path), and continuous mode emits an `OWNER_PROCESS_ALIVE` heartbeat at least
+every five seconds (or at the configured polling interval when longer).
+
+The heartbeat proves only that the launcher heartbeat thread is alive; it does
+not prove that a Medallion ingestion cycle completed or that the database is
+making progress. Use the owner outcome records to inspect ingestion status.
+The owner is intentionally continuous unless `--once` is supplied. Stop it
+with Ctrl+C; the launcher records the stop and exit events. Do not start a
+second owner while the first holds the governed store lock.
