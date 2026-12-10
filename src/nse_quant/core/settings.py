@@ -420,7 +420,9 @@ class MarketDataSettings(StrictSettingsModel):
     acquisition: ProviderAcquisitionSettings = Field(default_factory=ProviderAcquisitionSettings)
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
     kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
-    reference: ReferenceProviderAcquisitionSettings = Field(default_factory=ReferenceProviderAcquisitionSettings)
+    reference: ReferenceProviderAcquisitionSettings = Field(
+        default_factory=ReferenceProviderAcquisitionSettings
+    )
     default_symbol: str = "NIFTY"
 
     index_symbols: list[str] = Field(
