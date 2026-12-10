@@ -218,9 +218,6 @@ class StrategyExitSettings(StrictSettingsModel):
     profit_target_pct: float = Field(default=50.0, gt=0, lt=100)
     stop_loss_credit_multiple: float = Field(default=2.0, ge=2.0, le=2.5)
     time_stop_days: int = Field(default=21, ge=1, le=45)
-    # Retained for config compatibility only; not Iron Condor exit triggers.
-    theta_decay_target_pct: float = 50.0
-    iv_collapse_pct: float = 20.0
     data_quality_max_age_seconds: int = 30
     expected_move_violation_buffer: float = 1.25
 
@@ -283,9 +280,6 @@ class ExitSettings(StrictSettingsModel):
     profit_target_pct: float = Field(default=50.0, gt=0, lt=100)
     stop_loss_credit_multiple: float = Field(default=2.0, ge=2.0, le=2.5)
     time_stop_days: int = Field(default=21, ge=1, le=45)
-    # Deprecated compatibility fields; IV contraction is not an IC exit signal.
-    theta_decay_target_pct: float = 50.0
-    iv_collapse_pct: float = 20.0
     data_quality_max_age_seconds: int = 30
     expected_move_violation_buffer: float = 1.25
 
