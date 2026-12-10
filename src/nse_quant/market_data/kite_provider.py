@@ -10,7 +10,11 @@ import pandas as pd
 
 from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
-from nse_quant.core.settings import get_settings
+from nse_quant.core.settings import (
+    KiteAcquisitionSettings,
+    ProviderAcquisitionSettings,
+    get_settings,
+)
 from nse_quant.market_data import chain
 from nse_quant.market_data.acquisition import (
     get_shared_kite_historical_request_pacer,
@@ -30,13 +34,23 @@ class KiteMarketDataProvider:
         self._provider_id = "kite"
         market_data_settings = getattr(self.settings, "market_data", None)
         configured_intervals = getattr(market_data_settings, "candle_intervals", {})
+        acquisition_settings = getattr(market_data_settings, "acquisition", None)
+        kite_acquisition_settings = getattr(market_data_settings, "kite", None)
+        # Production Settings always supplies these governed sections. Keep the
+        # adapter constructible with partial settings objects used by isolated
+        # provider tests and lightweight integrations, using the same validated
+        # model defaults as the central settings schema.
+        if acquisition_settings is None:
+            acquisition_settings = ProviderAcquisitionSettings()
+        if kite_acquisition_settings is None:
+            kite_acquisition_settings = KiteAcquisitionSettings()
         self._capabilities = kite_market_data_capabilities(tuple(sorted(configured_intervals)))
         self.kite = kite
         self._request_limiter = get_shared_provider_request_limiter(
-            self.settings.market_data.acquisition.max_in_flight_requests
+            acquisition_settings.max_in_flight_requests
         )
         self._historical_request_pacer = get_shared_kite_historical_request_pacer(
-            self.settings.market_data.kite.historical_request_min_interval_seconds
+            kite_acquisition_settings.historical_request_min_interval_seconds
         )
         self.underlying = underlying or self.settings.universe.underlying
         self._instruments: list[dict[str, Any]] | None = None
