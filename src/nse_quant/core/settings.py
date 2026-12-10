@@ -329,8 +329,35 @@ class NotifierSettings(StrictSettingsModel):
 class CandleIntervalSettings(StrictSettingsModel):
     kite_interval: str
 
+class KiteAcquisitionSettings(StrictSettingsModel):
+    """Kite REST acquisition controls; provider-specific and never decision authority."""
+
+    historical_request_min_interval_seconds: float = Field(
+        default=0.34, ge=0.0, le=60.0, allow_inf_nan=False
+    )
+    historical_1m_chunk_days: int = Field(default=60, ge=1, le=60, strict=True)
+    historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
+    candle_poll_seconds: int = Field(default=60, ge=30, le=3600, strict=True)
+
+    @field_validator(
+        "historical_1m_chunk_days",
+        "historical_day_chunk_days",
+        "candle_poll_seconds",
+        mode="before",
+    )
+    @classmethod
+    def parse_integer_overrides(cls, value: object) -> object:
+        if type(value) is str:
+            if re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError("kite acquisition integer settings must be canonical positive integers")
+            value = int(value)
+        if type(value) is not int:
+            raise ValueError("kite acquisition integer settings must be integers")
+        return value
+
 class MarketDataSettings(StrictSettingsModel):
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
+    kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
     default_symbol: str = "NIFTY"
 
     index_symbols: list[str] = Field(
