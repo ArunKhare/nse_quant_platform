@@ -154,9 +154,9 @@ an expiry-specific `risk_free_rate` record. The exact-pinned resolver applies
 the versioned conversion and materializes the per-expiry rate map. The
 existing direct expiry-specific rate normalizer remains unchanged.
 
-The policy approval does not mean an RBI adapter is registered or operational.
-No source adapter, publication scheduler, Gold eligibility or decision
-eligibility is enabled by this documentation update.
+The policy approval does not mean an RBI adapter is registered or scheduled.
+The source adapters are explicit construction-time capabilities only; no
+publication scheduler, Gold eligibility or decision eligibility is enabled.
 
 
 ## Explicit reference-provider adapters
