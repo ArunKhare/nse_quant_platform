@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -12,7 +12,10 @@ from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
-from nse_quant.market_data.acquisition import get_shared_provider_request_limiter
+from nse_quant.market_data.acquisition import (
+    get_shared_kite_historical_request_pacer,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.provider_registry import ProviderCapability, kite_market_data_capabilities
 
@@ -31,6 +34,9 @@ class KiteMarketDataProvider:
         self.kite = kite
         self._request_limiter = get_shared_provider_request_limiter(
             self.settings.market_data.acquisition.max_in_flight_requests
+        )
+        self._historical_request_pacer = get_shared_kite_historical_request_pacer(
+            self.settings.market_data.kite.historical_request_min_interval_seconds
         )
         self.underlying = underlying or self.settings.universe.underlying
         self._instruments: list[dict[str, Any]] | None = None
@@ -268,20 +274,36 @@ class KiteMarketDataProvider:
         instrument_token = self.resolve_spot_instrument_token(symbol)
         from_ist = from_dt.replace(tzinfo=IST) if from_dt.tzinfo is None else from_dt.astimezone(IST)
         to_ist = to_dt.replace(tzinfo=IST) if to_dt.tzinfo is None else to_dt.astimezone(IST)
-        if interval == "day":
-            # Kite's daily endpoint expects date-only bounds; minute requests need exchange-local clocks.
-            from_date: str | datetime = from_ist.date().isoformat()
-            to_date: str | datetime = to_ist.date().isoformat()
-        else:
-            from_date = from_ist
-            to_date = to_ist
-        with self._request_limiter:
-            raw: list[dict[str, Any]] = self.kite.historical_data(
-                instrument_token=instrument_token,
-                from_date=from_date,
-                to_date=to_date,
-                interval=kite_interval,
-            )
+        if to_ist < from_ist:
+            raise ValueError("historical_candle_range_invalid")
+        max_days = (
+            self.settings.market_data.kite.historical_day_chunk_days
+            if interval == "day"
+            else self.settings.market_data.kite.historical_1m_chunk_days
+        )
+        end_exclusive = to_ist + timedelta(microseconds=1)
+        cursor = from_ist
+        raw: list[dict[str, Any]] = []
+        while cursor < end_exclusive:
+            chunk_end_exclusive = min(cursor + timedelta(days=max_days), end_exclusive)
+            request_end = chunk_end_exclusive - timedelta(microseconds=1)
+            if interval == "day":
+                # Kite's daily endpoint expects date-only bounds; minute requests need exchange-local clocks.
+                from_date: str | datetime = cursor.date().isoformat()
+                to_date: str | datetime = request_end.date().isoformat()
+            else:
+                from_date = cursor
+                to_date = request_end
+            with self._request_limiter:
+                self._historical_request_pacer.wait()
+                chunk: list[dict[str, Any]] = self.kite.historical_data(
+                    instrument_token=instrument_token,
+                    from_date=from_date,
+                    to_date=to_date,
+                    interval=kite_interval,
+                )
+            raw.extend(chunk)
+            cursor = chunk_end_exclusive
         for candle in raw:
             candle["symbol"] = symbol
             candle["interval"] = interval
