@@ -66,6 +66,33 @@ def test_unified_medallion_schemas_are_allowed():
     finally:
         conn.close()
 
+def test_native_surface_quack_transport_slot_is_allowed_in_main_schema():
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute(
+            "CREATE TABLE main.native_surface_iv30_slot "
+            "(slot INTEGER PRIMARY KEY CHECK(slot=1), payload VARCHAR NOT NULL)"
+        )
+        store = BronzeEventStore(conn)
+        store.initialize()
+        store.verify_target()
+    finally:
+        conn.close()
+
+
+def test_unrecognized_main_schema_table_remains_rejected():
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("CREATE TABLE main.unexpected AS SELECT 1 AS value")
+        with pytest.raises(ValueError, match="governed Medallion"):
+            BronzeEventStore(conn).initialize()
+        assert conn.execute("SELECT * FROM main.unexpected").fetchall() == [(1,)]
+        assert conn.execute(
+            "SELECT schema_name FROM information_schema.schemata WHERE schema_name='bronze'"
+        ).fetchall() == []
+    finally:
+        conn.close()
+
 
 def test_constructor_has_no_writes():
     conn = duckdb.connect(":memory:")
