@@ -29,6 +29,20 @@ Medallion Silver/Gold derivation. Their legacy adapter tests have therefore
 been retired from the active test suite; this does not delete historical source
 databases or authorize deletion of retained audit records.
 
+The same boundary excludes legacy whole-table migration suites for orders,
+positions, post-trade reviews and risk decisions. These are retained legacy
+operational records, not provider source observations or approved captured
+realized-volatility inputs; their historical stores and audit material are not
+deleted by retiring those migration tests. This does not retire the current
+paper-order/decision operational contracts or their native tests.
+
+Provider spot-candle history remains a source-data concern and is not included
+in that retirement. The legacy spot-candle tests remain active pending their
+adapter/import-path reconciliation; they must not be retired merely because
+they share a legacy Bronze helper dependency. The target provider-candle path
+must preserve source identity and provenance through the governed capture and
+Medallion ingestion contracts.
+
 This exclusion does not retire native raw option-chain capture or the exact-pinned
 native IV30/VRP evidence path. It also does not authorize sidecar deletion or
 operational cutover before the separately required reconciliation, backup and
