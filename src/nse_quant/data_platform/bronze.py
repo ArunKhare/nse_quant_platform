@@ -145,7 +145,11 @@ class BronzeEventStore:
         forbidden = self.conn.execute(
             """SELECT table_name FROM information_schema.tables
             WHERE table_catalog = current_database()
-              AND table_schema NOT IN ('bronze', 'silver', 'gold', 'medallion_audit', 'analytics_warmup')"""
+              AND table_schema NOT IN ('bronze', 'silver', 'gold', 'medallion_audit', 'analytics_warmup')
+              AND NOT (
+                  table_schema = 'main'
+                  AND table_name = 'native_surface_iv30_slot'
+              )"""
         ).fetchall()
         if forbidden:
             raise ValueError("Use the governed Medallion DB, not a legacy source database")
