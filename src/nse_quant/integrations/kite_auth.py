@@ -17,7 +17,6 @@ from kiteconnect import KiteConnect
 from nse_quant.core.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
-HTTP_TIMEOUT = 10
 MAX_AUTH_REDIRECTS = 5
 FALLBACK_HOST = "127.0.0.1"
 FALLBACK_PORT = 8000
@@ -122,7 +121,7 @@ def follow_authorization_redirects(session, login_url):
             raise AuthError(
                 "Authorization left Kite without a request_token; check app redirect settings"
             )
-        response = session.get(current_url, allow_redirects=False, timeout=HTTP_TIMEOUT)
+        response = session.get(current_url, allow_redirects=False, timeout=settings.market_data.kite.authentication_timeout_seconds)
         response.raise_for_status()
         logger.info(
             "Authorization hop %d: HTTP %d, path=%s", hop + 1, response.status_code, parsed.path
