@@ -33,8 +33,31 @@ Environment and dotenv values override YAML values. Nested settings use
 - Critical missing or invalid settings fail at startup. Optional capabilities remain disabled unless explicitly enabled.
 - Configuration identity must be attached to durable evidence when settings affect ingestion, analytics, publication or decisions.
 - Do not turn immutable domain invariants or strategy-versioned parameters into global deployment knobs.
-- Unknown top-level YAML keys are rejected. Nested models are still being migrated to strict unknown-key validation; the audit is not complete until that migration and its tests are complete.
+- Unknown keys are rejected by the root settings model and all YAML-backed nested settings models, including the India VIX input model. Dynamic registries (for example symbol maps, timeframe maps and evidence role maps) retain typed arbitrary keys by design.
 
+## Environment and secret-key inventory
+
+The supported flat `.env` keys are owned by `KiteSecrets`:
+
+| Key | Typed owner | Runtime consumer |
+|---|---|---|
+| `KITE_API_KEY`, `KITE_API_SECRET` | `Settings.secrets` | Kite Connect session creation |
+| `KITE_USER_ID`, `KITE_PASSWORD`, `KITE_TOTP_SECRET` | `Settings.secrets` | Headless Kite authentication and account validation |
+| `KITE_AUTH_MODE`, `KITE_ACCESS_TOKEN` | `Settings.secrets` | Kite authentication mode and existing-session reuse |
+| `KITE_REDIRECT_URI` | `Settings.secrets` | Manual callback listener port |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `Settings.secrets` | Telegram notifier |
+
+The notifier and Kite authentication code consume these typed secret values;
+they must not independently parse `.env`. Secret fields are excluded from
+settings representations to prevent accidental disclosure in logs.
+
+Use nested, typed environment names for non-secret settings, for example
+`ANALYTICS__RISK_FREE_RATE=0.07`. The former flat `RISK_FREE_RATE` is not
+supported. `GOOGLE_SHEET_TITLE` and `GOOGLE_CREDS_FILE` have no current typed
+owner or runtime consumer and should be removed from local `.env` files.
+
+`.env.example` is the maintained key inventory. Keep real credentials only
+in the untracked local `.env`; never copy actual values into the example.
 ## Special environment overrides
 
 | Variable | Purpose | Behavior |
