@@ -89,6 +89,17 @@ def test_owner_uses_unified_reference_silver_database_path(tmp_path: Path):
     )
     assert owner.reference_silver_db == owner.medallion_db
 
+    with pytest.raises(ValueError, match="REFERENCE_SILVER_MUST_SHARE_MEDALLION_OWNER_DATABASE"):
+        MedallionCaptureConsumer(
+            journal_root=owner.journal_root,
+            medallion_db=owner.medallion_db,
+            manifest_root=owner.manifest_root,
+            reference_silver_db=tmp_path / "medallion" / "silver" / "reference_data.duckdb",
+            actor="medallion_store_owner",
+            code_revision=REVISION,
+            poll_seconds=0.01,
+        )
+
 
 def test_owner_persists_freeze_once_and_recovers_it_after_restart(tmp_path: Path):
     metadata, rate = _freeze()
