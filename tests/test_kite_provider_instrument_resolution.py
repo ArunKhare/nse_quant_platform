@@ -175,6 +175,7 @@ def test_get_historical_daily_candles_uses_configured_day_chunk_limit(
 
     assert len(kite.calls) == 2
     assert kite.calls[0]["from_date"] == "2020-01-01"
-    assert kite.calls[0]["to_date"] == (start + timedelta(days=2000) - timedelta(microseconds=1)).date().isoformat()
+    first_chunk_end = start + timedelta(days=2000) - timedelta(microseconds=1)
+    assert kite.calls[0]["to_date"] == first_chunk_end.date().isoformat()
     assert kite.calls[1]["from_date"] == (start + timedelta(days=2000)).date().isoformat()
     assert kite.calls[1]["to_date"] == end.date().isoformat()
