@@ -309,6 +309,28 @@ def test_unknown_top_level_yaml_keys_are_rejected() -> None:
         Settings.model_validate({"legacy_or_typo_setting": {"enabled": True}})
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"analytics": {"risk_free_rtae": 0.07}},
+        {"market_data": {"india_vix": {"max_age_second": 300}}},
+        {"evidence": {"plugins": {"technical_indicators": {"histroy_limit": 6000}}}},
+        {"medallion": {"bronze": {"max_payload_byte": 1024}}},
+        {
+            "strategies": {
+                "iron_condor_monitor": {
+                    "strategy_type": "iron_condor",
+                    "risk": {"max_open_position": 1},
+                }
+            }
+        },
+    ],
+)
+def test_unknown_nested_settings_keys_are_rejected(payload: dict) -> None:
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        Settings.model_validate(payload)
+
+
 def test_india_vix_history_csv_environment_value_is_typed(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
