@@ -65,8 +65,6 @@ risk:
   min_volume: 500
 
 exits:
-  theta_decay_target_pct: 50
-  iv_collapse_pct: 20
   data_quality_max_age_seconds: 30
   expected_move_violation_buffer: 1.25
 
@@ -168,8 +166,6 @@ strategies:
       stop_loss_credit_multiple: 2.0
       time_stop_days: 21
       # Deprecated compatibility values; not used as Iron Condor exit triggers.
-      theta_decay_target_pct: 50
-      iv_collapse_pct: 20
       data_quality_max_age_seconds: 30
       expected_move_violation_buffer: 1.25
 
