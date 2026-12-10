@@ -13,6 +13,7 @@ from nse_quant.core.models import ChainSnapshot
 from nse_quant.core.settings import KiteAcquisitionSettings, ProviderAcquisitionSettings
 from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.acquisition import (
+    KiteHistoricalRequestPacer,
     ProviderRequestLimiter,
     get_shared_provider_request_limiter,
 )
@@ -378,3 +379,31 @@ def test_provider_acquisition_settings_parse_nested_environment_strings() -> Non
 def test_provider_acquisition_limit_rejects_invalid_values(value: object) -> None:
     with pytest.raises(ValueError):
         ProviderAcquisitionSettings(max_in_flight_requests=value)
+
+
+
+def test_kite_historical_request_pacer_enforces_shared_minimum_interval() -> None:
+    current = [10.0]
+    delays: list[float] = []
+
+    def clock() -> float:
+        return current[0]
+
+    def sleeper(seconds: float) -> None:
+        delays.append(seconds)
+        current[0] += seconds
+
+    pacer = KiteHistoricalRequestPacer(0.34, clock=clock, sleeper=sleeper)
+
+    pacer.wait()
+    pacer.wait()
+    pacer.wait()
+
+    assert delays == pytest.approx([0.34, 0.34])
+    assert current[0] == pytest.approx(10.68)
+
+
+@pytest.mark.parametrize("interval", [-0.1, 60.1, True, "0.34"])
+def test_kite_historical_request_pacer_rejects_invalid_intervals(interval: object) -> None:
+    with pytest.raises(ValueError, match="interval"):
+        KiteHistoricalRequestPacer(interval)  # type: ignore[arg-type]
