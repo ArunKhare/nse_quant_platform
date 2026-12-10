@@ -235,6 +235,23 @@ def test_medallion_payload_limits_are_bounded_and_overridable() -> None:
         Settings.model_validate({"medallion": {"silver": {"max_revision_bytes": 257 * 1024 * 1024}}})
 
 
+def test_medallion_payload_limits_accept_environment_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("medallion: {}\n", encoding="utf-8")
+    monkeypatch.setenv("MEDALLION__BRONZE__MAX_PAYLOAD_BYTES", "5242880")
+    monkeypatch.setenv("MEDALLION__BRONZE__MAX_BATCH_PAYLOAD_BYTES", "268435456")
+    monkeypatch.setenv("MEDALLION__SILVER__MAX_REVISION_BYTES", "10485760")
+
+    settings = load_settings(configured)
+
+    assert settings.medallion.bronze.max_payload_bytes == 5 * 1024 * 1024
+    assert settings.medallion.bronze.max_batch_payload_bytes == 256 * 1024 * 1024
+    assert settings.medallion.silver.max_revision_bytes == 10 * 1024 * 1024
+
+
 def test_medallion_ingestion_worker_setting_defaults_to_two() -> None:
     settings = Settings.model_validate({})
 
