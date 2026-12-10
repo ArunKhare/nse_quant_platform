@@ -68,7 +68,6 @@ LEGACY_SOURCE_CONTRACTS = (
     {
         "family": "legacy_daily_rv_excluded",
         "source_table": "main.daily_rv_observations",
-        "producer_module": "legacy_daily_rv_bronze",
         "payload_format": "legacy-daily-rv-snapshot@1",
         "origin_kind": "legacy_snapshot",
         "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
@@ -78,18 +77,20 @@ LEGACY_SOURCE_CONTRACTS = (
     {
         "family": "legacy_daily_rv_observations_excluded",
         "source_table": "main.daily_rv_observations",
-        "producer_module": "legacy_daily_rv_observations_bronze",
         "payload_format": "legacy-daily-rv-observations-snapshot@1",
         "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+        "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
+        "target_migration_required": False,
+        "bronze_target_status": "EXCLUDED_FROM_TARGET_MIGRATION",
     },
     {
         "family": "legacy_underlying_iv_excluded",
         "source_table": "main.underlying_iv_observations",
-        "producer_module": "legacy_underlying_iv_bronze",
         "payload_format": "legacy-underlying-iv-snapshot@1",
         "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+        "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
+        "target_migration_required": False,
+        "bronze_target_status": "EXCLUDED_FROM_TARGET_MIGRATION",
     },
 )
 
