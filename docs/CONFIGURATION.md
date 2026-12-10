@@ -107,6 +107,25 @@ thresholds are not live exit triggers. The separate research/backtest
 `iv_collapse_pct` parameter remains owned by the backtest configuration and is
 not a live deployment setting.
 
+## Compatibility settings retained pending migration acceptance
+
+These settings are not dead configuration: each still has a runtime consumer and
+must remain until the corresponding legacy path is retired and its migration
+has passed parity and rollback acceptance.
+
+| Setting | Current consumer | Retirement condition |
+|---|---|---|
+| `storage.db_path` | Legacy `DuckDBStore` default path and regime-policy evaluation reader | All remaining readers/writers use governed named stores; legacy DB parity and rollback accepted. |
+| `storage.db_memory_limit`, `storage.db_threads` | `DuckDBStore` connection initialization | Retire the legacy DuckDB connection path. |
+| `storage.parquet_dir` | Warehouse load, validation and backtest scripts | Warehouse consumers move to the governed analytical storage path. |
+| `storage.dashboard_host`, `storage.dashboard_port` | Platform and Dash dashboard launchers | Dashboard deployment contract replaces these settings. |
+| `market_data.index_instrument_tokens` | Provider instrument resolution and index quote/capture consumers | Provider-neutral instrument registry fully owns index token resolution. |
+
+Do not remove these fields solely because they are associated with the legacy
+monolithic store or older launchers. Their consumers remain present in this
+branch. The P2 cleanup is complete for settings with no active consumer; these
+remaining compatibility fields are explicitly deferred behind migration gates.
+
 ## Canonical risk-free rate
 
 `analytics.risk_free_rate` is the single application-level rate for option
