@@ -53,11 +53,6 @@ analytics:
   atr14_window: 14
 
 risk:
-  event_policy:
-    enabled: true
-    reduce_size_on_high_volatility: false
-    max_size_reduction_pct: 50.0
-    review_iv_crush_threshold: -0.02
   max_lots_per_order: 2
   max_open_positions: 3
   max_notional_exposure: 2000000
@@ -112,22 +107,6 @@ market_data:
       kite_interval: day
 
 research:
-  event_risk:
-    enabled: true
-    block_new_entries: false
-    blackout_minutes_before: 30
-    blackout_minutes_after: 30
-    allowed_event_types: ["RBI_POLICY"]
-    max_events: 10
-  event_ingestion:
-    enabled: true
-    allowed_sources: ["manual_review"]
-    max_payload_bytes: 65536
-  news_enrichment:
-    enabled: true
-    allowed_symbols: ["NIFTY", "BANKNIFTY"]
-    max_headline_length: 512
-    min_relevance_confidence: 0.0
   event_outcomes:
     adverse_return_threshold_pct: -1.0
     iv_crush_threshold: -0.02
@@ -136,8 +115,7 @@ research:
   enforce_regime_policy: true
   enforce_strategy_eligibility: true
   min_history_observations: 1
-
-backtest_readiness:
+  backtest_readiness:
     min_complete_days: 20
     min_iv_rv_aligned_days: 10
     min_regime_days: 10
@@ -215,14 +193,14 @@ evidence:
       enabled: true
       observation_windows: [5, 15, 30, 60]
       max_reactions: 1000
-    technical_indicator:
+    technical_indicators:
       enabled: true
       timeframes: [1m, 15m, 60m]
       history_limit: 6000
       rsi_period: 14
       adx_period: 14
       ema_periods: [9, 20, 50, 200]
-    volumeflow:
+    volume_flow:
       enabled: true
       timeframes: ["1m", "15m", "60m"]
       history_limit: 6000
@@ -260,12 +238,6 @@ evidence:
       price_action_minimum_daily_bars: 267
       # No empirical confidence floor has been approved yet.
       price_action_confidence_floor: 0.0
-llm_enrichment:
-    enabled: false
-    provider: "manual"
-    max_headline_length: 512
-    min_confidence: 0
-    allowed_symbols: []
 quack:
   # Disabled until platform-specific Quack acceptance is complete.
   enabled: false
