@@ -6,15 +6,10 @@ TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.
 
 from __future__ import annotations
 
-import os
-
 import requests
 import structlog
-from dotenv import load_dotenv
-
 from nse_quant.core.settings import get_settings
 
-load_dotenv()
 logger = structlog.get_logger(__name__)
 settings = get_settings()
 
@@ -31,8 +26,8 @@ class Notifier:
         enabled: bool | None = None,
     ) -> None:
         self.secrets = settings.secrets
-        self.token = token or self.secrets.telegram_bot_token or os.getenv("TELEGRAM_BOT_TOKEN")
-        self.chat_id = chat_id or self.secrets.telegram_chat_id or os.getenv("TELEGRAM_CHAT_ID")
+        self.token = token or self.secrets.telegram_bot_token
+        self.chat_id = chat_id or self.secrets.telegram_chat_id
         self.session = session or requests.Session()
         self.timeout_seconds = timeout_seconds
         self.notifier_settings = settings.notifier
