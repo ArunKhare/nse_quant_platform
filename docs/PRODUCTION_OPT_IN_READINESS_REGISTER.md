@@ -178,9 +178,9 @@ The overall production opt-in state is **NOT READY**. Do not enable the four dis
 - `tests/data_platform/test_reference_data_unified_owner.py` verifies that reference Silver schemas initialize in the unified Medallion catalog.
 - `tests/market_data/test_native_surface_reference_providers.py` covers the provider adapters.
 
-**Important documentation discrepancy**
+**Documentation discrepancy — corrected in this register's companion change**
 
-`docs/OPTION_STREAM_MEDALLION_MIGRATION.md` still states in its 2026-12-06 reference-data section that the owner deliberately opens a separate `silver/reference_data.duckdb`. That statement conflicts with the audited `configured_consumer()` factory, which passes the unified `medallion.duckdb` path for `reference_silver_db`, and with `tests/data_platform/test_reference_data_unified_owner.py`. `docs/MEDALLION_OPERATIONAL_GUIDE.md` also describes unified reference Silver as the canonical target. Treat the migration-document statement as stale pending a focused documentation reconciliation; do not use it to infer that runtime is still on the sidecar. Conversely, code wiring and a schema test do not prove that historical sidecar records have been reconciled or migrated.
+The audited `configured_consumer()` factory passes the unified `medallion.duckdb` path for `reference_silver_db`, and `tests/data_platform/test_reference_data_unified_owner.py` verifies unified-catalog schema initialization. `docs/MEDALLION_OPERATIONAL_GUIDE.md` already described unified reference Silver as the canonical target. The conflicting 2026-12-06 paragraph in `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` has now been corrected to describe the unified runtime writer and former `silver/reference_data.duckdb` as a transitional migration source. This resolves the documentation contradiction for the audited branch; it does not prove that historical sidecar records have been reconciled or migrated. Code wiring and a schema test alone do not prove source-to-target data parity.
 
 **Still required before operational acceptance**
 
