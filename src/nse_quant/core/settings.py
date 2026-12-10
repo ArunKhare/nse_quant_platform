@@ -392,10 +392,35 @@ class KiteAcquisitionSettings(StrictSettingsModel):
             raise ValueError("kite acquisition integer settings must be integers")
         return value
 
+class ReferenceProviderAcquisitionSettings(StrictSettingsModel):
+    """Provider-specific reference-feed transport and freshness controls."""
+
+    rbi_http_timeout_seconds: int = Field(default=20, ge=1, le=120, strict=True)
+    nse_http_timeout_seconds: int = Field(default=20, ge=1, le=120, strict=True)
+    kite_forward_max_quote_age_seconds: int = Field(default=300, ge=1, le=3600, strict=True)
+
+    @field_validator(
+        "rbi_http_timeout_seconds",
+        "nse_http_timeout_seconds",
+        "kite_forward_max_quote_age_seconds",
+        mode="before",
+    )
+    @classmethod
+    def parse_integer_overrides(cls, value: object) -> object:
+        if type(value) is str:
+            if re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError("reference acquisition settings must be canonical integer strings")
+            value = int(value)
+        if type(value) is not int:
+            raise ValueError("reference acquisition settings must be integers")
+        return value
+
+
 class MarketDataSettings(StrictSettingsModel):
     acquisition: ProviderAcquisitionSettings = Field(default_factory=ProviderAcquisitionSettings)
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
     kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
+    reference: ReferenceProviderAcquisitionSettings = Field(default_factory=ReferenceProviderAcquisitionSettings)
     default_symbol: str = "NIFTY"
 
     index_symbols: list[str] = Field(
