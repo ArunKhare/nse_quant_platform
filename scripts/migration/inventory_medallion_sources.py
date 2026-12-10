@@ -320,7 +320,10 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         }
         contracts = []
         for contract in LEGACY_SOURCE_CONTRACTS:
-            source_table_names = contract["source_table"].split("; ")
+            source_table = contract["source_table"]
+            if not isinstance(source_table, str):
+                raise TypeError("LEGACY_SOURCE_CONTRACT_TABLES_MUST_BE_TEXT")
+            source_table_names = source_table.split("; ")
             observed = [observed_tables.get(name) for name in source_table_names]
             contracts.append(
                 {
