@@ -16,6 +16,11 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
+from nse_quant.core.settings import get_settings
+from nse_quant.market_data.acquisition import (
+    ProviderRequestLimiter,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.provider_registry import ProviderCapability, ProviderPayload
 
@@ -121,6 +126,8 @@ def nse_contract_master_fetcher(
     *,
     clock: Callable[[], datetime] | None = None,
     opener: Callable[..., Any] = urlopen,
+    timeout_seconds: int | None = None,
+    request_limiter: ProviderRequestLimiter | None = None,
 ) -> Callable[[], tuple[bytes, str, datetime]]:
     """Build an exact-date downloader for NSE's official F&O-MII contract file.
 
@@ -131,7 +138,18 @@ def nse_contract_master_fetcher(
     """
     if not isinstance(session_day, date) or isinstance(session_day, datetime):
         raise ValueError("NSE_CONTRACT_MASTER_SESSION_DATE_INVALID")
+    settings = get_settings()
     observed_clock = clock or (lambda: datetime.now(UTC))
+    effective_timeout = (
+        settings.market_data.reference.nse_http_timeout_seconds
+        if timeout_seconds is None
+        else timeout_seconds
+    )
+    if type(effective_timeout) is not int or not 1 <= effective_timeout <= 120:
+        raise ValueError("NSE_CONTRACT_MASTER_TIMEOUT_INVALID")
+    limiter = request_limiter or get_shared_provider_request_limiter(
+        settings.market_data.acquisition.max_in_flight_requests
+    )
     filename = f"NSE_FO_contract_{session_day:%d%m%Y}.csv.gz"
     url = NSE_CONTRACT_MASTER_URL.format(filename=filename)
 
@@ -144,7 +162,9 @@ def nse_contract_master_fetcher(
                 "Referer": "https://www.nseindia.com/all-reports-derivatives",
             },
         )
-        with opener(request, timeout=20) as response:
+        with limiter:
+            response_context = opener(request, timeout=effective_timeout)
+        with response_context as response:
             final = urlparse(response.geturl())
             if final.scheme != "https" or final.hostname not in NSE_OFFICIAL_HOSTS:
                 raise ValueError("NSE_CONTRACT_MASTER_REDIRECT_NOT_OFFICIAL")
@@ -164,10 +184,18 @@ def build_nse_expiry_calendar_provider(
     *,
     clock: Callable[[], datetime] | None = None,
     opener: Callable[..., Any] = urlopen,
+    timeout_seconds: int | None = None,
+    request_limiter: ProviderRequestLimiter | None = None,
 ) -> NSEExpiryCalendarProvider:
     """Create an explicit NSE calendar provider for one exact NSE session date."""
     return NSEExpiryCalendarProvider(
-        nse_contract_master_fetcher(session_day, clock=clock, opener=opener),
+        nse_contract_master_fetcher(
+            session_day,
+            clock=clock,
+            opener=opener,
+            timeout_seconds=timeout_seconds,
+            request_limiter=request_limiter,
+        ),
         clock=clock,
     )
 
@@ -189,13 +217,21 @@ class KiteMatchedFuturesForwardProvider:
         kite: Any,
         *,
         clock: Callable[[], datetime] | None = None,
-        max_quote_age: timedelta = MAX_FORWARD_AGE,
+        max_quote_age: timedelta | None = None,
+        request_limiter: ProviderRequestLimiter | None = None,
     ) -> None:
-        if max_quote_age <= timedelta(0):
+        settings = get_settings()
+        effective_max_quote_age = max_quote_age or timedelta(
+            seconds=settings.market_data.reference.kite_forward_max_quote_age_seconds
+        )
+        if effective_max_quote_age <= timedelta(0):
             raise ValueError("KITE_FORWARD_MAX_QUOTE_AGE_INVALID")
         self._kite = kite
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._max_quote_age = max_quote_age
+        self._max_quote_age = effective_max_quote_age
+        self._request_limiter = request_limiter or get_shared_provider_request_limiter(
+            settings.market_data.acquisition.max_in_flight_requests
+        )
 
     def fetch_reference_data(
         self,
@@ -210,7 +246,8 @@ class KiteMatchedFuturesForwardProvider:
         end = _aware_utc(to_dt, "KITE_FORWARD_AWARE_RANGE_REQUIRED")
         if start > end:
             raise ValueError("KITE_FORWARD_RANGE_INVALID")
-        instruments = self._kite.instruments("NFO")
+        with self._request_limiter:
+            instruments = self._kite.instruments("NFO")
         selected: list[tuple[date, str]] = []
         for row in instruments:
             if row.get("exchange") != "NFO" or row.get("instrument_type") != "FUT" or row.get("name") != subject:
@@ -229,7 +266,8 @@ class KiteMatchedFuturesForwardProvider:
         output: list[ProviderPayload] = []
         for offset in range(0, len(keys), 200):
             batch_keys = keys[offset : offset + 200]
-            quotes = self._kite.quote(batch_keys)
+            with self._request_limiter:
+                quotes = self._kite.quote(batch_keys)
             received_at = _aware_utc(self._clock(), "KITE_FORWARD_RECEIPT_CLOCK_INVALID")
             for key in batch_keys:
                 quote = quotes.get(key)
