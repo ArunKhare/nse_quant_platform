@@ -236,4 +236,5 @@ test_results/
 test_ids.txt
 .vscode/settings.json
 gold.duckdb
-reports/medallion-source-inventory.json
+reports/
+

@@ -14,7 +14,6 @@ import pandas as pd
 
 from nse_quant.persistence.store_paths import market_data_store_path
 
-
 REQUIRED_CLOSES = 50
 QUERY_LIMIT = max(REQUIRED_CLOSES + 1, 16 * 60 + 1)
 ANNUALIZATION_FACTOR = math.sqrt(252 * 375)
@@ -40,11 +39,7 @@ def manifest_reference(snapshot: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
     if not isinstance(reference, dict):
         raise ValueError("history_manifest_missing")
 
-    relative = (
-        reference.get("manifest_path")
-        or reference.get("path")
-        or reference.get("relative_path")
-    )
+    relative = reference.get("manifest_path") or reference.get("path") or reference.get("relative_path")
     if not relative:
         raise ValueError("history_manifest_path_missing")
 
@@ -125,10 +120,7 @@ def compare_manifest_overlap(
     source = manifest_candles[
         (manifest_candles["symbol"].astype(str) == symbol)
         & (manifest_candles["interval"].astype(str) == "1m")
-        & (
-            pd.to_numeric(manifest_candles["instrument_token"], errors="coerce")
-            == instrument_token
-        )
+        & (pd.to_numeric(manifest_candles["instrument_token"], errors="coerce") == instrument_token)
     ].copy()
 
     if source.empty or database_candles.empty:
@@ -144,10 +136,9 @@ def compare_manifest_overlap(
         right = database.loc[timestamp]
 
         for column in FLOAT_COLUMNS:
-            if column in source.columns and column in database.columns:
-                if not close_equal(left[column], right[column]):
-                    mismatches += 1
-                    break
+            if column in source.columns and column in database.columns and not close_equal(left[column], right[column]):
+                mismatches += 1
+                break
         else:
             for column in INTEGER_COLUMNS:
                 if column in source.columns and column in database.columns:
@@ -200,20 +191,14 @@ def replay_rv(candles: pd.DataFrame) -> tuple[float | None, int, int]:
     closes = [float(value) for value in feature_rows["close"].tolist()]
     close_count = len(closes)
 
-    returns = [
-        (closes[index] / closes[index - 1]) - 1
-        for index in range(1, len(closes))
-        if closes[index - 1]
-    ]
+    returns = [(closes[index] / closes[index - 1]) - 1 for index in range(1, len(closes)) if closes[index - 1]]
     return_count = len(returns)
 
     if return_count < 2:
         return None, close_count, return_count
 
     mean_return = sum(returns) / len(returns)
-    variance = sum(
-        (value - mean_return) ** 2 for value in returns
-    ) / (len(returns) - 1)
+    variance = sum((value - mean_return) ** 2 for value in returns) / (len(returns) - 1)
     replayed_rv = math.sqrt(variance) * ANNUALIZATION_FACTOR
 
     return replayed_rv, close_count, return_count
@@ -365,10 +350,7 @@ def audit_one(
 
         parity = bool(np.isclose(captured_rv, value, rtol=1e-10, atol=1e-12))
 
-        latest_timestamp_matches = (
-            not database_input.empty
-            and database_input.iloc[-1]["ts"] == feature_ts
-        )
+        latest_timestamp_matches = not database_input.empty and database_input.iloc[-1]["ts"] == feature_ts
         result["latest_timestamp_matches"] = bool(latest_timestamp_matches)
 
         if overlap_mismatches:
@@ -398,10 +380,7 @@ def audit_one(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description=(
-            "Recover captured-RV replay windows from the read-only "
-            "operational market_data DuckDB."
-        )
+        description=("Recover captured-RV replay windows from the read-only operational market_data DuckDB.")
     )
     parser.add_argument(
         "--root",
@@ -436,11 +415,7 @@ def main() -> int:
     if not audit_csv.is_file():
         raise SystemExit(f"Initial audit CSV not found: {audit_csv}")
 
-    database_path = (
-        args.market_data_db.resolve()
-        if args.market_data_db
-        else market_data_store_path().resolve()
-    )
+    database_path = args.market_data_db.resolve() if args.market_data_db else market_data_store_path().resolve()
 
     if not database_path.is_file():
         raise SystemExit(
@@ -451,10 +426,7 @@ def main() -> int:
     with audit_csv.open("r", encoding="utf-8-sig", newline="") as handle:
         audit_rows = list(csv.DictReader(handle))
 
-    insufficient_rows = [
-        row for row in audit_rows
-        if row.get("status") == "INSUFFICIENT"
-    ]
+    insufficient_rows = [row for row in audit_rows if row.get("status") == "INSUFFICIENT"]
 
     if not insufficient_rows:
         raise SystemExit("No INSUFFICIENT snapshots found in the initial audit CSV.")
@@ -471,17 +443,17 @@ def main() -> int:
     results: list[dict[str, Any]] = []
     try:
         for index, row in enumerate(insufficient_rows, start=1):
-            snapshot_name = row.get("snapshot_file") or (
-                f"{row.get('snapshot_id')}.json"
-            )
+            snapshot_name = row.get("snapshot_file") or (f"{row.get('snapshot_id')}.json")
             snapshot_path = root / "snapshots" / snapshot_name
 
             if not snapshot_path.is_file():
-                results.append({
-                    "snapshot_id": row.get("snapshot_id"),
-                    "status": "SNAPSHOT_FILE_MISSING",
-                    "error": str(snapshot_path),
-                })
+                results.append(
+                    {
+                        "snapshot_id": row.get("snapshot_id"),
+                        "status": "SNAPSHOT_FILE_MISSING",
+                        "error": str(snapshot_path),
+                    }
+                )
                 continue
 
             results.append(audit_one(snapshot_path, root, connection))
@@ -492,9 +464,7 @@ def main() -> int:
     finally:
         connection.close()
 
-    counts = pd.Series(
-        [row.get("status", "ERROR") for row in results]
-    ).value_counts()
+    counts = pd.Series([row.get("status", "ERROR") for row in results]).value_counts()
 
     output.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(results).to_csv(output, index=False)
