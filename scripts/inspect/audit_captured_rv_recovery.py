@@ -195,8 +195,12 @@ def replay_database_window(
 
 def replay_rv(candles: pd.DataFrame) -> tuple[float | None, int, int]:
     feature_rows = candles.tail(REQUIRED_CLOSES + 1)
-    closes = pd.to_numeric(feature_rows["close"], errors="coerce")
-    closes = closes[np.isfinite(closes) & (closes > 0)]
+    # Match the production refresh literally: it converts each selected
+    # close to float and does not apply an additional finite/positive filter.
+    closes = pd.Series(
+        [float(value) for value in feature_rows["close"].tolist()],
+        dtype=float,
+    )
 
     close_count = len(closes)
     returns = closes.pct_change().dropna()
