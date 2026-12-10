@@ -70,24 +70,28 @@ A 500-snapshot audit found:
 - Insufficient retained candle history: 125.
 
 The replay used the active `DuckDBStore.refresh_latest_spot_feature` method:
-51 completed 1-minute closes, 50 simple percentage returns, sample standard
-deviation, and annualization by `sqrt(252 * 375)`. All 367 observations for
-which the snapshot manifest retained the full input window reproduced the
-captured value within numerical tolerance.
+up to 51 completed 1-minute closes, simple percentage returns, sample
+standard deviation, and annualization by `sqrt(252 * 375)`. All 367
+observations in the initial full-window subset reproduced the captured value
+within numerical tolerance. The remaining 125 require the corrected
+variable-length replay and operational-store overlap audit.
 
-The 125 insufficient cases are **not** classified as invalid measurements.
-Their snapshot manifests do not retain the complete 51-close input window.
-The original values remain candidate capture-time evidence, but exact replay
-and input provenance must be recovered from the operational market-data store
-or other immutable retained artifacts. Eight snapshots have no captured RV
-value and must remain explicit absences.
+The initial audit classified 125 cases as insufficient because it
+required a full 51-close window. That requirement was too strict: the
+production refresh selects **up to** 51 closes and computes RV whenever at
+least 3 closes (2 returns) are available. The 125 cases are therefore not
+automatically unreplayable. A corrected recovery audit now uses the actual
+variable-length production behavior and checks the operational database
+against the immutable snapshot's overlapping candle records. Eight snapshots
+have no captured RV value and must remain explicit absences.
 
 A read-only recovery audit has been added at
 `scripts/inspect/audit_captured_rv_recovery.py`. It compares the retained
 snapshot candles with the operational `spot_candles` rows, uses the original
 feature `refreshed_at` cutoff, verifies overlapping OHLCV records, and
-replays the active calculation. Its result is still pending; no recovered
-history, migration parity, or acceptance is claimed by this document.
+replays the active variable-length calculation. Its result is still pending;
+no recovered history, migration parity, or acceptance is claimed by this
+document.
 
 Accordingly, the earlier conclusion is narrowed to:
 **NO_PROVIDER_NATIVE_RV_FIELD_FOUND_IN_INSPECTED_OPTION_STREAM_LINEAGE**.
