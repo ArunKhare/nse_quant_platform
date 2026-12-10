@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import threading
+import traceback
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -156,8 +157,24 @@ def main(argv: list[str] | None = None) -> int:
         consumer.run_forever()
         return 0
     except KeyboardInterrupt:
-        print(json.dumps({"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}))
+        print(json.dumps({"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}), flush=True)
         return 130
+    except Exception as exc:
+        print(
+            json.dumps(
+                {
+                    "event": "OWNER_FAILED",
+                    "timestamp": _utc_now(),
+                    "error_type": type(exc).__name__,
+                    "reason": str(exc)[:1024],
+                },
+                sort_keys=True,
+            ),
+            file=sys.stderr,
+            flush=True,
+        )
+        traceback.print_exc(file=sys.stderr)
+        raise
     finally:
         heartbeat_stop.set()
         if heartbeat_thread is not None:
