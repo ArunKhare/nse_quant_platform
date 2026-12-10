@@ -312,11 +312,10 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert report["decision_eligibility_asserted"] is False
 
 
-def test_captured_rv_source_gap_stays_required_and_unresolved_without_a_native_contract() -> None:
+def test_captured_rv_negative_source_finding_does_not_satisfy_required_family() -> None:
     report = build_inventory([], [], ("captured_rv",))
 
-    # The source investigation may conclude that no native source was found,
-    # but that negative finding must not be treated as a declared/migrated family.
+    # A negative source finding must not be treated as a declared/migrated family.
     assert report["declared_families"] == []
     assert report["missing_required_families"] == ["captured_rv"]
     assert report["unresolved_families"] == []
