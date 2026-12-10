@@ -754,6 +754,56 @@ and approved RV observations, retained legacy RV SQL snapshots, and Gold
 HAR-RV builds are distinct lineage classes and must not be merged by name or
 row-count similarity.
 
+### Captured-RV source investigation disposition (2026-12-10)
+
+The completed read-only investigation inspected all 3,070 unified Bronze
+`live-option-stream-snapshot@2` events and parsed both the outer snapshot
+payload and every nested row-level `payload_json` string. All 3,070 outer
+payloads parsed; there were zero outer or nested JSON parse errors. The nested
+provider payloads exposed quote/market fields (`instrument_token`, `ltp`,
+`bid`, `ask`, `volume`, `oi`, `exchange_ts`, `trade_ts` and
+`received_at`) and no key matching RV, realized, volatility or variance.
+The corresponding native option-chain codec and producer also define no RV
+measurement field.
+
+**Disposition: no native captured-RV source was found in the inspected
+option-stream lineage.** This closes that source investigation for the
+inspected contracts and records a producer capability gap; it does not prove
+that opaque raw provider frames can never contain an undocumented RV-like
+field. The raw Kite journal remains an opaque transport record and has no
+typed RV decoder, measurement contract or publication path.
+
+Do not create a migration adapter or populate
+`bronze.captured_rv_measurements` from these payloads. In particular,
+option IV/Greeks are not realized volatility; India VIX is not realized
+volatility; legacy `realized_vol`, `rv_1m_30` and `iv_rv_spread` are
+derived feature outputs; and Gold HAR-RV is recomputed analytics from canonical
+market candles, not a capture-time RV record. The two legacy daily-RV
+preservation packages remain provenance-limited `legacy_snapshot` evidence.
+
+The required `captured_rv` family remains intentionally absent from the
+inventory's declared source families and remains a required-but-missing
+migration family. This distinction is deliberate: the investigation is
+complete, but a native captured-RV dataset is not present and its migration
+gate is not satisfied. Do not mark source-scope inventory complete or authorize
+cutover/retirement on the basis of this negative finding.
+
+A future producer must define a versioned measurement contract before any
+capture is enabled. At minimum it must preserve the producer/provider identity,
+underlying/instrument identity, measurement name and units, sampling window and
+window boundaries, methodology ID/version and parameters, measurement/as-of
+clock, source and receipt clocks, source event IDs and payload hashes, capture
+session/batch identity, quality/status semantics, immutable payload identity,
+and audit receipt. The contract must state whether the value is provider-
+supplied or locally computed. Any locally computed RV intended as analytical
+output should normally be derived in Medallion from governed canonical candles;
+it must not be mislabeled as provider-captured RV. A future source must be
+independently inventoried and reconciled before this required family can be
+declared satisfied.
+
+See `docs/CAPTURED_RV_SOURCE_GAP.md` for the durable source-gap record and
+acceptance boundary.
+
 The two existing legacy daily-RV Bronze packages target the same retained
 `main.daily_rv_observations` base table and exact four-column SQL schema, but
 use distinct versioned snapshot codecs and Bronze source identities:
@@ -840,15 +890,16 @@ The current capture contracts therefore establish raw option/market source
 observations and their transport lineage, but no independently typed RV
 measurement with a producer, method/version, measurement window, source clocks
 and durable target. The inventory regression test keeps `captured_rv` outside
-the declared families and preserves all migration/cutover/eligibility flags as
-false until such a contract is found or explicitly approved.
+the declared families; it remains a required-but-missing family and blocks
+source-scope completion.
 
-No separate configured path or canonical native source contract for
-`captured_rv` is established by the current inventory configuration. Keep
-that required family unresolved until its actual producer, durable source,
-schema/codec, source identity, clocks, ownership and consumers are identified.
-Do not map it to the Kite journal, either legacy daily-RV snapshot package,
-or Gold HAR-RV by inference. The same rule applies to any legacy underlying-IV
+The source investigation is closed for the inspected option-stream contracts:
+no native captured-RV source was found. This is not a claim that every opaque
+raw provider frame has been semantically decoded, and it is not permission to
+map the family to the Kite journal, either legacy daily-RV snapshot package,
+or Gold HAR-RV. A genuine future producer must first satisfy the versioned
+measurement and provenance contract described above. The same independent
+source-path and contract requirement applies to any legacy underlying-IV
 Bronze family whose actual source path and contract have not been confirmed.
 
 This discovery update does not migrate or transform RV data, add a new capture
