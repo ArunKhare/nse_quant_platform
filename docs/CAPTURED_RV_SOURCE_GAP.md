@@ -118,14 +118,19 @@ referenced 1-minute Parquet hashes verify.
 
 The importer preserves each exact source JSON byte sequence as a
 `market_state_snapshot` event in the unified `bronze.event_variants`
-catalog. Its deterministic input-artifact manifest records each source path,
-snapshot ID, file size/mtime, source SHA-256, history-manifest SHA-256,
-measurement disposition/value, source clocks, run ID and methodology ID.
-The manifest itself is retained in Bronze `input_artifacts`; the normal
-`ingest_batches` receipt and Medallion audit job bind the batch to the
-target. All writes go through `MedallionCaptureConsumer` under the exclusive
-owner lock. This is raw Bronze preservation; it does not publish Silver or
-Gold, recalculate RV, assert decision eligibility, or authorize cutover.
+catalog. It also writes the typed Bronze lineage tables
+`bronze.captured_rv_source_files` (one row per source file) and
+`bronze.captured_rv_measurements` (one row per snapshot, including explicit
+missing-value dispositions). Its deterministic input-artifact manifest
+records each source path, snapshot ID, file size/mtime, source SHA-256,
+history-manifest SHA-256, measurement disposition/value, source clocks, run
+ID and methodology ID. The manifest itself is retained in Bronze
+`input_artifacts`; the normal `ingest_batches` receipt and Medallion audit
+job bind the batch to the target. All writes go through
+`MedallionCaptureConsumer` under the exclusive owner lock. This is raw
+Bronze preservation plus a typed capture-time measurement projection; it
+does not publish Silver or Gold, recalculate RV, assert decision eligibility,
+or authorize cutover.
 
 The expected source disposition for the current audit is 500 snapshot events:
 492 `REPLAY_VERIFIED` captured values and 8 explicit
