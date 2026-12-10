@@ -115,8 +115,17 @@ def serve(
         "market_state_snapshot": MARKET_STATE_READ_SQL,
     }[service]
     query = authorized_sql.replace("'", "''")
-    connection.execute(f"CREATE MACRO market_snapshot_authorize(sid, query) AS (query = '{query}')")
-    connection.execute("SET GLOBAL quack_authorization_function='market_snapshot_authorize'")
+    # One Medallion DuckDB connection can host multiple Quack services. Each
+    # service needs its own immutable authorization macro; reusing the generic
+    # name makes the second service fail during owner startup and risks
+    # replacing another service's query allowlist.
+    authorization_macro = f"market_snapshot_authorize_{service}"
+    connection.execute(
+        f"CREATE MACRO {authorization_macro}(sid, query) AS (query = '{query}')"
+    )
+    connection.execute(
+        f"SET GLOBAL quack_authorization_function='{authorization_macro}'"
+    )
     uri = f"quack:127.0.0.1:{port}"
     connection.execute("CALL quack_serve(?, token => ?)", [uri, token]).fetchall()
     return uri, token
