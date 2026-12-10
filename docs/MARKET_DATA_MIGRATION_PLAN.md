@@ -668,11 +668,10 @@ MD-02 implementation utilities are documented in
 `docs/MD02_COMPLETION_TRANCHE.md`: explicit read-only source-family inventory,
 owner-locked native IV30 Bronze/Silver sidecar migration, and combined
 option-stream/native IV30 source reconciliation. The inventory's required
-families explicitly include the capture journal and retained legacy RV/IV
-Bronze stores so these cannot be omitted from scope review. Their presence in
-the inventory does not authorize provenance promotion or generic migration;
-unknown or legacy-derived payloads require field-level mapping and a separate
-approved import contract. These tools implement the known migration contracts
+families explicitly include the capture journal, immutable market-state
+snapshots and captured-RV lineage. Legacy daily-RV and underlying-IV SQL tables
+remain visible as `EXCLUDED_LEGACY_DERIVED_OUTPUT` source evidence, not required
+Bronze stores. Their historical rows are not copied into the target. These tools implement the known migration contracts
 but do not authorize production cutover. Execute them only against reviewed,
 operator-supplied source paths and retain their reports.
 
