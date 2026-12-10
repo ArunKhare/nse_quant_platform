@@ -6,7 +6,7 @@ from threading import BoundedSemaphore, Lock
 
 
 class ProviderRequestLimiter:
-    """Bound simultaneous request/response operations for one provider process.
+    """Bound simultaneous request/response operations across provider adapters in one process.
 
     This limiter does not implement retries, rate limits, timeouts, or streaming
     lifecycle policy. Those semantics remain with each provider adapter.
