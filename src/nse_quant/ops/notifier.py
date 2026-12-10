@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import requests
 import structlog
+
 from nse_quant.core.settings import get_settings
 
 logger = structlog.get_logger(__name__)
@@ -32,9 +33,7 @@ class Notifier:
         self.timeout_seconds = timeout_seconds
         self.notifier_settings = settings.notifier
         self.enabled = (
-            self.notifier_settings.enabled and self.notifier_settings.telegram.enabled
-            if enabled is None
-            else enabled
+            self.notifier_settings.enabled and self.notifier_settings.telegram.enabled if enabled is None else enabled
         )
 
     @property
