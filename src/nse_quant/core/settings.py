@@ -329,6 +329,21 @@ class NotifierSettings(StrictSettingsModel):
 class CandleIntervalSettings(StrictSettingsModel):
     kite_interval: str
 
+class ProviderAcquisitionSettings(StrictSettingsModel):
+    """Vendor-neutral request admission policy; no provider-specific retry semantics."""
+
+    max_in_flight_requests: int = Field(default=1, ge=1, le=16, strict=True)
+
+    @field_validator("max_in_flight_requests", mode="before")
+    @classmethod
+    def parse_max_in_flight_requests(cls, value: object) -> object:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        if type(value) is not int:
+            raise ValueError("market_data.acquisition.max_in_flight_requests_must_be_an_integer")
+        return value
+
+
 class KiteAcquisitionSettings(StrictSettingsModel):
     """Kite REST acquisition controls; provider-specific and never decision authority."""
 
@@ -359,6 +374,10 @@ class KiteAcquisitionSettings(StrictSettingsModel):
         "historical_1m_chunk_days",
         "historical_day_chunk_days",
         "candle_poll_seconds",
+        "authentication_timeout_seconds",
+        "websocket_connect_timeout_seconds",
+        "websocket_reconnect_max_tries",
+        "websocket_reconnect_max_delay_seconds",
         mode="before",
     )
     @classmethod
@@ -372,6 +391,7 @@ class KiteAcquisitionSettings(StrictSettingsModel):
         return value
 
 class MarketDataSettings(StrictSettingsModel):
+    acquisition: ProviderAcquisitionSettings = Field(default_factory=ProviderAcquisitionSettings)
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
     kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
     default_symbol: str = "NIFTY"
