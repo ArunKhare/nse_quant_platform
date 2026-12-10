@@ -21,6 +21,14 @@ their current versioned definitions. A retained legacy calculation may remain
 available only as clearly labelled historical audit material; it cannot seed
 current Gold, evidence policy, strategy eligibility or decision context.
 
+The target migration also excludes the former whole-table Bronze/Silver
+migration suites for legacy decisions, event-impact evidence, evidence
+snapshots, gate results and market events. These are not provider observations
+or captured realized-volatility inputs, and they are not inputs to current
+Medallion Silver/Gold derivation. Their legacy adapter tests have therefore
+been retired from the active test suite; this does not delete historical source
+databases or authorize deletion of retained audit records.
+
 This exclusion does not retire native raw option-chain capture or the exact-pinned
 native IV30/VRP evidence path. It also does not authorize sidecar deletion or
 operational cutover before the separately required reconciliation, backup and
