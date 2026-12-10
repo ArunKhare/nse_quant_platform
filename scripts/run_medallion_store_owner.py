@@ -217,7 +217,16 @@ def main(argv: list[str] | None = None) -> int:
         summary = persist_report()
         return 2 if summary["status"] in {"PARTIAL", "FAILED"} else 0
     except KeyboardInterrupt:
-        print(\n            json.dumps(\n                {"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}\n            ),\n            flush=True,\n        )
+        print(
+            json.dumps(
+                {
+                    "event": "OWNER_STOPPED",
+                    "timestamp": _utc_now(),
+                    "reason": "keyboard_interrupt",
+                }
+            ),
+            flush=True,
+        )
         try:
             persist_report(
                 "INTERRUPTED",
