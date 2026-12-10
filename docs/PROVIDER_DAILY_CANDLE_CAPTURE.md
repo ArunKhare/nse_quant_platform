@@ -58,3 +58,12 @@ receipt and `silver.market_candles_1d` row counts after the job.
 - Do not infer missing volume or open interest; preserve the provider values.
 - Retain all source sessions and revisions during the reconciliation period.
 - This job does not authorize migration, legacy retirement, or live execution.
+
+
+## Acquisition configuration provenance
+
+The capture audit job's `config_hash` includes the effective historical request
+interval, daily chunk limit and shared in-flight request ceiling. The fingerprint
+contains configuration values only; Kite credentials and other secrets are
+excluded. A change to these acquisition controls therefore produces a distinct
+audit configuration identity for subsequent captures.
