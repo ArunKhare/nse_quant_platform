@@ -12,6 +12,7 @@ from nse_quant.data_platform.historical_candle_capture import (
     PAYLOAD_FORMAT,
     capture_provider_candles,
     encode_historical_candle,
+    _capture_config_hash,
     iter_historical_candle_ranges,
 )
 from nse_quant.data_platform.native_kite_capture import verify_sealed_session
@@ -173,3 +174,20 @@ def test_historical_candle_ranges_reject_naive_or_non_increasing_bounds():
                 max_days=60,
             )
         )
+
+
+
+def test_historical_capture_config_hash_tracks_effective_acquisition_settings() -> None:
+    base = {
+        "historical_request_min_interval_seconds": 0.34,
+        "historical_day_chunk_days": 2000,
+        "max_in_flight_requests": 1,
+    }
+    changed = {**base, "historical_request_min_interval_seconds": 0.5}
+
+    first = _capture_config_hash(interval="day", acquisition_config=base)
+    repeat = _capture_config_hash(interval="day", acquisition_config=base)
+    different = _capture_config_hash(interval="day", acquisition_config=changed)
+
+    assert first == repeat
+    assert first != different
