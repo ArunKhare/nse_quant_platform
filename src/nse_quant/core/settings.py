@@ -637,12 +637,16 @@ class MedallionIngestionSettings(BaseModel):
 
     @field_validator("segment_prepare_workers", mode="before")
     @classmethod
-    def parse_environment_integer(cls, value: object) -> object:
+    def parse_and_validate_worker_count(cls, value: object) -> object:
         # Pydantic Settings supplies environment overrides as strings. Parse
-        # only canonical decimal strings; strict validation still rejects
-        # booleans, floats, and out-of-range values.
-        if type(value) is str and re.fullmatch(r"[0-9]+", value):
-            return int(value)
+        # only canonical decimal strings, then enforce the exact runtime type
+        # and range here so bools/floats cannot slip through coercion.
+        if type(value) is str:
+            if re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError("medallion.ingestion.segment_prepare_workers must be an integer from 1 to 8")
+            value = int(value)
+        if type(value) is not int or not 1 <= value <= 8:
+            raise ValueError("medallion.ingestion.segment_prepare_workers must be an integer from 1 to 8")
         return value
 
 
