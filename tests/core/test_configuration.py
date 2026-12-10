@@ -173,13 +173,13 @@ def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
     tmp_path: Path,
 ) -> None:
     configured = tmp_path / "deployment.yaml"
-    configured.write_text("analytics:\\n  risk_free_rate: 0.07\\n", encoding="utf-8")
+    configured.write_text("analytics:\n  risk_free_rate: 0.07\n", encoding="utf-8")
     (tmp_path / ".env").write_text(
-        "kite_api_key=test-kite-key\\n"
-        "kite_api_secret=test-kite-secret\\n"
-        "telegram_bot_token=test-telegram-token\\n"
-        "google_sheet_title=trading_journal\\n"
-        "risk_free_rate=0.08\\n",
+        "kite_api_key=test-kite-key\n"
+        "kite_api_secret=test-kite-secret\n"
+        "telegram_bot_token=test-telegram-token\n"
+        "google_sheet_title=trading_journal\n"
+        "risk_free_rate=0.08\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
