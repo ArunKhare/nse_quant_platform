@@ -1126,10 +1126,7 @@ class MedallionCaptureConsumer:
             # Option-stream Silver and feature Gold are now initialized in the
             # same database owned by this process. Source Bronze remains a
             # separate append-only input and is read-only during each batch.
-            try:
-                from migration.build_option_stream_silver import ensure_silver
-            except ModuleNotFoundError:
-                from scripts.migration.build_option_stream_silver import ensure_silver
+            from nse_quant.data_platform.option_stream_silver import ensure_silver
 
             ensure_silver(conn)
             initialize_option_chain_gold(conn)
