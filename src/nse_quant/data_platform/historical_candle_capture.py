@@ -18,6 +18,7 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
@@ -57,12 +58,33 @@ def _capture_config_hash(
     acquisition_config: dict[str, object] | None,
 ) -> str:
     """Fingerprint effective, non-secret acquisition settings in the audit job."""
+    settings = get_settings()
+    chunk_setting = (
+        "historical_day_chunk_days" if interval == "day" else "historical_1m_chunk_days"
+    )
+    effective_config: dict[str, object] = {
+        "historical_request_min_interval_seconds": (
+            settings.market_data.kite.historical_request_min_interval_seconds
+        ),
+        chunk_setting: getattr(settings.market_data.kite, chunk_setting),
+        "max_in_flight_requests": settings.market_data.acquisition.max_in_flight_requests,
+    }
+    if acquisition_config is not None:
+        effective_config.update(acquisition_config)
+    allowed_keys = {
+        "historical_request_min_interval_seconds",
+        "historical_1m_chunk_days",
+        "historical_day_chunk_days",
+        "max_in_flight_requests",
+    }
+    if set(effective_config) - allowed_keys:
+        raise ValueError("HISTORICAL_CANDLE_ACQUISITION_CONFIG_UNSUPPORTED_KEYS")
     document = {
         "payload_format": PAYLOAD_FORMAT,
         "provider": "kite",
         "interval": interval,
         "origin_kind": ORIGIN_KIND,
-        "acquisition": acquisition_config or {},
+        "acquisition": effective_config,
     }
     canonical = json.dumps(
         document,
