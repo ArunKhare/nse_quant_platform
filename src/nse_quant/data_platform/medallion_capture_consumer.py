@@ -4554,6 +4554,13 @@ class MedallionCaptureConsumer:
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_BYTE_BOUND")
         if len({event.capture_event_id for event in events}) != len(events):
             raise ValueError("CAPTURED_RV_DUPLICATE_SOURCE_EVENT_ID")
+        if any(
+            event.source != "market_state_snapshot"
+            or event.payload_format != "market-state-snapshot@1"
+            or event.origin_kind != "legacy_snapshot"
+            for event in events
+        ):
+            raise ValueError("CAPTURED_RV_SOURCE_EVENT_CONTRACT_MISMATCH")
         if not batch_key or len(batch_key) > 128:
             raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
 
@@ -4577,6 +4584,24 @@ class MedallionCaptureConsumer:
             try:
                 manifests = ManifestStore(self.manifest_root)
                 manifests.put(plan_bytes)
+                ledger.register_contract(
+                    DatasetContract(
+                        name="bronze.event_variants",
+                        version="1",
+                        layer=Layer.BRONZE,
+                        write_policy=WritePolicy.APPEND_OBSERVATIONS,
+                        entity_keys=("capture_event_id", "envelope_hash"),
+                        required_columns=(
+                            "capture_event_id",
+                            "envelope_hash",
+                            "received_at",
+                            "recorded_at",
+                            "source",
+                            "payload_hash",
+                        ),
+                        owner="capture",
+                    )
+                )
                 variants = store.object_name("event_variants")
                 for event in events:
                     existing = conn.execute(
