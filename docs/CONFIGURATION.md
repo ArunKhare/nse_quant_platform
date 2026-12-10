@@ -67,6 +67,9 @@ in the untracked local `.env`; never copy actual values into the example.
 | `NSE_INDIA_VIX_HISTORY_CSV` | Optional historical India VIX CSV | Parsed into typed `Settings.india_vix_history_csv` and passed to the Medallion owner. |
 | `MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS` | Segment preparation concurrency | Overrides YAML and is validated as an integer from 1 through 8. |
 | `MARKET_DATA__ACQUISITION__MAX_IN_FLIGHT_REQUESTS` | Shared provider request admission | Overrides YAML and is validated from 1 through 16; default is serial (1). |
+| `MARKET_DATA__REFERENCE__RBI_HTTP_TIMEOUT_SECONDS` | RBI reference HTTP timeout | Overrides YAML; 1–120 seconds. |
+| `MARKET_DATA__REFERENCE__NSE_HTTP_TIMEOUT_SECONDS` | NSE contract-master HTTP timeout | Overrides YAML; 1–120 seconds. |
+| `MARKET_DATA__REFERENCE__KITE_FORWARD_MAX_QUOTE_AGE_SECONDS` | Matched-futures quote freshness | Overrides YAML; 1–3,600 seconds. |
 
 ## Native-surface Quack endpoint
 
@@ -216,3 +219,15 @@ control acquisition load and request partitioning only. They do not alter
 candle validation, source provenance, publication status, evidence readiness,
 decision eligibility, or execution authority. Higher timeframes remain derived
 from canonical 1-minute inputs according to the existing resampling contract.
+
+## Reference-provider acquisition policy
+
+`market_data.reference` owns provider-specific reference-feed transport and
+freshness controls. RBI archive/result/notice requests use the configured HTTP
+timeout; NSE's exact-session F&O contract-master download uses its own timeout;
+and the Kite matched-futures forward adapter uses its configured maximum quote
+age. RBI, NSE and Kite reference REST calls share the process-wide
+`ProviderRequestLimiter` configured under `market_data.acquisition`. The
+reference adapters do not create independent concurrency pools. Provider
+selection, source authority, expiry/session semantics and the existing
+fail-closed freshness checks remain unchanged.
