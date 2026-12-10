@@ -34,6 +34,7 @@ from nse_quant.market_data.provider_registry import (
 )
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Backfill NSE spot candles in Kite request chunks")
 

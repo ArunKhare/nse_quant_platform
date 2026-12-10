@@ -140,9 +140,7 @@ def nse_contract_master_fetcher(
     settings = get_settings()
     observed_clock = clock or (lambda: datetime.now(UTC))
     effective_timeout = (
-        settings.market_data.reference.nse_http_timeout_seconds
-        if timeout_seconds is None
-        else timeout_seconds
+        settings.market_data.reference.nse_http_timeout_seconds if timeout_seconds is None else timeout_seconds
     )
     if type(effective_timeout) is not int or not 1 <= effective_timeout <= 120:
         raise ValueError("NSE_CONTRACT_MASTER_TIMEOUT_INVALID")
@@ -161,12 +159,11 @@ def nse_contract_master_fetcher(
                 "Referer": "https://www.nseindia.com/all-reports-derivatives",
             },
         )
-        with limiter:
-            with opener(request, timeout=effective_timeout) as response:
-                final = urlparse(response.geturl())
-                if final.scheme != "https" or final.hostname not in NSE_OFFICIAL_HOSTS:
-                    raise ValueError("NSE_CONTRACT_MASTER_REDIRECT_NOT_OFFICIAL")
-                raw = response.read(MAX_CONTRACT_MASTER_BYTES + 1)
+        with limiter, opener(request, timeout=effective_timeout) as response:
+            final = urlparse(response.geturl())
+            if final.scheme != "https" or final.hostname not in NSE_OFFICIAL_HOSTS:
+                raise ValueError("NSE_CONTRACT_MASTER_REDIRECT_NOT_OFFICIAL")
+            raw = response.read(MAX_CONTRACT_MASTER_BYTES + 1)
         if not raw or len(raw) > MAX_CONTRACT_MASTER_BYTES:
             raise ValueError("NSE_CONTRACT_MASTER_RESPONSE_BOUND")
         first_seen = observed_clock()
@@ -293,8 +290,6 @@ class KiteMatchedFuturesForwardProvider:
                     "received_at": received_at.isoformat(),
                 }
                 payload = _canonical(document)
-                record_id = hashlib.sha256(
-                    b"kite-matched-forward\x00" + key.encode() + b"\x00" + payload
-                ).hexdigest()
+                record_id = hashlib.sha256(b"kite-matched-forward\x00" + key.encode() + b"\x00" + payload).hexdigest()
                 output.append(ProviderPayload(record_id, payload, source_time, received_at))
         return tuple(output)

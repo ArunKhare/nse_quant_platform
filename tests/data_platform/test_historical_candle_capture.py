@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from nse_quant.data_platform.historical_candle_capture import (
-    _capture_config_hash,
     PAYLOAD_FORMAT,
+    _capture_config_hash,
     capture_provider_candles,
     encode_historical_candle,
     iter_historical_candle_ranges,
@@ -81,7 +81,6 @@ def test_capture_provider_candles_writes_audited_historical_session(tmp_path: Pa
     assert record["instrument_ref"] == "NSE:NIFTY:256265:1m"
 
 
-
 def test_encode_preserves_provider_daily_candle_identity_and_ist_timestamp():
     candle = {
         "date": datetime(2026, 11, 30),
@@ -143,7 +142,6 @@ def test_capture_provider_daily_candles_writes_separate_interval_session(tmp_pat
     assert json.loads(base64.b64decode(record["payload_base64"]))["interval"] == "day"
 
 
-
 def test_historical_candle_ranges_cover_full_history_in_provider_sized_chunks():
     start = datetime(2015, 1, 1, tzinfo=UTC)
     end = datetime(2026, 12, 8, tzinfo=UTC)
@@ -176,7 +174,6 @@ def test_historical_candle_ranges_reject_naive_or_non_increasing_bounds():
         )
 
 
-
 def test_historical_capture_config_hash_tracks_effective_acquisition_settings() -> None:
     base = {
         "historical_request_min_interval_seconds": 0.34,
@@ -191,7 +188,6 @@ def test_historical_capture_config_hash_tracks_effective_acquisition_settings() 
 
     assert first == repeat
     assert first != different
-
 
 
 def test_historical_capture_config_hash_rejects_secret_or_unknown_fields() -> None:

@@ -381,7 +381,6 @@ def test_provider_acquisition_limit_rejects_invalid_values(value: object) -> Non
         ProviderAcquisitionSettings(max_in_flight_requests=value)
 
 
-
 def test_kite_historical_request_pacer_enforces_shared_minimum_interval() -> None:
     current = [10.0]
     delays: list[float] = []
@@ -406,4 +405,4 @@ def test_kite_historical_request_pacer_enforces_shared_minimum_interval() -> Non
 @pytest.mark.parametrize("interval", [-0.1, 60.1, True, "0.34"])
 def test_kite_historical_request_pacer_rejects_invalid_intervals(interval: object) -> None:
     with pytest.raises(ValueError, match="interval"):
-        KiteHistoricalRequestPacer(interval)  # type: ignore[arg-type]
+        KiteHistoricalRequestPacer(interval)
