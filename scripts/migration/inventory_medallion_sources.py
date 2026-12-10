@@ -39,6 +39,13 @@ DEFAULT_REQUIRED = (
     "paper_orders",
     "other_analytics",
 )
+LOGICAL_TABLE_FAMILY_SCOPES = {
+    # Logical source families inside legacy_market_data; these are not Bronze migrations.
+    "option_stream_historical_bronze": ("main.option_stream", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
+    "legacy_daily_rv_bronze": ("main.daily_rv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
+    "legacy_daily_rv_observations_bronze": ("main.daily_rv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
+    "legacy_underlying_iv_observations_bronze": ("main.underlying_iv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
+}
 TIME_COLUMNS = (
     "event_ts", "exchange_ts", "received_at", "recorded_at", "created_at",
     "committed_at", "as_of", "timestamp", "ts", "session_date", "trading_date",
@@ -108,6 +115,10 @@ def configured_database_specs() -> list[tuple[str, Path]]:
     )
     return [
         ("legacy_market_data", Path(settings.storage.db_path).expanduser()),
+        *[
+            (family, Path(settings.storage.db_path).expanduser())
+            for family in LOGICAL_TABLE_FAMILY_SCOPES
+        ],
         (
             "operational_market_data",
             operational_store_path(OperationalStore.MARKET_DATA),
@@ -218,6 +229,13 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
             "SELECT table_schema, table_name, table_type FROM information_schema.tables "
             "WHERE table_catalog=current_database() ORDER BY table_schema, table_name"
         ).fetchall()
+        scoped_table = LOGICAL_TABLE_FAMILY_SCOPES.get(family)
+        if scoped_table is not None:
+            wanted_schema, wanted_table = scoped_table[0].split(".", 1)
+            tables = [
+                row for row in tables
+                if str(row[0]) == wanted_schema and str(row[1]) == wanted_table
+            ]
         for schema, table, table_type in tables:
             quoted_schema = '"' + str(schema).replace('"', '""') + '"'
             quoted_table = '"' + str(table).replace('"', '""') + '"'
@@ -327,6 +345,20 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                 }
             )
         result["legacy_source_contracts"] = contracts
+    scoped_table = LOGICAL_TABLE_FAMILY_SCOPES.get(family)
+    if scoped_table is not None:
+        wanted_schema, wanted_table = scoped_table[0].split(".", 1)
+        observed = any(
+            str(schema) == wanted_schema and str(table) == wanted_table
+            for schema, table, _table_type in tables
+        )
+        result["source_role"] = scoped_table[1]
+        result["source_table_scope"] = scoped_table[0]
+        result["source_table_status"] = "INSPECTED" if observed else "NOT_FOUND"
+        if not observed:
+            result["status"] = "SOURCE_TABLE_NOT_FOUND"
+    elif family == "option_stream_live_bronze":
+        result["source_role"] = "NATIVE_BRONZE_DATABASE"
     result["audit_summary"] = audit_summary
     result["contract_or_registry_tables"] = sorted(
         f"{schema}.{table}"
@@ -457,9 +489,13 @@ def build_inventory(
             related = sorted(paths_by_family[str(Path(item["path"]).resolve())])
             item["physical_store_families"] = related
             item["storage_layout"] = (
-                "SHARED_UNIFIED_MEDALLION_DATABASE"
-                if "black76_gold" in related and len(related) > 1
-                else "DEDICATED_DATABASE"
+                "LOGICAL_TABLE_ALIAS"
+                if item.get("source_role") == "LEGACY_SQL_SOURCE_NOT_BRONZE"
+                else (
+                    "SHARED_UNIFIED_MEDALLION_DATABASE"
+                    if "black76_gold" in related and len(related) > 1
+                    else "DEDICATED_DATABASE"
+                )
             )
 
     missing = sorted(set(required_families) - set(by_family))
