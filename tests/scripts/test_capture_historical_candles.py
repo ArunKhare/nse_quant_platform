@@ -16,6 +16,11 @@ def test_naive_cli_datetime_is_interpreted_as_exchange_local_ist() -> None:
     assert value.isoformat() == "2026-12-10T09:15:00+05:30"
 
 
+def test_date_only_end_bound_includes_the_full_exchange_day() -> None:
+    value = _exchange_datetime("2026-12-10", end_of_day=True)
+    assert value.isoformat() == "2026-12-10T23:59:59.999999+05:30"
+
+
 def test_capture_rejects_naive_programmatic_bounds_before_authentication(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
