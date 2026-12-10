@@ -1,40 +1,34 @@
-# Non-secret deployment configuration.
-# Secrets belong only in .env.
+# Current non-secret configuration example. Credentials belong in .env.
+# Uses the same typed structure as config/settings.yaml.
 
 safety:
   dry_run: true
   trading_enabled: false
   paper_trading: true
-  allowed_strategies:
-    - iron_condor_monitor
+  allowed_strategies: [iron_condor_monitor]
 
 universe:
   underlying: NIFTY
   strikes_per_side: 10
 
 runtime:
-  stale_seconds: 15
+  stale_seconds: 300
   loop_interval_seconds: 15
-
-storage:
-  db_path: data/nse_quant.duckdb
-  parquet_dir: data/parquet
-  dashboard_host: 127.0.0.1
-  dashboard_port: 8050
+  market_closed_wait_seconds: 60
+  enforce_market_hours: true
+  allow_out_of_hours_testing: false
 
 analytics:
   risk_free_rate: 0.07
   rv_window: 20
   iv_history_limit: 250
-  min_iv_history_observations: 30
   min_iv_rank: 40
   min_iv_rv_spread: 0.02
   max_expected_move_buffer: 1.15
-
-strategy:
-  iron_condor_monitor:
-    wing_distance_points: 200
-    min_credit: 20
+  min_iv_history_observations: 30
+  allow_iv_rank_cold_start: true
+  expiries_per_snapshot: 2
+  capture_horizon_days: 90
 
 risk:
   max_lots_per_order: 2
@@ -49,26 +43,103 @@ risk:
   min_volume: 500
 
 exits:
-  theta_decay_target_pct: 50
-  iv_collapse_pct: 20
-  data_quality_max_age_seconds: 30
-  expected_move_violation_buffer: 1.25
+  profit_target_pct: 50
+  stop_loss_credit_multiple: 2.0
+  time_stop_days: 21
+
+paper_execution:
+  fill_slippage_pct: 0
+  allow_partial_fills: true
 
 notifier:
   enabled: true
   telegram:
     enabled: true
 
-paper_execution:
-  fill_slippage_pct: 0.0
-  allow_partial_fills: false
+market_data:
+  default_symbol: NIFTY
+  index_symbols: [NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY]
+  candle_intervals:
+    1m:
+      kite_interval: minute
+    day:
+      kite_interval: day
 
+research:
+  enforce_feature_availability: true
+  enforce_regime_policy: true
+  enforce_strategy_eligibility: true
+  min_history_observations: 1
+  backtest_readiness:
+    min_complete_days: 20
+    min_iv_rv_aligned_days: 10
+    min_regime_days: 10
+  event_outcomes:
+    adverse_return_threshold_pct: -1.0
+    iv_crush_threshold: -0.02
+    min_confidence: 0.0
 
-# Separate authenticated native IV30 snapshot endpoint (disabled by default).
+strategies:
+  iron_condor_monitor:
+    enabled: true
+    strategy_type: iron_condor
+    underlyings: [NIFTY]
+    wing_distance_points: 200
+    min_credit: 20
+    min_days_to_expiry: 1
+    min_iv_rank: 30
+    regime_policy:
+      allowed_regimes:
+        - HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP
+        - HIGH_IV_CONTANGO_HIGH_PUT_SKEW_HIGH_VOL_CHOP
+        - HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP
+        - HIGH_IV_FLAT_TERM_NORMAL_SKEW_HIGH_VOL_CHOP
+        - HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_HIGH_VOL_CHOP
+        - HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP
+      blocked_regimes: []
+      require_iv_rank_available: true
+    timing_filter:
+      enabled: true
+      mode: observation
+      min_trend_strength: 0.0005
+      required_timeframes: [15m, 60m]
+    vrp_gate:
+      minimum_vrp: 0.0
+      rv_window_days: 20
+      max_daily_close_age_days: 5
+
+# Optional history import source; normally set via NSE_INDIA_VIX_HISTORY_CSV.
+# india_vix_history_csv: data/reference/india_vix.csv
+
+quack:
+  enabled: false
+
 native_surface_quack:
   enabled: false
-  port: 8766
-  memory_limit: 512MB
-  threads: 2
-  max_age_seconds: 300
-  # Set NATIVE_SURFACE_QUACK__TOKEN in .env; never commit the token.
+
+medallion:
+  enabled: true
+  root_path: data/medallion
+  ingestion:
+    segment_prepare_workers: 2
+  bronze:
+    enabled: true
+    root_path: data/medallion/bronze
+    max_payload_bytes: 4194304
+    max_batch_payload_bytes: 268435456
+    require_original_first_write: true
+  silver:
+    enabled: true
+    root_path: data/medallion/silver
+    max_revision_bytes: 8388608
+    require_source_link: true
+  gold:
+    enabled: true
+    root_path: data/medallion/gold
+    require_versioned_build: true
+    require_published_bundle: true
+  execution:
+    mode: paper
+    live_enabled: false
+  warmup:
+    enabled: false
