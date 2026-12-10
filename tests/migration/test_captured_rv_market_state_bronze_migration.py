@@ -3,10 +3,16 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
+import duckdb
 import pytest
 
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from scripts.migration.migrate_captured_rv_market_state_to_bronze import (
     prepare_import,
 )
@@ -148,3 +154,108 @@ def test_prepare_import_rejects_source_hash_drift(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="PARQUET_HASH_MISMATCH"):
         prepare_import(root=root, replay_audit=replay, recovery_audit=recovery)
+
+
+
+def test_owner_import_populates_typed_bronze_receipts_and_is_idempotent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "market_state"
+    _snapshot(root, "snapshot-1", rv=0.12)
+    _snapshot(root, "snapshot-2", rv=None)
+    replay = tmp_path / "replay.csv"
+    recovery = tmp_path / "recovery.csv"
+    _write_csv(
+        replay,
+        ["snapshot_id", "status", "captured_rv_1m_30"],
+        [
+            {"snapshot_id": "snapshot-1", "status": "MATCH", "captured_rv_1m_30": "0.12"},
+            {"snapshot_id": "snapshot-2", "status": "NO_CAPTURED_RV", "captured_rv_1m_30": ""},
+        ],
+    )
+    _write_csv(recovery, ["snapshot_id", "status"], [])
+    events, artifact, summary = prepare_import(
+        root=root,
+        replay_audit=replay,
+        recovery_audit=recovery,
+    )
+
+    owner_db = tmp_path / "medallion.duckdb"
+    connection = duckdb.connect(str(owner_db))
+    store = BronzeEventStore(connection)
+    store.initialize()
+    ledger = AuditLedger(connection)
+    ledger.initialize()
+
+    @contextmanager
+    def no_owner_lock() -> Iterator[None]:
+        yield
+
+    monkeypatch.setattr(
+        MedallionCaptureConsumer,
+        "_owner_lock",
+        lambda _self: no_owner_lock(),
+    )
+    monkeypatch.setattr(
+        MedallionCaptureConsumer,
+        "_open_store",
+        lambda _self: (connection, store, ledger),
+    )
+    consumer = object.__new__(MedallionCaptureConsumer)
+    consumer.medallion_db = owner_db
+    consumer.manifest_root = tmp_path / "manifests"
+    consumer.actor = "captured-rv-test"
+    consumer.code_revision = "0123456789abcdef0123456789abcdef01234567"
+
+    try:
+        first = consumer.import_captured_rv_market_state_batch(
+            events=events,
+            input_artifact=artifact,
+            batch_key=str(summary["batch_key"]),
+            source_snapshot_count=2,
+            captured_measurement_count=1,
+            absent_measurement_count=1,
+        )
+        assert first["status"] == "PASS"
+        assert first["decision_eligibility_asserted"] is False
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.event_variants "
+            "WHERE source='market_state_snapshot'"
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.captured_rv_source_files"
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.captured_rv_measurements"
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.captured_rv_measurements "
+            "WHERE measurement_status='REPLAY_VERIFIED' "
+            "AND measurement_value=0.12"
+        ).fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.captured_rv_measurements "
+            "WHERE measurement_status='MISSING_CAPTURED_VALUE' "
+            "AND measurement_value IS NULL "
+            "AND decision_eligibility_asserted=FALSE"
+        ).fetchone()[0] == 1
+
+        second = consumer.import_captured_rv_market_state_batch(
+            events=events,
+            input_artifact=artifact,
+            batch_key=str(summary["batch_key"]),
+            source_snapshot_count=2,
+            captured_measurement_count=1,
+            absent_measurement_count=1,
+        )
+        assert second["status"] == "PASS"
+        assert second["receipt"]["already_committed"] is True
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.captured_rv_source_files"
+        ).fetchone()[0] == 2
+        assert connection.execute(
+            "SELECT count(*) FROM bronze.captured_rv_measurements"
+        ).fetchone()[0] == 2
+    finally:
+        connection.close()
