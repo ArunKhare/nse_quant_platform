@@ -194,23 +194,29 @@ def replay_database_window(
 
 
 def replay_rv(candles: pd.DataFrame) -> tuple[float | None, int, int]:
+    # Production selects at most 51 closes, but does NOT require 51.
+    # It calculates RV whenever at least two returns can be formed.
     feature_rows = candles.tail(REQUIRED_CLOSES + 1)
-    # Match the production refresh literally: it converts each selected
-    # close to float and does not apply an additional finite/positive filter.
-    closes = pd.Series(
-        [float(value) for value in feature_rows["close"].tolist()],
-        dtype=float,
-    )
-
+    closes = [float(value) for value in feature_rows["close"].tolist()]
     close_count = len(closes)
-    returns = closes.pct_change().dropna()
+
+    returns = [
+        (closes[index] / closes[index - 1]) - 1
+        for index in range(1, len(closes))
+        if closes[index - 1]
+    ]
     return_count = len(returns)
 
-    if close_count < REQUIRED_CLOSES + 1 or return_count != REQUIRED_CLOSES:
+    if return_count < 2:
         return None, close_count, return_count
 
-    value = float(returns.std(ddof=1) * ANNUALIZATION_FACTOR)
-    return value, close_count, return_count
+    mean_return = sum(returns) / len(returns)
+    variance = sum(
+        (value - mean_return) ** 2 for value in returns
+    ) / (len(returns) - 1)
+    replayed_rv = math.sqrt(variance) * ANNUALIZATION_FACTOR
+
+    return replayed_rv, close_count, return_count
 
 
 def read_snapshot(path: Path) -> dict[str, Any]:
@@ -299,9 +305,13 @@ def audit_one(
             as_of=refresh_as_of,
         )
 
+        # The production method retains at most the latest 51 rows for the
+        # feature calculation. Compare that exact input window with the
+        # immutable snapshot artifact, not the full database lookback query.
+        database_input = database_candles.tail(REQUIRED_CLOSES + 1).copy()
         overlap_count, overlap_mismatches = compare_manifest_overlap(
             manifest_candles,
-            database_candles,
+            database_input,
             symbol=str(symbol),
             instrument_token=token,
         )
@@ -319,7 +329,7 @@ def audit_one(
                     latest["close"],
                 )
 
-        value, close_count, return_count = replay_rv(database_candles)
+        value, close_count, return_count = replay_rv(database_input)
         result["database_close_count"] = close_count
         result["database_return_count"] = return_count
 
@@ -333,20 +343,28 @@ def audit_one(
 
         parity = bool(np.isclose(captured_rv, value, rtol=1e-10, atol=1e-12))
 
+        latest_timestamp_matches = (
+            not database_input.empty
+            and database_input.iloc[-1]["ts"] == feature_ts
+        )
+        result["latest_timestamp_matches"] = bool(latest_timestamp_matches)
+
         if overlap_mismatches:
             result["status"] = "DB_OVERLAP_MISMATCH"
-        elif overlap_count == 0:
-            result["status"] = (
-                "REPLAY_MATCH_UNVERIFIED_OVERLAP"
-                if parity
-                else "REPLAY_MISMATCH_UNVERIFIED_OVERLAP"
-            )
-        elif not result["latest_close_matches"]:
+        elif not latest_timestamp_matches or not result["latest_close_matches"]:
             result["status"] = "LATEST_CANDLE_MISMATCH"
+        elif parity and overlap_count == len(database_input):
+            result["status"] = "REPLAY_MATCH_FULL_INPUT_VERIFIED"
+        elif parity and overlap_count > 0:
+            result["status"] = "REPLAY_MATCH_PARTIAL_INPUT_OVERLAP"
         elif parity:
-            result["status"] = "RECOVERED_MATCH_VERIFIED"
+            result["status"] = "REPLAY_MATCH_NO_INPUT_OVERLAP"
+        elif overlap_count == len(database_input):
+            result["status"] = "REPLAY_MISMATCH_FULL_INPUT_VERIFIED"
+        elif overlap_count > 0:
+            result["status"] = "REPLAY_MISMATCH_PARTIAL_INPUT_OVERLAP"
         else:
-            result["status"] = "DB_REPLAY_MISMATCH"
+            result["status"] = "REPLAY_MISMATCH_NO_INPUT_OVERLAP"
 
         return result
 
@@ -463,11 +481,14 @@ def main() -> int:
     for status, count in counts.items():
         print(f"{status:40s}: {count}")
 
-    recovered = int(counts.get("RECOVERED_MATCH_VERIFIED", 0))
+    recovered = int(counts.get("REPLAY_MATCH_FULL_INPUT_VERIFIED", 0))
+    partial = int(counts.get("REPLAY_MATCH_PARTIAL_INPUT_OVERLAP", 0))
     print("------------------------------------------")
-    print(f"Previously insufficient : {len(insufficient_rows)}")
-    print(f"Recovered verified      : {recovered}")
-    print(f"Still insufficient      : {int(counts.get('STILL_INSUFFICIENT', 0))}")
+    print(f"Previously insufficient       : {len(insufficient_rows)}")
+    print(f"Full input replay + parity    : {recovered}")
+    print(f"Partial overlap replay + parity: {partial}")
+    print(f"No-overlap replay matches     : {int(counts.get('REPLAY_MATCH_NO_INPUT_OVERLAP', 0))}")
+    print(f"Still insufficient            : {int(counts.get('STILL_INSUFFICIENT', 0))}")
     print(f"Output                  : {output}")
 
     errors = int(counts.get("ERROR", 0))
