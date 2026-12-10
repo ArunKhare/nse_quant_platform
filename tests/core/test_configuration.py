@@ -257,3 +257,37 @@ def test_medallion_ingestion_worker_setting_defaults_to_two() -> None:
     settings = Settings.model_validate({})
 
     assert settings.medallion.ingestion.segment_prepare_workers == 2
+
+
+def test_committed_yaml_files_validate_against_typed_settings() -> None:
+    for path in (
+        Path("config/settings.yaml"),
+        Path("config/settings.test.yaml"),
+        Path("config/settings.example.yaml"),
+    ):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        settings = Settings.model_validate(data)
+        assert settings.safety.trading_enabled is False
+
+    test_settings = load_settings(Path("config/settings.test.yaml"))
+    assert test_settings.notifier.research_alerts.enabled is True
+    assert test_settings.research.backtest_readiness.min_complete_days == 20
+
+
+def test_unknown_top_level_yaml_keys_are_rejected() -> None:
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        Settings.model_validate({"legacy_or_typo_setting": {"enabled": True}})
+
+
+def test_india_vix_history_csv_environment_value_is_typed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("safety: {}\\n", encoding="utf-8")
+    csv_path = tmp_path / "india-vix.csv"
+    monkeypatch.setenv("NSE_INDIA_VIX_HISTORY_CSV", str(csv_path))
+
+    settings = load_settings(configured)
+
+    assert settings.india_vix_history_csv == csv_path
