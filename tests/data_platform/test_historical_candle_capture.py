@@ -191,3 +191,12 @@ def test_historical_capture_config_hash_tracks_effective_acquisition_settings() 
 
     assert first == repeat
     assert first != different
+
+
+
+def test_historical_capture_config_hash_rejects_secret_or_unknown_fields() -> None:
+    with pytest.raises(ValueError, match="UNSUPPORTED_KEYS"):
+        _capture_config_hash(
+            interval="day",
+            acquisition_config={"kite_api_secret": "must-not-be-fingerprinted"},
+        )
