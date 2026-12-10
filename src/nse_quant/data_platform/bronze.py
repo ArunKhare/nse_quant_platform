@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import cached_property
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
@@ -83,7 +84,7 @@ class BronzeEvent:
         if self.exchange_ts is not None:
             _instant(self.exchange_ts)
 
-    @property
+    @cached_property
     def capture_event_id(self) -> str:
         return sha256(
             _json(
@@ -95,11 +96,11 @@ class BronzeEvent:
             ).encode()
         )
 
-    @property
+    @cached_property
     def payload_hash(self) -> str:
         return sha256(self.payload)
 
-    @property
+    @cached_property
     def envelope_json(self) -> str:
         return _json(
             {
@@ -117,7 +118,7 @@ class BronzeEvent:
             }
         )
 
-    @property
+    @cached_property
     def envelope_hash(self) -> str:
         return sha256(self.envelope_json.encode())
 
