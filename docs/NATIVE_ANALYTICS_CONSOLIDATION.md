@@ -40,7 +40,7 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 - The paper-loop runner consumes the owner-published surface through authenticated Quack when enabled. The exact-pin DuckDB provider remains a read-only factory and must not be used to bypass the active writer lock.
 - `docs/NATIVE_INTERNAL_CM_IV30_DECISION_INTEGRATION.md` retains the exact-pin, causal timestamp, 300-second freshness and fail-closed contract. No live-order authority is introduced.
 
-**MD-02 implementation:** `native_iv30_migration.py` now migrates the dedicated native snapshot Bronze and immutable S2 Silver recordings into the unified Medallion owner. It verifies source audit/recording fingerprints, preserves event/envelope/payload identities and source clocks in durable receipts, imports immutable surface bodies with their original observation IDs/digests, and requires old/new replay result parity. `medallion_native_option_chain_bronze.py` now supports receipt-backed replay of these migrated legacy snapshots without misclassifying them as live capture-journal sessions. The owner-locked CLI is `scripts/migration/migrate_native_iv30_sidecars_to_medallion.py`. `scripts/migration/inventory_medallion_sources.py` inventories explicitly declared DuckDB/artifact source families, including the MD-01 capture journal and retained legacy daily-RV / underlying-IV Bronze stores as separate provenance-limited families. `scripts/migration/reconcile_medallion_source_families.py` combines option-stream Bronze reconciliation, legacy-to-unified option-stream Silver/Gold semantic parity, and native IV30 Bronze/Silver replay reconciliation. See `docs/MD02_COMPLETION_TRANCHE.md`.
+**MD-02 implementation:** `native_iv30_migration.py` now migrates the dedicated native snapshot Bronze and immutable S2 Silver recordings into the unified Medallion owner. It verifies source audit/recording fingerprints, preserves event/envelope/payload identities and source clocks in durable receipts, imports immutable surface bodies with their original observation IDs/digests, and requires old/new replay result parity. `medallion_native_option_chain_bronze.py` now supports receipt-backed replay of these migrated legacy snapshots without misclassifying them as live capture-journal sessions. The owner-locked CLI is `scripts/migration/migrate_native_iv30_sidecars_to_medallion.py`. `scripts/migration/inventory_medallion_sources.py` inventories explicitly declared DuckDB/artifact source families, including the MD-01 capture journal and the separately governed captured-RV market-state snapshot source. Legacy daily-RV and underlying-IV SQL outputs are excluded source-table evidence, not required Bronze families. `scripts/migration/reconcile_medallion_source_families.py` combines option-stream Bronze reconciliation, legacy-to-unified option-stream Silver/Gold semantic parity, and native IV30 Bronze/Silver replay reconciliation. See `docs/MD02_COMPLETION_TRANCHE.md`.
 
 **Remaining MD-02 acceptance:** The migration has not been executed against the operator's actual configured sidecars, the complete source-family inventory has not yet been populated/reviewed, and local Windows QA is pending. Run the migration and combined reconciliation against the exact inventoried files, retain reports, then complete backup/restore and rollback rehearsal. Keep dedicated stores unchanged until these gates pass.
 
@@ -85,12 +85,13 @@ path and have explicit provenance:
 
 No legacy-derived feature, indicator, regime, IV, VRP, or Gold bundle output is
 a migration input or an authoritative target artifact. In particular,
-`legacy_spot_features_gold.py`, `legacy_market_regimes_gold.py`,
-`legacy_spot_candles_gold.py`, `legacy_daily_rv_gold.py`,
-`legacy_underlying_iv_gold.py`, and `legacy_market_gold_bundle.py` are
-reference-only during the transition. Their persisted outputs are not copied
-into target Gold and the research-only legacy bundle is not a target
-decision-context dependency.
+`legacy_daily_rv.py` and its Bronze/Silver/Gold adapters, together with
+`legacy_underlying_iv.py` and its Bronze/Silver/Gold adapters, were removed in
+PR #19. Their source SQL tables remain untouched and are excluded from target
+migration. `legacy_spot_features_gold.py`, `legacy_market_regimes_gold.py`,
+and `legacy_spot_candles_gold.py` remain reference-only during the transition;
+their persisted outputs are not copied into target Gold. The research-only
+legacy bundle is not a target decision-context dependency.
 
 The target calculation path is exclusively:
 
