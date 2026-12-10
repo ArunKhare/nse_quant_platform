@@ -10,7 +10,7 @@ from nse_quant.core.settings import get_settings
 try:
     from scripts.capture_historical_candles import _exchange_datetime, capture_historical_candles
 except ModuleNotFoundError as exc:
-    if exc.name != "scripts":
+    if exc.name not in {"scripts", "scripts.capture_historical_candles"}:
         raise
     from capture_historical_candles import _exchange_datetime, capture_historical_candles
 
