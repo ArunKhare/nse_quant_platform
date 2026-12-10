@@ -244,8 +244,8 @@ quack:
 
 native_surface_quack:
   # Separate authenticated endpoint owned by the Medallion writer process.
-  # The endpoint is enabled; provide NATIVE_SURFACE_QUACK__TOKEN in the local .env.
-  enabled: true
+  # Keep disabled until its production opt-in is explicitly accepted.
+  enabled: false
   port: 8766
   memory_limit: 512MB
   threads: 2
