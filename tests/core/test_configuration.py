@@ -3,7 +3,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from nse_quant.core.settings import Settings, get_settings, load_settings
+from nse_quant.core.settings import (
+    MedallionIngestionSettings,
+    Settings,
+    get_settings,
+    load_settings,
+)
 
 
 def test_yaml_load(tmp_path: Path):
@@ -196,8 +201,8 @@ def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
 
     for invalid in (0, 9, True, 2.5):
         with pytest.raises(ValueError):
-            Settings.model_validate(
-                {"medallion": {"ingestion": {"segment_prepare_workers": invalid}}}
+            MedallionIngestionSettings.model_validate(
+                {"segment_prepare_workers": invalid}
             )
 
 
