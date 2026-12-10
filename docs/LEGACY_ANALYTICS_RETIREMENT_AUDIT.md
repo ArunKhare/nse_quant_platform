@@ -123,4 +123,4 @@ Do not delete a candidate if the grep reveals a retained migration, external CLI
 
 This audit authorizes planning and review of the listed code retirement only. It does not authorize deleting legacy source data, retiring Kite capture/market-state handoff, removing the Medallion compatibility importer, cutting over operational writers, enabling decision eligibility, or live execution.
 
-The first legacy Gold/return-window/publication tranche and the legacy-derived daily-RV/underlying-IV adapter packages are retired in this continuing PR. Remaining candidates require independent call-site and replacement-contract verification.
+The broken `legacy_market_gold_bundle.py` was removed in PR #17. The remaining legacy Gold/return-window/publication candidates are still subject to independent call-site and replacement-contract verification. The legacy-derived daily-RV/underlying-IV adapter packages are retired in PR #19.
