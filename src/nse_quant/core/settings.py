@@ -22,7 +22,7 @@ CONFIG_DIR = Path("config")
 SETTINGS_YAML = CONFIG_DIR / "settings.yaml"
 
 
-class StrictSettingsModel(StrictSettingsModel):
+class StrictSettingsModel(BaseModel):
     """Base for YAML-backed models: reject unknown configuration keys."""
 
     model_config = ConfigDict(extra="forbid")
