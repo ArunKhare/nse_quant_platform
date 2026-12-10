@@ -8,7 +8,12 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta
 
-from scripts.capture_historical_candles import _exchange_datetime, capture_historical_candles
+try:
+    from scripts.capture_historical_candles import _exchange_datetime, capture_historical_candles
+except ModuleNotFoundError as exc:
+    if exc.name != "scripts":
+        raise
+    from capture_historical_candles import _exchange_datetime, capture_historical_candles
 
 
 def parse_args() -> argparse.Namespace:
