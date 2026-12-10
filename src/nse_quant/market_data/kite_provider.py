@@ -12,6 +12,7 @@ from nse_quant.core.constants import IST
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionType
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
+from nse_quant.market_data.acquisition import ProviderRequestLimiter
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 from nse_quant.market_data.provider_registry import ProviderCapability, kite_market_data_capabilities
 
@@ -28,6 +29,9 @@ class KiteMarketDataProvider:
         configured_intervals = getattr(market_data_settings, "candle_intervals", {})
         self._capabilities = kite_market_data_capabilities(tuple(sorted(configured_intervals)))
         self.kite = kite
+        self._request_limiter = ProviderRequestLimiter(
+            self.settings.market_data.acquisition.max_in_flight_requests
+        )
         self.underlying = underlying or self.settings.universe.underlying
         self._instruments: list[dict[str, Any]] | None = None
         # self._index_instruments: list[dict[str, Any]] | None = None
@@ -50,7 +54,8 @@ class KiteMarketDataProvider:
 
     def _load_nse_instruments(self) -> list[dict[str, Any]]:
         if "NSE" not in self._instrument_cache:
-            self._instrument_cache["NSE"] = self.kite.instruments("NSE")
+            with self._request_limiter:
+                self._instrument_cache["NSE"] = self.kite.instruments("NSE")
         return self._instrument_cache["NSE"]
 
     def _load_nfo_instruments(self) -> list[dict[str, Any]]:
@@ -101,10 +106,12 @@ class KiteMarketDataProvider:
 
     def refresh_instruments(self) -> None:
         """Load and cache NFO option instruments."""
-        self._instruments = self.kite.instruments("NFO")
+        with self._request_limiter:
+            self._instruments = self.kite.instruments("NFO")
 
     def refresh_index_instruments(self) -> None:
-        self._index_instruments = self.kite.instruments("NSE")
+        with self._request_limiter:
+            self._index_instruments = self.kite.instruments("NSE")
 
     def get_index_instrument_token(self, symbol: str) -> int:
         if self._index_instruments is None:
@@ -126,7 +133,8 @@ class KiteMarketDataProvider:
 
     def get_spot(self) -> float:
         key = self.get_spot_key(self.underlying)
-        quote = self.kite.quote([key])[key]
+        with self._request_limiter:
+            quote = self.kite.quote([key])[key]
         return float(quote["last_price"])
 
     def get_spot_key(self, symbol: str) -> str:
@@ -152,7 +160,9 @@ class KiteMarketDataProvider:
             expiry,
             self.settings.universe.strikes_per_side,
         )
-        raw = self.kite.quote([f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments])
+        with self._request_limiter:
+            with self._request_limiter:
+                raw = self.kite.quote([f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments])
         ticks: dict[int, dict[str, Any]] = {}
         received_at = datetime.now(UTC)
         for instrument in option_instruments:
@@ -261,12 +271,13 @@ class KiteMarketDataProvider:
         else:
             from_date = from_ist
             to_date = to_ist
-        raw: list[dict[str, Any]] = self.kite.historical_data(
-            instrument_token=instrument_token,
-            from_date=from_date,
-            to_date=to_date,
-            interval=kite_interval,
-        )
+        with self._request_limiter:
+            raw: list[dict[str, Any]] = self.kite.historical_data(
+                instrument_token=instrument_token,
+                from_date=from_date,
+                to_date=to_date,
+                interval=kite_interval,
+            )
         for candle in raw:
             candle["symbol"] = symbol
             candle["interval"] = interval
