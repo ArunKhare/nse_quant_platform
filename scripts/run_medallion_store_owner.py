@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 import sys
 import threading
 from datetime import UTC, datetime
@@ -17,18 +19,37 @@ from nse_quant.data_platform.medallion_capture_consumer import configured_consum
 class _Tee:
     """Write console output to both the original stream and a rotating log."""
 
-    def __init__(self, console: TextIO, log: TextIO) -> None:
+    def __init__(self, console: TextIO, handler: RotatingFileHandler) -> None:
         self.console = console
-        self.log = log
+        self.handler = handler
+        self.pending = ""
 
     def write(self, value: str) -> int:
         console_written = self.console.write(value)
-        self.log.write(value)
+        self.pending += value
+        while "\\n" in self.pending:
+            line, self.pending = self.pending.split("\\n", 1)
+            self._write_log_line(line)
         return console_written
+
+    def _write_log_line(self, line: str) -> None:
+        record = logging.LogRecord(
+            name="medallion_store_owner",
+            level=logging.INFO,
+            pathname="",
+            lineno=0,
+            msg=line,
+            args=(),
+            exc_info=None,
+        )
+        self.handler.emit(record)
 
     def flush(self) -> None:
         self.console.flush()
-        self.log.flush()
+        if self.pending:
+            self._write_log_line(self.pending)
+            self.pending = ""
+        self.handler.flush()
 
     def isatty(self) -> bool:
         return self.console.isatty()
@@ -50,7 +71,7 @@ def _heartbeat(stop: threading.Event, interval: float) -> None:
                 {
                     "event": "OWNER_PROCESS_ALIVE",
                     "timestamp": _utc_now(),
-                    "pid": __import__("os").getpid(),
+                    "pid": os.getpid(),
                     "poll_seconds": interval,
                 },
                 sort_keys=True,
@@ -91,10 +112,10 @@ def main(argv: list[str] | None = None) -> int:
         backupCount=5,
         encoding="utf-8",
     )
-    handler.setFormatter(__import__("logging").Formatter("%(message)s"))
+    handler.setFormatter(logging.Formatter("%(message)s"))
     original_stdout, original_stderr = sys.stdout, sys.stderr
-    sys.stdout = _Tee(original_stdout, handler.stream)  # type: ignore[assignment]
-    sys.stderr = _Tee(original_stderr, handler.stream)  # type: ignore[assignment]
+    sys.stdout = _Tee(original_stdout, handler)  # type: ignore[assignment]
+    sys.stderr = _Tee(original_stderr, handler)  # type: ignore[assignment]
     print(
         json.dumps(
             {
