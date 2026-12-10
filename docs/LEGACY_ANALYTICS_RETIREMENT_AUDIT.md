@@ -66,8 +66,9 @@ after the inventory disposition changed to
 - `legacy_underlying_iv_observations_silver.py`, `legacy_underlying_iv_silver_store.py`
 
 Their dedicated adapter tests and the legacy daily-RV build/export scripts
-were also removed. The mixed provider-candle/RV Silver test was reduced to
-retain provider-candle Bronze-to-Silver, tamper-detection, first-write and
+were also removed. The mixed provider-candle/RV Silver test was split into
+`tests/data_platform/test_legacy_spot_candles_bronze_silver.py`, retaining
+provider-candle Bronze-to-Silver, tamper-detection, first-write and
 same-file-alias assertions.
 
 This removes application migration adapters, not source evidence. The
