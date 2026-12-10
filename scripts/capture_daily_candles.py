@@ -130,6 +130,13 @@ def capture_daily_candles(
         actor_id="daily_candle_job",
         code_revision=resolve_code_revision(),
         interval="day",
+        acquisition_config={
+            "historical_request_min_interval_seconds": (
+                settings.market_data.kite.historical_request_min_interval_seconds
+            ),
+            "historical_day_chunk_days": settings.market_data.kite.historical_day_chunk_days,
+            "max_in_flight_requests": settings.market_data.acquisition.max_in_flight_requests,
+        },
     )
     try:
         submitted = sum(
