@@ -284,7 +284,7 @@ def test_india_vix_history_csv_environment_value_is_typed(
     tmp_path: Path,
 ) -> None:
     configured = tmp_path / "deployment.yaml"
-    configured.write_text("safety: {}\\n", encoding="utf-8")
+    configured.write_text("safety: {}\n", encoding="utf-8")
     csv_path = tmp_path / "india-vix.csv"
     monkeypatch.setenv("NSE_INDIA_VIX_HISTORY_CSV", str(csv_path))
 
