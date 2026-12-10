@@ -228,6 +228,8 @@ def prepare_import(
         if _sha256(raw) != source_hash:
             raise ValueError("CAPTURED_RV_SNAPSHOT_CHANGED_AFTER_HASH")
         snapshot = _read_json(raw)
+        if snapshot.get("decision_eligibility_asserted") is not False:
+            raise ValueError("CAPTURED_RV_SNAPSHOT_DECISION_ELIGIBILITY_NOT_FALSE")
         snapshot_id = snapshot_path.stem
         if snapshot.get("snapshot_id") != snapshot_id:
             raise ValueError("CAPTURED_RV_SNAPSHOT_ID_MISMATCH")
