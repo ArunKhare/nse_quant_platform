@@ -206,6 +206,35 @@ def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
             )
 
 
+def test_medallion_payload_limits_are_bounded_and_overridable() -> None:
+    settings = Settings.model_validate(
+        {
+            "medallion": {
+                "bronze": {
+                    "max_payload_bytes": 4 * 1024 * 1024,
+                    "max_batch_payload_bytes": 256 * 1024 * 1024,
+                    "require_original_first_write": True,
+                },
+                "silver": {"max_revision_bytes": 8 * 1024 * 1024, "require_source_link": True},
+            }
+        }
+    )
+    assert settings.medallion.bronze.max_payload_bytes == 4 * 1024 * 1024
+    assert settings.medallion.bronze.max_batch_payload_bytes == 256 * 1024 * 1024
+    assert settings.medallion.silver.max_revision_bytes == 8 * 1024 * 1024
+    assert settings.medallion.bronze.require_original_first_write is True
+    assert settings.medallion.silver.require_source_link is True
+
+    with pytest.raises(ValueError, match="max_batch_payload_bytes"):
+        Settings.model_validate(
+            {"medallion": {"bronze": {"max_payload_bytes": 8 * 1024 * 1024, "max_batch_payload_bytes": 4 * 1024 * 1024}}}
+        )
+    with pytest.raises(ValueError):
+        Settings.model_validate({"medallion": {"bronze": {"max_payload_bytes": 65 * 1024 * 1024}}})
+    with pytest.raises(ValueError):
+        Settings.model_validate({"medallion": {"silver": {"max_revision_bytes": 257 * 1024 * 1024}}})
+
+
 def test_medallion_ingestion_worker_setting_defaults_to_two() -> None:
     settings = Settings.model_validate({})
 
