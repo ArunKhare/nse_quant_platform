@@ -215,10 +215,10 @@ def test_process_environment_precedes_dotenv_and_yaml_without_exposing_secrets(
     tmp_path: Path,
 ) -> None:
     configured = tmp_path / "deployment.yaml"
-    configured.write_text("analytics:\\n  risk_free_rate: 0.07\\n", encoding="utf-8")
+    configured.write_text("analytics:\n  risk_free_rate: 0.07\n", encoding="utf-8")
     (tmp_path / ".env").write_text(
-        "ANALYTICS__RISK_FREE_RATE=0.08\\n"
-        "KITE_API_SECRET=dotenv-secret\\n",
+        "ANALYTICS__RISK_FREE_RATE=0.08\n"
+        "KITE_API_SECRET=dotenv-secret\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
