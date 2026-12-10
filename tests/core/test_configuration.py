@@ -421,6 +421,8 @@ def test_kite_acquisition_settings_are_bounded_and_typed() -> None:
         ("candle_poll_seconds", 90.5),
         ("historical_request_min_interval_seconds", -0.1),
         ("historical_request_min_interval_seconds", 60.1),
+        ("historical_request_min_interval_seconds", True),
+        ("historical_request_min_interval_seconds", "invalid"),
     ],
 )
 def test_kite_acquisition_settings_reject_invalid_values(field: str, value: object) -> None:
