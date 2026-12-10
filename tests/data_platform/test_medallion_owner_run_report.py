@@ -59,6 +59,7 @@ def test_run_summary_aggregates_nested_receipts_and_classifies_partial() -> None
         "exact_retries": 10,
         "conflict_variants": 0,
         "records": 250,
+        "sessions": 1,
         "segments": 2,
     }
     assert summary["warnings"][0]["status"] == "BLOCKED"
