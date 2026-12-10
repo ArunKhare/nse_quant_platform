@@ -250,7 +250,9 @@ def test_owner_import_populates_typed_bronze_receipts_and_is_idempotent(
             absent_measurement_count=1,
         )
         assert second["status"] == "PASS"
-        assert second["receipt"]["already_committed"] is True
+        second_receipt = second["receipt"]
+        assert isinstance(second_receipt, dict)
+        assert second_receipt["already_committed"] is True
         assert connection.execute(
             "SELECT count(*) FROM bronze.captured_rv_source_files"
         ).fetchone()[0] == 2
