@@ -339,6 +339,18 @@ class KiteAcquisitionSettings(StrictSettingsModel):
     historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
     candle_poll_seconds: int = Field(default=60, ge=30, le=3600, strict=True)
 
+    @field_validator("historical_request_min_interval_seconds", mode="before")
+    @classmethod
+    def parse_request_interval(cls, value: object) -> object:
+        if type(value) is str:
+            try:
+                value = float(value)
+            except ValueError as exc:
+                raise ValueError("kite historical request interval must be numeric") from exc
+        if type(value) not in (int, float):
+            raise ValueError("kite historical request interval must be numeric")
+        return float(value)
+
     @field_validator(
         "historical_1m_chunk_days",
         "historical_day_chunk_days",
