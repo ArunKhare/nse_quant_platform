@@ -204,7 +204,11 @@ class RBI91DayTBillAuctionProvider:
         ):
             raise ValueError("RBI_TBILL_PROVIDER_AWARE_RANGE_REQUIRED")
 
-        archive = _fetch(ARCHIVE_URL, timeout_seconds=self._timeout_seconds, request_limiter=self._request_limiter)
+        archive = _fetch(
+            ARCHIVE_URL,
+            timeout_seconds=self._timeout_seconds,
+            request_limiter=self._request_limiter,
+        )
         parser = _AnchorParser()
         parser.feed(archive.decode("utf-8", errors="strict"))
         result_links: list[str] = []
@@ -227,7 +231,11 @@ class RBI91DayTBillAuctionProvider:
 
         notices: list[tuple[str, bytes, date, str]] = []
         for url in dict.fromkeys(notice_links):
-            raw = _fetch(url, timeout_seconds=self._timeout_seconds, request_limiter=self._request_limiter)
+            raw = _fetch(
+                url,
+                timeout_seconds=self._timeout_seconds,
+                request_limiter=self._request_limiter,
+            )
             auction_date, release_id = _notice_fields(raw)
             notices.append((url, raw, auction_date, release_id))
 
@@ -235,7 +243,11 @@ class RBI91DayTBillAuctionProvider:
         to_date = to_dt.astimezone(UTC).date()
         result_candidates: list[tuple[date, str, bytes, str, float, float]] = []
         for result_url in dict.fromkeys(result_links):
-            result_raw = _fetch(result_url, timeout_seconds=self._timeout_seconds, request_limiter=self._request_limiter)
+            result_raw = _fetch(
+                result_url,
+                timeout_seconds=self._timeout_seconds,
+                request_limiter=self._request_limiter,
+            )
             published_date, release_id, cutoff_price, cutoff_ytm = _result_fields(result_raw)
             if from_date <= published_date <= to_date:
                 result_candidates.append(
