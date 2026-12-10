@@ -34,12 +34,6 @@ from nse_quant.market_data.provider_registry import (
 )
 from nse_quant.persistence.duckdb_store import DuckDBStore
 
-KITE_MAX_RANGE_DAYS = {
-    "1m": 60,
-    "day": 2000,
-}
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Backfill NSE spot candles in Kite request chunks")
 
@@ -83,9 +77,11 @@ def main() -> int:
     if interval not in settings.market_data.candle_intervals:
         raise ValueError(f"Unsupported interval: {interval!r}")
 
-    max_days = KITE_MAX_RANGE_DAYS.get(interval)
-    if max_days is None:
-        raise ValueError(f"No Kite chunk limit configured for {interval!r}")
+    max_days = (
+        settings.market_data.kite.historical_day_chunk_days
+        if interval == "day"
+        else settings.market_data.kite.historical_1m_chunk_days
+    )
 
     start_dt = parse_datetime(args.from_dt)
     end_dt = parse_datetime(args.to_dt)
