@@ -6,10 +6,8 @@ is captured as an audited Bronze journal session for the Medallion owner.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
-
 from nse_quant.core.settings import get_settings
-from scripts.capture_historical_candles import capture_historical_candles
+from scripts.capture_historical_candles import _exchange_datetime, capture_historical_candles
 
 
 def parse_args() -> argparse.Namespace:
@@ -37,8 +35,8 @@ def main() -> int:
     results = capture_historical_candles(
         symbols=symbols,
         intervals=intervals,
-        start=datetime.fromisoformat(args.from_dt),
-        end=datetime.fromisoformat(args.to_dt),
+        start=_exchange_datetime(args.from_dt),
+        end=_exchange_datetime(args.to_dt, end_of_day=True),
     )
     for result in results:
         print(result)
