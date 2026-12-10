@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from nse_quant.core.models import ChainSnapshot
+from nse_quant.core.settings import KiteAcquisitionSettings, ProviderAcquisitionSettings
 from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 from nse_quant.market_data.acquisition import (
@@ -364,3 +365,21 @@ def test_process_wide_limiter_rejects_conflicting_configuration() -> None:
     assert limiter.max_in_flight_requests == 1
     with pytest.raises(ValueError, match="configuration_conflict"):
         get_shared_provider_request_limiter(2)
+
+
+
+def test_provider_acquisition_settings_parse_nested_environment_strings() -> None:
+    settings = ProviderAcquisitionSettings(max_in_flight_requests="2")
+    assert settings.max_in_flight_requests == 2
+    kite = KiteAcquisitionSettings(
+        authentication_timeout_seconds="15",
+        websocket_reconnect_max_tries="0",
+    )
+    assert kite.authentication_timeout_seconds == 15
+    assert kite.websocket_reconnect_max_tries == 0
+
+
+@pytest.mark.parametrize("value", [True, 0, 17, "1.5", ""])
+def test_provider_acquisition_limit_rejects_invalid_values(value: object) -> None:
+    with pytest.raises(ValueError):
+        ProviderAcquisitionSettings(max_in_flight_requests=value)
