@@ -4610,6 +4610,25 @@ class MedallionCaptureConsumer:
                 raise ValueError("CAPTURED_RV_EVENT_SOURCE_MANIFEST_BINDING_MISMATCH")
             status = item.get("measurement_status")
             value = item.get("measurement_value")
+            source_document = json.loads(event.payload)
+            if (
+                not isinstance(source_document, dict)
+                or source_document.get("snapshot_id") != event.source_record_id
+                or source_document.get("run_id") != event.capture_session_id
+                or source_document.get("source_ts") != item.get("source_ts")
+                or source_document.get("published_at") != item.get("published_at")
+                or source_document.get("decision_eligibility_asserted") is not False
+            ):
+                raise ValueError("CAPTURED_RV_EVENT_PAYLOAD_IDENTITY_MISMATCH")
+            spot_document = source_document.get("spot") or {}
+            feature_document = (
+                spot_document.get("latest_feature") or {}
+                if isinstance(spot_document, dict)
+                else {}
+            )
+            if not isinstance(feature_document, dict):
+                raise ValueError("CAPTURED_RV_EVENT_FEATURE_INVALID")
+            payload_rv = feature_document.get("rv_1m_30")
             if status == "REPLAY_VERIFIED":
                 if (
                     isinstance(value, bool)
@@ -4617,10 +4636,21 @@ class MedallionCaptureConsumer:
                     or not math.isfinite(float(value))
                     or float(value) < 0
                     or item.get("methodology_status") != "REPLAY_VERIFIED"
+                    or payload_rv is None
+                    or not math.isclose(
+                        float(value),
+                        float(payload_rv),
+                        rel_tol=1e-12,
+                        abs_tol=1e-14,
+                    )
                 ):
                     raise ValueError("CAPTURED_RV_MEASUREMENT_VALUE_INVALID")
             elif status == "MISSING_CAPTURED_VALUE":
-                if value is not None or item.get("methodology_status") != "NO_CAPTURED_VALUE":
+                if (
+                    value is not None
+                    or payload_rv is not None
+                    or item.get("methodology_status") != "NO_CAPTURED_VALUE"
+                ):
                     raise ValueError("CAPTURED_RV_ABSENCE_RECORD_INVALID")
             else:
                 raise ValueError("CAPTURED_RV_MEASUREMENT_STATUS_INVALID")
