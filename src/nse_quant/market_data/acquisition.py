@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 
 
 class ProviderRequestLimiter:
@@ -24,3 +24,18 @@ class ProviderRequestLimiter:
 
     def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
         self._semaphore.release()
+
+
+_shared_limiter_lock = Lock()
+_shared_limiter: ProviderRequestLimiter | None = None
+
+
+def get_shared_provider_request_limiter(max_in_flight_requests: int = 1) -> ProviderRequestLimiter:
+    """Return the process-wide limiter shared by all synchronous provider adapters."""
+    global _shared_limiter
+    with _shared_limiter_lock:
+        if _shared_limiter is None:
+            _shared_limiter = ProviderRequestLimiter(max_in_flight_requests)
+        elif _shared_limiter.max_in_flight_requests != max_in_flight_requests:
+            raise ValueError("provider_request_limiter_configuration_conflict")
+        return _shared_limiter
