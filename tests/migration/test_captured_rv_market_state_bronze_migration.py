@@ -3,9 +3,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 import duckdb
 import pytest
@@ -183,15 +183,19 @@ def test_owner_import_populates_typed_bronze_receipts_and_is_idempotent(
     )
 
     owner_db = tmp_path / "medallion.duckdb"
-    connection = duckdb.connect(str(owner_db))
-    store = BronzeEventStore(connection)
-    store.initialize()
-    ledger = AuditLedger(connection)
-    ledger.initialize()
-
     @contextmanager
     def no_owner_lock() -> Iterator[None]:
         yield
+
+    def open_test_store() -> tuple[
+        duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger
+    ]:
+        connection = duckdb.connect(str(owner_db))
+        store = BronzeEventStore(connection)
+        store.initialize()
+        ledger = AuditLedger(connection)
+        ledger.initialize()
+        return connection, store, ledger
 
     monkeypatch.setattr(
         MedallionCaptureConsumer,
@@ -201,7 +205,7 @@ def test_owner_import_populates_typed_bronze_receipts_and_is_idempotent(
     monkeypatch.setattr(
         MedallionCaptureConsumer,
         "_open_store",
-        lambda _self: (connection, store, ledger),
+        lambda _self: open_test_store(),
     )
     consumer = object.__new__(MedallionCaptureConsumer)
     consumer.medallion_db = owner_db
@@ -209,56 +213,63 @@ def test_owner_import_populates_typed_bronze_receipts_and_is_idempotent(
     consumer.actor = "captured-rv-test"
     consumer.code_revision = "0123456789abcdef0123456789abcdef01234567"
 
-    try:
-        first = consumer.import_captured_rv_market_state_batch(
-            events=events,
-            input_artifact=artifact,
-            batch_key=str(summary["batch_key"]),
-            source_snapshot_count=2,
-            captured_measurement_count=1,
-            absent_measurement_count=1,
-        )
-        assert first["status"] == "PASS"
-        assert first["decision_eligibility_asserted"] is False
-        assert connection.execute(
+    first = consumer.import_captured_rv_market_state_batch(
+        events=events,
+        input_artifact=artifact,
+        batch_key=str(summary["batch_key"]),
+        source_snapshot_count=2,
+        captured_measurement_count=1,
+        absent_measurement_count=1,
+    )
+    assert first["status"] == "PASS"
+    assert first["decision_eligibility_asserted"] is False
+    with duckdb.connect(str(owner_db), read_only=True) as verify:
+        def scalar_count(query: str) -> int:
+            row = verify.execute(query).fetchone()
+            assert row is not None
+            return int(row[0])
+
+        assert scalar_count(
             "SELECT count(*) FROM bronze.event_variants "
             "WHERE source='market_state_snapshot'"
-        ).fetchone()[0] == 2
-        assert connection.execute(
+        ) == 2
+        assert scalar_count(
             "SELECT count(*) FROM bronze.captured_rv_source_files"
-        ).fetchone()[0] == 2
-        assert connection.execute(
+        ) == 2
+        assert scalar_count(
             "SELECT count(*) FROM bronze.captured_rv_measurements"
-        ).fetchone()[0] == 2
-        assert connection.execute(
+        ) == 2
+        assert scalar_count(
             "SELECT count(*) FROM bronze.captured_rv_measurements "
             "WHERE measurement_status='REPLAY_VERIFIED' "
             "AND measurement_value=0.12"
-        ).fetchone()[0] == 1
-        assert connection.execute(
+        ) == 1
+        assert scalar_count(
             "SELECT count(*) FROM bronze.captured_rv_measurements "
             "WHERE measurement_status='MISSING_CAPTURED_VALUE' "
             "AND measurement_value IS NULL "
             "AND decision_eligibility_asserted=FALSE"
-        ).fetchone()[0] == 1
+        ) == 1
 
-        second = consumer.import_captured_rv_market_state_batch(
-            events=events,
-            input_artifact=artifact,
-            batch_key=str(summary["batch_key"]),
-            source_snapshot_count=2,
-            captured_measurement_count=1,
-            absent_measurement_count=1,
-        )
-        assert second["status"] == "PASS"
-        second_receipt = second["receipt"]
-        assert isinstance(second_receipt, dict)
-        assert second_receipt["already_committed"] is True
-        assert connection.execute(
+    second = consumer.import_captured_rv_market_state_batch(
+        events=events,
+        input_artifact=artifact,
+        batch_key=str(summary["batch_key"]),
+        source_snapshot_count=2,
+        captured_measurement_count=1,
+        absent_measurement_count=1,
+    )
+    assert second["status"] == "PASS"
+    second_receipt = second["receipt"]
+    assert isinstance(second_receipt, dict)
+    assert second_receipt["already_committed"] is True
+    with duckdb.connect(str(owner_db), read_only=True) as verify:
+        source_count = verify.execute(
             "SELECT count(*) FROM bronze.captured_rv_source_files"
-        ).fetchone()[0] == 2
-        assert connection.execute(
+        ).fetchone()
+        measurement_count = verify.execute(
             "SELECT count(*) FROM bronze.captured_rv_measurements"
-        ).fetchone()[0] == 2
-    finally:
-        connection.close()
+        ).fetchone()
+        assert source_count is not None and source_count[0] == 2
+        assert measurement_count is not None and measurement_count[0] == 2
+
