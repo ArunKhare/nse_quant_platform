@@ -128,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     original_stdout, original_stderr = sys.stdout, sys.stderr
     sys.stdout = _Tee(original_stdout, handler)  # type: ignore[assignment]
     sys.stderr = _Tee(original_stderr, handler)  # type: ignore[assignment]
+    run_id = new_run_id()
+    started_at = datetime.now(UTC)
     print(
         json.dumps(
             {
@@ -135,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
                 "timestamp": _utc_now(),
                 "pid": os.getpid(),
                 "code_revision": args.code_revision,
+                "run_id": run_id,
+                "report_dir": str(args.report_dir.resolve()),
                 "actor": args.actor,
                 "poll_seconds": args.poll_seconds,
                 "mode": "once" if args.once else "continuous",
@@ -147,8 +151,6 @@ def main(argv: list[str] | None = None) -> int:
 
     heartbeat_stop = threading.Event()
     heartbeat_thread: threading.Thread | None = None
-    run_id = new_run_id()
-    started_at = datetime.now(UTC)
     outcomes: list[dict[str, object]] = []
 
     def persist_report(
