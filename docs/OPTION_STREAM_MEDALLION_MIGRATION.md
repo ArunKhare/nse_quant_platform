@@ -691,8 +691,9 @@ option-stream/IV history, legacy daily-RV observations, legacy daily market
 regimes and regime policies, in addition to candle history. Those calculated
 and legacy-derived components must not be copied into current Medallion Gold
 or treated as canonical provider observations. Only independently identified
-provider observations and explicitly approved capture-time RV records are
-within the migration boundary; the latter still has no identified producer.
+provider observations and the separately audited option-stream-time captured-RV
+snapshot lineage are within the migration boundary. The captured-RV importer
+and exact receipt reconciliation remain operator-run acceptance gates.
 
 The live `run_paper_loop.py` path now explicitly uses receipt-confirmed
 six-family Medallion Gold context and does not open market-state snapshots or
