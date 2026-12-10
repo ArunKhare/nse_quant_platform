@@ -327,6 +327,17 @@ def test_committed_segment_receipt_with_conflicts_fails_closed(tmp_path):
             "WHERE batch_key LIKE 'kite:conflicted-receipt-session:segment-000001.jsonl:%'"
         )
         segments = verify_sealed_session(session_dir)
+        changed_segment = capture_module.VerifiedSegment(
+            path=segments[0].path,
+            sha256="f" * 64,
+            records=segments[0].records,
+        )
+        with pytest.raises(CaptureFailure, match="CAPTURE_SEGMENT_CONTENT_CHANGED_AFTER_COMMIT"):
+            consumer._committed_segment_receipt(
+                conn,
+                session_id="conflicted-receipt-session",
+                segment=changed_segment,
+            )
         with pytest.raises(CaptureFailure, match="CAPTURE_SEGMENT_RECEIPT_INVALID"):
             consumer._committed_segment_receipt(
                 conn,
