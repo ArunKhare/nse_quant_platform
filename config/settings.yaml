@@ -80,11 +80,22 @@ notifier:
     message_length_limit: 4096
 
 market_data:
+  acquisition:
+    # Shared admission cap; serial by default until acquisition load QA approves otherwise.
+    max_in_flight_requests: 1
   kite:
     historical_request_min_interval_seconds: 0.34
     historical_1m_chunk_days: 60
     historical_day_chunk_days: 2000
     candle_poll_seconds: 60
+    authentication_timeout_seconds: 10
+    websocket_connect_timeout_seconds: 30
+    websocket_reconnect_max_tries: 50
+    websocket_reconnect_max_delay_seconds: 60
+  reference:
+    rbi_http_timeout_seconds: 20
+    nse_http_timeout_seconds: 20
+    kite_forward_max_quote_age_seconds: 300
   india_vix:
     # Disabled until acquisition is wired to the governed Medallion publication path.
     enabled: false

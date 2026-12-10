@@ -66,6 +66,10 @@ in the untracked local `.env`; never copy actual values into the example.
 | `TRADING_DATA_ROOT` | Relocate data roots | Rebases Medallion layer roots and the Parquet root; the legacy monolithic DB path is deliberately not rebased. |
 | `NSE_INDIA_VIX_HISTORY_CSV` | Optional historical India VIX CSV | Parsed into typed `Settings.india_vix_history_csv` and passed to the Medallion owner. |
 | `MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS` | Segment preparation concurrency | Overrides YAML and is validated as an integer from 1 through 8. |
+| `MARKET_DATA__ACQUISITION__MAX_IN_FLIGHT_REQUESTS` | Shared provider request admission | Overrides YAML and is validated from 1 through 16; default is serial (1). |
+| `MARKET_DATA__REFERENCE__RBI_HTTP_TIMEOUT_SECONDS` | RBI reference HTTP timeout | Overrides YAML; 1–120 seconds. |
+| `MARKET_DATA__REFERENCE__NSE_HTTP_TIMEOUT_SECONDS` | NSE contract-master HTTP timeout | Overrides YAML; 1–120 seconds. |
+| `MARKET_DATA__REFERENCE__KITE_FORWARD_MAX_QUOTE_AGE_SECONDS` | Matched-futures quote freshness | Overrides YAML; 1–3,600 seconds. |
 
 ## Native-surface Quack endpoint
 
@@ -163,23 +167,131 @@ analytics setting.
   prohibited in this milestone.
 - Never put credentials in YAML or commit a real `.env`.
 
+## Provider-neutral acquisition admission
+
+`market_data.acquisition.max_in_flight_requests` is the shared concurrency
+ceiling for synchronous provider data request/response calls. It defaults to 1 and
+is bounded from 1 through 16. The shared `ProviderRequestLimiter` is wired
+into Kite instrument, quote and historical-data REST calls, India VIX instrument
+and quote calls, NSE contract-master downloads, RBI reference downloads and
+Kite matched-futures reference calls; authentication requests remain governed
+by the separate Kite authentication timeout. Additional
+provider adapters must use the same
+contract rather than introducing independent global concurrency settings. The first
+adapter binds the process-wide limit; a later adapter with a conflicting value
+fails at construction instead of silently creating a second concurrency pool.
+The live WebSocket connection is a long-lived streaming transport and is not
+counted as an in-flight request by this limiter.
+
+This setting is an admission ceiling, not a worker-count setting. Raising it
+does not create threads or increase acquisition concurrency by itself; it
+permits up to the configured number of concurrent calls when callers already
+execute concurrently. Keep the default at 1 until provider-specific rate-limit,
+memory, ordering and durability QA justifies a change.
+
+Retries, exponential backoff, request timeouts, provider quotas, chunk sizes,
+authentication and transport heartbeat/reconnect semantics are not universal:
+they remain owned by each provider's typed configuration. The capability
+registry selects providers and validates supported datasets; it is not a
+scheduler or retry engine. Do not add provider-neutral settings for semantics
+that the shared acquisition layer cannot enforce.
+
 ## Kite provider acquisition policy
 
-Kite REST acquisition controls are provider-owned under market_data.kite.
-They are loaded through the canonical settings loader and validated before
+Provider-neutral request admission is owned by `market_data.acquisition`.
+Provider-specific pacing, partitioning, authentication and transport lifecycle
+controls remain under `market_data.kite`. They are loaded through the canonical settings loader and validated before
 runtime use. Process environment overrides use nested MARKET_DATA__KITE__...
 names; an explicit CLI value takes precedence over the configured polling cadence.
 
 | Setting | Default | Bounds / purpose |
 | --- | ---: | --- |
+| authentication_timeout_seconds | 10 | 1–120 seconds for Kite authentication HTTP and manual callback waits |
+| websocket_connect_timeout_seconds | 30 | 1–300 seconds for WebSocket connection establishment |
+| websocket_reconnect_max_tries | 50 | 0–1,000 reconnect attempts |
+| websocket_reconnect_max_delay_seconds | 60 | 1–300 seconds maximum reconnect delay |
 | historical_request_min_interval_seconds | 0.34 | 0–60 seconds between historical REST requests |
 | historical_1m_chunk_days | 60 | 1–60 days per 1-minute historical request |
 | historical_day_chunk_days | 2000 | 1–2,000 days per daily historical request |
 | candle_poll_seconds | 60 | 30–3,600 seconds for live 1-minute poll cadence and close grace |
 
-The kite_stream --candle-poll-seconds argument is an explicit runtime
+The Kite provider enforces the configured historical chunk limit and shared
+minimum start-to-start request interval inside `get_historical_candles`, so
+scripts and runtime callers cannot bypass those controls by requesting a larger
+range. The `capture_historical_candles.py` CLI writes provider-returned 1m and
+daily records to audited Bronze journals; the capture consumer is the sole
+Bronze-to-Silver writer. The compatibility `backfill_candles.py` and
+`import_candle.py` commands delegate to this path and must not write legacy
+`DuckDBStore`/ `spot_candles` storage. The daily rolling refresh remains owned by
+`capture_daily_candles.py`. The kite_stream --candle-poll-seconds argument is an explicit runtime
 override; when omitted, the typed configuration value is used. These settings
 control acquisition load and request partitioning only. They do not alter
 candle validation, source provenance, publication status, evidence readiness,
 decision eligibility, or execution authority. Higher timeframes remain derived
 from canonical 1-minute inputs according to the existing resampling contract.
+
+## Reference-provider acquisition policy
+
+`market_data.reference` owns provider-specific reference-feed transport and
+freshness controls. RBI archive/result/notice requests use the configured HTTP
+timeout; NSE's exact-session F&O contract-master download uses its own timeout;
+and the Kite matched-futures forward adapter uses its configured maximum quote
+age. India VIX, RBI, NSE and Kite reference REST calls share the process-wide
+`ProviderRequestLimiter` configured under `market_data.acquisition`. The
+reference adapters do not create independent concurrency pools. Provider
+selection, source authority, expiry/session semantics and the existing
+fail-closed freshness checks remain unchanged.
+
+## Medallion store-owner observability
+
+The `scripts/run_medallion_store_owner.py` launcher writes stdout and stderr to
+both the console and a rotating UTF-8 log. By default the log is
+`logs/medallion-store-owner.log` relative to the working directory; override
+it with `--log-file <path>`. Rotation occurs at 20 MiB with five backup files.
+The launcher emits a startup record (including PID, revision, mode and log
+path), and continuous mode emits an `OWNER_PROCESS_ALIVE` heartbeat at least
+every five seconds (or at the configured polling interval when longer).
+
+The heartbeat proves only that the launcher heartbeat thread is alive; it does
+not prove that a Medallion ingestion cycle completed or that the database is
+making progress. Capture ingestion emits session-started and per-segment
+started/ingested events, including record counts, payload bytes and elapsed
+append time. These events make a slow segment distinguishable from a stalled
+owner. The launcher persists unhandled exception details and tracebacks before
+closing the log stream.
+
+The owner is intentionally continuous unless `--once` is supplied. Stop it
+with Ctrl+C; the launcher records the stop and exit events. Do not start a
+second owner while the first holds the governed store lock.
+
+## Medallion owner run reports
+
+Every owner invocation writes a durable report beneath
+`reports/medallion/owner-runs/<run_id>/` by default. Override the root with
+`--report-dir <path>`. Each run directory contains:
+
+- `summary.json` — canonical machine-readable outcome records, status counts,
+  ingestion totals, run identity, revision, timestamps, duration, warnings and
+  failures.
+- `summary.md` — an operator-readable rendering of the same summary.
+
+Both files are written through temporary files followed by atomic replacement.
+Run IDs combine a UTC timestamp and random suffix so reports from separate
+invocations do not overwrite one another. Reports are append-only by run ID;
+retention and archival are operator-managed.
+
+The report status is independent of process exit status. `SUCCESS` means no
+known failure or warning outcome was returned. `PARTIAL` means the owner
+completed its pass but one or more returned outcomes were blocked, rejected,
+not ingested, or failed. `FAILED` means the invocation raised an unhandled
+exception. `INTERRUPTED` records an operator interruption. A one-shot owner
+returns exit code 2 for `PARTIAL` or `FAILED`, zero for `SUCCESS`, and 130
+for an interruption.
+
+Continuous mode writes a terminal invocation report when it stops or fails;
+its current report contains process lifecycle metadata rather than a complete
+history of every polling cycle. The rotating owner log remains the detailed
+live telemetry source. Do not interpret a successful process exit or report
+write as proof of publication, decision eligibility, or live execution
+authority.
+

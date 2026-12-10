@@ -6,6 +6,7 @@ import yaml
 from nse_quant.core.settings import (
     KiteAcquisitionSettings,
     MedallionIngestionSettings,
+    ReferenceProviderAcquisitionSettings,
     Settings,
     get_settings,
     load_settings,
@@ -243,8 +244,7 @@ def test_process_environment_precedes_dotenv_and_yaml_without_exposing_secrets(
     configured = tmp_path / "deployment.yaml"
     configured.write_text("analytics:\n  risk_free_rate: 0.07\n", encoding="utf-8")
     (tmp_path / ".env").write_text(
-        "ANALYTICS__RISK_FREE_RATE=0.08\n"
-        "KITE_API_SECRET=dotenv-secret\n",
+        "ANALYTICS__RISK_FREE_RATE=0.08\nKITE_API_SECRET=dotenv-secret\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -435,10 +435,60 @@ def test_kite_acquisition_settings_load_from_yaml_and_environment(
     tmp_path: Path,
 ) -> None:
     configured = tmp_path / "deployment.yaml"
-    configured.write_text("market_data:\n  kite:\n    historical_1m_chunk_days: 45\n    candle_poll_seconds: 90\n", encoding="utf-8")
+    configured.write_text(
+        "market_data:\n  kite:\n    historical_1m_chunk_days: 45\n    candle_poll_seconds: 90\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("MARKET_DATA__KITE__CANDLE_POLL_SECONDS", "120")
 
     settings = load_settings(configured)
 
     assert settings.market_data.kite.historical_1m_chunk_days == 45
     assert settings.market_data.kite.candle_poll_seconds == 120
+
+
+
+def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None:
+    configured = ReferenceProviderAcquisitionSettings(
+        rbi_http_timeout_seconds="15",
+        nse_http_timeout_seconds=25,
+        kite_forward_max_quote_age_seconds="180",
+    )
+    assert configured.rbi_http_timeout_seconds == 15
+    assert configured.nse_http_timeout_seconds == 25
+    assert configured.kite_forward_max_quote_age_seconds == 180
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rbi_http_timeout_seconds", 0),
+        ("rbi_http_timeout_seconds", 121),
+        ("nse_http_timeout_seconds", True),
+        ("nse_http_timeout_seconds", "1.5"),
+        ("kite_forward_max_quote_age_seconds", 0),
+        ("kite_forward_max_quote_age_seconds", 3601),
+    ],
+)
+def test_reference_provider_acquisition_settings_reject_invalid_values(
+    field: str, value: object
+) -> None:
+    with pytest.raises(ValueError):
+        ReferenceProviderAcquisitionSettings.model_validate({field: value})
+
+
+def test_reference_provider_acquisition_settings_load_from_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("market_data: {}\n", encoding="utf-8")
+    monkeypatch.setenv("MARKET_DATA__REFERENCE__RBI_HTTP_TIMEOUT_SECONDS", "12")
+    monkeypatch.setenv("MARKET_DATA__REFERENCE__NSE_HTTP_TIMEOUT_SECONDS", "18")
+    monkeypatch.setenv("MARKET_DATA__REFERENCE__KITE_FORWARD_MAX_QUOTE_AGE_SECONDS", "240")
+
+    settings = load_settings(configured)
+
+    assert settings.market_data.reference.rbi_http_timeout_seconds == 12
+    assert settings.market_data.reference.nse_http_timeout_seconds == 18
+    assert settings.market_data.reference.kite_forward_max_quote_age_seconds == 240

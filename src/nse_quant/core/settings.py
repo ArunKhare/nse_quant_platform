@@ -329,6 +329,21 @@ class NotifierSettings(StrictSettingsModel):
 class CandleIntervalSettings(StrictSettingsModel):
     kite_interval: str
 
+class ProviderAcquisitionSettings(StrictSettingsModel):
+    """Vendor-neutral request admission policy; no provider-specific retry semantics."""
+
+    max_in_flight_requests: int = Field(default=1, ge=1, le=16, strict=True)
+
+    @field_validator("max_in_flight_requests", mode="before")
+    @classmethod
+    def parse_max_in_flight_requests(cls, value: object) -> object:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        if type(value) is not int:
+            raise ValueError("market_data.acquisition.max_in_flight_requests_must_be_an_integer")
+        return value
+
+
 class KiteAcquisitionSettings(StrictSettingsModel):
     """Kite REST acquisition controls; provider-specific and never decision authority."""
 
@@ -338,16 +353,20 @@ class KiteAcquisitionSettings(StrictSettingsModel):
     historical_1m_chunk_days: int = Field(default=60, ge=1, le=60, strict=True)
     historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
     candle_poll_seconds: int = Field(default=60, ge=30, le=3600, strict=True)
+    authentication_timeout_seconds: int = Field(default=10, ge=1, le=120, strict=True)
+    websocket_connect_timeout_seconds: int = Field(default=30, ge=1, le=300, strict=True)
+    websocket_reconnect_max_tries: int = Field(default=50, ge=0, le=1000, strict=True)
+    websocket_reconnect_max_delay_seconds: int = Field(default=60, ge=1, le=300, strict=True)
 
     @field_validator("historical_request_min_interval_seconds", mode="before")
     @classmethod
     def parse_request_interval(cls, value: object) -> object:
-        if type(value) is str:
+        if isinstance(value, str):
             try:
-                value = float(value)
+                return float(value)
             except ValueError as exc:
                 raise ValueError("kite historical request interval must be numeric") from exc
-        if type(value) not in (int, float):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("kite historical request interval must be numeric")
         return float(value)
 
@@ -355,21 +374,55 @@ class KiteAcquisitionSettings(StrictSettingsModel):
         "historical_1m_chunk_days",
         "historical_day_chunk_days",
         "candle_poll_seconds",
+        "authentication_timeout_seconds",
+        "websocket_connect_timeout_seconds",
+        "websocket_reconnect_max_tries",
+        "websocket_reconnect_max_delay_seconds",
         mode="before",
     )
     @classmethod
     def parse_integer_overrides(cls, value: object) -> object:
         if type(value) is str:
             if re.fullmatch(r"[0-9]+", value) is None:
-                raise ValueError("kite acquisition integer settings must be canonical positive integers")
+                raise ValueError(
+                    "kite acquisition integer settings must be canonical integer strings"
+                )
             value = int(value)
         if type(value) is not int:
             raise ValueError("kite acquisition integer settings must be integers")
         return value
 
+class ReferenceProviderAcquisitionSettings(StrictSettingsModel):
+    """Provider-specific reference-feed transport and freshness controls."""
+
+    rbi_http_timeout_seconds: int = Field(default=20, ge=1, le=120, strict=True)
+    nse_http_timeout_seconds: int = Field(default=20, ge=1, le=120, strict=True)
+    kite_forward_max_quote_age_seconds: int = Field(default=300, ge=1, le=3600, strict=True)
+
+    @field_validator(
+        "rbi_http_timeout_seconds",
+        "nse_http_timeout_seconds",
+        "kite_forward_max_quote_age_seconds",
+        mode="before",
+    )
+    @classmethod
+    def parse_integer_overrides(cls, value: object) -> object:
+        if type(value) is str:
+            if re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError("reference acquisition settings must be canonical integer strings")
+            value = int(value)
+        if type(value) is not int:
+            raise ValueError("reference acquisition settings must be integers")
+        return value
+
+
 class MarketDataSettings(StrictSettingsModel):
+    acquisition: ProviderAcquisitionSettings = Field(default_factory=ProviderAcquisitionSettings)
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
     kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
+    reference: ReferenceProviderAcquisitionSettings = Field(
+        default_factory=ReferenceProviderAcquisitionSettings
+    )
     default_symbol: str = "NIFTY"
 
     index_symbols: list[str] = Field(

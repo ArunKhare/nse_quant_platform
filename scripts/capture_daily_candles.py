@@ -32,7 +32,7 @@ def _fetch_range(
     symbol: str,
     start_date: date,
     end_date: date,
-    max_request_days: int = 90,
+    max_request_days: int = 2000,
 ) -> list[tuple[list[dict[str, Any]], int]]:
     """Fetch inclusive daily dates in bounded, non-overlapping REST windows."""
     start = datetime.combine(start_date, time.min, tzinfo=IST)
@@ -107,6 +107,7 @@ def capture_daily_candles(
         symbol=selected_symbol,
         start_date=start_date,
         end_date=end_date,
+        max_request_days=settings.market_data.kite.historical_day_chunk_days,
     )
     total = sum(len(candles) for candles, _ in batches)
     if total == 0:
@@ -129,6 +130,13 @@ def capture_daily_candles(
         actor_id="daily_candle_job",
         code_revision=resolve_code_revision(),
         interval="day",
+        acquisition_config={
+            "historical_request_min_interval_seconds": (
+                settings.market_data.kite.historical_request_min_interval_seconds
+            ),
+            "historical_day_chunk_days": settings.market_data.kite.historical_day_chunk_days,
+            "max_in_flight_requests": settings.market_data.acquisition.max_in_flight_requests,
+        },
     )
     try:
         submitted = sum(

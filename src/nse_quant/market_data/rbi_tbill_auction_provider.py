@@ -18,7 +18,12 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, urljoin, urlparse
 from urllib.request import Request, urlopen
 
+from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.rbi_91day_tbill_proxy import DATASET
+from nse_quant.market_data.acquisition import (
+    ProviderRequestLimiter,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.provider_registry import ProviderCapability, ProviderPayload
 
 ARCHIVE_URL = "https://www.rbi.org.in/scripts/FS_PressRelease.aspx?fn=2757"
@@ -62,12 +67,17 @@ class _TextParser(HTMLParser):
         return " ".join(" ".join(self.parts).split())
 
 
-def _fetch(url: str) -> bytes:
+def _fetch(
+    url: str,
+    *,
+    timeout_seconds: int,
+    request_limiter: ProviderRequestLimiter,
+) -> bytes:
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
         raise ValueError("RBI_TBILL_PROVIDER_URL_NOT_OFFICIAL")
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
-    with urlopen(request, timeout=20) as response:
+    with request_limiter, urlopen(request, timeout=timeout_seconds) as response:
         final_url = response.geturl()
         final = urlparse(final_url)
         if final.scheme != "https" or final.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
@@ -153,8 +163,23 @@ class RBI91DayTBillAuctionProvider:
         ),
     )
 
-    def __init__(self, *, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        timeout_seconds: int | None = None,
+        request_limiter: ProviderRequestLimiter | None = None,
+    ) -> None:
+        settings = get_settings()
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._timeout_seconds = (
+            settings.market_data.reference.rbi_http_timeout_seconds if timeout_seconds is None else timeout_seconds
+        )
+        if type(self._timeout_seconds) is not int or not 1 <= self._timeout_seconds <= 120:
+            raise ValueError("RBI_TBILL_PROVIDER_TIMEOUT_INVALID")
+        self._request_limiter = request_limiter or get_shared_provider_request_limiter(
+            settings.market_data.acquisition.max_in_flight_requests
+        )
 
     def fetch_reference_data(
         self,
@@ -176,7 +201,11 @@ class RBI91DayTBillAuctionProvider:
         ):
             raise ValueError("RBI_TBILL_PROVIDER_AWARE_RANGE_REQUIRED")
 
-        archive = _fetch(ARCHIVE_URL)
+        archive = _fetch(
+            ARCHIVE_URL,
+            timeout_seconds=self._timeout_seconds,
+            request_limiter=self._request_limiter,
+        )
         parser = _AnchorParser()
         parser.feed(archive.decode("utf-8", errors="strict"))
         result_links: list[str] = []
@@ -199,7 +228,11 @@ class RBI91DayTBillAuctionProvider:
 
         notices: list[tuple[str, bytes, date, str]] = []
         for url in dict.fromkeys(notice_links):
-            raw = _fetch(url)
+            raw = _fetch(
+                url,
+                timeout_seconds=self._timeout_seconds,
+                request_limiter=self._request_limiter,
+            )
             auction_date, release_id = _notice_fields(raw)
             notices.append((url, raw, auction_date, release_id))
 
@@ -207,12 +240,14 @@ class RBI91DayTBillAuctionProvider:
         to_date = to_dt.astimezone(UTC).date()
         result_candidates: list[tuple[date, str, bytes, str, float, float]] = []
         for result_url in dict.fromkeys(result_links):
-            result_raw = _fetch(result_url)
+            result_raw = _fetch(
+                result_url,
+                timeout_seconds=self._timeout_seconds,
+                request_limiter=self._request_limiter,
+            )
             published_date, release_id, cutoff_price, cutoff_ytm = _result_fields(result_raw)
             if from_date <= published_date <= to_date:
-                result_candidates.append(
-                    (published_date, result_url, result_raw, release_id, cutoff_price, cutoff_ytm)
-                )
+                result_candidates.append((published_date, result_url, result_raw, release_id, cutoff_price, cutoff_ytm))
 
         if not result_candidates:
             return ()
@@ -225,7 +260,6 @@ class RBI91DayTBillAuctionProvider:
         if len(matching_notices) != 1:
             raise ValueError("RBI_TBILL_PROVIDER_AUCTION_NOTICE_MATCH_MISSING_OR_CONFLICTED")
         notice_url, notice_raw, auction_date, notice_release_id = matching_notices[0]
-
 
         now = self._clock()
         if now.tzinfo is None or now.utcoffset() is None:
