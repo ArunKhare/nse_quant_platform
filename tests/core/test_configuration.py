@@ -210,6 +210,29 @@ def test_dotenv_values_override_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp
     assert settings.runtime.stale_seconds == 84
 
 
+def test_process_environment_precedes_dotenv_and_yaml_without_exposing_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("analytics:\\n  risk_free_rate: 0.07\\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "ANALYTICS__RISK_FREE_RATE=0.08\\n"
+        "KITE_API_SECRET=dotenv-secret\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ANALYTICS__RISK_FREE_RATE", "0.09")
+    monkeypatch.setenv("KITE_API_SECRET", "process-secret")
+
+    settings = load_settings(configured)
+
+    assert settings.analytics.risk_free_rate == 0.09
+    assert settings.secrets.kite_api_secret == "process-secret"
+    assert "process-secret" not in repr(settings)
+    assert "dotenv-secret" not in repr(settings)
+
+
 def test_medallion_ingestion_worker_setting_is_typed_bounded_and_overridable(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
