@@ -1,9 +1,9 @@
 import json
 import sqlite3
-
-import duckdb
 import threading
 import unittest
+
+import duckdb
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
