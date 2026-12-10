@@ -126,8 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     handler.setFormatter(logging.Formatter("%(message)s"))
     original_stdout, original_stderr = sys.stdout, sys.stderr
-    sys.stdout = _Tee(original_stdout, handler)  # type: ignore[assignment]
-    sys.stderr = _Tee(original_stderr, handler)  # type: ignore[assignment]
+    sys.stdout = _Tee(original_stdout, handler)
+    sys.stderr = _Tee(original_stderr, handler)
     run_id = new_run_id()
     started_at = datetime.now(UTC)
     print(
@@ -217,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         summary = persist_report()
         return 2 if summary["status"] in {"PARTIAL", "FAILED"} else 0
     except KeyboardInterrupt:
-        print(json.dumps({"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}), flush=True)
+        print(\n            json.dumps(\n                {"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}\n            ),\n            flush=True,\n        )
         try:
             persist_report(
                 "INTERRUPTED",
