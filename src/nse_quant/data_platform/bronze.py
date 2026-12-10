@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from functools import cached_property
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cached_property
 from threading import Lock
 
 import duckdb
