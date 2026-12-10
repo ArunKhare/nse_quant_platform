@@ -177,8 +177,15 @@ def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
     (tmp_path / ".env").write_text(
         "kite_api_key=test-kite-key\n"
         "kite_api_secret=test-kite-secret\n"
+        "kite_user_id=test-user\n"
+        "kite_password=test-password\n"
+        "kite_totp_secret=TESTTOTPSEED\n"
+        "kite_auth_mode=headless\n"
+        "kite_redirect_uri=http://127.0.0.1:8123/kite/callback\n"
         "telegram_bot_token=test-telegram-token\n"
+        "telegram_chat_id=test-chat\n"
         "google_sheet_title=trading_journal\n"
+        "google_creds_file=credentials.json\n"
         "risk_free_rate=0.08\n",
         encoding="utf-8",
     )
@@ -186,7 +193,9 @@ def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
     monkeypatch.delenv("KITE_API_KEY", raising=False)
     monkeypatch.delenv("KITE_API_SECRET", raising=False)
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     monkeypatch.delenv("GOOGLE_SHEET_TITLE", raising=False)
+    monkeypatch.delenv("GOOGLE_CREDS_FILE", raising=False)
     monkeypatch.delenv("RISK_FREE_RATE", raising=False)
 
     settings = load_settings(configured)
@@ -194,6 +203,13 @@ def test_legacy_flat_dotenv_keys_do_not_break_strict_root_settings(
     # Flat Kite credentials remain owned by the dedicated secret model.
     assert settings.secrets.kite_api_key == "test-kite-key"
     assert settings.secrets.kite_api_secret == "test-kite-secret"
+    assert settings.secrets.kite_user_id == "test-user"
+    assert settings.secrets.kite_password == "test-password"
+    assert settings.secrets.kite_totp_secret == "TESTTOTPSEED"
+    assert settings.secrets.kite_auth_mode == "headless"
+    assert settings.secrets.kite_redirect_uri == "http://127.0.0.1:8123/kite/callback"
+    assert settings.secrets.telegram_bot_token == "test-telegram-token"
+    assert settings.secrets.telegram_chat_id == "test-chat"
     # Unowned legacy flat keys cannot override the canonical analytics field.
     assert settings.analytics.risk_free_rate == 0.07
 
