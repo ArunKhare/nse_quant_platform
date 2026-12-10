@@ -135,6 +135,7 @@ _CAPTURE_COMMANDS = {
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
 CAPTURED_RV_MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+CAPTURED_RV_MAX_BATCH_BYTES = 512 * 1024 * 1024
 
 
 class MedallionOwnerAlreadyRunning(RuntimeError):
@@ -4720,6 +4721,7 @@ class MedallionCaptureConsumer:
                         job_id=job,
                         max_events=10_000,
                         max_payload_bytes=CAPTURED_RV_MAX_SNAPSHOT_BYTES,
+                        max_batch_payload_bytes=CAPTURED_RV_MAX_BATCH_BYTES,
                     )
                     if receipt.conflict_variants:
                         raise ValueError("CAPTURED_RV_BRONZE_CONFLICT_VARIANTS")
