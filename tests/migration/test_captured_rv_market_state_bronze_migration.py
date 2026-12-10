@@ -10,6 +10,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from nse_quant.data_platform import bronze as bronze_module
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
@@ -212,6 +213,11 @@ def test_owner_import_populates_typed_bronze_receipts_and_is_idempotent(
     consumer.manifest_root = tmp_path / "manifests"
     consumer.actor = "captured-rv-test"
     consumer.code_revision = "0123456789abcdef0123456789abcdef01234567"
+
+    # Historical snapshot import has its own 16 MiB per-event bound. Prove it
+    # does not silently inherit the much smaller live-capture default.
+    monkeypatch.setattr(bronze_module, "configured_bronze_max_payload_bytes", lambda: 1)
+    assert max(len(event.payload) for event in events) > 1
 
     first = consumer.import_captured_rv_market_state_batch(
         events=events,
