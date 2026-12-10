@@ -97,6 +97,16 @@ The unused `LLMEnrichmentSettings` model was removed with the orphan
 configuration. Historical DuckDB tables are not dropped by this settings
 cleanup; data/schema retirement requires its own migration and retention review.
 
+## Retired live exit compatibility settings
+
+`theta_decay_target_pct` and `iv_collapse_pct` were removed from the live
+`ExitSettings` and strategy-exit configuration. The live Iron Condor exit
+contract uses elapsed holding-day time stops, price-based target/stop levels,
+expected-move violations and data-quality/risk controls; theta-decay and IV-rank
+thresholds are not live exit triggers. The separate research/backtest
+`iv_collapse_pct` parameter remains owned by the backtest configuration and is
+not a live deployment setting.
+
 ## Canonical risk-free rate
 
 `analytics.risk_free_rate` is the single application-level rate for option
