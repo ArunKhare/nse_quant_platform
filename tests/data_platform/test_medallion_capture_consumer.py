@@ -16,6 +16,7 @@ from nse_quant.core.constants import IST
 from nse_quant.core.settings import MedallionWarmupPolicySettings, MedallionWarmupSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.data_platform import medallion_capture_consumer as consumer_module
+from nse_quant.data_platform import native_kite_capture as capture_module
 from nse_quant.data_platform import native_surface_recording
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import (
@@ -283,6 +284,14 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
         return original_prepare(segment, **kwargs)
 
     monkeypatch.setattr(consumer, "_prepare_segment_events", track_uncommitted_segments)
+    original_json_loads = capture_module.json.loads
+
+    def reject_redecode_of_committed_segment(value, *args, **kwargs):
+        if isinstance(value, bytes) and b'"source_record_id":"frame-000000000001"' in value:
+            raise AssertionError("A receipted segment must not be decoded again")
+        return original_json_loads(value, *args, **kwargs)
+
+    monkeypatch.setattr(capture_module.json, "loads", reject_redecode_of_committed_segment)
     outcomes = consumer.run_once()
     assert prepared_segments == ["segment-000002.jsonl"]
     recovered = next(item for item in outcomes if item["status"] == "INGESTED")
