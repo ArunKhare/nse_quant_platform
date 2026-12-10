@@ -635,6 +635,16 @@ class MedallionIngestionSettings(BaseModel):
 
     segment_prepare_workers: int = Field(default=2, ge=1, le=8, strict=True)
 
+    @field_validator("segment_prepare_workers", mode="before")
+    @classmethod
+    def parse_environment_integer(cls, value: object) -> object:
+        # Pydantic Settings supplies environment overrides as strings. Parse
+        # only canonical decimal strings; strict validation still rejects
+        # booleans, floats, and out-of-range values.
+        if type(value) is str and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        return value
+
 
 class MedallionBronzeSettings(MedallionLayerSettings):
     max_payload_bytes: int = Field(default=262_144, ge=1)
