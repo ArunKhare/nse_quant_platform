@@ -16,15 +16,24 @@ and audit job. Publication and decision eligibility remain false.
 
 ## Backfill
 
-Run from the repository root after Kite authentication is available and
-Medallion Bronze is enabled:
+For both provider-native intervals, use the shared audited historical capture
+CLI after Kite authentication is available and Medallion Bronze is enabled:
 
 ```powershell
-python scripts/capture_daily_candles.py --symbol NIFTY --from 2023-10-18 --to 2026-12-08
+python scripts/capture_historical_candles.py --symbol NIFTY --intervals 1m --from 2026-10-29 --to 2026-10-31
+python scripts/capture_historical_candles.py --symbol NIFTY --intervals day --from 2023-10-18 --to 2026-12-08
 ```
 
-Use the actual historical range required by the instrument. Kite daily history
-is requested in bounded windows using
+Repeat `--symbol` for multiple instruments and pass `--intervals 1m,day`
+to capture both intervals. Naive ISO bounds are interpreted as IST; explicit
+offsets are converted to IST. Each symbol/interval receives its own sealed,
+audited session. The compatibility commands `scripts/backfill_candles.py`
+and `scripts/import_candle.py` now delegate to this path; they no longer
+write `DuckDBStore` or legacy `spot_candles` tables.
+
+Use the actual historical range required by the instrument. The dedicated daily
+job below remains the scheduled rolling refresh; the shared historical CLI is
+used for explicit 1m and daily backfills. Kite daily history is requested in bounded windows using
 `market_data.kite.historical_day_chunk_days` (default 2,000 calendar days).
 The date bounds are inclusive and windows do not overlap. A successful run
 prints the durable capture session
