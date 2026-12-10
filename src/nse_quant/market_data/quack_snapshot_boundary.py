@@ -121,7 +121,7 @@ def serve(
     # replacing another service's query allowlist.
     authorization_macro = f"market_snapshot_authorize_{service}"
     connection.execute(
-        f"CREATE MACRO {authorization_macro}(sid, query) AS (query = '{query}')"
+        f"CREATE OR REPLACE MACRO {authorization_macro}(sid, query) AS (query = '{query}')"
     )
     connection.execute(
         f"SET GLOBAL quack_authorization_function='{authorization_macro}'"
