@@ -32,9 +32,6 @@ uv run python scripts/migration/inventory_medallion_sources.py `
   --artifact-root kite_capture_journal=.\data\medallion\bronze\journals `
   --artifact-root immutable_market_state_snapshots=.\data\market_state `
   --database captured_rv=.\data\captured_rv.duckdb `
-  --database legacy_daily_rv_bronze=.\data\legacy\daily_rv_bronze.duckdb `
-  --database legacy_daily_rv_observations_bronze=.\data\legacy\daily_rv_observations_bronze.duckdb `
-  --database legacy_underlying_iv_observations_bronze=.\data\legacy\underlying_iv_observations_bronze.duckdb `
   --owner legacy_market_data=legacy_market_data_owner `
   --writer legacy_market_data=legacy_market_data_writer `
   --readers legacy_market_data=paper_loop,dashboard,research `
