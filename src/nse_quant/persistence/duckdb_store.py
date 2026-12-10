@@ -742,7 +742,7 @@ class DuckDBStore:
                 as_of=ts,
                 expiry=expiry_dt,
             ),
-            risk_free_rate=self.settings.market_data.risk_free_rate,
+            risk_free_rate=self.settings.analytics.risk_free_rate,
             option_type=option_type,
         )
 
