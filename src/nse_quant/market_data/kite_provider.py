@@ -161,7 +161,9 @@ class KiteMarketDataProvider:
             self.settings.universe.strikes_per_side,
         )
         with self._request_limiter:
-            raw = self.kite.quote([f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments])
+            raw = self.kite.quote(
+                [f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments]
+            )
         ticks: dict[int, dict[str, Any]] = {}
         received_at = datetime.now(UTC)
         for instrument in option_instruments:
@@ -223,7 +225,9 @@ class KiteMarketDataProvider:
         snapshots: list[ChainSnapshot] = []
         for expiry, option_instruments in chains:
             with self._request_limiter:
-                raw = self.kite.quote([f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments])
+                raw = self.kite.quote(
+                    [f"NFO:{instrument.tradingsymbol}" for instrument in option_instruments]
+                )
             received_at = datetime.now(UTC)
             ticks: dict[int, dict[str, Any]] = {}
             for instrument in option_instruments:
