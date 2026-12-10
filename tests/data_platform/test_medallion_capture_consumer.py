@@ -161,7 +161,7 @@ def _consumer(
         medallion_db=root / "medallion.duckdb",
         manifest_root=root / "manifests" / "capture_ingestion",
         actor="medallion_store_owner",
-        code_revision="consumer-test-revision",
+        code_revision="c".repeat(40),
         poll_seconds=0.01,
         segment_prepare_workers=segment_prepare_workers,
     )
