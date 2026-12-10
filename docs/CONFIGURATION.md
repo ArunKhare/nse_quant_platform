@@ -163,16 +163,39 @@ analytics setting.
   prohibited in this milestone.
 - Never put credentials in YAML or commit a real `.env`.
 
+## Provider-neutral acquisition admission
+
+`market_data.acquisition.max_in_flight_requests` is the shared concurrency
+ceiling for synchronous provider request/response calls. It defaults to 1 and
+is bounded from 1 through 16. The shared `ProviderRequestLimiter` is wired
+into the Kite REST adapter; additional provider adapters must use the same
+contract rather than introducing independent global concurrency settings.
+The live WebSocket connection is a long-lived streaming transport and is not
+counted as an in-flight request by this limiter.
+
+This setting is an admission ceiling, not a worker-count setting. Raising it
+does not create threads or increase acquisition concurrency by itself; it
+permits up to the configured number of concurrent calls when callers already
+execute concurrently. Keep the default at 1 until provider-specific rate-limit,
+memory, ordering and durability QA justifies a change.
+
+Retries, exponential backoff, request timeouts, provider quotas, chunk sizes,
+authentication and transport heartbeat/reconnect semantics are not universal:
+they remain owned by each provider's typed configuration. The capability
+registry selects providers and validates supported datasets; it is not a
+scheduler or retry engine. Do not add provider-neutral settings for semantics
+that the shared acquisition layer cannot enforce.
+
 ## Kite provider acquisition policy
 
-Kite REST acquisition controls are provider-owned under market_data.kite.
+Provider-neutral request admission is owned by market_data.acquisition. Provider-specific pacing, partitioning, authentication and transport lifecycle controls remain under market_data.kite.
 They are loaded through the canonical settings loader and validated before
 runtime use. Process environment overrides use nested MARKET_DATA__KITE__...
 names; an explicit CLI value takes precedence over the configured polling cadence.
 
 | Setting | Default | Bounds / purpose |
 | --- | ---: | --- |
-| historical_request_min_interval_seconds | 0.34 | 0–60 seconds between historical REST requests |
+| authentication_timeout_seconds | 10 | 1–120 seconds for Kite authentication HTTP and manual callback waits |\n| websocket_connect_timeout_seconds | 30 | 1–300 seconds for WebSocket connection establishment |\n| websocket_reconnect_max_tries | 50 | 0–1,000 reconnect attempts; zero disables reconnect attempts |\n| websocket_reconnect_max_delay_seconds | 60 | 1–300 seconds maximum reconnect delay |\n| historical_request_min_interval_seconds | 0.34 | 0–60 seconds between historical REST requests |
 | historical_1m_chunk_days | 60 | 1–60 days per 1-minute historical request |
 | historical_day_chunk_days | 2000 | 1–2,000 days per daily historical request |
 | candle_poll_seconds | 60 | 30–3,600 seconds for live 1-minute poll cadence and close grace |
