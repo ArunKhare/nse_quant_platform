@@ -396,8 +396,26 @@ class KiteSecrets(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="ignore",
+        extra="forbid",
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """Keep shared dotenv keys outside this strict credential namespace."""
+
+        def known_dotenv_settings() -> dict[str, Any]:
+            values = dotenv_settings()
+            allowed_fields = set(settings_cls.model_fields)
+            return {key: value for key, value in values.items() if key in allowed_fields}
+
+        return env_settings, known_dotenv_settings, init_settings, file_secret_settings
 
     kite_api_key: str = Field(default="", repr=False)
     kite_api_secret: str = Field(default="", repr=False)
