@@ -57,6 +57,11 @@ notifier:
     enabled: true
 
 market_data:
+  kite:
+    historical_request_min_interval_seconds: 0.34
+    historical_1m_chunk_days: 60
+    historical_day_chunk_days: 2000
+    candle_poll_seconds: 60
   default_symbol: NIFTY
   index_symbols: [NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY]
   candle_intervals:

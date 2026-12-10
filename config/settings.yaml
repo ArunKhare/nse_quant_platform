@@ -80,6 +80,11 @@ notifier:
     message_length_limit: 4096
 
 market_data:
+  kite:
+    historical_request_min_interval_seconds: 0.34
+    historical_1m_chunk_days: 60
+    historical_day_chunk_days: 2000
+    candle_poll_seconds: 60
   india_vix:
     # Disabled until acquisition is wired to the governed Medallion publication path.
     enabled: false

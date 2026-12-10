@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from nse_quant.core.settings import (
+    KiteAcquisitionSettings,
     MedallionIngestionSettings,
     Settings,
     get_settings,
@@ -392,3 +393,50 @@ def test_india_vix_history_csv_environment_value_is_typed(
     settings = load_settings(configured)
 
     assert settings.india_vix_history_csv == csv_path
+
+
+def test_kite_acquisition_settings_are_bounded_and_typed() -> None:
+    configured = KiteAcquisitionSettings(
+        historical_request_min_interval_seconds=0.5,
+        historical_1m_chunk_days=30,
+        historical_day_chunk_days=1000,
+        candle_poll_seconds=90,
+    )
+    assert configured.historical_request_min_interval_seconds == 0.5
+    assert configured.historical_1m_chunk_days == 30
+    assert configured.historical_day_chunk_days == 1000
+    assert configured.candle_poll_seconds == 90
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("historical_1m_chunk_days", 61),
+        ("historical_1m_chunk_days", 0),
+        ("historical_day_chunk_days", 2001),
+        ("historical_day_chunk_days", 0),
+        ("candle_poll_seconds", 29),
+        ("candle_poll_seconds", 3601),
+        ("candle_poll_seconds", True),
+        ("candle_poll_seconds", 90.5),
+        ("historical_request_min_interval_seconds", -0.1),
+        ("historical_request_min_interval_seconds", 60.1),
+    ],
+)
+def test_kite_acquisition_settings_reject_invalid_values(field: str, value: object) -> None:
+    with pytest.raises(ValueError):
+        KiteAcquisitionSettings.model_validate({field: value})
+
+
+def test_kite_acquisition_settings_load_from_yaml_and_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    configured = tmp_path / "deployment.yaml"
+    configured.write_text("market_data:\n  kite:\n    historical_1m_chunk_days: 45\n    candle_poll_seconds: 90\n", encoding="utf-8")
+    monkeypatch.setenv("MARKET_DATA__KITE__CANDLE_POLL_SECONDS", "120")
+
+    settings = load_settings(configured)
+
+    assert settings.market_data.kite.historical_1m_chunk_days == 45
+    assert settings.market_data.kite.candle_poll_seconds == 120
