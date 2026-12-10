@@ -22,7 +22,9 @@ def captured(**changes):
     quote = dict(instrument_token=999, last_price=18.0, timestamp="2026-01-02T11:29:59")
     quote.update(changes)
     kite.quote.return_value = {"NSE:INDIA VIX": quote}
-    provider = KiteIndiaVixProvider(kite, quote_key="NSE:INDIA VIX", tradingsymbol="INDIA VIX", clock=lambda: NOW)
+    provider = KiteIndiaVixProvider(
+        kite, quote_key="NSE:INDIA VIX", tradingsymbol="INDIA VIX", clock=lambda: NOW
+    )
     return provider.capture(), kite
 
 
