@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from nse_quant.data_platform import legacy_daily_rv_bronze as common
+from nse_quant.data_platform import legacy_bronze_common as common
 from nse_quant.data_platform import legacy_positions as codec
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
@@ -30,8 +30,8 @@ def scope_id(source_label: str) -> str:
 
 def capture_positions(source: Any, *, source_label: str) -> codec.Snapshot:
     scope_id(source_label)
-    common._readonly(source)
-    table = common.name(source, "main", codec.TABLE)
+    common._readonly(source, rejected=codec.Rejected)
+    table = common.name(source, "main", codec.TABLE, rejected=codec.Rejected)
     source.execute("BEGIN TRANSACTION")
     try:
         schema = source.execute(
@@ -108,13 +108,13 @@ def preserve_positions(
         or not common._revision(code_revision)
     ):
         raise codec.Rejected("REVIEWED_POSITION_CAPTURE_REQUEST_REQUIRED")
-    common._clock(imported_at)
-    common._separate(source, bronze)
-    common._readonly(source)
+    common._clock(imported_at, rejected=codec.Rejected)
+    common._separate(source, bronze, rejected=codec.Rejected)
+    common._readonly(source, rejected=codec.Rejected)
     store = BronzeEventStore(bronze)
     store.verify_target()
     for table, field, value in (
-        (common.name(bronze, "medallion_audit", "jobs"), "scope_ref", "sha256:" + scope),
+        (common.name(bronze, "medallion_audit", "jobs", rejected=codec.Rejected), "scope_ref", "sha256:" + scope),
         (store.object_name("event_variants"), "capture_session_id", scope),
         (store.object_name("ingest_batches"), "batch_key", scope),
         (store.object_name("input_artifacts"), "artifact_hash", expected_snapshot_id),
@@ -185,8 +185,8 @@ def read_recording_bytes(
     variants, batches, artifacts = (
         store.object_name(name) for name in ("event_variants", "ingest_batches", "input_artifacts")
     )
-    jobs = common.name(bronze, "medallion_audit", "jobs")
-    events = common.name(bronze, "medallion_audit", "job_events")
+    jobs = common.name(bronze, "medallion_audit", "jobs", rejected=codec.Rejected)
+    events = common.name(bronze, "medallion_audit", "job_events", rejected=codec.Rejected)
     bronze.execute("BEGIN TRANSACTION")
     try:
         rows = bronze.execute(
@@ -247,16 +247,14 @@ def read_recording_bytes(
             f"CASE WHEN length(scope_ref)<=71 THEN scope_ref END,created_at FROM {jobs} "
             "WHERE scope_ref=? OR job_id=?",
             ["sha256:" + scope, row[12]],
-            1,
-        )
+            1, rejected=codec.Rejected)
         history = common._metadata(
             bronze,
             "SELECT event_index,CASE WHEN length(state)<=32 THEN state END,recorded_at,"
             "CASE WHEN reason_code IS NULL THEN NULL ELSE 'PRESENT' END "
             f"FROM {events} WHERE job_id=? ORDER BY event_index",
             [row[12]],
-            3,
-        )
+            3, rejected=codec.Rejected)
         batch = common._metadata(
             bronze,
             "SELECT CASE WHEN length(batch_fingerprint)<=64 THEN batch_fingerprint END,"
@@ -265,8 +263,7 @@ def read_recording_bytes(
             f"CASE WHEN length(job_id)<=128 THEN job_id END,committed_at FROM {batches} "
             "WHERE batch_key=? OR job_id=?",
             [scope, row[12]],
-            1,
-        )
+            1, rejected=codec.Rejected)
         artifact = bronze.execute(
             "SELECT CASE WHEN octet_length(artifact_bytes)<=? THEN artifact_bytes END,"
             "CASE WHEN length(first_job_id)<=128 THEN first_job_id END,recorded_at "
@@ -316,7 +313,7 @@ def read_recording_bytes(
         artifact[0][2],
         *(item[2] for item in history),
     ]:
-        common._clock(at)
+        common._clock(at, rejected=codec.Rejected)
     metadata = [
         VERSION,
         capture_event_id,
@@ -329,7 +326,7 @@ def read_recording_bytes(
         batch,
         list(artifact[0][1:]),
     ]
-    return codec.sha(common._json(metadata)), raw
+    return codec.sha(common._json(metadata, rejected=codec.Rejected)), raw
 
 
 def read_positions_bronze(
@@ -343,7 +340,7 @@ def read_positions_bronze(
 ) -> tuple[bytes, ...]:
     if not codec.pin(expected_recording_fingerprint):
         raise codec.Rejected("EXACT_POSITION_RECORDING_PIN_REQUIRED")
-    common._readonly(bronze)
+    common._readonly(bronze, rejected=codec.Rejected)
     fingerprint, raw = read_recording_bytes(
         bronze,
         source_label=source_label,
@@ -362,7 +359,7 @@ def read_positions_bronze(
 
 
 def revalidate_positions_source(source: Any, bronze: Any, **pins: Any) -> tuple[bytes, ...]:
-    common._separate(source, bronze)
+    common._separate(source, bronze, rejected=codec.Rejected)
     first = read_positions_bronze(bronze, **pins)
     for _ in range(2):
         if (

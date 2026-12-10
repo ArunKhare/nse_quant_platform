@@ -79,7 +79,6 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | `eod_maintenance.py` | Runs end-of-day warehouse and feature maintenance. | `python scripts/eod_maintenance.py --symbol NIFTY` |
 | `import_candle.py` | Imports a candle file into the warehouse. | `python scripts/import_candle.py --help` |
 | `manage_candles.py aggregate-daily` | Builds daily candles from persisted 1-minute candles. | `uv run python scripts/manage_candles.py aggregate-daily --symbol NIFTY --start-date 2026-10-20 --end-date 2026-10-30` |
-| `build_daily_rv.py` | Builds daily realized-volatility observations. | `python scripts/build_daily_rv.py --symbol NIFTY` |
 | `build_spot_features.py` | Builds spot features, including ATR and trend indicators. | `python scripts/build_spot_features.py --symbol NIFTY --from 2026-10-13 --to 2026-10-23` |
 | `build_market_regimes.py` | Builds daily market regimes from trend, volatility, and IV data. | `python scripts/build_market_regimes.py --symbol NIFTY --from 2026-08-01 --to 2026-10-23` |
 | `build_single_expiry_iv.py` | Builds IV data for one option expiry. | `python scripts/build_single_expiry_iv.py --help` |
@@ -91,7 +90,6 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | `iv_surface_report.py` | Builds IV-surface reports from an exact, hash-pinned Research Gold artifact. | `uv run python scripts/iv_surface_report.py --gold-db data/gold.duckdb --artifact-id <id> --artifact-sha256 <sha256> --as-of <aware-ISO-timestamp> --underlying NIFTY --from YYYY-MM-DD --to YYYY-MM-DD` |
 | `classify_iv_regimes.py` | Classifies retrospective IV regimes from an exact, hash-pinned Research Gold option-chain artifact; writes a lineage-bearing CSV only. No legacy option-stream access or governed persistence. | `uv run python scripts/classify_iv_regimes.py --gold-db data/gold.duckdb --artifact-id <id> --artifact-sha256 <sha256> --as-of <aware-ISO-timestamp> --underlying NIFTY --from YYYY-MM-DD --to YYYY-MM-DD` |
 | `build_research_panel.py` | Builds the research panel used for regime and strategy analysis. | `python scripts/build_research_panel.py --symbol NIFTY` |
-| `export_daily_rv.py` | Exports daily realized volatility. | `python scripts/export_daily_rv.py --symbol NIFTY` |
 | `export_replay.py` | Exports a chain-snapshot replay file. | `python scripts/export_replay.py --help` |
 | `export_active_policy.py` | Exports the active regime policy. | `python scripts/export_active_policy.py --symbol NIFTY` |
 | `regime_coverage_report.py` | Reports market-regime coverage and data completeness. | `python scripts/regime_coverage_report.py --symbol NIFTY` |
