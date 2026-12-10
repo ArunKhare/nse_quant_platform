@@ -5629,8 +5629,8 @@ def configured_consumer(
             Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
         ),
         india_vix_history_path=(
-            Path(os.environ["NSE_INDIA_VIX_HISTORY_CSV"]).expanduser()
-            if os.environ.get("NSE_INDIA_VIX_HISTORY_CSV")
+            configured.india_vix_history_csv.expanduser()
+            if configured.india_vix_history_csv is not None
             else None
         ),
     )
