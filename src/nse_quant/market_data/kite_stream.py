@@ -997,6 +997,10 @@ def main() -> int:
         ws = KiteTicker(
             settings.secrets.kite_api_key,
             kite.access_token,
+            reconnect=True,
+            reconnect_max_tries=settings.market_data.kite.websocket_reconnect_max_tries,
+            reconnect_max_delay=settings.market_data.kite.websocket_reconnect_max_delay_seconds,
+            connect_timeout=settings.market_data.kite.websocket_connect_timeout_seconds,
         )
 
         def on_connect(client, response):
