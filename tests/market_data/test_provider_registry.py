@@ -353,3 +353,11 @@ def test_provider_request_limiter_blocks_excess_in_flight_calls() -> None:
     assert not first.is_alive()
     assert not second.is_alive()
     assert second_entered.is_set()
+
+
+
+def test_process_wide_limiter_rejects_conflicting_configuration() -> None:
+    limiter = get_shared_provider_request_limiter(1)
+    assert limiter.max_in_flight_requests == 1
+    with pytest.raises(ValueError, match="configuration_conflict"):
+        get_shared_provider_request_limiter(2)
