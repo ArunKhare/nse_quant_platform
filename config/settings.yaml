@@ -92,6 +92,10 @@ market_data:
     websocket_connect_timeout_seconds: 30
     websocket_reconnect_max_tries: 50
     websocket_reconnect_max_delay_seconds: 60
+  reference:
+    rbi_http_timeout_seconds: 20
+    nse_http_timeout_seconds: 20
+    kite_forward_max_quote_age_seconds: 300
   india_vix:
     # Disabled until acquisition is wired to the governed Medallion publication path.
     enabled: false
