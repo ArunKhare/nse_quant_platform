@@ -180,11 +180,13 @@ class MedallionCaptureConsumer:
             raise ValueError("Medallion owner paths must not be symlinks")
         self.journal_root = journal_root.resolve()
         self.medallion_db = medallion_db.resolve()
+        if reference_path.resolve() != self.medallion_db:
+            raise ValueError("REFERENCE_SILVER_MUST_SHARE_MEDALLION_OWNER_DATABASE")
         self.decision_context_relay_root = self.medallion_db.parent / "decision_context_relay"
         if self.decision_context_relay_root.is_symlink():
             raise ValueError("Decision-context relay root must not be a symlink")
         self.manifest_root = manifest_root.resolve()
-        self.reference_silver_db = reference_path.resolve()
+        self.reference_silver_db = self.medallion_db
         if self.reference_silver_db == self.journal_root or self.journal_root in self.reference_silver_db.parents:
             raise ValueError("Reference-data Silver database must be outside the capture journal root")
         if self.reference_silver_db == self.manifest_root or self.manifest_root in self.reference_silver_db.parents:
@@ -1496,24 +1498,15 @@ class MedallionCaptureConsumer:
     def _open_reference_silver(
         self, owner_connection: duckdb.DuckDBPyConnection | None = None
     ) -> duckdb.DuckDBPyConnection:
-        """Use unified owner Silver, retaining compatibility for explicit old sidecars."""
-        if self.reference_silver_db == self.medallion_db:
-            if owner_connection is None:
-                raise RuntimeError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
-            rbi_reference_pipeline.initialize_rbi_reference_silver(
-                owner_connection, allow_shared_catalog=True
-            )
-            return owner_connection
-        self.reference_silver_db.parent.mkdir(parents=True, exist_ok=True)
-        if self.reference_silver_db.is_symlink():
-            raise ValueError("Reference-data Silver database must not be a symlink")
-        silver = duckdb.connect(str(self.reference_silver_db))
-        try:
-            rbi_reference_pipeline.initialize_rbi_reference_silver(silver)
-            return silver
-        except BaseException:
-            silver.close()
-            raise
+        """Initialize reference-data Silver in the unified owner connection."""
+        if self.reference_silver_db != self.medallion_db:
+            raise RuntimeError("REFERENCE_SILVER_MUST_USE_UNIFIED_OWNER_DATABASE")
+        if owner_connection is None:
+            raise RuntimeError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
+        rbi_reference_pipeline.initialize_rbi_reference_silver(
+            owner_connection, allow_shared_catalog=True
+        )
+        return owner_connection
 
     def _run_institutional_regime_gold_cycle(
         self,
