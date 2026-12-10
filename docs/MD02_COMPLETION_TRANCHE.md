@@ -162,11 +162,10 @@ migration acceptance. The completed source investigation found no native
 captured-RV producer or typed measurement in the inspected option-stream
 lineage; see
 `docs/CAPTURED_RV_SOURCE_GAP.md` for the evidence boundary and disposition.
-Do not populate `bronze.captured_rv_measurements` from legacy calculated
-features, option IV/Greeks, India VIX or derived Gold HAR-RV. The required
-`captured_rv` family intentionally remains absent from declared inventory
-sources and therefore remains in `missing_required_families` until a genuine
-source contract is implemented and inventoried.
+Do not populate `bronze.captured_rv_measurements` from legacy daily-RV table
+outputs, option IV/Greeks, India VIX or derived Gold HAR-RV. The required
+`captured_rv` family remains outstanding until the immutable market-state
+source files are imported and their Bronze receipts are reconciled.
 
 ### 2.6 Excluded legacy-derived RV/IV tables
 
@@ -247,7 +246,7 @@ not authorize cutover, sidecar deletion, decision eligibility or live trading.
 Run on the supported Windows environment from the repository root:
 
 ```powershell
-uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_legacy_daily_rv_bronze_native.py tests/data_platform/test_legacy_daily_rv_observations_bronze.py tests/data_platform/test_legacy_underlying_iv_observations_bronze.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py -q
+uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py -q
 uv run ruff check scripts/migration/reconcile_option_stream_medallion.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/reconcile_medallion_source_families.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/migration/test_option_stream_analytics_reconciliation.py src/nse_quant/analytics/constant_maturity_inputs.py src/nse_quant/data_platform/research_gold_black76.py src/nse_quant/data_platform/research_gold_black76_store.py src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/research_gold_black76_quack.py src/nse_quant/data_platform/native_iv30_migration.py src/nse_quant/data_platform/medallion_native_option_chain_bronze.py scripts/migration/inventory_medallion_sources.py scripts/migration/migrate_native_iv30_sidecars_to_medallion.py scripts/migration/reconcile_medallion_source_families.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/accept_medallion_migration.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py
 uv run mypy
 uv run pytest -q
