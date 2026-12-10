@@ -54,6 +54,47 @@ The captured-RV Bronze target tables
 Their existence is schema readiness only; it is not evidence of a source or
 migration.
 
+## Additional capture-time snapshot lineage identified — 2026-12-10
+
+A separate candidate lineage has since been identified in immutable market-state
+snapshot JSON files under `data/market_state/snapshots`. This does not change
+the finding above about the inspected provider-native option-stream contract:
+the values are locally computed spot features captured in the market-state
+snapshot, not provider-supplied RV measurements.
+
+A 500-snapshot audit found:
+
+- Captured `spot.latest_feature.rv_1m_30`: 492 present, 8 absent.
+- Exact replay matches: 367.
+- Replay mismatches: 0.
+- Insufficient retained candle history: 125.
+
+The replay used the active `DuckDBStore.refresh_latest_spot_feature` method:
+51 completed 1-minute closes, 50 simple percentage returns, sample standard
+deviation, and annualization by `sqrt(252 * 375)`. All 367 observations for
+which the snapshot manifest retained the full input window reproduced the
+captured value within numerical tolerance.
+
+The 125 insufficient cases are **not** classified as invalid measurements.
+Their snapshot manifests do not retain the complete 51-close input window.
+The original values remain candidate capture-time evidence, but exact replay
+and input provenance must be recovered from the operational market-data store
+or other immutable retained artifacts. Eight snapshots have no captured RV
+value and must remain explicit absences.
+
+A read-only recovery audit has been added at
+`scripts/inspect/audit_captured_rv_recovery.py`. It compares the retained
+snapshot candles with the operational `spot_candles` rows, uses the original
+feature `refreshed_at` cutoff, verifies overlapping OHLCV records, and
+replays the active calculation. Its result is still pending; no recovered
+history, migration parity, or acceptance is claimed by this document.
+
+Accordingly, the earlier conclusion is narrowed to:
+**NO_PROVIDER_NATIVE_RV_FIELD_FOUND_IN_INSPECTED_OPTION_STREAM_LINEAGE**.
+The market-state snapshot lineage is a separate, locally computed
+capture-time RV candidate and must be assessed under its own producer,
+methodology, input-window, and receipt contract.
+
 ## Inventory and migration disposition
 
 The source investigation is closed with the finding **NO_NATIVE_SOURCE_FOUND
