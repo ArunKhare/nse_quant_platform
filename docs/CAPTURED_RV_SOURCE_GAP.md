@@ -105,6 +105,56 @@ The market-state snapshot lineage is a separate, locally computed
 capture-time RV candidate and must be assessed under its own producer,
 methodology, input-window, and receipt contract.
 
+## Bronze import implementation — 2026-12-10
+
+A bounded importer is now available at
+`scripts/migration/migrate_captured_rv_market_state_to_bronze.py`. It
+requires both the initial replay CSV and the 125-row recovery CSV. It fails
+closed unless every snapshot file is represented exactly once, all 125
+previously-insufficient cases have
+`REPLAY_MATCH_FULL_INPUT_VERIFIED`, the remaining replay rows are
+`MATCH` or `NO_CAPTURED_RV`, and all snapshot, history-manifest and
+referenced 1-minute Parquet hashes verify.
+
+The importer preserves each exact source JSON byte sequence as a
+`market_state_snapshot` event in the unified `bronze.event_variants`
+catalog. Its deterministic input-artifact manifest records each source path,
+snapshot ID, file size/mtime, source SHA-256, history-manifest SHA-256,
+measurement disposition/value, source clocks, run ID and methodology ID.
+The manifest itself is retained in Bronze `input_artifacts`; the normal
+`ingest_batches` receipt and Medallion audit job bind the batch to the
+target. All writes go through `MedallionCaptureConsumer` under the exclusive
+owner lock. This is raw Bronze preservation; it does not publish Silver or
+Gold, recalculate RV, assert decision eligibility, or authorize cutover.
+
+The expected source disposition for the current audit is 500 snapshot events:
+492 `REPLAY_VERIFIED` captured values and 8 explicit
+`MISSING_CAPTURED_VALUE` source records. The eight absences are retained as
+source evidence; no synthetic zero measurements are created.
+
+Plan first (read-only):
+
+```powershell
+python scripts/migration/migrate_captured_rv_market_state_to_bronze.py `
+  --root data/market_state `
+  --replay-audit reports/captured-rv-replay-audit.csv `
+  --recovery-audit reports/captured-rv-recovery-audit.csv `
+  --code-revision (git rev-parse HEAD)
+```
+
+Then, with the Medallion owner available to acquire its exclusive lock, run
+the same command with `--execute`. The importer uses the configured owner
+database and manifest root; it does not accept an arbitrary target database.
+A successful receipt must report 500 input events, zero conflict variants,
+492 captured measurements, 8 explicit absences, and
+`decision_eligibility_asserted=false`. Reruns use the deterministic batch
+identity and must be exact retries, not new source variants.
+
+The import implementation and its focused tests are committed, but the local
+migration has not yet been executed. Bronze import/reconciliation remains
+pending until the operator runs the command and verifies the resulting
+receipt and audit job.
+
 ## Inventory and migration disposition
 
 The provider-native source investigation is closed with the finding
