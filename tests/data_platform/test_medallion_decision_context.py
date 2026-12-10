@@ -332,7 +332,7 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
         "capture_event_id": "capture-1",
         "envelope_hash": "1" * 64,
         "recording_fingerprint": recording_fingerprint,
-        "source_label": "kite_live_option_chain:test",
+        "source_label": "kite_live_option_stream:test",
     }
     option_document = {
         "version": OPTION_CHAIN_VERSION,
@@ -792,7 +792,7 @@ def test_context_rejects_freshness_assessment_with_false_freshness_summary(
         conn.close()
 
 
-def test_context_rejects_legacy_enriched_option_stream_source(
+def test_context_rejects_native_option_chain_label_in_option_stream_gold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     conn, pins, market, knowledge = _fixture(monkeypatch)
@@ -806,7 +806,7 @@ def test_context_rejects_legacy_enriched_option_stream_source(
             [pins["option_chain"]],
         ).fetchone()[0]
         document = json.loads(bytes(raw_value))
-        document["bronze_pins"]["source_label"] = "kite_live_option_stream:legacy"
+        document["bronze_pins"]["source_label"] = "kite_live_option_chain:legacy"
         raw = _canonical(document)
         digest = _sha(raw)
         conn.execute(
