@@ -57,11 +57,17 @@ notifier:
     enabled: true
 
 market_data:
+  acquisition:
+    max_in_flight_requests: 1
   kite:
     historical_request_min_interval_seconds: 0.34
     historical_1m_chunk_days: 60
     historical_day_chunk_days: 2000
     candle_poll_seconds: 60
+  reference:
+    rbi_http_timeout_seconds: 20
+    nse_http_timeout_seconds: 20
+    kite_forward_max_quote_age_seconds: 300
   default_symbol: NIFTY
   index_symbols: [NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY]
   candle_intervals:
