@@ -34,24 +34,6 @@ _WARNING_STATUSES = {
     "SILVER_RETRY_PENDING",
     "CAPTURE_AUDIT_NOT_SUCCEEDED",
 }
-_SUCCESS_STATUSES = {
-    "COMPLETE",
-    "PASS",
-    "SUCCESS",
-    "INGESTED",
-    "NORMALIZED",
-    "PUBLISHED",
-    "EXACT_RETRY",
-    "ALREADY_PUBLISHED",
-    "ALREADY_EXACT_RETRY",
-    "NOOP",
-    "WARMUP_EVALUATED",
-    "SESSION_RATE_FROZEN",
-    "SESSION_RATE_REPLAYED",
-    "SURFACE_RECORDED",
-}
-
-
 def _walk_status_records(value: Any):
     if isinstance(value, dict):
         if isinstance(value.get("status"), str):
@@ -162,7 +144,12 @@ def build_run_summary(
             "exact_retries": sum_numeric("exact_retries"),
             "conflict_variants": sum_numeric("conflict_variants"),
             "records": sum_numeric("record_count"),
-            "segments": sum_numeric("segment_count"),
+            "segments": sum_numeric("segment_count")
+            + sum(
+                len(record["receipts"])
+                for record in _walk_dicts(records)
+                if isinstance(record.get("receipts"), list)
+            ),
         },
         "failures": failures,
         "warnings": warnings,
