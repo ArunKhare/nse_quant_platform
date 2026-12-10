@@ -651,11 +651,24 @@ class MedallionIngestionSettings(BaseModel):
 
 
 class MedallionBronzeSettings(MedallionLayerSettings):
-    max_payload_bytes: int = Field(default=262_144, ge=1)
+    # Per-event and aggregate batch limits are independent memory guardrails.
+    max_payload_bytes: int = Field(default=4 * 1024 * 1024, ge=1, le=64 * 1024 * 1024, strict=True)
+    max_batch_payload_bytes: int = Field(
+        default=256 * 1024 * 1024,
+        ge=4 * 1024 * 1024,
+        le=2 * 1024 * 1024 * 1024,
+        strict=True,
+    )
     require_original_first_write: bool = True
 
+    @model_validator(mode="after")
+    def validate_batch_capacity(self) -> Self:
+        if self.max_batch_payload_bytes < self.max_payload_bytes:
+            raise ValueError("medallion.bronze.max_batch_payload_bytes must be >= max_payload_bytes")
+        return self
+
 class MedallionSilverSettings(MedallionLayerSettings):
-    max_revision_bytes: int = Field(default=262_144, ge=1)
+    max_revision_bytes: int = Field(default=8 * 1024 * 1024, ge=1, le=256 * 1024 * 1024, strict=True)
     require_source_link: bool = True
 
 class MedallionGoldSettings(MedallionLayerSettings):
