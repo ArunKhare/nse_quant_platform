@@ -3,44 +3,86 @@
 ## Precedence
 
 1. Process environment variables — deployment overrides and secrets.
-2. .env — local secrets and machine-specific overrides.
-3. config/settings.yaml — version-controlled, non-secret global parameters.
-4. Pydantic defaults — documented safe fallbacks for optional settings.
+2. `.env` — local secrets and machine-specific overrides.
+3. The selected YAML file — version-controlled, non-secret parameters.
+4. Typed Pydantic defaults — safe fallbacks for omitted optional settings.
 
-The explicit load_settings(path) argument overrides NSE_QUANT_SETTINGS for the YAML file path. Nested environment overrides use SECTION__FIELD (for example, MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS). Environment and dotenv values override YAML values.
+The explicit `load_settings(path)` argument selects the YAML file ahead of
+`NSE_QUANT_SETTINGS`; when neither is supplied, `config/settings.yaml` is used.
+Environment and dotenv values override YAML values. Nested settings use
+`SECTION__FIELD`, for example
+`MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS`.
 
 ## Placement and ownership
 
-| Value type | Canonical owner | Examples / rule |
+| Value type | Canonical owner | Rule |
 |---|---|---|
-| Credentials and tokens | Environment / .env | Kite, Telegram and authenticated loopback tokens; never commit values |
-| Deployment parameters | config/settings.yaml and typed Pydantic model | Runtime intervals, paths, resource limits, feature enablement and policy thresholds |
-| Domain invariants | core/constants.py or domain contract | Market-session definitions, annualisation and solver bounds; do not expose immutable invariants as deployment knobs |
-| Strategy parameters | Versioned strategies configuration / Strategy Catalog | Strategy-specific risk, exits, eligibility and evidence policy |
-| Per-run controls | CLI | Explicit invocation scope such as --seconds, --once or --config; do not silently persist as global defaults |
-| Derived values | Owning component | Values calculated from canonical settings; do not duplicate in YAML |
+| Credentials and tokens | Environment / `.env` | Never commit credentials or tokens. |
+| Deployment parameters | YAML + typed settings model | One typed owner, validation and runtime consumer. |
+| Domain invariants | Domain contract / `core/constants.py` | Do not expose immutable invariants as deployment knobs. |
+| Strategy parameters | Versioned `strategies` configuration / Strategy Catalog | Keep strategy-specific risk, exits and eligibility with the strategy. |
+| Per-run controls | CLI | Invocation scope such as `--seconds`, `--once`, and `--config`. |
+| Derived values | Owning component | Calculate from canonical settings; do not duplicate in YAML. |
 
-## Wiring contract
+## Runtime wiring contract
 
-- Every runtime-affecting deployment parameter must have one typed owner, a validated range or domain rule, a documented default, and a runtime consumer.
-- Components receive typed settings through their construction boundary. Runtime components must not independently parse YAML.
-- Environment overrides use the existing Pydantic nested delimiter (__) and must not bypass model validation.
-- Secrets are excluded from effective-configuration logs and configuration fingerprints.
-- Critical missing or invalid settings fail at startup. Optional capabilities remain explicitly disabled unless enabled by governed configuration.
-- Record the effective configuration identity with durable evidence when configuration can affect ingestion, analytics, publication or decisions.
-- Do not expose strategy-versioned parameters as global application settings, and do not turn immutable domain invariants into tunable settings.
-- A setting is not considered wired merely because it appears in YAML or a model; tests must prove propagation to its runtime consumer.
+- Every runtime-affecting deployment parameter must have a typed owner, validation rule, documented default and runtime consumer.
+- Components receive typed settings through construction boundaries; runtime components must not independently parse YAML.
+- Environment overrides must pass through Pydantic validation.
+- Secrets must be excluded from logs, effective-configuration fingerprints and durable evidence payloads.
+- Critical missing or invalid settings fail at startup. Optional capabilities remain disabled unless explicitly enabled.
+- Configuration identity must be attached to durable evidence when settings affect ingestion, analytics, publication or decisions.
+- Do not turn immutable domain invariants or strategy-versioned parameters into global deployment knobs.
+- Unknown top-level YAML keys are rejected. Nested models are still being migrated to strict unknown-key validation; the audit is not complete until that migration and its tests are complete.
+
+## Special environment overrides
+
+| Variable | Purpose | Behavior |
+|---|---|---|
+| `NSE_QUANT_SETTINGS` | Select settings YAML | Used only when no explicit path is passed to `load_settings`. |
+| `TRADING_DATA_ROOT` | Relocate data roots | Rebases Medallion layer roots and the Parquet root; the legacy monolithic DB path is deliberately not rebased. |
+| `NSE_INDIA_VIX_HISTORY_CSV` | Optional historical India VIX CSV | Parsed into typed `Settings.india_vix_history_csv` and passed to the Medallion owner. |
+| `MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS` | Segment preparation concurrency | Overrides YAML and is validated as an integer from 1 through 8. |
 
 ## Medallion ingestion
 
-medallion.ingestion.segment_prepare_workers controls bounded segment read/checksum/parse/validation workers. It defaults to 2 and accepts integers from 1 through 8. Workers prepare immutable segment payloads only; ordered Bronze persistence remains serialized through the single Medallion owner/writer. Environment override: MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS.
+`medallion.ingestion.segment_prepare_workers` controls bounded segment
+read/checksum/parse/validation workers. It defaults to 2 and accepts integers
+from 1 through 8. Workers prepare immutable segment payloads only; ordered
+Bronze persistence remains serialized through the single Medallion owner/writer.
 
-## Configuration audit status
+## Removed stale configuration
 
-This file defines the wiring standard. Repository-wide completion is incremental: each domain must be inventoried for YAML fields, Pydantic fields, environment reads, constructor defaults, CLI overrides and runtime consumers. Do not claim complete configuration coverage until that inventory has no unexplained orphan, duplicate or unvalidated runtime parameter and its propagation tests pass.
+The following YAML entries were not connected to typed runtime settings and
+were removed rather than retained as misleading knobs:
+
+- `risk.event_policy` — no `RiskSettings` field or runtime consumer.
+- `research.event_risk`, `research.event_ingestion`,
+  `research.news_enrichment`, and `research.llm_enrichment_links` — not
+  members of the current `ResearchSettings` contract. Current event evidence
+  is configured under `evidence.plugins`.
+- Root `llm_enrichment` — no current top-level settings owner or consumer.
+- Root `backtest_readiness` — moved to its typed owner,
+  `research.backtest_readiness`.
+- `notifier.researchalerts` — corrected to `notifier.research_alerts`.
+- Obsolete `strategy` singular example structure — replaced with
+  `strategies.<strategy_id>`.
+
+The unused `LLMEnrichmentSettings` model was removed with the orphan
+configuration. Historical DuckDB tables are not dropped by this settings
+cleanup; data/schema retirement requires its own migration and retention review.
+
+## Canonical risk-free rate
+
+`analytics.risk_free_rate` is the single application-level rate for option
+analytics and the legacy DuckDB compatibility path. The duplicate
+`market_data.risk_free_rate` model default was removed; consumers now read the
+analytics setting.
 
 ## Change rules
 
-- Add or update the typed field, canonical YAML entry, runtime propagation, validation tests and documentation together.
-- Preserve fail-closed safety constraints; configuration must not enable live order execution in the current project milestone.
-- Never put credentials in YAML or commit a real .env.
+- Update typed model, canonical YAML, runtime propagation, tests and this
+ document together.
+- Preserve fail-closed safety constraints. Live order execution remains
+  prohibited in this milestone.
+- Never put credentials in YAML or commit a real `.env`.
