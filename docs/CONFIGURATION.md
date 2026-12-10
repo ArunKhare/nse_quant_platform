@@ -215,7 +215,11 @@ names; an explicit CLI value takes precedence over the configured polling cadenc
 | historical_day_chunk_days | 2000 | 1–2,000 days per daily historical request |
 | candle_poll_seconds | 60 | 30–3,600 seconds for live 1-minute poll cadence and close grace |
 
-The kite_stream --candle-poll-seconds argument is an explicit runtime
+The Kite provider enforces the configured historical chunk limit and shared
+minimum start-to-start request interval inside `get_historical_candles`, so
+scripts and runtime callers cannot bypass those controls by requesting a larger
+range. Daily Bronze capture and explicit backfill scripts also partition their
+work using the same typed chunk settings. The kite_stream --candle-poll-seconds argument is an explicit runtime
 override; when omitted, the typed configuration value is used. These settings
 control acquisition load and request partitioning only. They do not alter
 candle validation, source provenance, publication status, evidence readiness,
