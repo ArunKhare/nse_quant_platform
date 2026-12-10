@@ -172,8 +172,10 @@ analytics setting.
 `market_data.acquisition.max_in_flight_requests` is the shared concurrency
 ceiling for synchronous provider data request/response calls. It defaults to 1 and
 is bounded from 1 through 16. The shared `ProviderRequestLimiter` is wired
-into Kite instrument, quote and historical-data REST calls; authentication
-requests remain governed by the separate Kite authentication timeout. Additional
+into Kite instrument, quote and historical-data REST calls, India VIX instrument
+and quote calls, NSE contract-master downloads, RBI reference downloads and
+Kite matched-futures reference calls; authentication requests remain governed
+by the separate Kite authentication timeout. Additional
 provider adapters must use the same
 contract rather than introducing independent global concurrency settings. The first
 adapter binds the process-wide limit; a later adapter with a conflicting value
@@ -226,7 +228,7 @@ from canonical 1-minute inputs according to the existing resampling contract.
 freshness controls. RBI archive/result/notice requests use the configured HTTP
 timeout; NSE's exact-session F&O contract-master download uses its own timeout;
 and the Kite matched-futures forward adapter uses its configured maximum quote
-age. RBI, NSE and Kite reference REST calls share the process-wide
+age. India VIX, RBI, NSE and Kite reference REST calls share the process-wide
 `ProviderRequestLimiter` configured under `market_data.acquisition`. The
 reference adapters do not create independent concurrency pools. Provider
 selection, source authority, expiry/session semantics and the existing
