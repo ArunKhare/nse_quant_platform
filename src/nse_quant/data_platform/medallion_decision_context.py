@@ -414,7 +414,7 @@ def _option_chain_feature_member(
                 "source_label",
             )
         )
-        or not str(bronze.get("source_label", "")).startswith("kite_live_option_chain:")
+        or not str(bronze.get("source_label", "")).startswith("kite_live_option_stream:")
     ):
         raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_CONTEXT_INVALID")
     try:
