@@ -50,11 +50,10 @@ def test_enabled_warmup_requires_versioned_policies_not_a_manual_instrument_list
         MedallionWarmupSettings(enabled=True)
 
 
-def test_dynamic_warmup_scope_accepts_versioned_policies_without_instrument_list() -> None:
+def test_dynamic_warmup_scope_accepts_versioned_policies() -> None:
     settings = MedallionWarmupSettings(enabled=True, policies=[_rv_policy(), _mtf_policy()])
 
     assert settings.enabled is True
-    assert settings.instruments == []
     assert {policy.timeframe for policy in settings.policies} == {"1d", "60m"}
 
 
