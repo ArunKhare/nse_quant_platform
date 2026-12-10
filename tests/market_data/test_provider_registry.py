@@ -11,7 +11,7 @@ import pytest
 from nse_quant.core.models import ChainSnapshot
 from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
-from nse_quant.market_data.acquisition import ProviderRequestLimiter
+from nse_quant.market_data.acquisition import ProviderRequestLimiter, get_shared_provider_request_limiter
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     HistoricalCandleProvider,
@@ -314,3 +314,9 @@ def test_provider_request_limiter_admits_request_context() -> None:
         assert limiter.max_in_flight_requests == 1
     with limiter:
         assert limiter.max_in_flight_requests == 1
+
+
+
+def test_provider_adapters_reuse_one_process_wide_request_limiter() -> None:
+    limiter = get_shared_provider_request_limiter(1)
+    assert get_shared_provider_request_limiter(1) is limiter
