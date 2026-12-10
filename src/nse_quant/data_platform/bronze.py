@@ -14,9 +14,13 @@ from nse_quant.core.settings import get_settings
 
 
 def configured_bronze_max_payload_bytes() -> int:
-    """Return the configured Bronze payload limit; safety floor remains enforced."""
-    configured = get_settings().medallion.bronze.max_payload_bytes
-    return max(configured, 1)
+    """Return the configured per-event Bronze payload limit."""
+    return get_settings().medallion.bronze.max_payload_bytes
+
+
+def configured_bronze_max_batch_payload_bytes() -> int:
+    """Return the configured aggregate payload budget for one Bronze batch."""
+    return get_settings().medallion.bronze.max_batch_payload_bytes
 
 
 def sha256(payload: bytes) -> str:
@@ -237,9 +241,12 @@ class BronzeEventStore:
         job_id: str,
         max_events: int = 10_000,
         max_payload_bytes: int | None = None,
+        max_batch_payload_bytes: int | None = None,
     ) -> BronzeReceipt:
         if max_payload_bytes is None:
             max_payload_bytes = configured_bronze_max_payload_bytes()
+        if max_batch_payload_bytes is None:
+            max_batch_payload_bytes = configured_bronze_max_batch_payload_bytes()
 
         if not isinstance(events, tuple) or not events or len(events) > max_events:
             raise ValueError("Use a nonempty bounded immutable event batch")
@@ -247,9 +254,19 @@ class BronzeEventStore:
             raise ValueError("Batch and audit job identity are required")
         if not isinstance(input_artifact, bytes) or len(input_artifact) > 16_777_216:
             raise ValueError("Use an exact input artifact of at most 16 MiB")
+        if type(max_payload_bytes) is not int or max_payload_bytes < 1:
+            raise ValueError("Per-event Bronze payload limit must be a positive integer")
+        if type(max_batch_payload_bytes) is not int or max_batch_payload_bytes < 1:
+            raise ValueError("Aggregate Bronze batch payload limit must be a positive integer")
         input_file_hash = sha256(input_artifact)
         if any(len(event.payload) > max_payload_bytes for event in events):
-            raise ValueError("Payload exceeds configured capture limit")
+            raise ValueError("Payload exceeds configured per-event capture limit")
+        aggregate_payload_bytes = len(input_artifact) + sum(len(event.payload) for event in events)
+        if aggregate_payload_bytes > max_batch_payload_bytes:
+            raise ValueError(
+                "Bronze batch payload exceeds configured aggregate limit "
+                f"({aggregate_payload_bytes} > {max_batch_payload_bytes} bytes)"
+            )
         fingerprint = sha256(
             _json(
                 {
