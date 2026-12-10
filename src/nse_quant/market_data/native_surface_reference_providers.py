@@ -219,8 +219,10 @@ class KiteMatchedFuturesForwardProvider:
         request_limiter: ProviderRequestLimiter | None = None,
     ) -> None:
         settings = get_settings()
-        effective_max_quote_age = max_quote_age or timedelta(
-            seconds=settings.market_data.reference.kite_forward_max_quote_age_seconds
+        effective_max_quote_age = (
+            timedelta(seconds=settings.market_data.reference.kite_forward_max_quote_age_seconds)
+            if max_quote_age is None
+            else max_quote_age
         )
         if effective_max_quote_age <= timedelta(0):
             raise ValueError("KITE_FORWARD_MAX_QUOTE_AGE_INVALID")
