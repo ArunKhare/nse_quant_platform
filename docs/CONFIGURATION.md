@@ -47,7 +47,7 @@ The supported flat `.env` keys are owned by `KiteSecrets`:
 | `KITE_REDIRECT_URI` | `Settings.secrets` | Manual callback listener port |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | `Settings.secrets` | Telegram notifier |
 
-The notifier and Kite authentication code consume these typed secret values;
+The `KiteSecrets` namespace also rejects unknown keys. Unrelated entries in a shared `.env` are filtered before credential validation; they are not silently treated as supported settings. The notifier and Kite authentication code consume these typed secret values;
 they must not independently parse `.env`. Secret fields are excluded from
 settings representations to prevent accidental disclosure in logs.
 
