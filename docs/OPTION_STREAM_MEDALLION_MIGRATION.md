@@ -157,10 +157,15 @@ The owner never treats a filename alone as proof of completion and never
 silently overwrites a prior segment identity.
 
 The journal's sealed-session verification remains mandatory before receipt
-reuse. This optimization does not delete or compact source journals, weaken
-source checksum/acknowledgement validation, resolve pre-existing conflicting
-event variants, or authorize journal retirement. Bronze conflict variants
-continue to block downstream normalization until independently reconciled.
+reuse. For a previously receipted segment, verification rechecks the sealed
+file checksum and the exact acknowledgement bytes against their preserved
+content-addressed manifests, then skips repeated per-row JSONL decoding. Any
+segment without a complete trusted receipt, or any session whose acknowledgement
+evidence is not preserved, follows the full row-by-row validation path. This
+optimization does not delete or compact source journals, weaken source
+checksum/acknowledgement validation, resolve pre-existing conflicting event
+variants, or authorize journal retirement. Bronze conflict variants continue
+to block downstream normalization until independently reconciled.
 
 ## Target live capture route
 
