@@ -15,11 +15,11 @@ import json
 import os
 import queue
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from collections.abc import Callable
 from threading import Event, Lock, Thread
 from typing import Any, BinaryIO
 
