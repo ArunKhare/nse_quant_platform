@@ -80,6 +80,9 @@ notifier:
     message_length_limit: 4096
 
 market_data:
+  acquisition:
+    # Shared admission cap; serial by default until acquisition load QA approves otherwise.
+    max_in_flight_requests: 1
   kite:
     historical_request_min_interval_seconds: 0.34
     historical_1m_chunk_days: 60
