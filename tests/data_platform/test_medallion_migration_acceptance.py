@@ -67,10 +67,9 @@ def _complete_inventory(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Path]
 
 
 def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
-    bronze_families = (
-        "option_stream_live_bronze",
-        "option_stream_historical_bronze",
-    )
+    # The historical option stream is a logical SQL source inside the
+    # legacy database, not a native Bronze sidecar.
+    bronze_families = ("option_stream_live_bronze",)
     return {
         "schema_version": "medallion-source-family-reconciliation@1",
         "status": "PASS",
