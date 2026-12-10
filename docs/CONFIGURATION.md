@@ -65,7 +65,7 @@ in the untracked local `.env`; never copy actual values into the example.
 | `NSE_QUANT_SETTINGS` | Select settings YAML | Used only when no explicit path is passed to `load_settings`. |
 | `TRADING_DATA_ROOT` | Relocate data roots | Rebases Medallion layer roots and the Parquet root; the legacy monolithic DB path is deliberately not rebased. |
 | `NSE_INDIA_VIX_HISTORY_CSV` | Optional historical India VIX CSV | Parsed into typed `Settings.india_vix_history_csv` and passed to the Medallion owner. |
-| `MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS` | Segment preparation concurrency | Overrides YAML and is validated as an integer from 1 through 8. |
+| `MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS` | Segment preparation concurrency | Overrides YAML and is validated as an integer from 1 through 8. |\n| `MARKET_DATA__ACQUISITION__MAX_IN_FLIGHT_REQUESTS` | Shared provider request admission | Overrides YAML and is validated from 1 through 16; default is serial (1). |
 
 ## Native-surface Quack endpoint
 
