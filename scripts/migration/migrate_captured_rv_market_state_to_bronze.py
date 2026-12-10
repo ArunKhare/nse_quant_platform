@@ -87,6 +87,15 @@ def _resolve_inside(root: Path, value: object, field: str) -> Path:
     return resolved
 
 
+def _cached_file_hash(
+    path: Path,
+    cache: dict[Path, tuple[str, int, int]],
+) -> tuple[str, int, int]:
+    if path not in cache:
+        cache[path] = _sha256_file(path)
+    return cache[path]
+
+
 def _verify_history_manifest(
     root: Path,
     snapshot: dict[str, Any],
@@ -104,12 +113,13 @@ def _verify_history_manifest(
     expected = reference.get("sha256") or reference.get("manifest_sha256")
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError("CAPTURED_RV_HISTORY_MANIFEST_HASH_MISSING")
-    actual, _size, _mtime = hash_cache.setdefault(
-        manifest_path, _sha256_file(manifest_path)
-    )
+    actual, _size, _mtime = _cached_file_hash(manifest_path, hash_cache)
     if actual != expected.lower():
         raise ValueError("CAPTURED_RV_HISTORY_MANIFEST_HASH_MISMATCH")
-    manifest = _read_json(manifest_path.read_bytes())
+    manifest_raw = manifest_path.read_bytes()
+    if _sha256(manifest_raw) != actual:
+        raise ValueError("CAPTURED_RV_HISTORY_MANIFEST_CHANGED_AFTER_HASH")
+    manifest = _read_json(manifest_raw)
     datasets = manifest.get("datasets")
     if not isinstance(datasets, dict):
         raise ValueError("CAPTURED_RV_HISTORY_DATASETS_MISSING")
@@ -129,8 +139,8 @@ def _verify_history_manifest(
         )
         if not isinstance(expected_file_hash, str) or len(expected_file_hash) != 64:
             raise ValueError("CAPTURED_RV_PARQUET_HASH_MISSING")
-        actual_file_hash, _size, _mtime = hash_cache.setdefault(
-            artifact_path, _sha256_file(artifact_path)
+        actual_file_hash, _size, _mtime = _cached_file_hash(
+            artifact_path, hash_cache
         )
         if actual_file_hash != expected_file_hash.lower():
             raise ValueError("CAPTURED_RV_PARQUET_HASH_MISMATCH")
