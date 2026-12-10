@@ -110,6 +110,7 @@ def _assert_inventory_reconciliation_consistent(
         if family.startswith("option_stream_")
         and family.endswith("_bronze")
         and item.get("status") == "INSPECTED"
+        and item.get("source_role", "NATIVE_BRONZE_DATABASE") == "NATIVE_BRONZE_DATABASE"
     }
     reconciled_bronze_paths = {
         str(Path(str(item["path"])).resolve())
