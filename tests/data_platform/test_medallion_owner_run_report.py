@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from nse_quant.data_platform.medallion_owner_run_report import (
     build_run_summary,
@@ -10,7 +11,7 @@ from nse_quant.data_platform.medallion_owner_run_report import (
 )
 
 
-def _summary(outcomes: list[dict[str, object]]) -> dict[str, object]:
+def _summary(outcomes: list[dict[str, object]]) -> dict[str, Any]:
     started = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
     return build_run_summary(
         run_id="20261210T100000000000Z-ab12cd34",
