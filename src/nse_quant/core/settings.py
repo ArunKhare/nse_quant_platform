@@ -734,21 +734,6 @@ class MedallionExpansionSettings(StrictSettingsModel):
     spreads_enabled: bool = False
     multi_leg_strategies_enabled: bool = False
 
-class MedallionWarmupInstrumentSettings(StrictSettingsModel):
-    """Explicit NSE instrument scope for Medallion analytics warmup."""
-
-    symbol: str
-    instrument_token: int = Field(gt=0, strict=True)
-
-    @field_validator("symbol")
-    @classmethod
-    def validate_symbol(cls, value: str) -> str:
-        if not value or value != value.strip() or any(char.isspace() for char in value):
-            raise ValueError("medallion.warmup instrument symbols must be non-empty and contain no whitespace")
-        if value != value.upper():
-            raise ValueError("medallion.warmup instrument symbols must be uppercase canonical symbols")
-        return value
-
 class MedallionWarmupPolicySettings(StrictSettingsModel):
     """Immutable, explicitly versioned requirements for one analytics family/timeframe."""
 
@@ -797,17 +782,10 @@ class MedallionWarmupSettings(StrictSettingsModel):
     evaluation_interval_seconds: int = Field(default=60, ge=1, strict=True)
     max_instruments_per_cycle: int = Field(default=5, ge=1, le=1000, strict=True)
     # Legacy compatibility only: runtime scope is discovered from Medallion Silver.
-    instruments: list[MedallionWarmupInstrumentSettings] = Field(default_factory=list)
     policies: list[MedallionWarmupPolicySettings] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_registry(self) -> Self:
-        symbols = [item.symbol for item in self.instruments]
-        tokens = [item.instrument_token for item in self.instruments]
-        if len(symbols) != len(set(symbols)):
-            raise ValueError("medallion.warmup instruments must not contain duplicate symbols")
-        if len(tokens) != len(set(tokens)):
-            raise ValueError("medallion.warmup instruments must not contain duplicate instrument tokens")
         policy_ids = [item.policy_id for item in self.policies]
         policy_scopes = [(item.analytics_family, item.timeframe) for item in self.policies]
         if len(policy_ids) != len(set(policy_ids)):
