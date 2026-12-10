@@ -44,3 +44,13 @@ This file defines the wiring standard. Repository-wide completion is incremental
 - Add or update the typed field, canonical YAML entry, runtime propagation, validation tests and documentation together.
 - Preserve fail-closed safety constraints; configuration must not enable live order execution in the current project milestone.
 - Never put credentials in YAML or commit a real .env.
+
+
+## Production opt-in readiness
+
+The five optional runtime capabilities and their separate implementation,
+integration, operational-acceptance and enablement-authorization states are
+tracked in [PRODUCTION_OPT_IN_READINESS_REGISTER.md](PRODUCTION_OPT_IN_READINESS_REGISTER.md).
+Do not infer readiness from a YAML value or a passing unit test. The register
+is an evidence index; this configuration document remains authoritative for
+the settings wiring contract.
