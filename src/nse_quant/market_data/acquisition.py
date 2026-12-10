@@ -6,7 +6,6 @@ from collections.abc import Callable
 from threading import BoundedSemaphore, Lock
 from time import monotonic, sleep
 
-
 class ProviderRequestLimiter:
     """Bound simultaneous request/response operations across provider adapters in one process.
 
@@ -27,10 +26,8 @@ class ProviderRequestLimiter:
     def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
         self._semaphore.release()
 
-
 _shared_limiter_lock = Lock()
 _shared_limiter: ProviderRequestLimiter | None = None
-
 
 def get_shared_provider_request_limiter(
     max_in_flight_requests: int = 1,
@@ -43,8 +40,6 @@ def get_shared_provider_request_limiter(
         elif _shared_limiter.max_in_flight_requests != max_in_flight_requests:
             raise ValueError("provider_request_limiter_configuration_conflict")
         return _shared_limiter
-
-
 
 class KiteHistoricalRequestPacer:
     """Serialize historical request starts at a configured minimum interval."""
@@ -77,10 +72,8 @@ class KiteHistoricalRequestPacer:
                 self._sleep(delay)
             self._next_allowed_at = self._clock() + self.min_interval_seconds
 
-
 _shared_kite_pacer_lock = Lock()
 _shared_kite_pacer: KiteHistoricalRequestPacer | None = None
-
 
 def get_shared_kite_historical_request_pacer(
     min_interval_seconds: float = 0.34,
