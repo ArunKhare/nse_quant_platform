@@ -59,12 +59,13 @@ def chunk_bounds(
 
     chunks: list[tuple[datetime, datetime]] = []
     cursor = start
+    end_exclusive = end + timedelta(microseconds=1)
     step = timedelta(days=max_days)
 
-    while cursor < end:
-        chunk_end = min(cursor + step, end)
-        chunks.append((cursor, chunk_end))
-        cursor = chunk_end
+    while cursor < end_exclusive:
+        chunk_end_exclusive = min(cursor + step, end_exclusive)
+        chunks.append((cursor, chunk_end_exclusive - timedelta(microseconds=1)))
+        cursor = chunk_end_exclusive
 
     return chunks
 
