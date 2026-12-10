@@ -90,6 +90,8 @@ were removed rather than retained as misleading knobs:
 - `notifier.researchalerts` — corrected to `notifier.research_alerts`.
 - Obsolete `strategy` singular example structure — replaced with
   `strategies.<strategy_id>`.
+- `medallion.warmup.instruments` — removed; the warmup instrument scope is
+  discovered from the audited Silver registry, not manually configured.
 
 The unused `LLMEnrichmentSettings` model was removed with the orphan
 configuration. Historical DuckDB tables are not dropped by this settings
