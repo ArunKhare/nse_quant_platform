@@ -364,6 +364,7 @@ def test_unknown_top_level_yaml_keys_are_rejected() -> None:
         {"market_data": {"india_vix": {"max_age_second": 300}}},
         {"evidence": {"plugins": {"technical_indicators": {"histroy_limit": 6000}}}},
         {"medallion": {"bronze": {"max_payload_byte": 1024}}},
+        {"secrets": {"unowned_credential": "must-not-be-accepted"}},
         {
             "strategies": {
                 "iron_condor_monitor": {
