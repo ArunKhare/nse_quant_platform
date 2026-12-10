@@ -56,8 +56,6 @@ risk:
   min_volume: 500
 
 exits:
-  theta_decay_target_pct: 50
-  iv_collapse_pct: 20
   data_quality_max_age_seconds: 30
   expected_move_violation_buffer: 1.25
 
@@ -162,8 +160,6 @@ strategies:
     exits:
       profit_target_pct: 50
       stop_loss_credit_multiple: 2.0
-      theta_decay_target_pct: 50
-      iv_collapse_pct: 20
       data_quality_max_age_seconds: 30
       expected_move_violation_buffer: 1.25
 
