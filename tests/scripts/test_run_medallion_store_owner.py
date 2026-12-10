@@ -35,12 +35,17 @@ def test_owner_once_writes_console_output_to_rotating_log(
     captured = capsys.readouterr()
     assert result == 0
     assert '"event": "OWNER_STARTING"' in captured.out
-    assert '"status": "COMPLETE"' in captured.out
+    assert '"status": "SUCCESS"' in captured.out
     assert '"event": "OWNER_EXITING"' in captured.out
     log_text = log_path.read_text(encoding="utf-8")
     assert '"event": "OWNER_STARTING"' in log_text
     assert '"status": "NOOP"' in log_text
     assert '"event": "OWNER_EXITING"' in log_text
+    report_files = list((tmp_path / "reports" / "medallion" / "owner-runs").glob("*/summary.*"))
+    assert {path.name for path in report_files} == {"summary.json", "summary.md"}
+    summary = json.loads((report_files[0].parent / "summary.json").read_text(encoding="utf-8"))
+    assert summary["status"] == "SUCCESS"
+    assert summary["status_counts"] == {"NOOP": 1}
 
 
 def test_owner_log_path_is_explicitly_reported(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -86,3 +91,8 @@ def test_owner_persists_failure_reason_and_traceback(
     assert "Traceback (most recent call last)" in log_text
     assert "OWNER_EXITING" in log_text
     assert "injected ingestion failure" in captured.err
+    reports = list((tmp_path / "reports" / "medallion" / "owner-runs").glob("*/summary.json"))
+    assert len(reports) == 1
+    summary = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert summary["status"] == "FAILED"
+    assert summary["error"]["type"] == "RuntimeError"
