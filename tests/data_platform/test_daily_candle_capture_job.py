@@ -47,6 +47,7 @@ def test_daily_capture_splits_large_backfill_into_non_overlapping_inclusive_wind
         symbol="NIFTY",
         start_date=date(2026, 1, 1),
         end_date=date(2026, 4, 1),
+        max_request_days=60,
     )
 
     assert len(batches) == 2

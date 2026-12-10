@@ -112,14 +112,8 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     database = tmp_path / "medallion.duckdb"
     with duckdb.connect(str(database)) as conn:
         conn.execute("CREATE SCHEMA silver")
-        conn.execute(
-            "CREATE TABLE silver.option_stream_observations "
-            "(event_ts TIMESTAMP, observation_id VARCHAR)"
-        )
-        conn.execute(
-            "INSERT INTO silver.option_stream_observations "
-            "VALUES ('2026-12-04 10:00:00', 'observation-1')"
-        )
+        conn.execute("CREATE TABLE silver.option_stream_observations (event_ts TIMESTAMP, observation_id VARCHAR)")
+        conn.execute("INSERT INTO silver.option_stream_observations VALUES ('2026-12-04 10:00:00', 'observation-1')")
 
     report = build_inventory(
         [
@@ -133,9 +127,7 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     assert report["source_scope_complete"] is False
     entries = {item["family"]: item for item in report["databases_and_roots"]}
     assert entries["option_stream_silver"]["status"] == "INSPECTED"
-    assert entries["option_stream_silver"]["storage_layout"] == (
-        "SHARED_UNIFIED_MEDALLION_DATABASE"
-    )
+    assert entries["option_stream_silver"]["storage_layout"] == ("SHARED_UNIFIED_MEDALLION_DATABASE")
     assert entries["option_stream_silver"]["physical_store_families"] == [
         "black76_gold",
         "option_stream_silver",
@@ -143,6 +135,7 @@ def test_inventory_identifies_logical_families_sharing_unified_medallion_store(
     assert entries["option_stream_silver"]["file_sha256"] == entries["black76_gold"]["file_sha256"]
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
+
 
 def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     tmp_path: Path,
@@ -181,6 +174,7 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     assert roots == [
         ("kite_capture_journal", journal_root),
         ("immutable_market_state_snapshots", market_state_root),
+        ("captured_rv", market_state_root / "snapshots"),
     ]
 
     report = build_inventory(
@@ -190,16 +184,8 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
                 family,
                 path,
                 {
-                    "owner": (
-                        "native_kite_capture"
-                        if family == "kite_capture_journal"
-                        else "kite_stream"
-                    ),
-                    "writer": (
-                        "kite_capture_cli"
-                        if family == "kite_capture_journal"
-                        else "kite_stream"
-                    ),
+                    "owner": ("native_kite_capture" if family == "kite_capture_journal" else "kite_stream"),
+                    "writer": ("kite_capture_cli" if family == "kite_capture_journal" else "kite_stream"),
                     "readers": (
                         ["medallion_capture_consumer"]
                         if family == "kite_capture_journal"
@@ -222,13 +208,15 @@ def test_configured_capture_journal_root_is_inventoried_from_medallion_settings(
     market_state_entry = entries["immutable_market_state_snapshots"]
     assert market_state_entry["status"] == "INSPECTED"
     assert market_state_entry["file_count"] == 2
-    assert {
-        item["relative_path"] for item in market_state_entry["files"]
-    } == {"latest.json", "snapshots/snapshot-001.json"}
+    assert {item["relative_path"] for item in market_state_entry["files"]} == {
+        "latest.json",
+        "snapshots/snapshot-001.json",
+    }
     assert report["migration_authorization"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
+
 
 def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     tmp_path: Path,
@@ -239,10 +227,7 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
             "CREATE TABLE main.daily_rv_observations "
             "(symbol VARCHAR, trading_date DATE, rv DOUBLE, observation_count BIGINT)"
         )
-        conn.execute(
-            "INSERT INTO main.daily_rv_observations "
-            "VALUES ('NIFTY', DATE '2026-11-30', 0.12, 375)"
-        )
+        conn.execute("INSERT INTO main.daily_rv_observations VALUES ('NIFTY', DATE '2026-11-30', 0.12, 375)")
         conn.execute(
             "CREATE TABLE main.underlying_iv_observations "
             "(ts TIMESTAMPTZ, underlying VARCHAR, expiry DATE, iv DOUBLE, "
@@ -253,13 +238,9 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
             "VALUES (TIMESTAMPTZ '2026-11-30 10:00:00+00', 'NIFTY', "
             "DATE '2026-12-31', 0.14, 24000.0, 'legacy')"
         )
+        conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)")
         conn.execute(
-            "CREATE TABLE main.option_stream "
-            "(run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)"
-        )
-        conn.execute(
-            "CREATE TABLE main.spot_candles "
-            "(instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
+            "CREATE TABLE main.spot_candles (instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
         )
 
     report = build_inventory(
@@ -269,18 +250,14 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     )
 
     legacy = report["databases_and_roots"][0]
-    contracts = {
-        item["family"]: item for item in legacy["legacy_source_contracts"]
-    }
+    contracts = {item["family"]: item for item in legacy["legacy_source_contracts"]}
     option_stream = contracts["legacy_option_stream_sql_source"]
     assert option_stream["source_table"] == "main.option_stream"
     assert option_stream["source_table_status"] == "INSPECTED"
     assert option_stream["source_tables_observed"][0]["row_count"] == 0
     assert option_stream["payload_format"] == "legacy-option-stream-snapshot@1"
     assert option_stream["origin_kind"] == "historical_import"
-    assert option_stream["calculated_fields_policy"] == (
-        "RETAINED_AUDIT_ONLY_RECOMPUTE_IN_MEDALLION"
-    )
+    assert option_stream["calculated_fields_policy"] == ("RETAINED_AUDIT_ONLY_RECOMPUTE_IN_MEDALLION")
 
     spot_candles = contracts["legacy_spot_candles_sql_source"]
     assert spot_candles["source_table"] == "main.spot_candles"
@@ -324,3 +301,47 @@ def test_captured_rv_negative_source_finding_does_not_satisfy_required_family() 
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
+
+
+def test_inventory_scopes_legacy_logical_families_to_their_source_tables(tmp_path: Path) -> None:
+    database = tmp_path / "legacy.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ)")
+        conn.execute("INSERT INTO main.option_stream VALUES ('r1', TIMESTAMPTZ '2026-12-01 10:00:00+00')")
+        conn.execute("CREATE TABLE main.daily_rv_observations (symbol VARCHAR, rv DOUBLE)")
+        conn.execute("INSERT INTO main.daily_rv_observations VALUES ('NIFTY', 0.12)")
+        conn.execute("CREATE TABLE main.underlying_iv_observations (symbol VARCHAR, iv DOUBLE)")
+        conn.execute("INSERT INTO main.underlying_iv_observations VALUES ('NIFTY', 0.14)")
+    metadata = {
+        "owner": "legacy_market_data_owner",
+        "writer": "legacy_market_data_writer",
+        "readers": ["migration_inventory"],
+        "writer_lock_status": "NOT_HELD",
+    }
+    families = [
+        "option_stream_historical_bronze",
+        "legacy_daily_rv_bronze",
+        "legacy_daily_rv_observations_bronze",
+        "legacy_underlying_iv_observations_bronze",
+    ]
+    report = build_inventory(
+        [(family, database, metadata) for family in families],
+        [],
+        tuple(families),
+    )
+    entries = {item["family"]: item for item in report["databases_and_roots"]}
+    assert report["source_scope_complete"] is True
+    assert entries["option_stream_historical_bronze"]["source_role"] == "LEGACY_SQL_SOURCE_NOT_BRONZE"
+    assert entries["option_stream_historical_bronze"]["source_table_scope"] == "main.option_stream"
+    assert [item["table"] for item in entries["option_stream_historical_bronze"]["tables"]] == ["option_stream"]
+    assert [item["table"] for item in entries["legacy_daily_rv_bronze"]["tables"]] == ["daily_rv_observations"]
+    assert [item["table"] for item in entries["legacy_daily_rv_observations_bronze"]["tables"]] == [
+        "daily_rv_observations"
+    ]
+    assert [item["table"] for item in entries["legacy_underlying_iv_observations_bronze"]["tables"]] == [
+        "underlying_iv_observations"
+    ]
+    assert all(item["storage_layout"] == "LOGICAL_TABLE_ALIAS" for item in entries.values())
+    assert len({item["file_sha256"] for item in entries.values()}) == 1
+    assert report["writer_cutover_authorized"] is False
+    assert report["sidecar_retirement_authorized"] is False

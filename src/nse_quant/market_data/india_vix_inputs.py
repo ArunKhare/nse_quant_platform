@@ -15,6 +15,11 @@ from datetime import UTC, datetime, time
 from typing import Any, Literal
 
 from nse_quant.core.constants import IST
+from nse_quant.core.settings import get_settings
+from nse_quant.market_data.acquisition import (
+    ProviderRequestLimiter,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 
 VERSION = "kite_india_vix_observation_v1"
@@ -68,7 +73,13 @@ class KiteIndiaVixProvider:
     """Resolve one NSE index by supplied configuration; never hard-code a token."""
 
     def __init__(
-        self, kite: Any, *, quote_key: str, tradingsymbol: str, clock: Callable[[], datetime] | None = None
+        self,
+        kite: Any,
+        *,
+        quote_key: str,
+        tradingsymbol: str,
+        clock: Callable[[], datetime] | None = None,
+        request_limiter: ProviderRequestLimiter | None = None,
     ) -> None:
         if quote_key != "NSE:INDIA VIX" or tradingsymbol != "INDIA VIX":
             raise ValueError("consistent_nse_index_configuration_required")
@@ -76,9 +87,14 @@ class KiteIndiaVixProvider:
         self.quote_key = quote_key
         self.tradingsymbol = tradingsymbol
         self.clock = clock or (lambda: datetime.now(UTC))
+        settings = get_settings()
+        self._request_limiter = request_limiter or get_shared_provider_request_limiter(
+            settings.market_data.acquisition.max_in_flight_requests
+        )
 
     def capture(self) -> RawVixCapture:
-        instruments = self.kite.instruments("NSE")
+        with self._request_limiter:
+            instruments = self.kite.instruments("NSE")
         matches = [
             row
             for row in instruments
@@ -95,7 +111,8 @@ class KiteIndiaVixProvider:
             matches[0], sort_keys=True, separators=(",", ":"), default=_json_default, allow_nan=False
         )
         requested = _aware(self.clock())
-        response = self.kite.quote([self.quote_key])
+        with self._request_limiter:
+            response = self.kite.quote([self.quote_key])
         received = _aware(self.clock())
         if received < requested:
             raise ValueError("capture_clock_moved_backwards")

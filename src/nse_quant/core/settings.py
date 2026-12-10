@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Self
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from nse_quant.core.evidence import EvidenceMode
@@ -21,24 +21,30 @@ from nse_quant.core.s2_input_settings import IndiaVixInputSettings
 CONFIG_DIR = Path("config")
 SETTINGS_YAML = CONFIG_DIR / "settings.yaml"
 
-class SafetySettings(BaseModel):
+
+class StrictSettingsModel(BaseModel):
+    """Base for YAML-backed models: reject unknown configuration keys."""
+
+    model_config = ConfigDict(extra="forbid")
+
+class SafetySettings(StrictSettingsModel):
     dry_run: bool = True
     trading_enabled: bool = False
     paper_trading: bool = True
     allowed_strategies: list[str] = Field(default_factory=lambda: ["iron_condor_monitor"])
 
-class UniverseSettings(BaseModel):
+class UniverseSettings(StrictSettingsModel):
     underlying: str = "NIFTY"
     strikes_per_side: int = 10
 
-class RuntimeSettings(BaseModel):
+class RuntimeSettings(StrictSettingsModel):
     stale_seconds: float = 300.0
     loop_interval_seconds: int = 15
     market_closed_wait_seconds: int = 60
     enforce_market_hours: bool = True
     allow_out_of_hours_testing: bool = False
 
-class StorageSettings(BaseModel):
+class StorageSettings(StrictSettingsModel):
     # Transitional legacy monolithic DB path. New operational writers must use
     # the charter-owned named-store factories instead.
     db_path: Path = Path("data/nse_quant.duckdb")
@@ -48,7 +54,7 @@ class StorageSettings(BaseModel):
     db_memory_limit: str = "512MB"
     db_threads: int = 2
 
-class DecisionEventTransportSettings(BaseModel):
+class DecisionEventTransportSettings(StrictSettingsModel):
     """Authenticated loopback TCP event channel shared by capture and paper processes."""
 
     enabled: bool = False
@@ -77,7 +83,7 @@ class DecisionEventTransportSettings(BaseModel):
             raise ValueError("decision_event_transport_enabled_requires_DECISION_EVENT_TRANSPORT__TOKEN")
         return self
 
-class QuackSettings(BaseModel):
+class QuackSettings(StrictSettingsModel):
     """Optional, loopback-only Quack transport for immutable market-state snapshots."""
 
     enabled: bool = False
@@ -107,7 +113,7 @@ class QuackSettings(BaseModel):
             raise ValueError("quack_enabled_requires_QUACK__TOKEN")
         return self
 
-class NativeSurfaceQuackSettings(BaseModel):
+class NativeSurfaceQuackSettings(StrictSettingsModel):
     """Authenticated loopback transport for the owner-published native IV30 receipt."""
 
     enabled: bool = False
@@ -137,7 +143,7 @@ class NativeSurfaceQuackSettings(BaseModel):
             raise ValueError("native_surface_quack_enabled_requires_NATIVE_SURFACE_QUACK__TOKEN")
         return self
 
-class NativeIV30Settings(BaseModel):
+class NativeIV30Settings(StrictSettingsModel):
     """Exact immutable native Black-76 surface pin used by the VRP hard gate."""
 
     observation_id: str | None = None
@@ -156,7 +162,7 @@ class NativeIV30Settings(BaseModel):
             raise ValueError("native_iv30_observation_id_and_expected_sha256_must_be_configured_together")
         return self
 
-class AnalyticsSettings(BaseModel):
+class AnalyticsSettings(StrictSettingsModel):
     risk_free_rate: float = 0.07
     rv_window: int = 20
     iv_history_limit: int = 250
@@ -196,29 +202,26 @@ class AnalyticsSettings(BaseModel):
 
         return self
 
-class RegimePolicySettings(BaseModel):
+class RegimePolicySettings(StrictSettingsModel):
     allowed_regimes: list[str] = Field(default_factory=list)
     blocked_regimes: list[str] = Field(default_factory=list)
     require_iv_rank_available: bool = True
 
-class StrategyRiskSettings(BaseModel):
+class StrategyRiskSettings(StrictSettingsModel):
     max_lots_per_order: int = 2
     max_open_positions: int = 1
     max_daily_loss: float = 25_000
     max_notional_exposure: float = 2_000_000
     max_spread_pct: float = 0.03
 
-class StrategyExitSettings(BaseModel):
+class StrategyExitSettings(StrictSettingsModel):
     profit_target_pct: float = Field(default=50.0, gt=0, lt=100)
     stop_loss_credit_multiple: float = Field(default=2.0, ge=2.0, le=2.5)
     time_stop_days: int = Field(default=21, ge=1, le=45)
-    # Retained for config compatibility only; not Iron Condor exit triggers.
-    theta_decay_target_pct: float = 50.0
-    iv_collapse_pct: float = 20.0
     data_quality_max_age_seconds: int = 30
     expected_move_violation_buffer: float = 1.25
 
-class StrategyProfileSettings(BaseModel):
+class StrategyProfileSettings(StrictSettingsModel):
     enabled: bool = False
     strategy_type: str
     underlyings: list[str] = Field(default_factory=lambda: ["NIFTY"])
@@ -227,7 +230,7 @@ class StrategyProfileSettings(BaseModel):
     risk: StrategyRiskSettings = Field(default_factory=StrategyRiskSettings)
     exits: StrategyExitSettings = Field(default_factory=StrategyExitSettings)
 
-class StrategyTimingFilterSettings(BaseModel):
+class StrategyTimingFilterSettings(StrictSettingsModel):
     enabled: bool = True
     mode: EvidenceMode = EvidenceMode.OBSERVATION
     min_trend_strength: float = Field(default=0.0005, ge=0.0)
@@ -236,7 +239,7 @@ class StrategyTimingFilterSettings(BaseModel):
         min_length=1,
     )
 
-class StrategyVrpGateSettings(BaseModel):
+class StrategyVrpGateSettings(StrictSettingsModel):
     """Mandatory iron-condor variance-risk-premium entry gate (charter section 7).
 
     There is deliberately no ``enabled`` flag: a non-passing or unavailable VRP
@@ -261,7 +264,7 @@ STRATEGY_PROFILE_TYPES: dict[str, type[StrategyProfileSettings]] = {
     "iron_condor": IronCondorProfileSettings,
 }
 
-class RiskSettings(BaseModel):
+class RiskSettings(StrictSettingsModel):
     max_lots_per_order: int = 2
     max_open_positions: int = 3
     max_notional_exposure: float = 2_000_000
@@ -273,17 +276,14 @@ class RiskSettings(BaseModel):
     min_oi: int = 50_000
     min_volume: int = 500
 
-class ExitSettings(BaseModel):
+class ExitSettings(StrictSettingsModel):
     profit_target_pct: float = Field(default=50.0, gt=0, lt=100)
     stop_loss_credit_multiple: float = Field(default=2.0, ge=2.0, le=2.5)
     time_stop_days: int = Field(default=21, ge=1, le=45)
-    # Deprecated compatibility fields; IV contraction is not an IC exit signal.
-    theta_decay_target_pct: float = 50.0
-    iv_collapse_pct: float = 20.0
     data_quality_max_age_seconds: int = 30
     expected_move_violation_buffer: float = 1.25
 
-class EventRiskSettings(BaseModel):
+class EventRiskSettings(StrictSettingsModel):
     enabled: bool = False
     block_new_entries: bool = False
     lookahead_minutes: int = 0
@@ -291,7 +291,7 @@ class EventRiskSettings(BaseModel):
     blackout_minutes_after: int = 30
     high_impact_types: list[str] = Field(default_factory=lambda: ["RBI_POLICY", "FED_POLICY", "UNION_BUDGET"])
 
-class EventReactionSettings(BaseModel):
+class EventReactionSettings(StrictSettingsModel):
     enabled: bool = False
     observation_windows: list[int] = Field(
         default_factory=lambda: [5, 15, 30, 60],
@@ -308,31 +308,122 @@ class EventReactionSettings(BaseModel):
             raise ValueError("event reaction windows must not contain duplicates")
         return value
 
-class PaperExecutionSettings(BaseModel):
+class PaperExecutionSettings(StrictSettingsModel):
     fill_slippage_pct: float = 0.0
     allow_partial_fills: bool = False
 
-class ResearchAlertSettings(BaseModel):
+class ResearchAlertSettings(StrictSettingsModel):
     enabled: bool = False
     min_alert_severity: str = "ALERT"
 
-class TelegramNotifierSettings(BaseModel):
+class TelegramNotifierSettings(StrictSettingsModel):
     enabled: bool = True
     uri: str = "https://api.telegram.org/bot{token}/sendMessage"
     message_length_limit: int = 4096
 
-class NotifierSettings(BaseModel):
+class NotifierSettings(StrictSettingsModel):
     enabled: bool = True
     telegram: TelegramNotifierSettings = Field(default_factory=TelegramNotifierSettings)
     research_alerts: ResearchAlertSettings = Field(default_factory=ResearchAlertSettings)
 
-class CandleIntervalSettings(BaseModel):
+class CandleIntervalSettings(StrictSettingsModel):
     kite_interval: str
 
-class MarketDataSettings(BaseModel):
+class ProviderAcquisitionSettings(StrictSettingsModel):
+    """Vendor-neutral request admission policy; no provider-specific retry semantics."""
+
+    max_in_flight_requests: int = Field(default=1, ge=1, le=16, strict=True)
+
+    @field_validator("max_in_flight_requests", mode="before")
+    @classmethod
+    def parse_max_in_flight_requests(cls, value: object) -> object:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        if type(value) is not int:
+            raise ValueError("market_data.acquisition.max_in_flight_requests_must_be_an_integer")
+        return value
+
+
+class KiteAcquisitionSettings(StrictSettingsModel):
+    """Kite REST acquisition controls; provider-specific and never decision authority."""
+
+    historical_request_min_interval_seconds: float = Field(
+        default=0.34, ge=0.0, le=60.0, allow_inf_nan=False
+    )
+    historical_1m_chunk_days: int = Field(default=60, ge=1, le=60, strict=True)
+    historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
+    candle_poll_seconds: int = Field(default=60, ge=30, le=3600, strict=True)
+    authentication_timeout_seconds: int = Field(default=10, ge=1, le=120, strict=True)
+    websocket_connect_timeout_seconds: int = Field(default=30, ge=1, le=300, strict=True)
+    websocket_reconnect_max_tries: int = Field(default=50, ge=0, le=1000, strict=True)
+    websocket_reconnect_max_delay_seconds: int = Field(default=60, ge=1, le=300, strict=True)
+
+    @field_validator("historical_request_min_interval_seconds", mode="before")
+    @classmethod
+    def parse_request_interval(cls, value: object) -> object:
+        if isinstance(value, str):
+            try:
+                return float(value)
+            except ValueError as exc:
+                raise ValueError("kite historical request interval must be numeric") from exc
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("kite historical request interval must be numeric")
+        return float(value)
+
+    @field_validator(
+        "historical_1m_chunk_days",
+        "historical_day_chunk_days",
+        "candle_poll_seconds",
+        "authentication_timeout_seconds",
+        "websocket_connect_timeout_seconds",
+        "websocket_reconnect_max_tries",
+        "websocket_reconnect_max_delay_seconds",
+        mode="before",
+    )
+    @classmethod
+    def parse_integer_overrides(cls, value: object) -> object:
+        if type(value) is str:
+            if re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError(
+                    "kite acquisition integer settings must be canonical integer strings"
+                )
+            value = int(value)
+        if type(value) is not int:
+            raise ValueError("kite acquisition integer settings must be integers")
+        return value
+
+class ReferenceProviderAcquisitionSettings(StrictSettingsModel):
+    """Provider-specific reference-feed transport and freshness controls."""
+
+    rbi_http_timeout_seconds: int = Field(default=20, ge=1, le=120, strict=True)
+    nse_http_timeout_seconds: int = Field(default=20, ge=1, le=120, strict=True)
+    kite_forward_max_quote_age_seconds: int = Field(default=300, ge=1, le=3600, strict=True)
+
+    @field_validator(
+        "rbi_http_timeout_seconds",
+        "nse_http_timeout_seconds",
+        "kite_forward_max_quote_age_seconds",
+        mode="before",
+    )
+    @classmethod
+    def parse_integer_overrides(cls, value: object) -> object:
+        if type(value) is str:
+            if re.fullmatch(r"[0-9]+", value) is None:
+                raise ValueError("reference acquisition settings must be canonical integer strings")
+            value = int(value)
+        if type(value) is not int:
+            raise ValueError("reference acquisition settings must be integers")
+        return value
+
+
+class MarketDataSettings(StrictSettingsModel):
+    acquisition: ProviderAcquisitionSettings = Field(default_factory=ProviderAcquisitionSettings)
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
+    kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
+    reference: ReferenceProviderAcquisitionSettings = Field(
+        default_factory=ReferenceProviderAcquisitionSettings
+    )
     default_symbol: str = "NIFTY"
-    risk_free_rate: float = 0.065
 
     index_symbols: list[str] = Field(
         default_factory=lambda: [
@@ -391,41 +482,59 @@ class KiteSecrets(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="ignore",
+        extra="forbid",
     )
 
-    kite_api_key: str = ""
-    kite_api_secret: str = ""
-    kite_user_id: str = ""
-    kite_password: str = ""
-    kite_totp_secret: str = ""
-    kite_auth_mode: str = "manual"
-    kite_access_token: str = ""
-    kite_redirect_uri: str = ""
-    telegram_bot_token: str = ""
-    telegram_chat_id: str = ""
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """Keep shared dotenv keys outside this strict credential namespace."""
 
-class SpecialSessionSettings(BaseModel):
+        def known_dotenv_settings() -> dict[str, Any]:
+            values = dotenv_settings()
+            allowed_fields = set(settings_cls.model_fields)
+            return {key: value for key, value in values.items() if key in allowed_fields}
+
+        return env_settings, known_dotenv_settings, init_settings, file_secret_settings
+
+    kite_api_key: str = Field(default="", repr=False)
+    kite_api_secret: str = Field(default="", repr=False)
+    kite_user_id: str = Field(default="", repr=False)
+    kite_password: str = Field(default="", repr=False)
+    kite_totp_secret: str = Field(default="", repr=False)
+    kite_auth_mode: str = "manual"
+    kite_access_token: str = Field(default="", repr=False)
+    kite_redirect_uri: str = ""
+    telegram_bot_token: str = Field(default="", repr=False)
+    telegram_chat_id: str = Field(default="", repr=False)
+
+class SpecialSessionSettings(StrictSettingsModel):
     session_date: Date
     open_time: time
     close_time: time
     session_type: str
 
-class TradingCalendarSettings(BaseModel):
+class TradingCalendarSettings(StrictSettingsModel):
     closed_dates: list[Date] = Field(default_factory=list)
     special_sessions: list[SpecialSessionSettings] = Field(default_factory=list)
 
-class BacktestReadinessSettings(BaseModel):
+class BacktestReadinessSettings(StrictSettingsModel):
     min_complete_days: int = 20
     min_iv_rv_aligned_days: int = 10
     min_regime_days: int = 10
 
-class EventOutcomePanelSettings(BaseModel):
+class EventOutcomePanelSettings(StrictSettingsModel):
     adverse_return_threshold_pct: float = -1.0
     iv_crush_threshold: float = -0.02
     min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
-class ResearchSettings(BaseModel):
+class ResearchSettings(StrictSettingsModel):
     enforce_feature_availability: bool = True
     enforce_regime_policy: bool = True
     enforce_strategy_eligibility: bool = True
@@ -434,7 +543,7 @@ class ResearchSettings(BaseModel):
     backtest_readiness: BacktestReadinessSettings = Field(default_factory=BacktestReadinessSettings)
     event_outcomes: EventOutcomePanelSettings = EventOutcomePanelSettings()
 
-class WalkForwardSettings(BaseModel):
+class WalkForwardSettings(StrictSettingsModel):
     train_days: int = 252
     test_days: int = 63
     step_days: int = 63
@@ -454,7 +563,7 @@ class WalkForwardSettings(BaseModel):
 
         return self
 
-class MultiTimeframeEvidenceSettings(BaseModel):
+class MultiTimeframeEvidenceSettings(StrictSettingsModel):
     enabled: bool = True
     timeframes: list[str] = Field(
         default_factory=lambda: ["1m", "15m", "60m"],
@@ -462,7 +571,7 @@ class MultiTimeframeEvidenceSettings(BaseModel):
     )
     history_limit: int = 6000
 
-class TechnicalIndicatorSettings(BaseModel):
+class TechnicalIndicatorSettings(StrictSettingsModel):
     enabled: bool = False
     timeframes: list[str] = Field(
         default_factory=lambda: ["1m", "15m", "60m"],
@@ -474,7 +583,7 @@ class TechnicalIndicatorSettings(BaseModel):
         default_factory=lambda: [9, 20, 50, 200],
     )
 
-class VolumeFlowSettings(BaseModel):
+class VolumeFlowSettings(StrictSettingsModel):
     enabled: bool = False
     timeframes: list[str] = Field(
         default_factory=lambda: ["1m", "15m", "60m"],
@@ -482,14 +591,14 @@ class VolumeFlowSettings(BaseModel):
     history_limit: int = 6000
     baseline_periods: int = 30
 
-class OptionPositioningSettings(BaseModel):
+class OptionPositioningSettings(StrictSettingsModel):
     enabled: bool = False
     pcr_high_threshold: float = 1.25
     pcr_low_threshold: float = 0.75
     iv_crush_decline_pct: float = 20.0
     history_limit: int = 100
 
-class MarketStructureSettings(BaseModel):
+class MarketStructureSettings(StrictSettingsModel):
     enabled: bool = False
     timeframes: list[str] = Field(
         default_factory=lambda: ["15m", "60m", "day"],
@@ -498,7 +607,7 @@ class MarketStructureSettings(BaseModel):
     swing_lookback: int = 2
     opening_range_minutes: int = 15
 
-class MarketContextSettings(BaseModel):
+class MarketContextSettings(StrictSettingsModel):
     enabled: bool = False
 
     symbols: list[str] = Field(
@@ -523,11 +632,11 @@ class MarketContextSettings(BaseModel):
 
         return self
 
-class ExecutionQualitySettings(BaseModel):
+class ExecutionQualitySettings(StrictSettingsModel):
     enabled: bool = False
     max_quote_age_seconds: int = Field(default=300, gt=0)
 
-class InstitutionalRegimeSettings(BaseModel):
+class InstitutionalRegimeSettings(StrictSettingsModel):
     enabled: bool = False
 
     iv_history_limit: int = Field(default=250, ge=2)
@@ -575,7 +684,7 @@ class InstitutionalRegimeSettings(BaseModel):
 
         return self
 
-class EventImpactSettings(BaseModel):
+class EventImpactSettings(StrictSettingsModel):
     enabled: bool = False
     blackout_minutes_before: int = 30
     blackout_minutes_after: int = 30
@@ -586,7 +695,7 @@ class EventImpactSettings(BaseModel):
             raise ValueError("event_impact blackout minutes must be >= 0")
         return self
 
-class EvidencePluginsSettings(BaseModel):
+class EvidencePluginsSettings(StrictSettingsModel):
     multi_timeframe: MultiTimeframeEvidenceSettings = MultiTimeframeEvidenceSettings()
     event_risk: EventRiskSettings = EventRiskSettings()
     event_impact: EventImpactSettings = EventImpactSettings()
@@ -599,11 +708,11 @@ class EvidencePluginsSettings(BaseModel):
     execution_quality: ExecutionQualitySettings = Field(default_factory=ExecutionQualitySettings)
     institutional_regime: InstitutionalRegimeSettings = Field(default_factory=InstitutionalRegimeSettings)
 
-class EvidenceSettings(BaseModel):
+class EvidenceSettings(StrictSettingsModel):
     enabled: bool = True
     plugins: EvidencePluginsSettings = EvidencePluginsSettings()
 
-class DebugSettings(BaseModel):
+class DebugSettings(StrictSettingsModel):
     enable_option_stream_diagnostics: bool = False
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -614,23 +723,16 @@ def _load_yaml(path: Path) -> dict[str, Any]:
         raise TypeError(f"{path} must contain a mapping")
     return value
 
-class LLMEnrichmentSettings(BaseModel):
-    enabled: bool = False
-    provider: str = "manual"
-    max_headline_length: int = Field(default=512, ge=1)
-    min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    allowed_symbols: list[str] = Field(default_factory=list)
-
 class MedallionExecutionMode(StrEnum):
     PAPER = "paper"
     DRY_RUN = "dry_run"
     LIVE = "live"
 
-class MedallionLayerSettings(BaseModel):
+class MedallionLayerSettings(StrictSettingsModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
 
-class MedallionIngestionSettings(BaseModel):
+class MedallionIngestionSettings(StrictSettingsModel):
     """Bounded CPU/I/O preparation parallelism; DuckDB writes remain serialized."""
 
     segment_prepare_workers: int = Field(default=2, ge=1, le=8, strict=True)
@@ -651,39 +753,66 @@ class MedallionIngestionSettings(BaseModel):
 
 
 class MedallionBronzeSettings(MedallionLayerSettings):
-    max_payload_bytes: int = Field(default=262_144, ge=1)
+    # Per-event and aggregate batch limits are independent memory guardrails.
+    max_payload_bytes: int = Field(default=4 * 1024 * 1024, ge=1, le=64 * 1024 * 1024, strict=True)
+    max_batch_payload_bytes: int = Field(
+        default=256 * 1024 * 1024,
+        ge=4 * 1024 * 1024,
+        le=2 * 1024 * 1024 * 1024,
+        strict=True,
+    )
     require_original_first_write: bool = True
 
+    @field_validator("max_payload_bytes", "max_batch_payload_bytes", mode="before")
+    @classmethod
+    def parse_byte_limits(cls, value: object) -> object:
+        if type(value) is str and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        return value
+
+    @model_validator(mode="after")
+    def validate_batch_capacity(self) -> Self:
+        if self.max_batch_payload_bytes < self.max_payload_bytes:
+            raise ValueError("medallion.bronze.max_batch_payload_bytes must be >= max_payload_bytes")
+        return self
+
 class MedallionSilverSettings(MedallionLayerSettings):
-    max_revision_bytes: int = Field(default=262_144, ge=1)
+    max_revision_bytes: int = Field(default=8 * 1024 * 1024, ge=1, le=256 * 1024 * 1024, strict=True)
     require_source_link: bool = True
+
+    @field_validator("max_revision_bytes", mode="before")
+    @classmethod
+    def parse_revision_byte_limit(cls, value: object) -> object:
+        if type(value) is str and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        return value
 
 class MedallionGoldSettings(MedallionLayerSettings):
     require_versioned_build: bool = True
     require_published_bundle: bool = True
 
-class MedallionPublicationSettings(BaseModel):
+class MedallionPublicationSettings(StrictSettingsModel):
     enabled: bool = True
     require_complete_evidence: bool = True
 
-class MedallionAdmissionSettings(BaseModel):
+class MedallionAdmissionSettings(StrictSettingsModel):
     enabled: bool = True
     require_explicit_acceptance: bool = True
     reject_point_in_time_decision: bool = True
 
-class MedallionGovernanceSettings(BaseModel):
+class MedallionGovernanceSettings(StrictSettingsModel):
     enabled: bool = True
     retention_days: int = Field(default=365, ge=1)
     require_final_audit: bool = True
     require_exact_replay: bool = True
 
-class MedallionExecutionSettings(BaseModel):
+class MedallionExecutionSettings(StrictSettingsModel):
     mode: MedallionExecutionMode = MedallionExecutionMode.PAPER
     live_enabled: bool = False
     require_explicit_user_authorization: bool = True
     kill_switch_enforced: bool = True
 
-class MedallionExpansionSettings(BaseModel):
+class MedallionExpansionSettings(StrictSettingsModel):
     enabled: bool = True
     underlyings: list[str] = Field(default_factory=lambda: ["NIFTY", "BANKNIFTY"])
     stock_options_enabled: bool = False
@@ -691,22 +820,7 @@ class MedallionExpansionSettings(BaseModel):
     spreads_enabled: bool = False
     multi_leg_strategies_enabled: bool = False
 
-class MedallionWarmupInstrumentSettings(BaseModel):
-    """Explicit NSE instrument scope for Medallion analytics warmup."""
-
-    symbol: str
-    instrument_token: int = Field(gt=0, strict=True)
-
-    @field_validator("symbol")
-    @classmethod
-    def validate_symbol(cls, value: str) -> str:
-        if not value or value != value.strip() or any(char.isspace() for char in value):
-            raise ValueError("medallion.warmup instrument symbols must be non-empty and contain no whitespace")
-        if value != value.upper():
-            raise ValueError("medallion.warmup instrument symbols must be uppercase canonical symbols")
-        return value
-
-class MedallionWarmupPolicySettings(BaseModel):
+class MedallionWarmupPolicySettings(StrictSettingsModel):
     """Immutable, explicitly versioned requirements for one analytics family/timeframe."""
 
     policy_id: str
@@ -747,24 +861,17 @@ class MedallionWarmupPolicySettings(BaseModel):
             raise ValueError("medallion.warmup required_dependencies must not contain duplicates")
         return self
 
-class MedallionWarmupSettings(BaseModel):
+class MedallionWarmupSettings(StrictSettingsModel):
     """Versioned warmup policies applied to the dynamic admitted-instrument scope."""
 
     enabled: bool = False
     evaluation_interval_seconds: int = Field(default=60, ge=1, strict=True)
     max_instruments_per_cycle: int = Field(default=5, ge=1, le=1000, strict=True)
     # Legacy compatibility only: runtime scope is discovered from Medallion Silver.
-    instruments: list[MedallionWarmupInstrumentSettings] = Field(default_factory=list)
     policies: list[MedallionWarmupPolicySettings] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_registry(self) -> Self:
-        symbols = [item.symbol for item in self.instruments]
-        tokens = [item.instrument_token for item in self.instruments]
-        if len(symbols) != len(set(symbols)):
-            raise ValueError("medallion.warmup instruments must not contain duplicate symbols")
-        if len(tokens) != len(set(tokens)):
-            raise ValueError("medallion.warmup instruments must not contain duplicate instrument tokens")
         policy_ids = [item.policy_id for item in self.policies]
         policy_scopes = [(item.analytics_family, item.timeframe) for item in self.policies]
         if len(policy_ids) != len(set(policy_ids)):
@@ -775,7 +882,7 @@ class MedallionWarmupSettings(BaseModel):
             raise ValueError("enabled medallion.warmup requires a non-empty versioned policy registry")
         return self
 
-class MedallionEvidencePolicySettings(BaseModel):
+class MedallionEvidencePolicySettings(StrictSettingsModel):
     """Versioned strategy policy assigning explicit roles to registered Gold evidence."""
 
     enabled: bool = True
@@ -810,7 +917,7 @@ class MedallionEvidencePolicySettings(BaseModel):
             raise ValueError("medallion.evidence_policy must assign one supported role to every registered family")
         return self
 
-class MedallionDecisionContextFreshnessSettings(BaseModel):
+class MedallionDecisionContextFreshnessSettings(StrictSettingsModel):
     """Versioned, configurable freshness policy for atomic Gold decision contexts."""
 
     enabled: bool = True
@@ -901,7 +1008,7 @@ class MedallionDecisionContextFreshnessSettings(BaseModel):
             raise ValueError("medallion decision-context session limits contain an unsupported family")
         return self
 
-class MedallionDecisionContextRelayRetentionSettings(BaseModel):
+class MedallionDecisionContextRelayRetentionSettings(StrictSettingsModel):
     """Opt-in hot-spool retention and verified archive compaction policy."""
 
     enabled: bool = False
@@ -909,7 +1016,7 @@ class MedallionDecisionContextRelayRetentionSettings(BaseModel):
     max_events_per_cycle: int = Field(default=100, ge=1, le=1_000, strict=True)
     interval_seconds: int = Field(default=3_600, ge=60, le=86_400, strict=True)
 
-class NativeSurfaceReferenceSettings(BaseModel):
+class NativeSurfaceReferenceSettings(StrictSettingsModel):
     """Opt-in owner acquisition for NSE calendar, Kite forwards and RBI IV30 inputs."""
 
     enabled: bool = False
@@ -933,7 +1040,7 @@ class NativeSurfaceReferenceSettings(BaseModel):
             raise ValueError("medallion.native_surface underlyings must be unique uppercase symbols")
         return values
 
-class MedallionSettings(BaseModel):
+class MedallionSettings(StrictSettingsModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
     ingestion: MedallionIngestionSettings = Field(default_factory=MedallionIngestionSettings)
@@ -982,7 +1089,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
-        extra="ignore",
+        extra="forbid",
         env_nested_delimiter="__",  # Allows setting secrets via SECRETS__KITE_API_KEY
     )
 
@@ -995,9 +1102,26 @@ class Settings(BaseSettings):
         dotenv_settings: Any,
         file_secret_settings: Any,
     ) -> tuple[Any, ...]:
-        """Apply deployment environment overrides above YAML-supplied init values."""
-        return env_settings, dotenv_settings, init_settings, file_secret_settings
+        """Apply deployment overrides while isolating legacy flat dotenv keys.
 
+        The root Settings model is strict for YAML/init data. A shared .env may
+        also contain flat credentials consumed by the dedicated KiteSecrets
+        model (or unrelated integrations); those keys must not be injected as
+        unknown root Settings fields. Nested root overrides such as
+        MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS remain available.
+        """
+
+        def known_dotenv_settings() -> dict[str, Any]:
+            values = dotenv_settings()
+            allowed_fields = set(settings_cls.model_fields)
+            return {key: value for key, value in values.items() if key in allowed_fields}
+
+        return env_settings, known_dotenv_settings, init_settings, file_secret_settings
+
+    india_vix_history_csv: Path | None = Field(
+        default=None,
+        validation_alias=AliasChoices("india_vix_history_csv", "NSE_INDIA_VIX_HISTORY_CSV"),
+    )
     safety: SafetySettings = Field(default_factory=SafetySettings)
     universe: UniverseSettings = Field(default_factory=UniverseSettings)
     runtime: RuntimeSettings = Field(default_factory=RuntimeSettings)

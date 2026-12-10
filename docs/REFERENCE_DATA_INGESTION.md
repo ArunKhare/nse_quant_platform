@@ -1,9 +1,10 @@
 # Provider reference-data Bronze ingestion
 
-Status: provider-neutral raw Bronze ingestion and exact-pinned Bronze verification
-implemented. Initial NSE/Kite/RBI source policy is approved for provisional
-intraday IV30 research; provider-specific reference adapters and the RBI proxy
-Silver normalizer/resolver path remain unimplemented.
+Status: provider-neutral raw Bronze ingestion, exact-pinned Bronze verification,
+provider-neutral Silver assessment, native reference normalizers and explicit
+NSE expiry-calendar, Kite matched-futures and RBI 91-day auction adapters are
+implemented. These adapters are not globally registered or automatically run;
+source authority, operational scheduling and decision eligibility remain gated.
 
 ## Contract
 
@@ -153,6 +154,22 @@ an expiry-specific `risk_free_rate` record. The exact-pinned resolver applies
 the versioned conversion and materializes the per-expiry rate map. The
 existing direct expiry-specific rate normalizer remains unchanged.
 
-The policy approval does not mean an RBI adapter is registered or operational.
-No source adapter, publication scheduler, Gold eligibility or decision
-eligibility is enabled by this documentation update.
+The policy approval does not mean an RBI adapter is registered or scheduled.
+The source adapters are explicit construction-time capabilities only; no
+publication scheduler, Gold eligibility or decision eligibility is enabled.
+
+
+## Explicit reference-provider adapters
+
+The source adapters are implemented as explicit provider classes:
+
+- `NSEExpiryCalendarProvider` downloads only the exact-session official NSE F&O contract master through `nse_contract_master_fetcher`.
+- `KiteMatchedFuturesForwardProvider` captures observed NFO futures quotes and rejects stale or missing observations; it does not derive forwards from spot/parity.
+- `RBI91DayTBillAuctionProvider` cross-checks the 91-day auction result against its matching official notice and retains the original response bundle.
+
+Their HTTP calls and quote calls use the process-wide provider request limiter.
+Provider-specific HTTP timeouts and matched-forward freshness are owned by
+`market_data.reference`; the shared concurrency ceiling remains under
+`market_data.acquisition`. Adapters can be constructed and selected explicitly,
+but this does not register them globally, schedule capture, assert source
+authority or grant research/decision eligibility. Those gates remain separate.

@@ -177,23 +177,9 @@ def test_target_profit_does_not_trigger_above_target():
     assert ExitReason.TARGET_PROFIT not in evaluation.triggered_reasons
 
 
-@pytest.mark.parametrize("remaining_credit_pct", [0.5, 0.5833333333])
-def test_theta_decay_setting_is_compatibility_only(remaining_credit_pct):
-    proposal = _proposal()
-    position = _strategy_position(proposal)
-    position.current_price = proposal.entry_limit_price * remaining_credit_pct
+def test_removed_exit_compatibility_settings_are_rejected():
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        ExitSettings.model_validate({"theta_decay_target_pct": 50.0})
 
-    exit_settings = ExitSettings(
-        theta_decay_target_pct=50.0,
-        iv_collapse_pct=0.0,
-        expected_move_violation_buffer=10.0,
-    )
-    evaluation = ExitEngine(exit_settings).evaluate(
-        proposal=proposal,
-        strategy_position=position,
-        leg_positions=[],
-        features=_features(proposal.expiry),
-    )
-
-    assert "premium_decay_pct" not in evaluation.details
-    assert ExitReason.THETA_DECAY_TARGET not in evaluation.triggered_reasons
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        ExitSettings.model_validate({"iv_collapse_pct": 20.0})

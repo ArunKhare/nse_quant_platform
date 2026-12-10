@@ -62,8 +62,6 @@ from ..ops.paper_loop_lock import OperationalProcessLock
 from ..ops.redis_heartbeat import RedisProcessHeartbeatWorker
 from ..persistence.store_factory import open_market_data_store
 
-HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS = 0.34
-
 
 class _CaptureIntakeSubmitter(Protocol):
     def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool: ...
@@ -523,16 +521,21 @@ def main() -> int:
     parser.add_argument("--warmup-to", default=None)
     parser.add_argument("--daily-warmup-from", default=None)
     parser.add_argument("--daily-warmup-to", default=None)
-    parser.add_argument("--candle-poll-seconds", type=int, default=60)
+    parser.add_argument("--candle-poll-seconds", type=int, default=None)
     parser.add_argument(
         "--capture-only",
         action="store_true",
         help="Capture provider observations to durable journals/Medallion without the transitional operational DB",
     )
     args = parser.parse_args()
-    if args.candle_poll_seconds < 30:
-        raise ValueError("--candle-poll-seconds must be at least 30")
     settings = get_settings()
+    candle_poll_seconds = (
+        settings.market_data.kite.candle_poll_seconds
+        if args.candle_poll_seconds is None
+        else args.candle_poll_seconds
+    )
+    if type(candle_poll_seconds) is not int or not 30 <= candle_poll_seconds <= 3600:
+        raise ValueError("--candle-poll-seconds must be an integer from 30 to 3600")
     if args.capture_only and not (settings.medallion.enabled and settings.medallion.bronze.enabled):
         raise RuntimeError("CAPTURE_ONLY_REQUIRES_MEDALLION_BRONZE_ENABLED")
     data_root = Path(settings.medallion.root_path).expanduser().parent
@@ -813,7 +816,11 @@ def main() -> int:
                 warmup_ranges["day"] = (daily_warmup_from, daily_warmup_to)
             last_historical_request_at: float | None = None
             for interval, (range_start, range_end) in warmup_ranges.items():
-                max_chunk_days = 60 if interval == "1m" else 2000
+                max_chunk_days = (
+                    settings.market_data.kite.historical_1m_chunk_days
+                    if interval == "1m"
+                    else settings.market_data.kite.historical_day_chunk_days
+                )
                 interval_fetched = 0
                 interval_journaled = 0
                 chunk_count = 0
@@ -830,7 +837,7 @@ def main() -> int:
                     chunk_count += 1
                     if last_historical_request_at is not None:
                         elapsed = time.monotonic() - last_historical_request_at
-                        wait_seconds = HISTORICAL_REQUEST_MIN_INTERVAL_SECONDS - elapsed
+                        wait_seconds = settings.market_data.kite.historical_request_min_interval_seconds - elapsed
                         if wait_seconds > 0:
                             time.sleep(wait_seconds)
                     last_historical_request_at = time.monotonic()
@@ -990,6 +997,10 @@ def main() -> int:
         ws = KiteTicker(
             settings.secrets.kite_api_key,
             kite.access_token,
+            reconnect=True,
+            reconnect_max_tries=settings.market_data.kite.websocket_reconnect_max_tries,
+            reconnect_max_delay=settings.market_data.kite.websocket_reconnect_max_delay_seconds,
+            connect_timeout=settings.market_data.kite.websocket_connect_timeout_seconds,
         )
 
         def on_connect(client, response):
@@ -1104,7 +1115,7 @@ def main() -> int:
                 poll_window = _provider_candle_poll_window(
                     poll_clock,
                     trading_calendar,
-                    close_grace_seconds=args.candle_poll_seconds,
+                    close_grace_seconds=candle_poll_seconds,
                 )
                 if poll_window is None:
                     session = trading_calendar.session_for_date(
@@ -1114,7 +1125,7 @@ def main() -> int:
                     inside_close_grace = bool(
                         session
                         and session.opens_at <= poll_clock <= (
-                            session.closes_at + timedelta(seconds=args.candle_poll_seconds)
+                            session.closes_at + timedelta(seconds=candle_poll_seconds)
                         )
                     )
                     historical_candle_capture_status = {
@@ -1234,7 +1245,7 @@ def main() -> int:
                             "submitted": historical_candle_capture.submitted_count,
                             "decision_eligibility_asserted": False,
                         }
-                next_historical_candle_poll = monotonic_now + args.candle_poll_seconds
+                next_historical_candle_poll = monotonic_now + candle_poll_seconds
             if (
                 medallion_capture_enabled
                 and medallion_code_revision is not None
