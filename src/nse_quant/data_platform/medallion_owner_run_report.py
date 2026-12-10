@@ -127,6 +127,18 @@ def build_run_summary(
         return total
 
     duration = (finished_at - started_at).total_seconds()
+    session_count = sum(
+        1
+        for record in records
+        if isinstance(record.get("session_id", record.get("session")), str)
+    )
+    segment_count = sum_numeric("segment_count")
+    if segment_count == 0:
+        segment_count = sum(
+            len(record["receipts"])
+            for record in _walk_dicts(records)
+            if isinstance(record.get("receipts"), list)
+        )
     return {
         "schema_version": 1,
         "run_id": run_id,
@@ -144,12 +156,8 @@ def build_run_summary(
             "exact_retries": sum_numeric("exact_retries"),
             "conflict_variants": sum_numeric("conflict_variants"),
             "records": sum_numeric("record_count"),
-            "segments": sum_numeric("segment_count")
-            + sum(
-                len(record["receipts"])
-                for record in _walk_dicts(records)
-                if isinstance(record.get("receipts"), list)
-            ),
+            "sessions": session_count,
+            "segments": segment_count,
         },
         "failures": failures,
         "warnings": warnings,
@@ -196,6 +204,7 @@ def render_run_summary_markdown(summary: dict[str, object]) -> str:
         "| Metric | Count |",
         "|---|---:|",
         f"| Records | {totals['records']} |",
+        f"| Sessions | {totals['sessions']} |",
         f"| Segments | {totals['segments']} |",
         f"| Inserted variants | {totals['inserted_variants']} |",
         f"| Exact retries | {totals['exact_retries']} |",
