@@ -274,9 +274,34 @@ def audit_one(
 
         capture = snapshot.get("capture") or {}
         token = capture.get("token")
+
+        # Some historical snapshots omit capture.token even though the
+        # immutable candle manifest carries instrument_token. Resolve only
+        # when exactly one token exists for this underlying in the manifest.
+        manifest = load_manifest(root, snapshot)
+        manifest_candles = load_manifest_candles(root, manifest)
+
         if token is None:
-            result["status"] = "INSTRUMENT_TOKEN_MISSING"
-            return result
+            candidates = (
+                manifest_candles.loc[
+                    (manifest_candles["symbol"].astype(str) == str(symbol))
+                    & (manifest_candles["interval"].astype(str) == "1m"),
+                    "instrument_token",
+                ]
+                .dropna()
+                .astype("int64")
+                .unique()
+                .tolist()
+            )
+            result["manifest_instrument_token_candidates"] = len(candidates)
+            if len(candidates) != 1:
+                result["status"] = "INSTRUMENT_TOKEN_UNRESOLVED"
+                return result
+            token = candidates[0]
+            result["instrument_token_source"] = "unique_manifest_candidate"
+        else:
+            token = int(token)
+            result["instrument_token_source"] = "snapshot_capture_token"
 
         token = int(token)
         result["instrument_token"] = token
@@ -294,9 +319,6 @@ def audit_one(
         captured_close = feature.get("close")
         if captured_close is not None:
             result["captured_close"] = float(captured_close)
-
-        manifest = load_manifest(root, snapshot)
-        manifest_candles = load_manifest_candles(root, manifest)
 
         database_candles = replay_database_window(
             connection,
