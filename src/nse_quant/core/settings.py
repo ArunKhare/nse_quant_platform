@@ -1014,8 +1014,21 @@ class Settings(BaseSettings):
         dotenv_settings: Any,
         file_secret_settings: Any,
     ) -> tuple[Any, ...]:
-        """Apply deployment environment overrides above YAML-supplied init values."""
-        return env_settings, dotenv_settings, init_settings, file_secret_settings
+        """Apply deployment overrides while isolating legacy flat dotenv keys.
+
+        The root Settings model is strict for YAML/init data. A shared .env may
+        also contain flat credentials consumed by the dedicated KiteSecrets
+        model (or unrelated integrations); those keys must not be injected as
+        unknown root Settings fields. Nested root overrides such as
+        MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS remain available.
+        """
+
+        def known_dotenv_settings() -> dict[str, Any]:
+            values = dotenv_settings()
+            allowed_fields = set(settings_cls.model_fields)
+            return {key: value for key, value in values.items() if key in allowed_fields}
+
+        return env_settings, known_dotenv_settings, init_settings, file_secret_settings
 
     india_vix_history_csv: Path | None = Field(
         default=None,
