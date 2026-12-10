@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -69,6 +69,13 @@ def capture_historical_candles(
 
     for symbol in selected_symbols:
         for interval in selected_intervals:
+            if interval == "day":
+                local_now = datetime.now(IST)
+                end_date = end.astimezone(IST).date()
+                if end_date > local_now.date():
+                    raise ValueError("HISTORICAL_DAILY_CANDLE_FUTURE_END_DATE")
+                if end_date == local_now.date() and local_now.time() < time(16, 0):
+                    raise RuntimeError("HISTORICAL_DAILY_CANDLE_CAPTURE_BEFORE_CLOSE")
             provider_candidate = KiteMarketDataProvider(authenticated_kite, underlying=symbol)
             asset_class = "index" if symbol in set(settings.market_data.index_symbols) else "equity"
             registry = MarketDataProviderRegistry()
