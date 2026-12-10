@@ -12,7 +12,10 @@ import pytest
 from nse_quant.core.models import ChainSnapshot
 from nse_quant.market_data import kite_provider as kite_provider_module
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
-from nse_quant.market_data.acquisition import ProviderRequestLimiter, get_shared_provider_request_limiter
+from nse_quant.market_data.acquisition import (
+    ProviderRequestLimiter,
+    get_shared_provider_request_limiter,
+)
 from nse_quant.market_data.provider_registry import (
     DuplicateProviderError,
     HistoricalCandleProvider,
