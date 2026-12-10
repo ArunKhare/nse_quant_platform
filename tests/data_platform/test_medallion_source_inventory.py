@@ -282,6 +282,10 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert rv["payload_format"] != rv_observations["payload_format"]
     assert rv["source_tables_observed"][0]["row_count"] == 1
     assert rv_observations["source_tables_observed"][0]["row_count"] == 1
+    for excluded in (rv, rv_observations):
+        assert excluded["migration_disposition"] == "EXCLUDED_LEGACY_DERIVED_OUTPUT"
+        assert excluded["target_migration_required"] is False
+        assert excluded["bronze_target_status"] == "EXCLUDED_FROM_TARGET_MIGRATION"
 
     assert report["source_scope_complete"] is False  # ownership metadata was not supplied
     assert report["missing_required_families"] == []
