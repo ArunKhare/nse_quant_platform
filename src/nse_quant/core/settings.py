@@ -399,16 +399,16 @@ class KiteSecrets(BaseSettings):
         extra="ignore",
     )
 
-    kite_api_key: str = ""
-    kite_api_secret: str = ""
-    kite_user_id: str = ""
-    kite_password: str = ""
-    kite_totp_secret: str = ""
+    kite_api_key: str = Field(default="", repr=False)
+    kite_api_secret: str = Field(default="", repr=False)
+    kite_user_id: str = Field(default="", repr=False)
+    kite_password: str = Field(default="", repr=False)
+    kite_totp_secret: str = Field(default="", repr=False)
     kite_auth_mode: str = "manual"
-    kite_access_token: str = ""
+    kite_access_token: str = Field(default="", repr=False)
     kite_redirect_uri: str = ""
-    telegram_bot_token: str = ""
-    telegram_chat_id: str = ""
+    telegram_bot_token: str = Field(default="", repr=False)
+    telegram_chat_id: str = Field(default="", repr=False)
 
 class SpecialSessionSettings(StrictSettingsModel):
     session_date: Date
