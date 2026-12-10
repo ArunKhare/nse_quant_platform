@@ -81,13 +81,13 @@ def _freeze():
     return metadata, (rate_bytes, rate_sha)
 
 
-def test_owner_uses_separate_reference_silver_database_path(tmp_path: Path):
+def test_owner_uses_unified_reference_silver_database_path(tmp_path: Path):
     owner = _consumer(tmp_path)
 
     assert owner.reference_silver_db == (
-        tmp_path / "medallion" / "silver" / "reference_data.duckdb"
+        tmp_path / "medallion" / "medallion.duckdb"
     )
-    assert owner.reference_silver_db != owner.medallion_db
+    assert owner.reference_silver_db == owner.medallion_db
 
 
 def test_owner_persists_freeze_once_and_recovers_it_after_restart(tmp_path: Path):
@@ -171,16 +171,20 @@ def test_owner_freeze_rejects_rate_not_reproducible_from_pinned_ytm(tmp_path: Pa
 
 
 
-def test_owner_initializes_reference_silver_in_its_isolated_database(tmp_path: Path):
+def test_owner_initializes_reference_silver_in_unified_owner_database(tmp_path: Path):
     owner = _consumer(tmp_path)
-
-    with owner._open_reference_silver() as silver:
+    owner_connection, _store, _ledger = owner._open_store()
+    try:
+        silver = owner._open_reference_silver(owner_connection)
+        assert silver is owner_connection
         tables = silver.execute(
             "SELECT table_name FROM information_schema.tables "
             "WHERE table_schema='silver' ORDER BY table_name"
         ).fetchall()
+    finally:
+        owner_connection.close()
 
     assert ("reference_data_assessments",) in tables
     assert ("reference_data_records",) in tables
     assert owner.reference_silver_db.is_file()
-    assert owner.reference_silver_db != owner.medallion_db
+    assert owner.reference_silver_db == owner.medallion_db
