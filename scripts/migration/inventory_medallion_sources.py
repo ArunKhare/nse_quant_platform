@@ -159,6 +159,10 @@ def configured_artifact_root_specs() -> list[tuple[str, Path]]:
             "immutable_market_state_snapshots",
             data_root / "market_state",
         ),
+        (
+            "captured_rv",
+            data_root / "market_state" / "snapshots",
+        ),
     ]
 
 
