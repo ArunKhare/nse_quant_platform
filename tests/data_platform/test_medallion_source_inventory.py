@@ -325,3 +325,43 @@ def test_captured_rv_negative_source_finding_does_not_satisfy_required_family() 
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
     assert report["decision_eligibility_asserted"] is False
+
+
+def test_inventory_scopes_legacy_logical_families_to_their_source_tables(tmp_path: Path) -> None:
+    database = tmp_path / "legacy.duckdb"
+    with duckdb.connect(str(database)) as conn:
+        conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ)")
+        conn.execute("INSERT INTO main.option_stream VALUES ('r1', TIMESTAMPTZ '2026-12-01 10:00:00+00')")
+        conn.execute("CREATE TABLE main.daily_rv_observations (symbol VARCHAR, rv DOUBLE)")
+        conn.execute("INSERT INTO main.daily_rv_observations VALUES ('NIFTY', 0.12)")
+        conn.execute("CREATE TABLE main.underlying_iv_observations (symbol VARCHAR, iv DOUBLE)")
+        conn.execute("INSERT INTO main.underlying_iv_observations VALUES ('NIFTY', 0.14)")
+    metadata = {
+        "owner": "legacy_market_data_owner",
+        "writer": "legacy_market_data_writer",
+        "readers": ["migration_inventory"],
+        "writer_lock_status": "NOT_HELD",
+    }
+    families = [
+        "option_stream_historical_bronze",
+        "legacy_daily_rv_bronze",
+        "legacy_daily_rv_observations_bronze",
+        "legacy_underlying_iv_observations_bronze",
+    ]
+    report = build_inventory(
+        [(family, database, metadata) for family in families],
+        [],
+        tuple(families),
+    )
+    entries = {item["family"]: item for item in report["databases_and_roots"]}
+    assert report["source_scope_complete"] is True
+    assert entries["option_stream_historical_bronze"]["source_role"] == "LEGACY_SQL_SOURCE_NOT_BRONZE"
+    assert entries["option_stream_historical_bronze"]["source_table_scope"] == "main.option_stream"
+    assert [item["table"] for item in entries["option_stream_historical_bronze"]["tables"]] == ["option_stream"]
+    assert [item["table"] for item in entries["legacy_daily_rv_bronze"]["tables"]] == ["daily_rv_observations"]
+    assert [item["table"] for item in entries["legacy_daily_rv_observations_bronze"]["tables"]] == ["daily_rv_observations"]
+    assert [item["table"] for item in entries["legacy_underlying_iv_observations_bronze"]["tables"]] == ["underlying_iv_observations"]
+    assert all(item["storage_layout"] == "LOGICAL_TABLE_ALIAS" for item in entries.values())
+    assert len({item["file_sha256"] for item in entries.values()}) == 1
+    assert report["writer_cutover_authorized"] is False
+    assert report["sidecar_retirement_authorized"] is False
