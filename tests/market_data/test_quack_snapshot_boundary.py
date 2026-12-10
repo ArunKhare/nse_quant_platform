@@ -55,6 +55,44 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported_quack_service"):
             serve(None, port=12345, service="unknown")
 
+    def test_services_use_distinct_authorization_macros_on_shared_owner_connection(self):
+        class Result:
+            def fetchall(self):
+                return []
+
+        class Connection:
+            def __init__(self):
+                self.statements = []
+
+            def execute(self, sql, _params=None):
+                self.statements.append(sql)
+                return Result()
+
+        connection = Connection()
+        serve(
+            connection,
+            port=12345,
+            token="A" * 43,
+            service="market_state_snapshot",
+        )
+        serve(
+            connection,
+            port=12346,
+            token="B" * 43,
+            service="native_surface_iv30",
+        )
+        statements = "\\n".join(connection.statements)
+        self.assertIn("CREATE MACRO market_snapshot_authorize_market_state_snapshot", statements)
+        self.assertIn("CREATE MACRO market_snapshot_authorize_native_surface_iv30", statements)
+        self.assertIn(
+            "SET GLOBAL quack_authorization_function='market_snapshot_authorize_market_state_snapshot'",
+            statements,
+        )
+        self.assertIn(
+            "SET GLOBAL quack_authorization_function='market_snapshot_authorize_native_surface_iv30'",
+            statements,
+        )
+
     def test_publisher_rejects_cross_thread_connection_use(self):
         db = sqlite3.connect(":memory:", isolation_level=None)
         publisher = SnapshotPublisher(db)
