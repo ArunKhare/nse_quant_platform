@@ -15,6 +15,11 @@ from pathlib import Path
 from typing import TextIO
 
 from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
+from nse_quant.data_platform.medallion_owner_run_report import (
+    build_run_summary,
+    new_run_id,
+    write_run_summary,
+)
 
 
 class _Tee:
@@ -93,6 +98,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Append console output to this rotating log (default: logs/medallion-store-owner.log)",
     )
     parser.add_argument(
+        "--report-dir",
+        type=Path,
+        default=Path("reports/medallion/owner-runs"),
+        help="Directory for durable per-invocation JSON and Markdown reports",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="Run one discovery/import pass and exit instead of holding the owner process",
@@ -136,6 +147,45 @@ def main(argv: list[str] | None = None) -> int:
 
     heartbeat_stop = threading.Event()
     heartbeat_thread: threading.Thread | None = None
+    run_id = new_run_id()
+    started_at = datetime.now(UTC)
+    outcomes: list[dict[str, object]] = []
+
+    def persist_report(
+        status: str | None = None,
+        *,
+        error_type: str | None = None,
+        error: str | None = None,
+    ) -> dict[str, object]:
+        finished_at = datetime.now(UTC)
+        summary = build_run_summary(
+            run_id=run_id,
+            code_revision=args.code_revision,
+            actor=args.actor,
+            mode="once" if args.once else "continuous",
+            started_at=started_at,
+            finished_at=finished_at,
+            outcomes=outcomes,
+            terminal_status=status,
+            error_type=error_type,
+            error=error,
+        )
+        json_path, markdown_path = write_run_summary(args.report_dir, summary)
+        print(
+            json.dumps(
+                {
+                    "event": "OWNER_REPORT_WRITTEN",
+                    "run_id": run_id,
+                    "status": summary["status"],
+                    "json_report": str(json_path.resolve()),
+                    "markdown_report": str(markdown_path.resolve()),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+        return summary
+
     try:
         consumer = configured_consumer(
             code_revision=args.code_revision,
@@ -145,8 +195,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.once:
             outcomes = consumer.run_once()
-            print(json.dumps({"status": "COMPLETE", "outcomes": outcomes}, indent=2), flush=True)
-            return 0
+            summary = persist_report()
+            print(
+                json.dumps(
+                    {"status": summary["status"], "run_id": run_id, "outcomes": outcomes},
+                    indent=2,
+                ),
+                flush=True,
+            )
+            return 2 if summary["status"] in {"PARTIAL", "FAILED"} else 0
         heartbeat_thread = threading.Thread(
             target=_heartbeat,
             args=(heartbeat_stop, max(args.poll_seconds, 5.0)),
@@ -158,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except KeyboardInterrupt:
         print(json.dumps({"event": "OWNER_STOPPED", "timestamp": _utc_now(), "reason": "keyboard_interrupt"}), flush=True)
+        persist_report("INTERRUPTED", error_type="KeyboardInterrupt", error="Owner process interrupted by operator")
         return 130
     except Exception as exc:
         print(
@@ -174,6 +232,22 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         traceback.print_exc(file=sys.stderr)
+        try:
+            persist_report("FAILED", error_type=type(exc).__name__, error=str(exc))
+        except Exception as report_exc:
+            print(
+                json.dumps(
+                    {
+                        "event": "OWNER_REPORT_FAILED",
+                        "timestamp": _utc_now(),
+                        "error_type": type(report_exc).__name__,
+                        "reason": str(report_exc)[:1024],
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
         raise
     finally:
         heartbeat_stop.set()
