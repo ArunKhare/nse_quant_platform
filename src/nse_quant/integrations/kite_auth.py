@@ -104,7 +104,7 @@ def extract_request_token(url):
     return values[0] if values else None
 
 
-def follow_authorization_redirects(session, login_url):
+def follow_authorization_redirects(session, login_url, timeout_seconds: int):
     current_url = login_url
     for hop in range(MAX_AUTH_REDIRECTS):
         token = extract_request_token(current_url)
@@ -121,7 +121,7 @@ def follow_authorization_redirects(session, login_url):
             raise AuthError(
                 "Authorization left Kite without a request_token; check app redirect settings"
             )
-        response = session.get(current_url, allow_redirects=False, timeout=settings.market_data.kite.authentication_timeout_seconds)
+        response = session.get(current_url, allow_redirects=False, timeout=timeout_seconds)
         response.raise_for_status()
         logger.info(
             "Authorization hop %d: HTTP %d, path=%s", hop + 1, response.status_code, parsed.path
@@ -137,10 +137,10 @@ def follow_authorization_redirects(session, login_url):
     raise AuthError("Authorization redirect limit reached")
 
 
-def post_auth(session, path, payload, label):
+def post_auth(session, path, payload, label, timeout_seconds: int):
     # FIXED: Cleaned up the 'https://://zerodha.com' typo causing the InvalidURL crash
     response = session.post(
-        "https://kite.zerodha.com" + path, data=payload, allow_redirects=False, timeout=HTTP_TIMEOUT
+        "https://kite.zerodha.com" + path, data=payload, allow_redirects=False, timeout=timeout_seconds
     )
     if response.status_code != 200:
         raise AuthError(f"{label} returned HTTP {response.status_code}")
@@ -169,6 +169,7 @@ def headless_request_token(kite, settings: Settings | None = None):
                 "password": secrets.kite_password,
             },
             "Password validation",
+            settings.market_data.kite.authentication_timeout_seconds,
         )
         request_id = data.get("request_id")
         if not request_id:
@@ -183,9 +184,14 @@ def headless_request_token(kite, settings: Settings | None = None):
                 "twofa_value": pyotp.TOTP(secret).now(),
             },
             "TOTP validation",
+            settings.market_data.kite.authentication_timeout_seconds,
         )
         logger.info("Step 2/2: Two-factor verification cleared")
-        return follow_authorization_redirects(session, kite.login_url())
+        return follow_authorization_redirects(
+            session,
+            kite.login_url(),
+            settings.market_data.kite.authentication_timeout_seconds,
+        )
 
 
 def manual_request_token(kite, settings: Settings | None = None):
@@ -233,7 +239,10 @@ def get_authenticated_kite(mode=None, settings: Settings | None = None):
     secrets = settings.secrets
     if not secrets.kite_api_key or not secrets.kite_api_secret:
         raise AuthError("KITE_API_KEY or KITE_API_SECRET is missing")
-    kite = KiteConnect(api_key=secrets.kite_api_key, timeout=HTTP_TIMEOUT)
+    kite = KiteConnect(
+        api_key=secrets.kite_api_key,
+        timeout=settings.market_data.kite.authentication_timeout_seconds,
+    )
     if secrets.kite_access_token:
         kite.set_access_token(secrets.kite_access_token)
         kite.profile()
