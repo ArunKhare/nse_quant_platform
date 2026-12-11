@@ -132,14 +132,10 @@ def test_runtime_and_dependency_context_cannot_be_rehashed_away():
         kernel.replay_window_refusal_entry(raw, expected_decision_id=kernel.sha(raw))
 
 
-@pytest.mark.parametrize(
-    "receipts", [(b"{}",), (b"x" * 32769, b"{}")], ids=["partial-pair", "receipt-overflow"]
-)
+@pytest.mark.parametrize("receipts", [(b"{}",), (b"x" * 32769, b"{}")], ids=["partial-pair", "receipt-overflow"])
 def test_receipt_component_bounds(receipts):
     with pytest.raises(ValueError, match="BOUNDED_ADMISSION"):
-        kernel.make_window_refusal_entry(
-            request(kill_switch="INACTIVE"), admission_receipts=receipts
-        )
+        kernel.make_window_refusal_entry(request(kill_switch="INACTIVE"), admission_receipts=receipts)
 
 
 def test_entry_bound_before_json_parse():
@@ -171,8 +167,8 @@ def test_window_admission_import_isolated_from_retired_price_publication(monkeyp
 
     with monkeypatch.context() as local:
         local.setattr(builtins, "__import__", guarded)
-        from nse_quant.data_platform import legacy_window_publication as publication
         from nse_quant.data_platform import legacy_window_admission as admission
+        from nse_quant.data_platform import legacy_window_publication as publication
 
         importlib.reload(publication)
         importlib.reload(admission)
