@@ -127,7 +127,7 @@ strategies:
 # india_vix_history_csv: data/reference/india_vix.csv
 
 redis:
-  enabled: false
+  enabled: true
   heartbeat_ttl_seconds: 90
   heartbeat_ttl_multiplier: 3
   connect_timeout_seconds: 1.0
