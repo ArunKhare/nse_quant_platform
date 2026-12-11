@@ -342,3 +342,33 @@ as locally QA-passed. User-confirmed QA for the preceding archived-clock fix
 does not cover this new Gold implementation. Run focused new tests, existing
 Medallion Gold tests, Ruff, mypy, full pytest and diff checks on the exact
 Windows checkout before proceeding to the refusal-consumer tranche.
+
+
+### 10.1 Native Gold two-read observation recording — 2026-12-11
+
+The native observation component is now implemented in
+`medallion_return_windows_observation.py`. It reads the same immutable Gold
+build twice through the full reader, brackets each read with separate UTC
+start/completion clocks, and compares canonical bytes for the complete reader
+result. The complete observation includes policy, instrument, source manifest,
+full payload, payload hash, source row count, audit job identity and publication
+clock—not only the build ID or payload hash.
+
+The frozen recording includes both read brackets, actor, code revision,
+recording clock, observation bytes/hash and explicit false publication,
+decision-eligibility, source-authenticity, availability, economic-validity and
+market-coverage claims. Its replay validator checks canonical recording bytes,
+recording identity, non-overlapping read brackets, full observation bytes and
+all false-claim fields.
+
+This component is not yet connected to the native refusal service and does
+not replace v1 refusal evidence. The next tranche is the separately versioned
+refusal-evidence v2 codec, retaining two complete native observation
+recordings, exact byte comparison and frozen replay while preserving v1
+archive compatibility. No legacy source, receipt, audit or rollback evidence
+is removed by this step.
+
+The user has not yet reported focused or full local QA for the new observation
+module and recording tests. Run the focused Gold and observation tests, Ruff,
+mypy, full pytest and `git diff --check` on the exact Windows checkout before
+starting the refusal-evidence v2 consumer switch.
