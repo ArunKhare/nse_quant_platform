@@ -41,10 +41,13 @@ operational rollback acceptance remain open. Do not change deployment mode or
 retire the transitional writer based on this script reference alone.
 
 The unified `MedallionCaptureConsumer` / store-owner path is the target writer
-for consumed capture sessions. Do not start the standalone
-`scripts/run_option_stream_medallion.py` sidecar worker concurrently with the
-unified owner; its dedicated Silver/Gold stores are transitional rollback
-artifacts. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
+for consumed capture sessions. Enriched compatibility option-stream events
+are migrated into unified Bronze only; they are not promoted to target Silver
+or Gold. Native option-chain Silver and Research Gold Black-76 are the supported
+analytical path. The standalone `scripts/run_option_stream_medallion.py`
+worker and its separate Silver/Gold stores are rollback/diagnostic artifacts
+only: do not launch them as a production worker or concurrently with the
+unified owner. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
 `docs/MD02_COMPLETION_TRANCHE.md` for source-specific migration and acceptance
 gates. No command in this section authorizes a migration, writer cutover,
 publication disablement, or sidecar deletion.
