@@ -1890,9 +1890,9 @@ class MedallionCaptureConsumer:
         """Publish bounded native MTF Gold builds for explicitly configured intervals."""
         if self.warmup_settings is None:
             return []
+        # MTF Gold publication is independent of the warmup evaluator switch.
+        # The registered timeframe policies still define the Gold build scope.
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
         calendar = self.trading_calendar
         if calendar is None:
             raise RuntimeError("MULTI_TIMEFRAME_GOLD_GOVERNED_CALENDAR_UNAVAILABLE")
@@ -1985,9 +1985,8 @@ class MedallionCaptureConsumer:
         """Publish bounded native daily-RV/HAR-RV Gold builds from canonical Silver."""
         if self.warmup_settings is None:
             return []
+        # HAR-RV Gold publication is independent of warmup evaluation.
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
         policies = [
             item
             for item in warmup.policies
@@ -2076,9 +2075,7 @@ class MedallionCaptureConsumer:
         """Publish due VRP Gold from exact persisted S2 and HAR-RV build pins."""
         if not self.native_surface_underlyings or self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
+        # Native VRP publication is not gated by the warmup evaluator.
         if interval_seconds <= 0 or max_underlyings <= 0:
             raise ValueError("VRP_GOLD_SCHEDULE_BOUNDS_INVALID")
         captured_at = now or datetime.now(UTC)
@@ -3304,9 +3301,9 @@ class MedallionCaptureConsumer:
             raise ValueError("DECISION_CONTEXT_SCHEDULE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
+        # Decision-context publication is independent of warmup evaluation.
+        # The retained policy registry supplies the configured MTF member scopes.
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
@@ -3680,9 +3677,8 @@ class MedallionCaptureConsumer:
             raise ValueError("GOLD_COVERAGE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
+        # Gold coverage checks continue while warmup evaluation is disabled.
         warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
