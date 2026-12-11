@@ -1522,7 +1522,7 @@ def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_
     consumer.trading_calendar = calendar
     consumer.decision_context_underlyings = ("NIFTY",)
     consumer.warmup_settings = MedallionWarmupSettings(
-        enabled=True,
+        enabled=False,
         evaluation_interval_seconds=60,
         max_instruments_per_cycle=1,
         policies=[
