@@ -46,14 +46,25 @@ Module: `src/nse_quant/data_platform/medallion_return_windows_gold.py`
 
 Build identity binds the version, symbol/token, policy, as-of clock, exact source manifest and complete output payload. Persistence uses the Medallion `AuditLedger` and immutable build identity. Reader integrity checks verify payload, source manifest, policy, schema version and recomputed build ID. Replay re-reads Silver at the original as-of clock and requires exact build/payload/manifest equality.
 
+## Native Gold observation recording
+
+Module: `src/nse_quant/data_platform/medallion_return_windows_observation.py`
+
+- `observe_return_windows_gold(conn, build_id, actor_id, code_revision)` performs two sequential reads through the full Gold reader. Each read has its own UTC start/completion bracket; the second starts only after the first completes.
+- Each read is normalized to canonical bytes containing the complete Gold reader result: build/version/instrument, policy, source/evaluation clocks, source manifest, row count, full payload, payload hash, AuditLedger job ID, publication clock and eligibility flag.
+- The two complete byte sequences must match exactly. A difference in payload or any recording metadata rejects the observation.
+- The frozen recording includes both read brackets, their shared observation hash, actor, code revision, recording clock, and explicit false claims for publication, decision eligibility, source authenticity, availability, economic validity and authoritative market coverage.
+- `replay_return_windows_gold_observation(raw, expected_recording_id)` verifies canonical bytes, recording identity, both non-overlapping brackets, complete observation bytes, matching hashes and all non-eligibility claims.
+
+This is a frozen observation component, not a database publication or independent source-authenticity proof. It does not switch the v1 refusal consumer and does not assert independent source availability or economic validity.
+
 ## Acceptance still required
 
-This first tranche establishes the native Silver-to-Gold calculation and immutable build/replay boundary. It does NOT yet replace the existing native window-refusal v1 evidence contract.
+The native Silver-to-Gold calculation, immutable build/replay boundary, and separately frozen two-read observation component are implemented. They do NOT yet replace the existing native window-refusal v1 evidence contract.
 
 Next implementation stages:
-1. Add native Gold current-observation/read validation suitable for a refusal consumer, including independently bracketed reads of the same immutable build and full recording metadata.
-2. Define a separately versioned refusal-evidence v2 codec/recording that retains two complete native observations, compares full bytes and supports exact frozen replay.
-3. Add v1 compatibility replay and migration tests before switching fresh refusal assessment to v2.
-4. Re-run import/call-site inventory; retire legacy calculation/publication/admission modules only after no supported refusal or archive replay path imports them.
+1. Define a separately versioned refusal-evidence v2 codec/recording that retains two complete native observation recordings, compares full bytes and supports exact frozen replay.
+2. Add v1 compatibility replay and migration tests before switching fresh refusal assessment to v2.
+3. Re-run import/call-site inventory; retire legacy calculation/publication/admission modules only after no supported refusal or archive replay path imports them.
 
 No legacy source database, original source rows, existing refusal receipts, publication/admission records, audit history, manifests or rollback evidence may be deleted by this work.
