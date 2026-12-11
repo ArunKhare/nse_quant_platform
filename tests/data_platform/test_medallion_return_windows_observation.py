@@ -33,6 +33,7 @@ def _value(**changes):
         "decision_eligibility_asserted": False,
     }
     value.update(changes)
+    value["payload_sha256"] = observation._sha(observation._canonical(value["payload"]))
     return value
 
 
