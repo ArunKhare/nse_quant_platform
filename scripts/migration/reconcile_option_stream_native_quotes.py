@@ -25,6 +25,8 @@ from nse_quant.data_platform.native_option_chain_snapshot import VERSION as NATI
 
 LEGACY_SOURCE = "kite_live_option_stream"
 LEGACY_FORMAT = "live-option-stream-snapshot@2"
+HISTORICAL_SOURCE = "legacy_option_stream_historical_import"
+HISTORICAL_FORMAT = "legacy-option-stream-snapshot@1"
 DERIVED_FIELDS = ("iv", "delta", "gamma", "vega", "theta")
 QUOTE_FIELDS = ("ltp", "bid", "ask", "volume", "oi")
 INSTRUMENT_FIELDS = (
@@ -181,17 +183,20 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
             """
             SELECT e.capture_event_id, e.envelope_hash, e.payload_hash,
                    e.capture_session_id, e.payload, b.batch_fingerprint,
-                   e.source, e.payload_format, e.origin_kind
+                   e.source, e.payload_format, e.origin_kind, e.envelope_json
             FROM bronze.event_variants e
             JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
             WHERE (e.source=? AND e.payload_format=? AND e.origin_kind='live_provider')
-               OR e.origin_kind='historical_import'
+               OR (e.source=? AND e.payload_format=? AND e.origin_kind='historical_import')
             ORDER BY e.ingest_sequence, e.capture_event_id
             """,
-            [LEGACY_SOURCE, LEGACY_FORMAT],
+            [LEGACY_SOURCE, LEGACY_FORMAT, HISTORICAL_SOURCE, HISTORICAL_FORMAT],
         ).fetchall()
         for row in rows:
-            event_id, envelope_hash, snapshot_id, session_id, payload_value, fingerprint, source, fmt, origin = row
+            (
+                event_id, envelope_hash, snapshot_id, session_id, payload_value,
+                fingerprint, source, fmt, origin, envelope_json,
+            ) = row
             if origin == "historical_import":
                 historical_count += 1
                 continue
@@ -220,6 +225,9 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
                 "capture_event_id": str(event_id),
                 "envelope_hash": str(envelope_hash),
                 "snapshot_id": str(snapshot_id),
+                "recording_fingerprint": str(fingerprint),
+                "document_bytes": payload,
+                "envelope_json": str(envelope_json),
                 "document": document,
             }
     return inventory, historical_count
@@ -296,6 +304,7 @@ def _verify_migration_receipt(
     if (
         len(target) != 1
         or bytes(target[0][0]) != legacy["document_bytes"]
+        or target[0][1] != legacy["envelope_json"]
         or target[0][2] != target_batch_key
         or target[0][3] != target_job_id
         or target[0][4] != target_fingerprint
@@ -320,9 +329,6 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
             native = native_inventory.get(key)
             if native is None:
                 continue
-            legacy["document_bytes"] = json.dumps(
-                legacy["document"], sort_keys=True, separators=(",", ":"), allow_nan=False
-            ).encode("utf-8")
             try:
                 _verify_migration_receipt(owner, legacy)
             except Exception as exc:  # noqa: BLE001
