@@ -372,3 +372,34 @@ The user has not yet reported focused or full local QA for the new observation
 module and recording tests. Run the focused Gold and observation tests, Ruff,
 mypy, full pytest and `git diff --check` on the exact Windows checkout before
 starting the refusal-evidence v2 consumer switch.
+
+
+## 10.2 Isolated native refusal-evidence v2 codec — 2026-12-11
+
+A separately versioned refusal-only codec is now present in
+`native_window_refusal_v2.py`. It is intentionally not wired into the v1
+service or persistence store.
+
+The v2 frozen input accepts either no observation recordings (an explicit
+fail-closed refusal) or exactly two complete recordings produced by the
+native Gold observation component. Each recording is independently replay-
+validated; the two embedded complete observation byte strings must match
+exactly. The request's publication identity is interpreted as the native Gold
+build ID, and its expected evidence fingerprint pins the complete observation
+SHA-256.
+
+The v2 result preserves kill-switch and safety checks before native
+observation, records an explicit missing-observation or full-observation-drift
+refusal, and keeps strategy, portfolio-risk and execution stages unrun.
+Decision eligibility, source authenticity, availability, economic validity
+and authoritative market coverage remain explicitly false. Exact v2 frozen
+replay revalidates both embedded observation recordings and recomputes the
+result without consulting a current source.
+
+This is a codec-only tranche. It does not change the v1 refusal service,
+store, recording reader, or archived replay. It does not establish native Gold
+decision readiness or provide a positive decision lane. The next gate is
+focused v2 codec tests plus existing observation/v1 refusal tests, followed
+by Ruff, mypy, full pytest and diff checks on the exact Windows checkout.
+Only after those pass should a separately reviewed v2 service/store integration
+be considered. No legacy dependency or source evidence is removed here.
