@@ -149,39 +149,41 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
         )
         """
     )
-    conn.execute(
-        """
-        INSERT INTO bronze.event_variants
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        [
-            "event-001",
-            "envelope-001",
-            "payload-001",
-            "session-001",
-            json.dumps({"source_label": "kite_live_option_chain:session-001"}).encode(),
-            reconciliation.NATIVE_SOURCE,
-            reconciliation.NATIVE_FORMAT,
-            "live_provider",
-            1,
-        ],
-    )
+    for index in (1, 2):
+        conn.execute(
+            """
+            INSERT INTO bronze.event_variants
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                f"event-{index:03d}",
+                f"envelope-{index:03d}",
+                f"payload-{index:03d}",
+                "session-001",
+                json.dumps({"source_label": "kite_live_option_chain:session-001"}).encode(),
+                reconciliation.NATIVE_SOURCE,
+                reconciliation.NATIVE_FORMAT,
+                "live_provider",
+                index,
+            ],
+        )
 
-    def reject_recording(*_args: Any, **_kwargs: Any) -> tuple[str, bytes]:
+    seen_caches: list[dict[str, Any] | None] = []
+
+    def reject_recording(*_args: Any, **kwargs: Any) -> tuple[str, bytes]:
+        seen_caches.append(kwargs.get("validation_cache"))
         raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
 
     monkeypatch.setattr(reconciliation, "read_recording_owner", reject_recording)
     try:
-        inventory, errors = reconciliation._read_native(conn)
+        inventory, errors, stats = reconciliation._read_native(conn)
     finally:
         conn.close()
 
     assert inventory == {}
-    assert errors == [
-        {
-            "session": "session-001",
-            "capture_event_id": "event-001",
-            "envelope_hash": "envelope-001",
-            "reason": "NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED",
-        }
-    ]
+    assert len(seen_caches) == 2
+    assert seen_caches[0] is not None
+    assert seen_caches[0] is seen_caches[1]
+    assert stats == {"recordings_examined": 2, "sessions_validated": 0, "segments_validated": 0}
+    assert [item["capture_event_id"] for item in errors] == ["event-001", "event-002"]
+    assert all(item["reason"] == "NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED" for item in errors)
