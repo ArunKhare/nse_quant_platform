@@ -50,7 +50,7 @@ MEMBER_COMMANDS = {
     "har_rv": "medallion.publish_har_rv_gold@2",
     "vrp": "medallion.publish_vrp_gold@1",
     "institutional_regime": "medallion.publish_institutional_regime_gold@1",
-    "option_chain": OPTION_CHAIN_COMMAND,
+    "option_chain": research_gold_black76_store.BUILD_COMMAND,
 }
 
 
