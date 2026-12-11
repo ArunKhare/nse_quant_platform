@@ -16,7 +16,7 @@ from nse_quant.data_platform.medallion_return_windows_gold import (
 )
 
 VERSION = "medallion-return-windows-observation@1"
-MAX_RECORDING_BYTES = 36 * 1024 * 1024
+MAX_RECORDING_BYTES = 72 * 1024 * 1024
 _OBSERVATION_FIELDS = {
     "build_id",
     "version",
@@ -28,6 +28,7 @@ _OBSERVATION_FIELDS = {
     "knowledge_cutoff",
     "source_manifest_sha256",
     "source_row_count",
+    "source_pins",
     "payload",
     "payload_sha256",
     "job_id",
@@ -72,6 +73,10 @@ def _observation_bytes(value: object, *, build_id: str) -> bytes:
         or type(value["instrument_token"]) is not int
         or value["instrument_token"] <= 0
         or type(value["policy"]) is not dict
+        or type(value["source_pins"]) is not list
+        or len(value["source_pins"]) != value["source_row_count"]
+        or any(type(pin_row) is not list or len(pin_row) != 12 for pin_row in value["source_pins"])
+        or _sha(_canonical(value["source_pins"])) != value["source_manifest_sha256"]
         or type(value["payload"]) is not dict
         or not _pin(value["source_manifest_sha256"])
         or not _pin(value["payload_sha256"])
@@ -102,6 +107,7 @@ def _observation_bytes(value: object, *, build_id: str) -> bytes:
         "knowledge_cutoff": _instant(value["knowledge_cutoff"]),
         "source_manifest_sha256": value["source_manifest_sha256"],
         "source_row_count": value["source_row_count"],
+        "source_pins": value["source_pins"],
         "payload": payload,
         "payload_sha256": value["payload_sha256"],
         "job_id": value["job_id"],
@@ -294,6 +300,14 @@ def replay_return_windows_gold_observation(
         or type(observation_doc["instrument_token"]) is not int
         or observation_doc["instrument_token"] <= 0
         or type(observation_doc["policy"]) is not dict
+        or type(observation_doc["source_pins"]) is not list
+        or len(observation_doc["source_pins"]) != observation_doc["source_row_count"]
+        or any(
+            type(pin_row) is not list or len(pin_row) != 12
+            for pin_row in observation_doc["source_pins"]
+        )
+        or _sha(_canonical(observation_doc["source_pins"]))
+        != observation_doc["source_manifest_sha256"]
         or type(observation_doc["payload"]) is not dict
         or not _pin(observation_doc["source_manifest_sha256"])
         or not _pin(observation_doc["payload_sha256"])
