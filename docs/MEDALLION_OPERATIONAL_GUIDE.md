@@ -123,8 +123,8 @@ owner publishes a non-authoritative process heartbeat under role
 `RedisProcessHeartbeatWorker`: Redis I/O runs on its background thread,
 status updates are coalesced, and connection failures retry without blocking
 Bronze ingestion. The owner refreshes liveness at the same cadence as its
-console process heartbeat (at least every five seconds). Its TTL is at least
-90 seconds and expands to three times the configured refresh interval.
+console process heartbeat (at least every five seconds). Its base TTL and refresh-interval multiplier are controlled by
+`redis.heartbeat_ttl_seconds` and `redis.heartbeat_ttl_multiplier`.
 
 Redis is optional telemetry only. It is not a task queue, market-data store,
 decision authority, owner lock, or ingestion dependency. If Redis is absent or
