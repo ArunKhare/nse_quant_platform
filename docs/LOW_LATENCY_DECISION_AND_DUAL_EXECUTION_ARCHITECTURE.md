@@ -128,13 +128,15 @@ No step authorizes live trading merely because its code or unit tests pass. Live
 ## 11. Current implementation gap
 
 
-**Warmup configuration reconciliation (2026-12-11):** the checked-in YAML
-currently enables Medallion warmup with four candidate MTF policies. Their
-empirical Silver coverage review and explicit threshold approval remain
-pending. The owner warmup evaluator/checkpoint cycle is distinct from Gold
-feature construction and from the paper-loop decision-context cache warmup.
-No realized-volatility warmup policy is configured. A warmup READY result does
-not authorize a strategy, decision or order.
+**Warmup configuration reconciliation (2026-12-11):** the checked-in YAML now
+sets `medallion.warmup.enabled: false` and retains four candidate MTF policies
+without activating the owner scheduler. Their empirical Silver coverage review
+and explicit threshold approval remain pending. The owner warmup
+evaluator/checkpoint cycle is distinct from Gold feature construction and from
+the paper-loop decision-context cache warmup. No realized-volatility warmup
+policy is configured. A warmup READY result does not authorize a strategy,
+decision or order. Environment and `.env` overrides must not enable warmup
+before approval.
 
 Historical implementation snapshot (2026-12-05, `feat/md03-evidence-calibration`; current branch reconciliation 2026-12-11, `chore/legacy-analytics-retirement-20261210` at `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`): `decision_event_transport.py` provides immutable normalized envelopes, session-scoped sequence identity, a bounded publisher queue, authenticated loopback TCP transport, sequence-continuity checks and explicit fault latching. `kite_stream` publishes normalized KiteTicker events from its callback through the background publisher. When enabled, `scripts/run_paper_loop.py` starts the authenticated receiver; its socket callback enqueues into a bounded `DecisionEventInbox`, while the paper-loop thread drains ordered batches and incrementally updates per-instrument latest-event hot state. Each batch wakes `DecisionLoop` without waiting for a new Gold context publication or the supervisory context-poll timeout. The context-only loop audits event batch sequence/freshness and hot-state cardinality, requires a fresh valid spot tick for the configured underlying from that hot state, then applies the existing receipt-confirmed Gold context and eligibility policy. This is event-triggered context evaluation, not direct tick-derived strategy/feature evaluation: tick hot state is not yet used to calculate Gold features, strategy signals or position marks. Queue overflow, authentication failure, disconnect, framing failure, sequence discontinuity or hot-state-capacity exhaustion latch a fault and fail the paper runtime closed. The inbox independently enforces one session identity and contiguous sequence starting at 1, so a session rollover, duplicate or gap is rejected even if it bypasses the receiver's continuity guard. The inbox has no in-place reset API: recovery is a controlled process restart, not an automatic reconnect or continuation from an unverified sequence.
 
