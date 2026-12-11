@@ -78,11 +78,17 @@ Use monotonic elapsed-time measurement. Keep timings diagnostic (not part of par
 
 ### R1 — Optimize the measured bottleneck
 
-Candidate areas, subject to profiling:
-- Batch-read migration receipts and target Bronze metadata for the complete set of legacy event pins, then validate one-to-one cardinality and every existing field/hash comparison before replacing per-event queries.
-- Avoid repeatedly decoding or materializing the same immutable source artifact within a single reconciliation run, using a bounded run-local cache keyed by verified immutable hashes.
-- Reduce Python object retention where possible by streaming or processing stable sorted key sets, but only if duplicate detection and complete mismatch reporting remain equivalent.
-- Benchmark DuckDB thread/memory settings against representative source sizes; do not assume more threads are faster or increase the global acquisition/owner worker counts.
+**Implementation status (2026-12-12): first set-based query tranche implemented; target-environment benchmark and QA pending.**
+
+The reconciliation path now batches migration-receipt and target Bronze event lookups. Instead of issuing two queries for every matched snapshot, it issues two parameterized set-based queries per bounded batch (default 250 pins). The batch size is governed by `medallion.reconciliation.receipt_batch_size` and can be overridden with `--receipt-batch-size`. Exact one-to-one receipt/target cardinality, status, source lineage, payload bytes, envelope JSON, target batch/job/fingerprint, source/format and live-provider origin checks remain required. Batch query counts are included in the report.
+
+This change does not parallelize workers, change native recording validation, stream the inventories, or alter the PASS/FAIL and authorization contract. Those remain separate measured steps.
+
+Next candidates, subject to target profiling:
+- Reduce repeated native recording metadata queries while retaining session/segment validation and every per-event payload/envelope/fingerprint check.
+- Avoid repeated decoding/materialization of immutable source artifacts with a bounded run-local cache keyed by verified immutable hashes.
+- Reduce Python object retention only if duplicate detection and complete mismatch reporting remain equivalent.
+- Benchmark DuckDB thread/memory settings and local worker counts against representative source sizes; do not assume more threads are faster or increase global acquisition/owner worker counts.
 
 ### R2 — Prove semantic equivalence
 
