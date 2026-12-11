@@ -14,8 +14,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TextIO
 
-from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
 from nse_quant.core.settings import load_settings
+from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
 from nse_quant.data_platform.medallion_owner_run_report import (
     build_run_summary,
     new_run_id,
