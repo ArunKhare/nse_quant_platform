@@ -1200,7 +1200,7 @@ class Settings(BaseSettings):
             raise ValueError("Live trading is blocked in this milestone")
 
         if self.redis.enabled and not (self.redis_url and self.redis_url.strip()):
-            raise ValueError("redis_enabled_requires_REDIs_URL")
+            raise ValueError("redis_enabled_requires_REDIS_URL")
 
         if self.runtime.stale_seconds <= 0 or self.runtime.loop_interval_seconds <= 0:
             raise ValueError("Runtime timing must be positive")
