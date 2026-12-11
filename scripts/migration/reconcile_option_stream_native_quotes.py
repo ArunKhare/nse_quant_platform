@@ -490,7 +490,7 @@ def _verify_migration_receipts_batch(
     conn: duckdb.DuckDBPyConnection,
     legacy_items: list[tuple[tuple[str, str, str, str], dict[str, Any]]],
     *,
-    batch_size: int = 250,
+    batch_size: int,
 ) -> tuple[list[dict[str, str]], int, int]:
     """Verify receipt and target-event lineage with bounded set-based queries.
 
@@ -628,12 +628,14 @@ def reconcile(
     duckdb_threads: int = 4,
     duckdb_memory_limit: str = "2GB",
     progress_interval: int = 1_000,
+    receipt_batch_size: int = 250,
 ) -> dict[str, Any]:
     total_started = perf_counter()
     effective = MedallionReconciliationSettings(
         duckdb_threads=duckdb_threads,
         duckdb_memory_limit=duckdb_memory_limit,
         progress_interval=progress_interval,
+        receipt_batch_size=receipt_batch_size,
     )
     legacy_metrics: dict[str, float | int] = {}
     legacy_inventory, historical_count = _read_legacy(
@@ -671,7 +673,11 @@ def reconcile(
             migration_errors,
             receipt_query_batches,
             target_query_batches,
-        ) = _verify_migration_receipts_batch(owner, matched_legacy_items)
+        ) = _verify_migration_receipts_batch(
+            owner,
+            matched_legacy_items,
+            batch_size=effective.receipt_batch_size,
+        )
         receipt_seconds = perf_counter() - receipt_started
         comparison_started = perf_counter()
         for key, legacy in legacy_inventory.items():
@@ -743,6 +749,7 @@ def reconcile(
             "duckdb_threads": effective.duckdb_threads,
             "duckdb_memory_limit": effective.duckdb_memory_limit,
             "progress_interval": effective.progress_interval,
+            "receipt_batch_size": effective.receipt_batch_size,
         },
         "quote_field_mismatches": mismatches,
         "sidecar_retirement_authorized": False,
@@ -762,6 +769,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threads", type=int, help="Override medallion.reconciliation.duckdb_threads")
     parser.add_argument("--memory-limit", help="Override medallion.reconciliation.duckdb_memory_limit")
     parser.add_argument("--progress-every", type=int, help="Override medallion.reconciliation.progress_interval")
+    parser.add_argument(
+        "--receipt-batch-size",
+        type=int,
+        help="Override medallion.reconciliation.receipt_batch_size",
+    )
     args = parser.parse_args(argv)
     requested_source = args.option_stream_bronze_db.expanduser()
     requested_owner = args.owner_db.expanduser()
@@ -776,6 +788,11 @@ def main(argv: list[str] | None = None) -> int:
         duckdb_threads=args.threads if args.threads is not None else configured.duckdb_threads,
         duckdb_memory_limit=args.memory_limit if args.memory_limit is not None else configured.duckdb_memory_limit,
         progress_interval=args.progress_every if args.progress_every is not None else configured.progress_interval,
+        receipt_batch_size=(
+            args.receipt_batch_size
+            if args.receipt_batch_size is not None
+            else configured.receipt_batch_size
+        ),
     )
     report = reconcile(
         source_path,
@@ -783,6 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         duckdb_threads=effective.duckdb_threads,
         duckdb_memory_limit=effective.duckdb_memory_limit,
         progress_interval=effective.progress_interval,
+        receipt_batch_size=effective.receipt_batch_size,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
