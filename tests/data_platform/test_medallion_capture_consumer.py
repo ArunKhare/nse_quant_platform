@@ -595,6 +595,12 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             )
             assert cached_fingerprint == recording_fingerprint
             assert cached_payload == payload
+        assert validation_cache["stats"] == {
+            "session_cache_hits": 1,
+            "session_cache_misses": 1,
+            "segment_cache_hits": 1,
+            "segment_cache_misses": 1,
+        }
         cohort = latest_snapshot_cohort_pins_owner(
             owner_conn,
             underlying="NIFTY",
