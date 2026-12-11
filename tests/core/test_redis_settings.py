@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from nse_quant.core.settings import RedisSettings, Settings
 
 
-def test_redis_settings_are_disabled_by_default() -> None:
+def test_redis_settings_preserve_url_opt_in_defaults() -> None:
     settings = RedisSettings()
 
     assert settings.enabled is True
