@@ -821,9 +821,11 @@ Dedicated resource limits are governed by
 - `progress_interval`: emits progress every configured number of native
   recordings (configured default: 1,000).
 
-The version-3 report records the effective resource limits and counts of
+The version-4 report records the effective resource limits and counts of
 native recordings examined, sessions and segments checked, and cached
-lineage rejections. Resource settings tune this
-read-only utility only; they do not change the production owner or its writer
+lineage rejections. Rejected events are grouped by session and reason with
+counts and up to 20 event/envelope samples per group, preventing a large
+failed capture from producing hundreds of thousands of duplicate JSON error
+objects. Resource settings tune this read-only utility only; they do not change the production owner or its writer
 concurrency. Quote parity remains necessary but insufficient for decoded-tick
 completeness and cutover acceptance.
