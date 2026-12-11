@@ -82,7 +82,7 @@ def _start_optional_redis_heartbeat(*, run_id: str) -> RedisProcessHeartbeatWork
         )
     except Exception as exc:  # noqa: BLE001
         print(
-            "Optional Redis heartbeat unavailable; Medallion ingestion continues without telemetry:",
+            "Optional Redis heartbeat unavailable; ingestion continues:",
             type(exc).__name__,
             flush=True,
         )
@@ -101,7 +101,7 @@ def _publish_optional_redis_heartbeat(
         return heartbeat
     except Exception as exc:  # noqa: BLE001
         print(
-            "Optional Redis heartbeat unavailable; Medallion ingestion continues without telemetry:",
+            "Optional Redis heartbeat unavailable; ingestion continues:",
             type(exc).__name__,
             flush=True,
         )
