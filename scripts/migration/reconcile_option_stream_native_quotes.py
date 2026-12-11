@@ -485,7 +485,6 @@ def _verify_migration_receipt(
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH")
 
 
-
 def _verify_migration_receipts_batch(
     conn: duckdb.DuckDBPyConnection,
     legacy_items: list[tuple[tuple[str, str, str, str], dict[str, Any]]],
@@ -620,6 +619,7 @@ def _verify_migration_receipts_batch(
                 )
 
     return errors, receipt_query_batches, target_query_batches
+
 
 def reconcile(
     source_path: Path,
