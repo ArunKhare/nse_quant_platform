@@ -124,6 +124,17 @@ def compare_snapshot_documents(
         row = legacy_by_token[token]
         quote = native_by_token[token]
         instrument = quote["instrument"]
+        try:
+            compare(
+                f"quotes[{token}].ts",
+                _utc(row.get("ts")),
+                _utc(native.get("ts")),
+            )
+        except (TypeError, ValueError):
+            mismatches.append({"field": f"quotes[{token}].ts", "reason": "INVALID_OR_NAIVE_CLOCK"})
+        compare(f"quotes[{token}].underlying", row.get("underlying"), native.get("underlying"))
+        compare(f"quotes[{token}].expiry", str(row.get("expiry")), str(native.get("expiry")))
+        compare(f"quotes[{token}].spot", row.get("spot"), native.get("spot"))
         for field in INSTRUMENT_FIELDS:
             legacy_value = row.get(field)
             native_value = instrument.get(field)
@@ -288,7 +299,7 @@ def _verify_migration_receipt(
     ).fetchall()
     if len(receipts) != 1 or receipts[0][0] not in {"MIGRATED", "EXACT_RETRY"}:
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_RECEIPT_MISSING_OR_INVALID")
-    status, target_batch_key, target_fingerprint, target_job_id = receipts[0]
+    _status, target_batch_key, target_fingerprint, target_job_id = receipts[0]
     target = conn.execute(
         """
         SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
