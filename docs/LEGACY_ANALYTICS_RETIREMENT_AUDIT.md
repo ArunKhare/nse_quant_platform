@@ -548,10 +548,10 @@ source table, historical rows, source databases or audit evidence. The target
 migration boundary remains: do not promote legacy calculated spot-feature
 values into current Gold; recalculate from canonical provider-backed Silver.
 
-The current warmup configuration discrepancy is documented in the warmup,
-MTF policy, roadmap and migration guides: checked-in YAML enables four MTF
-warmup policies while empirical threshold approval remains pending. No runtime
-configuration was changed in this documentation-only tranche.
+The warmup configuration discrepancy identified during the documentation
+cleanup was subsequently corrected in section 14: checked-in YAML now disables
+warmup evaluation while retaining the four MTF policy definitions for the
+separate MTF Gold scheduler. Empirical threshold approval remains pending.
 
 The enriched option-stream producer and decision-context fallback remain active
 at this audit head. Native-only decision-context resolution and full enriched
@@ -582,3 +582,27 @@ checkpoints or audit records. The owner scheduling guards were separated so
 that disabling warmup does not suppress the other Gold/context cycles. No data or checkpoint history
 was deleted. The runtime owner must be restarted after deployment of this
 configuration change for the new setting to take effect.
+
+
+## 15. Owner-cycle decoupling from warmup evaluation (2026-12-11)
+
+Code change: `src/nse_quant/data_platform/medallion_capture_consumer.py`,
+commit `9c8465b45f452e06b918c1ba64deed48b6539321`.
+
+The `medallion.warmup.enabled` check now gates only
+`_run_warmup_cycle`. It no longer gates:
+
+- `_run_multi_timeframe_gold_cycle`
+- `_run_har_rv_gold_cycle` (still requires a configured realized-volatility/1d policy)
+- `_run_vrp_gold_cycle`
+- `_run_decision_context_cycle`
+- `_run_gold_coverage_cycle`
+
+The MTF policy registry remains available to Gold scheduling and context member
+scope selection while warmup evaluation/checkpointing is disabled. Regression
+tests now exercise MTF Gold, VRP Gold, decision-context publication and Gold
+coverage with warmup disabled; the warmup integration test separately verifies
+that warmup checkpoints are not scheduled and the independent HAR-RV Gold cycle
+continues when its policy is configured. Test execution remains an operator
+QA gate; these changes do not set decision eligibility true or authorize live
+orders.
