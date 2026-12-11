@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from nse_quant.data_platform import legacy_market_silver_store as foundation
-from nse_quant.data_platform.quote_publication_reader import _canonical, _instant
+from nse_quant.data_platform.quote_publication_reader import _canonical
 
 VERSION = "legacy-price-research-publication@1"
 POLICY = "legacy-price-research-only-policy@1"
