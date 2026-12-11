@@ -70,6 +70,22 @@ class RedisSettings(StrictSettingsModel):
     health_scan_count: int = Field(default=100, ge=1, le=10_000, strict=True)
     health_max_records: int = Field(default=1000, ge=1, le=100_000, strict=True)
 
+    @field_validator(
+        "heartbeat_ttl_seconds",
+        "heartbeat_ttl_multiplier",
+        "health_check_interval_seconds",
+        "health_scan_count",
+        "health_max_records",
+        mode="before",
+    )
+    @classmethod
+    def parse_integer_overrides(cls, value: object) -> object:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+            return int(value)
+        if type(value) is not int:
+            raise ValueError("redis_integer_settings_must_be_canonical_integers")
+        return value
+
     @model_validator(mode="after")
     def validate_retry_bounds(self) -> Self:
         if self.retry_max_seconds < self.retry_initial_seconds:
