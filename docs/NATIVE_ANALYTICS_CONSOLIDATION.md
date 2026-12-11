@@ -11,9 +11,9 @@
 >  
 > The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
 
-**Status (2026-12-05):** MD-02 implementation and focused local Windows QA remain user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified here. MD-03 includes owner-managed source resolution, scheduled Black-76 Gold publication, spot-feature and multi-timeframe Gold, HAR-RV Gold v2, exact-pinned native VRP Gold and the receipt-confirmed context-only paper consumer. The context-only consumer, relay and cache focused Windows QA was user-confirmed passed on 2026-12-04. New-entry eligibility remains false. The current context-only `DecisionLoop` blocks existing-position monitoring when complete fresh Gold leg coverage is unavailable; it does not fall back to legacy snapshot-history analytics. No sidecar retirement or writer cutover is authorized.  
-**Working branch:** `feat/md03-evidence-calibration`  
-**PR base:** `feat/md02-native-surface-integration`  
+**Historical status snapshot (2026-12-05; superseded by the 2026-12-11 reconciliation above):** MD-02 implementation and focused local Windows QA remain user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified here. MD-03 includes owner-managed source resolution, scheduled Black-76 Gold publication, spot-feature and multi-timeframe Gold, HAR-RV Gold v2, exact-pinned native VRP Gold and the receipt-confirmed context-only paper consumer. The context-only consumer, relay and cache focused Windows QA was user-confirmed passed on 2026-12-04. New-entry eligibility remains false. The current context-only `DecisionLoop` blocks existing-position monitoring when complete fresh Gold leg coverage is unavailable; it does not fall back to legacy snapshot-history analytics. No sidecar retirement or writer cutover is authorized.  
+**Working branch:** `chore/legacy-analytics-retirement-20261210`  
+**Historical PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
 ## 1. Decision
