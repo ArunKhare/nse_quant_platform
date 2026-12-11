@@ -196,9 +196,9 @@ def _read_legacy(
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     historical_count = 0
     with duckdb.connect(str(path), read_only=True) as conn:
-        conn.execute("BEGIN TRANSACTION")
         conn.execute(f"SET threads = {duckdb_threads}")
         conn.execute(f"SET memory_limit = '{duckdb_memory_limit}'")
+        conn.execute("BEGIN TRANSACTION")
         BronzeEventStore(conn).verify_target()
         rows = conn.execute(
             """
@@ -311,6 +311,23 @@ def _read_native(
                     "reason": str(exc),
                 }
             )
+            if progress_interval > 0 and row_number % progress_interval == 0:
+                print(
+                    json.dumps(
+                        {
+                            "event": "NATIVE_RECONCILIATION_PROGRESS",
+                            "recordings_examined": row_number,
+                            "recordings_total": len(rows),
+                            "accepted": len(inventory),
+                            "rejected": len(recording_errors),
+                            "sessions_validated": len(validation_cache["sessions"]),
+                            "segments_validated": len(validation_cache["segments"]),
+                        },
+                        sort_keys=True,
+                    ),
+                    file=sys.stderr,
+                    flush=True,
+                )
             continue
         document = json.loads(verified_payload)
         snapshot = document.get("snapshot")
@@ -427,9 +444,9 @@ def reconcile(
     if owner_path.is_symlink() or not owner_path.is_file():
         raise FileNotFoundError(f"UNIFIED_MEDALLION_DB_NOT_FOUND:{owner_path}")
     with duckdb.connect(str(owner_path), read_only=True) as owner:
-        owner.execute("BEGIN TRANSACTION")
         owner.execute(f"SET threads = {effective.duckdb_threads}")
         owner.execute(f"SET memory_limit = '{effective.duckdb_memory_limit}'")
+        owner.execute("BEGIN TRANSACTION")
         BronzeEventStore(owner).verify_target()
         native_inventory, native_recording_errors, native_validation_stats = _read_native(
             owner,
