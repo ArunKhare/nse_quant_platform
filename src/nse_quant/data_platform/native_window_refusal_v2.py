@@ -57,6 +57,12 @@ def runtime_context() -> dict[str, object]:
         "native_context": common.runtime_context(),
         "source_sha256": {
             "native_window_refusal_v2.py": common._source_sha(Path(__file__)),
+            "native_window_refusal_v2_service.py": common._source_sha(
+                root / "native_window_refusal_v2_service.py"
+            ),
+            "native_window_refusal_v2_store.py": common._source_sha(
+                root / "native_window_refusal_v2_store.py"
+            ),
             "medallion_return_windows_observation.py": common._source_sha(observation),
         },
     }
