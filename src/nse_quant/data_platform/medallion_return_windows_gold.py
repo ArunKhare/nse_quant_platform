@@ -377,17 +377,20 @@ def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     if (
         version != VERSION or _sha(raw_payload) != payload_sha
         or _sha(raw_pins) != manifest or eligible is not False
-        or count != len(json.loads(raw_pins))
     ):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_INTEGRITY_FAILURE")
     try:
         document = json.loads(raw_payload)
         policy_doc = json.loads(bytes(policy))
         pin_rows = json.loads(raw_pins)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError, IndexError):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_INTEGRITY_FAILURE") from None
     if (
-        not isinstance(pin_rows, list)
+        not isinstance(document, dict)
+        or not isinstance(policy_doc, dict)
+        or not isinstance(pin_rows, list)
+        or len(pin_rows) != count
+        or not pin_rows
         or any(not isinstance(item, list) or len(item) != 12 for item in pin_rows)
         or max(datetime.fromisoformat(item[10]) for item in pin_rows) != knowledge
     ):
