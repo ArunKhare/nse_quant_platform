@@ -4975,7 +4975,6 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
-
     def _run_timed_owner_stage(
         self,
         name: str,
