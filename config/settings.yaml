@@ -381,10 +381,11 @@ medallion:
     max_events_per_cycle: 100
     interval_seconds: 3600
 
-  # Warmup is enabled. Active instruments are discovered from the audited Silver registry.
-  # The legacy instruments list is ignored. Policy thresholds govern Gold build coverage.
+  # Keep the owner warmup scheduler disabled until empirical Silver coverage
+  # review and explicit approval of the versioned MTF policy thresholds.
+  # Policy definitions remain registered below but are inactive while disabled.
   warmup:
-    enabled: true
+    enabled: false
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     policies:
