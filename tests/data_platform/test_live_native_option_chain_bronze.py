@@ -4,6 +4,7 @@ import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import duckdb
 
@@ -64,7 +65,7 @@ def _snapshot() -> ChainSnapshot:
 
 def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None:
     snapshot = _snapshot()
-    raw_tick = {
+    raw_tick: dict[str, Any] = {
         "instrument_token": 101,
         "last_price": 102.0,
         "depth": {"buy": [{"price": 101.0}], "sell": [{"price": 103.0}]},
