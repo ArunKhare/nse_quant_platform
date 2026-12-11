@@ -419,7 +419,7 @@ def _read_recording_bytes_unchecked(
             )
             if child[4] != expected_child_scope:
                 raise NativeBronzeRejected("NATIVE_BRONZE_SEGMENT_AUDIT_SCOPE_MISMATCH")
-    
+
             batch_rows = conn.execute(
                 """
                 SELECT batch_fingerprint, input_file_hash, input_events, inserted_variants,
