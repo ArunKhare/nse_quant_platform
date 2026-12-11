@@ -193,7 +193,9 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
             """
             SELECT e.capture_event_id, e.envelope_hash, e.payload_hash,
                    e.capture_session_id, e.payload, b.batch_fingerprint,
-                   e.source, e.payload_format, e.origin_kind, e.envelope_json
+                   e.source, e.payload_format, e.origin_kind, e.envelope_json,
+                   e.first_batch_key, e.first_job_id, e.recorded_at,
+                   e.ingest_sequence, b.committed_at
             FROM bronze.event_variants e
             JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
             WHERE (e.source=? AND e.payload_format=? AND e.origin_kind='live_provider')
@@ -206,6 +208,8 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
             (
                 event_id, envelope_hash, snapshot_id, session_id, payload_value,
                 fingerprint, source, fmt, origin, envelope_json,
+                source_batch_key, source_first_job_id, source_recorded_at,
+                source_ingest_sequence, source_batch_committed_at,
             ) = row
             if origin == "historical_import":
                 historical_count += 1
@@ -238,6 +242,11 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
                 "recording_fingerprint": str(fingerprint),
                 "document_bytes": payload,
                 "envelope_json": str(envelope_json),
+                "source_batch_key": str(source_batch_key),
+                "source_first_job_id": str(source_first_job_id),
+                "source_recorded_at": source_recorded_at,
+                "source_ingest_sequence": int(source_ingest_sequence),
+                "source_batch_committed_at": source_batch_committed_at,
                 "document": document,
             }
     return inventory, historical_count
@@ -291,15 +300,30 @@ def _verify_migration_receipt(
 ) -> None:
     receipts = conn.execute(
         """
-        SELECT status, target_batch_key, target_batch_fingerprint, target_first_job_id
+        SELECT source_batch_key, source_batch_fingerprint, source_first_job_id,
+               source_recorded_at, source_ingest_sequence, source_batch_committed_at,
+               target_batch_key, target_batch_fingerprint, target_first_job_id, status
         FROM medallion_audit.option_stream_bronze_migrations
         WHERE source_capture_event_id=? AND source_envelope_hash=?
         """,
         [legacy["capture_event_id"], legacy["envelope_hash"]],
     ).fetchall()
-    if len(receipts) != 1 or receipts[0][0] not in {"MIGRATED", "EXACT_RETRY"}:
+    if len(receipts) != 1 or receipts[0][9] not in {"MIGRATED", "EXACT_RETRY"}:
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_RECEIPT_MISSING_OR_INVALID")
-    _status, target_batch_key, target_fingerprint, target_job_id = receipts[0]
+    (
+        source_batch_key, source_fingerprint, source_first_job_id,
+        source_recorded_at, source_sequence, source_batch_committed_at,
+        target_batch_key, target_fingerprint, target_job_id, _status,
+    ) = receipts[0]
+    if (
+        source_batch_key != legacy["source_batch_key"]
+        or source_fingerprint != legacy["recording_fingerprint"]
+        or source_first_job_id != legacy["source_first_job_id"]
+        or source_recorded_at != legacy["source_recorded_at"]
+        or source_sequence != legacy["source_ingest_sequence"]
+        or source_batch_committed_at != legacy["source_batch_committed_at"]
+    ):
+        raise ValueError("OPTION_STREAM_OWNER_MIGRATION_SOURCE_LINEAGE_MISMATCH")
     target = conn.execute(
         """
         SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
