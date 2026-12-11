@@ -75,6 +75,9 @@ def test_native_gold_observation_records_two_independent_full_reads(monkeypatch)
     assert doc["availability_verified"] is False
     assert doc["economic_validity_verified"] is False
     assert doc["authoritative_market_coverage_verified"] is False
+    frozen_observation = json.loads(bytes.fromhex(doc["observation_bytes_hex"]))
+    assert frozen_observation["source_pins"]
+    assert len(frozen_observation["source_pins"]) == frozen_observation["source_row_count"]
     first_end = datetime.fromisoformat(doc["first_read"]["completed_at"])
     second_start = datetime.fromisoformat(doc["second_read"]["started_at"])
     assert first_end <= second_start
