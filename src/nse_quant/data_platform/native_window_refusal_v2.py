@@ -169,7 +169,7 @@ def _evaluate(frozen: dict[str, Any]) -> dict[str, object]:
         "native_gold_observation_version": "medallion-return-windows-observation@1",
         "native_gold_observation_sha256": observation_sha256,
         "native_gold_observation_recordings_count": len(parts),
-        "admission_observed": observed,
+        "native_gold_observation_observed": observed,
         "strategy_evaluated": False,
         "portfolio_risk_evaluated": False,
         "execution_attempted": False,
