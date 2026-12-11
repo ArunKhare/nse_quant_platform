@@ -159,7 +159,7 @@ def _schedule_store() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_context_owner_publishes_exact_six_pins_without_native_surface_once_and_skips_unchanged(
+def test_context_owner_publishes_exact_six_pins_with_warmup_disabled_and_skips_unchanged(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     owner = _owner(tmp_path)
