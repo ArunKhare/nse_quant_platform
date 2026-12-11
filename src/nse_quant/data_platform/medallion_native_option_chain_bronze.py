@@ -473,7 +473,7 @@ def _read_recording_bytes_unchecked(
                     }
                 )
             )
-            if batch[0] != expected_batch_fingerprint or event_id not in {item[0] for item in batch_events}:
+            if batch[0] != expected_batch_fingerprint:
                 raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
             child_history = _job_history(conn, child_job_id)
             if len(child_history) != 3:
@@ -496,11 +496,9 @@ def _read_recording_bytes_unchecked(
     child = segment_entry["child"]
     batch = segment_entry["batch"]
     batch_events = segment_entry["batch_events"]
-    if (
-        batch[7] != child_job_id
-        or child[1] != parent_job_id
-        or event_id not in segment_entry["event_ids"]
-    ):
+    if event_id not in segment_entry["event_ids"]:
+        raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
+    if batch[7] != child_job_id or child[1] != parent_job_id:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_LINEAGE_INVALID")
 
     event_recorded_at = _aware(recorded_at)
