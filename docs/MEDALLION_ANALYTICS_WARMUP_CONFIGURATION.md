@@ -7,7 +7,7 @@
 > Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
 > The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup scheduler therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. No realized-volatility warmup policy is configured.  
 >  
-> Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
+> The warmup switch gates only evaluator/checkpoint scheduling; separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent. HAR-RV Gold also has an independent owner cycle but requires its own realized-volatility policy, which is not configured here. Paper-loop decision-context cache warmup is consumer-side and separate. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
 >  
 > The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
 >  
@@ -137,6 +137,21 @@ The legacy `medallion.warmup.instruments` setting remains parseable for
 configuration compatibility but is ignored by runtime discovery. Policies
 remain explicit, versioned and reviewed; no thresholds or timeframes are
 inferred from the instrument universe.
+
+## Activation boundary
+
+`medallion.warmup.enabled` controls only the owner warmup evaluator and its
+warmup checkpoint cadence. Setting it to `false` does **not** disable the
+separate MTF Gold publication, VRP Gold publication, decision-context
+publication or Gold-coverage verification cycles. Those cycles continue to
+use the retained policy registry and exact Gold/source pins, and remain
+fail-closed when required inputs are missing.
+
+The HAR-RV Gold owner cycle is also independent of the warmup evaluator switch,
+but it requires a configured `realized_volatility` / `1d` policy. The current
+checked-in configuration has no such policy, so HAR-RV Gold is not scheduled
+by this configuration. The paper-loop decision-context cache warmup is a
+separate consumer-side operation and is not controlled by this setting.
 
 ## Configuration
 
