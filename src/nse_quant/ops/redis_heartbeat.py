@@ -31,12 +31,6 @@ class RedisProcessHeartbeat:
         role: str,
         run_id: str,
         ttl_seconds: int = 90,
-        connect_timeout_seconds: float = 1.0,
-        socket_timeout_seconds: float = 1.0,
-        health_check_interval_seconds: int = 15,
-        retry_initial_seconds: float = 1.0,
-        retry_max_seconds: float = 30.0,
-        worker_join_timeout_seconds: float = 3.0,
     ) -> None:
         if not role or not run_id:
             raise ValueError("heartbeat_role_and_run_id_required")
@@ -135,6 +129,12 @@ class RedisProcessHeartbeatWorker:
         role: str,
         run_id: str,
         ttl_seconds: int = 90,
+        connect_timeout_seconds: float = 1.0,
+        socket_timeout_seconds: float = 1.0,
+        health_check_interval_seconds: int = 15,
+        retry_initial_seconds: float = 1.0,
+        retry_max_seconds: float = 30.0,
+        worker_join_timeout_seconds: float = 3.0,
     ) -> None:
         if not role or not run_id:
             raise ValueError("heartbeat_role_and_run_id_required")
