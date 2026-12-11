@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -197,6 +196,7 @@ def _read_legacy(
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     historical_count = 0
     with duckdb.connect(str(path), read_only=True) as conn:
+        conn.execute("BEGIN TRANSACTION")
         conn.execute(f"SET threads = {duckdb_threads}")
         conn.execute(f"SET memory_limit = '{duckdb_memory_limit}'")
         BronzeEventStore(conn).verify_target()
@@ -260,6 +260,7 @@ def _read_legacy(
                 "source_batch_committed_at": source_batch_committed_at,
                 "document": document,
             }
+        conn.execute("COMMIT")
     return inventory, historical_count
 
 
@@ -426,6 +427,7 @@ def reconcile(
     if owner_path.is_symlink() or not owner_path.is_file():
         raise FileNotFoundError(f"UNIFIED_MEDALLION_DB_NOT_FOUND:{owner_path}")
     with duckdb.connect(str(owner_path), read_only=True) as owner:
+        owner.execute("BEGIN TRANSACTION")
         owner.execute(f"SET threads = {effective.duckdb_threads}")
         owner.execute(f"SET memory_limit = '{effective.duckdb_memory_limit}'")
         BronzeEventStore(owner).verify_target()
@@ -456,6 +458,7 @@ def reconcile(
                 }
                 for item in compare_snapshot_documents(legacy["document"], native["document"])
             )
+        owner.execute("COMMIT")
 
     complete = (
         bool(legacy_inventory)
