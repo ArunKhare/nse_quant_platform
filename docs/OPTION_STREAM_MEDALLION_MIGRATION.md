@@ -94,35 +94,37 @@ The current implementation has three relevant transitional paths:
    native-IV30 Bronze store. This sidecar is transitional and must not be
    mistaken for the target persistence path.
 
-The existing independent worker historically read the option-stream Bronze
-events and wrote separate Silver and Gold databases. The continuous
-`MedallionCaptureConsumer` now imports live enriched option-stream Bronze
-events into unified `medallion.duckdb` Bronze and builds the existing Silver
-and Gold contracts through its single owner connection. The standalone worker
-and its sidecar Silver/Gold stores remain transitional for rollback only and
-must not run concurrently with the unified owner.
+The independent `scripts/run_option_stream_medallion.py` worker historically
+read enriched option-stream Bronze events and wrote separate Silver and Gold
+databases. The unified `MedallionCaptureConsumer` now validates and migrates
+the exact enriched source events into unified `medallion.duckdb` Bronze only.
+It does not initialize or build `silver.option_stream_*` or
+`gold.option_chain_feature_*`. The standalone worker and its sidecar
+Silver/Gold stores remain rollback/diagnostic artifacts only; do not run them
+as production workers or concurrently with the unified owner.
 
 The enriched option-stream Bronze path is retained only as explicitly labelled
-legacy/derived evidence. It must not be used as a substitute for native raw
-option-chain source observations or treated as a pristine provider payload.
+compatibility evidence. It is not a pristine provider payload and must not be
+used as a substitute for native raw option-chain source observations. Its
+payload bytes, source event identity, envelope, source audit and first-write
+batch lineage are preserved exactly in Bronze.
 
-The compatibility importer still normalizes this enriched payload and builds the
-legacy option-stream Silver/Gold projection for source-parity and historical
-diagnostics. Those outputs carry the `kite_live_option_stream:` source label
-and are **not** canonical option-chain analytics.
+The unified owner does not normalize the enriched payload or build its legacy
+Silver/Gold projection. The standalone worker still contains that historical
+calculation implementation for rollback/diagnostics, but it is not part of the
+target analytical path. Existing legacy Silver/Gold tables and source sidecars
+are not modified or deleted by the Bronze-only handoff.
 
-The native Research Black-76 Gold reader path is now implemented and resolves
-immutable artifacts from `gold.research_black76_surface_artifacts` with
-`medallion_audit.research_gold_black76_schedule` lineage. However, the current
-decision-context option-chain resolver still retains a legacy cohort fallback
-through `medallion_audit.option_chain_gold_schedule`. That schedule is
-currently written by both native Research Gold publication/retry and the
-legacy option-stream cohort path. Therefore, the architecture is **not yet
-native-only**: missing native evidence can still reach the legacy cohort
-fallback. The fallback and shared-schedule coupling must be removed in a
-separate tested implementation tranche before legacy enriched Gold can be
-retired. Do not treat the native-first resolution as proof that the fallback
-has already been removed.
+The native Research Gold Black-76 reader path resolves immutable artifacts
+from `gold.research_black76_surface_artifacts` with
+`medallion_audit.research_gold_black76_schedule` lineage. The decision-context
+option-chain resolver now accepts only this native Research Gold artifact
+lineage; it has no fallback to `gold.option_chain_feature_sets`,
+`gold.option_chain_feature_attempts`, or
+`gold.option_chain_feature_observations`. The compatibility
+`medallion_audit.option_chain_gold_schedule` row written by native Research
+Gold publication is not a legacy cohort fallback. Native context remains
+research-only with `decision_eligibility_asserted=false`.
 
 ### Live enriched Bronze owner migration — implementation tranche
 
@@ -139,16 +141,18 @@ hash, source batch fingerprint, source first-write job and source recorded-at
 clock to the target batch fingerprint, target first-write job and migration
 audit job. The source sidecar is not modified. Each owner cycle is bounded;
 durable receipts support restart recovery. Conflicting variants remain
-visible in Bronze and are not normalized into Silver. Silver and Gold are
-built only after the exact source event has been accepted into unified Bronze.
-The enriched `live-option-stream-snapshot@2` contract and `live_provider`
-origin are retained; this is not a conversion to native raw-chain data.
+visible in Bronze. No compatibility Silver or Gold projection is built after
+the exact source event is accepted into unified Bronze. The enriched
+`live-option-stream-snapshot@2` contract and `live_provider` origin are
+retained; this is not a conversion to native raw-chain data.
 
-The focused owner test verifies payload/event/envelope identity, source audit
-lineage, unified Bronze insertion, Silver/Gold creation, restart idempotency
-and bounded catch-up. This implementation tranche still requires focused and
-full QA in the operator's Windows environment. Historical-import Bronze
-records, full sidecar parity and source-writer cutover remain separate gates.
+The current focused owner tests verify exact payload/event/envelope and source
+audit lineage, unified Bronze insertion, first-write receipt replay,
+restart/idempotency, bounded catch-up and the absence of new legacy
+Silver/Gold tables. Historical-import Bronze migration follows the same
+Bronze-only rule. The standalone sidecar's old Silver/Gold parity is not an
+acceptance gate for the target owner; source-writer cutover and raw-field
+reconciliation against native option-chain Bronze remain separate gates.
 
 
 ## Bounded parallel capture-segment preparation
@@ -1123,14 +1127,35 @@ batch fingerprints from the immutable input artifact and ordered first-write
 event identities. If exact-retry events prevent reconstruction of the complete
 batch event list from first-write rows, reconciliation fails closed.
 
-The Silver/Gold parity command now supports the configured unified-owner
-Silver layout. Pass `--source-silver-db` / `--option-stream-source-silver-db`
-as the unified owner database when `silver.option_stream_revisions` is
-already stored there. This mode validates the owner's Silver audit and
-Bronze lineage and compares the retained Gold sidecar against unified Gold;
-it is explicitly not independent legacy Silver replay. A genuine, distinct
-legacy Silver sidecar continues to use full legacy-to-unified semantic parity.
+Historical note: the Silver/Gold parity command described below
+predates the Bronze-only owner handoff recorded in the 2026-12-11 update at
+the end of this document. Its unified-owner Silver/Gold comparison is no
+longer the target acceptance contract. Retain the reconciliation utility only
+for read-only inspection of historical sidecar artifacts; do not use its
+legacy Silver/Gold parity result as authorization to restart the old projection
+path or delete source artifacts.
 
-These checks remain read-only and do not authorize sidecar retirement, writer
-cutover, decision eligibility or live trading. Focused tests were added but
-must be executed in the operator's Windows environment before acceptance.
+
+## Bronze-only compatibility handoff — 2026-12-11
+
+The unified owner now imports enriched live and historical option-stream
+events into Bronze only. It retains the source payload bytes, capture-event
+identity, envelope hash, source batch fingerprint, source audit lineage and
+migration receipt. Exact retries replay-verify the immutable target Bronze
+event. The owner does not build compatibility Silver or Gold and no longer
+initializes the legacy option-stream Silver/Gold schemas on a new Medallion
+database.
+
+Native option-chain Bronze/Silver and immutable Research Gold Black-76 remain
+the supported analytical path. The standalone option-stream worker, Silver
+builder, Gold builder and their sidecar databases are retained only for
+rollback/diagnostic inspection; they are not to be launched as production
+workers. Existing sidecar/source data and existing unified legacy tables are
+not deleted or modified by this code change.
+
+The focused contract test now checks Bronze-only live migration, exact
+payload/event/envelope parity, first-write receipt replay, bounded catch-up,
+historical-import Bronze replay, and absence of new legacy Silver/Gold
+projection tables. QA must be run on the operator's Windows checkout before
+this tranche is accepted. No producer cutover, sidecar deletion, source
+artifact deletion, decision eligibility or live execution is authorized.
