@@ -3,7 +3,7 @@
 > **Current-state reconciliation — 2026-12-11**  
 > Inspected branch: `chore/legacy-analytics-retirement-20261210`  
 > Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
-> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup scheduler therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. No realized-volatility warmup policy is configured.  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup evaluator therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. The separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent and continue; they are not gated by the warmup evaluator switch. HAR-RV Gold also has an independent cycle but requires a realized-volatility policy, which is not configured. No realized-volatility warmup policy is configured.  
 >  
 > Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
 >  
