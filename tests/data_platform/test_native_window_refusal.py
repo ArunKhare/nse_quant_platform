@@ -153,3 +153,29 @@ def test_original_request_reuse_rejects_naive_axes_and_bool_safety():
         request(knowledge_cutoff=datetime(2026, 1, 1))
     with pytest.raises(ValueError):
         replace(request(), dry_run=1)
+
+
+def test_window_admission_import_isolated_from_retired_price_publication(monkeypatch):
+    """Window refusal must not transitively import the broken legacy price publisher."""
+    import importlib
+
+    original = builtins.__import__
+
+    def guarded(name, *args, **kwargs):
+        fromlist = kwargs.get("fromlist", args[2] if len(args) > 2 else ())
+        if name.endswith(".legacy_market_publication") or any(
+            str(item) == "legacy_market_publication" for item in (fromlist or ())
+        ):
+            raise AssertionError("window admission imported retired price publication")
+        return original(name, *args, **kwargs)
+
+    with monkeypatch.context() as local:
+        local.setattr(builtins, "__import__", guarded)
+        from nse_quant.data_platform import legacy_window_publication as publication
+        from nse_quant.data_platform import legacy_window_admission as admission
+
+        importlib.reload(publication)
+        importlib.reload(admission)
+
+    assert admission.publication is publication
+    assert publication.native.__name__.endswith("research_publication_primitives")
