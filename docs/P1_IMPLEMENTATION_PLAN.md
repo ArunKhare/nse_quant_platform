@@ -2,12 +2,12 @@
 
 > **Current-state reconciliation — 2026-12-11**  
 > Inspected branch: `chore/legacy-analytics-retirement-20261210`  
-> Inspected HEAD: `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
-> This addendum supersedes older "current status" statements below; dated implementation checkpoints remain historical evidence.  
+> Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup scheduler therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. No realized-volatility warmup policy is configured.  
 >  
-> The checked-in `config/settings.yaml` currently sets `medallion.warmup.enabled: true`, with four versioned `multi_timeframe_trend` policies (1m, 15m, 60m and 4h), a 60-second evaluation interval and a five-instrument cycle limit. The MTF policy review still identifies those thresholds as candidates pending empirical coverage review. This is a configuration/governance mismatch, not evidence of policy approval or strategy readiness. No configuration change is made by this documentation correction. Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop context-cache warmup; no realized-volatility warmup policy is configured.  
+> Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
 >  
-> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native Research Black-76 Gold scheduling is implemented, but `medallion_audit.option_chain_gold_schedule` remains shared with the legacy cohort path. Native-only resolution and legacy producer retirement are not yet complete.  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
 >  
 > The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
 
