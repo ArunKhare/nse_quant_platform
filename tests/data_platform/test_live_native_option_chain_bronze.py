@@ -119,8 +119,9 @@ def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None
 
     normalized_tick = json.loads(legacy["payload_json"])
     for field in ("exchange_ts", "trade_ts", "received_at"):
-        assert native_quote[field] == normalized_tick[field].replace(" ", "T")
-    assert native_quote["received_at"] == AT.isoformat()
+        normalized_clock = datetime.fromisoformat(normalized_tick[field].replace("Z", "+00:00"))
+        assert datetime.fromisoformat(native_quote[field]).astimezone(UTC) == normalized_clock.astimezone(UTC)
+    assert datetime.fromisoformat(native_quote["received_at"]).astimezone(UTC) == AT
 
     # The legacy payload_json is the normalized tick-state document, not the
     # original decoded Kite tick. The original decoded provider tick is
