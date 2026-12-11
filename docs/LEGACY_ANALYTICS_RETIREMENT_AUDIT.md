@@ -37,7 +37,7 @@ These modules implement calculations or research publication over retained legac
 | `src/nse_quant/data_platform/legacy_market_gold.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold codec and test. |
 | `src/nse_quant/data_platform/legacy_market_gold_features.py` | `tests/data_platform/test_legacy_market_gold_features.py` | Delete legacy price-geometry kernel and test. |
 | `src/nse_quant/data_platform/legacy_market_gold_store.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold persistence. |
-| `src/nse_quant/data_platform/legacy_market_publication.py` | No dedicated publication test found in the inspected test tree. | Delete legacy research publication adapter. |
+| `src/nse_quant/data_platform/legacy_market_publication.py` | No dedicated publication test found; archived admission replay is isolated in `legacy_publication_replay.py`. | Removed in the 2026-12-11 writer-retirement tranche. |
 | `src/nse_quant/data_platform/legacy_market_publication_admission.py` | No dedicated admission test found in the inspected test tree. | Delete legacy research admission adapter. |
 | `src/nse_quant/data_platform/legacy_candle_returns.py` | `tests/data_platform/test_legacy_candle_returns.py` | Delete legacy adjacent-candle feature kernel and test. |
 | `src/nse_quant/data_platform/legacy_candle_returns_store.py` | No dedicated store test found in the inspected test tree. | Delete legacy return-build persistence. |
@@ -183,18 +183,18 @@ The remaining legacy Gold/return-window/publication candidates are still subject
 ## 4.2 Window-refusal publication dependency repair
 
 The window-refusal/admission path no longer imports
-`legacy_market_publication.py`. That module imports the absent
-`legacy_market_gold_bundle.py`, so it is not a valid shared dependency for
-window refusal. The common integrity helpers needed by window publication
+`legacy_market_publication.py`. The broken legacy price-publication writer,
+which depended on the absent `legacy_market_gold_bundle.py`, is now removed.
+The common integrity helpers needed by window publication
 (hash/canonicalization, publication clock normalization, lifecycle validation,
-identifier/text validation, and Silver-store ownership/name helpers) are now
+identifier/text validation, and Silver-store ownership/name helpers) remain
 isolated in `research_publication_primitives.py`. The window publication
 reader uses this neutral helper module; its native window bundle and
 admission policy remain intact.
 
 A regression test reloads the window publication and admission modules while
 blocking imports of `legacy_market_publication`. This protects the fail-closed
-window refusal path from the unrelated broken price-publication writer.
+window refusal path from accidental reintroduction of the retired writer.
 
 The separate legacy market admission capture and revalidation modules are
 also decoupled from the writer. Their deterministic v1 policy replay now uses
@@ -204,14 +204,24 @@ Gold bundle. A regression test constructs and replays a frozen archived
 research receipt with the writer import blocked. The capture reader continues
 to verify stored receipt bytes, first-write links, and original audit history.
 
-Fresh capture and current-publication revalidation remain fail-closed: their
-source writer depends on the absent `legacy_market_gold_bundle.py`, so no new
-research-publication assessment is fabricated. The revalidation helper raises
-an explicit source-unavailable refusal. This is not decision permission and
-does not claim current-source authenticity. The legacy candle-return store was
-also moved to the neutral shared publication primitives, removing its import
-of the broken publication writer. Existing capture/publication databases and
-receipt bytes were not modified or deleted.
+Fresh capture and current-publication revalidation remain fail-closed: the v1
+price-publication writer has been retired, so no new legacy research-publication
+assessment is fabricated. The replay helper raises an explicit
+source-unavailable refusal. This is not decision permission and does not claim
+current-source authenticity. The legacy candle-return store also uses the
+neutral shared publication primitives. Existing capture/publication databases
+and receipt bytes were not modified or deleted.
+
+## 4.4 Retire the broken legacy price-publication writer
+
+`legacy_market_publication.py` was removed after the window-refusal reader,
+market-admission capture, and market-admission revalidation had been decoupled
+from it. The archived v1 admission policy and receipt replay remain available
+through `legacy_market_publication_admission.py` and
+`legacy_publication_replay.py`; these paths do not import the writer or the
+missing Gold bundle. Fresh v1 publication assessment remains explicitly
+unavailable and fail-closed. No publication, admission, source, or audit
+database rows were deleted.
 
 ## 4.3 Market-admission archive replay decoupling
 

@@ -33,9 +33,10 @@ No caller-successful source result, offline bundle or forged lower-source receip
 accepted by the native producer as original recording verification.
 
 The publication profile uses actual native AuditLedger/JobState, DatasetContract,
-and existing legacy_market_publication helpers for catalog-qualified identifiers,
-source-file separation, bounded text transfer, canonical UTC clock hashing and exact
-six-phase publication lifecycle verification. Admission reuses existing AdmissionRequest
+and the neutral research_publication_primitives helpers for catalog-qualified
+identifiers, source-file separation, bounded text transfer, canonical UTC clock
+hashing and exact six-phase publication lifecycle verification. Admission reuses
+the existing AdmissionRequest
 and its separate knowledge_cutoff/economic_at canonical codecs.
 
 The existing geometry and quote bundle/publication/admission @1 codecs are intentionally
