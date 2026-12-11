@@ -431,7 +431,7 @@ def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         "instrument_token": token, "policy": policy_doc, "as_of": as_of,
         "evaluated_at": evaluated, "knowledge_cutoff": knowledge,
         "source_manifest_sha256": manifest, "source_row_count": count,
-        "payload": document, "payload_sha256": payload_sha,
+        "source_pins": pin_rows, "payload": document, "payload_sha256": payload_sha,
         "job_id": job_id, "published_at": published,
         "decision_eligibility_asserted": False,
     }
