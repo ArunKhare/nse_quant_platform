@@ -5,6 +5,7 @@ quote fields for live snapshots captured in the same Kite session, timestamp,
 underlying and expiry. It never writes to any database and never authorizes a
 producer or sidecar cutover.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -12,8 +13,8 @@ import hashlib
 import json
 import sys
 from datetime import UTC, date, datetime
-from time import perf_counter
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import duckdb
@@ -171,9 +172,7 @@ def compare_snapshot_documents(
                             _utc(native_clock),
                         )
                     except (TypeError, ValueError):
-                        mismatches.append(
-                            {"field": f"quotes[{token}].{field}", "reason": "INVALID_OR_MISSING_CLOCK"}
-                        )
+                        mismatches.append({"field": f"quotes[{token}].{field}", "reason": "INVALID_OR_MISSING_CLOCK"})
 
     return mismatches
 
@@ -224,10 +223,21 @@ def _read_legacy(
         live_verified_count = 0
         for row in rows:
             (
-                event_id, envelope_hash, snapshot_id, session_id, payload_value,
-                fingerprint, source, fmt, origin, envelope_json,
-                source_batch_key, source_first_job_id, source_recorded_at,
-                source_ingest_sequence, source_batch_committed_at,
+                event_id,
+                envelope_hash,
+                snapshot_id,
+                session_id,
+                payload_value,
+                fingerprint,
+                source,
+                fmt,
+                origin,
+                envelope_json,
+                source_batch_key,
+                source_first_job_id,
+                source_recorded_at,
+                source_ingest_sequence,
+                source_batch_committed_at,
             ) = row
             if origin == "historical_import":
                 historical_count += 1
@@ -429,9 +439,16 @@ def _verify_migration_receipt(
     if len(receipts) != 1 or receipts[0][9] not in {"MIGRATED", "EXACT_RETRY"}:
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_RECEIPT_MISSING_OR_INVALID")
     (
-        source_batch_key, source_fingerprint, source_first_job_id,
-        source_recorded_at, source_sequence, source_batch_committed_at,
-        target_batch_key, target_fingerprint, target_job_id, _status,
+        source_batch_key,
+        source_fingerprint,
+        source_first_job_id,
+        source_recorded_at,
+        source_sequence,
+        source_batch_committed_at,
+        target_batch_key,
+        target_fingerprint,
+        target_job_id,
+        _status,
     ) = receipts[0]
     if (
         source_batch_key != legacy["source_batch_key"]
@@ -553,13 +570,11 @@ def reconcile(
         "native_snapshot_count": len(native_inventory),
         "matched_snapshot_count": len(matched),
         "missing_native_snapshots": [
-            {"session": key[0], "timestamp": key[1], "expiry": key[2], "underlying": key[3]}
-            for key in missing_native
+            {"session": key[0], "timestamp": key[1], "expiry": key[2], "underlying": key[3]} for key in missing_native
         ],
         "native_only_snapshot_count": len(native_only),
         "native_only_snapshots": [
-            {"session": key[0], "timestamp": key[1], "expiry": key[2], "underlying": key[3]}
-            for key in native_only
+            {"session": key[0], "timestamp": key[1], "expiry": key[2], "underlying": key[3]} for key in native_only
         ],
         "historical_legacy_events_excluded": historical_count,
         "derived_fields_excluded_from_provider_parity": ["iv", "delta", "gamma", "vega", "theta", "quote_status"],

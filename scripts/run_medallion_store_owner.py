@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import traceback
+from contextlib import suppress
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -109,10 +110,8 @@ def _publish_optional_redis_heartbeat(
             type(exc).__name__,
             flush=True,
         )
-        try:
+        with suppress(Exception):
             heartbeat.close()
-        except Exception:  # noqa: BLE001
-            pass
         return None
 
 

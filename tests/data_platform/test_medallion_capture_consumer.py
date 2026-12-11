@@ -40,10 +40,10 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze_owner as read_medallion_native_snapshot_owner,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
-    read_recording_owner as read_medallion_native_recording_owner,
+    read_recording_bytes as read_medallion_native_recording_bytes,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
-    read_recording_bytes as read_medallion_native_recording_bytes,
+    read_recording_owner as read_medallion_native_recording_owner,
 )
 from nse_quant.data_platform.native_kite_capture import (
     CaptureFailure,
