@@ -176,9 +176,47 @@ A regression test reloads the window publication and admission modules while
 blocking imports of `legacy_market_publication`. This protects the fail-closed
 window refusal path from the unrelated broken price-publication writer.
 
-This does **not** repair the separate legacy market admission capture and
-revalidation modules, which still import `legacy_market_publication.py`.
-Those modules remain retained pending a separate audit/replay-compatible
-decoupling. No publication, refusal, source, or operational records were
-modified. Local QA must be run on the updated checkout before treating this
-tranche as validated.
+The separate legacy market admission capture and revalidation modules are
+also decoupled from the writer. Their deterministic v1 policy replay now uses
+`legacy_publication_replay.py`, which reproduces the canonical hash, pin,
+publication-identity, and record-clock rules without importing the legacy
+Gold bundle. A regression test constructs and replays a frozen archived
+research receipt with the writer import blocked. The capture reader continues
+to verify stored receipt bytes, first-write links, and original audit history.
+
+Fresh capture and current-publication revalidation remain fail-closed: their
+source writer depends on the absent `legacy_market_gold_bundle.py`, so no new
+research-publication assessment is fabricated. The revalidation helper raises
+an explicit source-unavailable refusal. This is not decision permission and
+does not claim current-source authenticity. The legacy candle-return store was
+also moved to the neutral shared publication primitives, removing its import
+of the broken publication writer. Existing capture/publication databases and
+receipt bytes were not modified or deleted.
+
+## 4.3 Market-admission archive replay decoupling
+
+The market-admission capture and revalidation modules now depend on
+`legacy_publication_replay.py` rather than importing the broken legacy
+publication writer at module load. The shared replay module preserves v1
+canonical JSON/hash and identity derivation, source pin validation, identifier
+validation, and UTC record-clock normalization. `legacy_market_publication_admission.py`
+can replay frozen v1 receipts without loading the legacy Gold bundle.
+
+A new regression test verifies:
+- the capture, revalidation and policy modules import while the legacy
+  publication writer import is blocked;
+- a frozen archived research-admission receipt can be recomputed and replayed;
+- research-only admission remains explicitly non-decision-eligible; and
+- fresh publication assessment fails closed with
+  `LEGACY_RESEARCH_PUBLICATION_SOURCE_UNAVAILABLE`.
+
+The capture writer and current-source revalidation are intentionally not
+re-enabled. The absent legacy Gold bundle prevents a valid current publication
+read; callers receive a refusal instead of a fabricated assessment. Stored
+capture records, audit rows, manifests and source databases remain untouched.
+The return-window and candle-return replay chain remains retained pending a
+separate native replacement and acceptance gate.
+
+The user reported QA passed before this tranche. The helper extraction and
+archive-replay changes in this subsection are newer and require another local
+Ruff, mypy, pytest and diff-check run before merge.
