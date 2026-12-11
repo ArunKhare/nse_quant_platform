@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform import legacy_market_publication as native
+from nse_quant.data_platform import research_publication_primitives as native
 from nse_quant.data_platform import legacy_window_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
