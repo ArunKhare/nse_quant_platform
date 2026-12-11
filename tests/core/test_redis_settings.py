@@ -42,7 +42,6 @@ def test_redis_nested_environment_overrides_are_typed(monkeypatch: pytest.Monkey
     assert settings.redis_url == "redis://127.0.0.1:6379/0"
 
 
-
 def test_redis_can_be_disabled_with_nested_environment_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
