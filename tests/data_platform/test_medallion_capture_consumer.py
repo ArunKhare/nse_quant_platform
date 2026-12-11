@@ -1748,3 +1748,28 @@ def test_consumer_normalizes_kite_daily_candles_into_separate_silver_dataset(tmp
         )
     finally:
         conn.close()
+
+
+
+def test_owner_stage_timing_records_success_and_failure_without_swallowing_errors(tmp_path: Path) -> None:
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+    timings: dict[str, dict[str, object]] = {}
+
+    result = consumer._run_timed_owner_stage("success_probe", lambda: "completed", timings)
+
+    assert result == "completed"
+    assert timings["success_probe"]["status"] == "COMPLETED"
+    assert isinstance(timings["success_probe"]["elapsed_seconds"], float)
+    assert timings["success_probe"]["elapsed_seconds"] >= 0
+
+    def fail() -> None:
+        raise RuntimeError("probe failure")
+
+    with pytest.raises(RuntimeError, match="probe failure"):
+        consumer._run_timed_owner_stage("failure_probe", fail, timings)
+
+    assert timings["failure_probe"]["status"] == "ERROR"
+    assert timings["failure_probe"]["error_type"] == "RuntimeError"
+    assert isinstance(timings["failure_probe"]["elapsed_seconds"], float)

@@ -797,6 +797,7 @@ class MedallionReconciliationSettings(StrictSettingsModel):
     duckdb_threads: int = Field(default=4, ge=1, le=16, strict=True)
     duckdb_memory_limit: str = "2GB"
     progress_interval: int = Field(default=1_000, ge=1, le=100_000, strict=True)
+    receipt_batch_size: int = Field(default=250, ge=1, le=5_000, strict=True)
 
     @field_validator("duckdb_memory_limit")
     @classmethod

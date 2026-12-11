@@ -208,3 +208,127 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
             ],
         }
     ]
+
+
+
+def test_migration_receipt_verification_batches_queries_and_preserves_exact_checks() -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute("CREATE SCHEMA bronze")
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.option_stream_bronze_migrations (
+            source_capture_event_id VARCHAR,
+            source_envelope_hash VARCHAR,
+            source_batch_key VARCHAR,
+            source_batch_fingerprint VARCHAR,
+            source_first_job_id VARCHAR,
+            source_recorded_at VARCHAR,
+            source_ingest_sequence BIGINT,
+            source_batch_committed_at VARCHAR,
+            target_batch_key VARCHAR,
+            target_batch_fingerprint VARCHAR,
+            target_first_job_id VARCHAR,
+            status VARCHAR
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE bronze.ingest_batches (
+            batch_key VARCHAR,
+            batch_fingerprint VARCHAR
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE bronze.event_variants (
+            capture_event_id VARCHAR,
+            envelope_hash VARCHAR,
+            payload BLOB,
+            envelope_json VARCHAR,
+            first_batch_key VARCHAR,
+            first_job_id VARCHAR,
+            source VARCHAR,
+            payload_format VARCHAR,
+            origin_kind VARCHAR
+        )
+        """
+    )
+
+    items: list[tuple[tuple[str, str, str, str], dict[str, Any]]] = []
+    for index in (1, 2):
+        event_id = f"event-{index}"
+        envelope_hash = f"envelope-{index}"
+        payload = f"payload-{index}".encode()
+        source_batch_key = f"source-batch-{index}"
+        target_batch_key = f"target-batch-{index}"
+        fingerprint = f"fingerprint-{index}"
+        recorded_at = f"2026-12-11T10:0{index}:00+00:00"
+        committed_at = f"2026-12-11T10:0{index}:01+00:00"
+        source_job = f"source-job-{index}"
+        target_job = f"target-job-{index}"
+        conn.execute(
+            """
+            INSERT INTO medallion_audit.option_stream_bronze_migrations
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MIGRATED')
+            """,
+            [
+                event_id, envelope_hash, source_batch_key, fingerprint, source_job,
+                recorded_at, index, committed_at, target_batch_key, fingerprint, target_job,
+            ],
+        )
+        conn.execute(
+            "INSERT INTO bronze.ingest_batches VALUES (?, ?)",
+            [target_batch_key, fingerprint],
+        )
+        target_payload = payload if index == 1 else b"corrupt-target-payload"
+        conn.execute(
+            """
+            INSERT INTO bronze.event_variants
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live_provider')
+            """,
+            [
+                event_id, envelope_hash, target_payload, f'{{"event":"{event_id}"}}',
+                target_batch_key, target_job, reconciliation.LEGACY_SOURCE,
+                reconciliation.LEGACY_FORMAT,
+            ],
+        )
+        key = ("session-001", recorded_at, "2026-12-17", "NIFTY")
+        items.append(
+            (
+                key,
+                {
+                    "capture_event_id": event_id,
+                    "envelope_hash": envelope_hash,
+                    "source_batch_key": source_batch_key,
+                    "recording_fingerprint": fingerprint,
+                    "source_first_job_id": source_job,
+                    "source_recorded_at": recorded_at,
+                    "source_ingest_sequence": index,
+                    "source_batch_committed_at": committed_at,
+                    "document_bytes": payload,
+                    "envelope_json": f'{{"event":"{event_id}"}}',
+                },
+            )
+        )
+
+    try:
+        errors, receipt_batches, target_batches = reconciliation._verify_migration_receipts_batch(
+            conn,
+            items,
+            batch_size=1,
+        )
+    finally:
+        conn.close()
+
+    assert receipt_batches == 2
+    assert target_batches == 2
+    assert errors == [
+        {
+            "session": "session-001",
+            "timestamp": items[1][0][1],
+            "reason": "OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH",
+        }
+    ]

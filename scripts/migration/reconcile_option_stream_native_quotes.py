@@ -485,6 +485,142 @@ def _verify_migration_receipt(
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH")
 
 
+def _verify_migration_receipts_batch(
+    conn: duckdb.DuckDBPyConnection,
+    legacy_items: list[tuple[tuple[str, str, str, str], dict[str, Any]]],
+    *,
+    batch_size: int,
+) -> tuple[list[dict[str, str]], int, int]:
+    """Verify receipt and target-event lineage with bounded set-based queries.
+
+    The old implementation issued two SQL queries per matched snapshot. This
+    implementation performs two queries per bounded batch while preserving
+    exact cardinality and field/hash checks for every requested event.
+    """
+    if batch_size < 1:
+        raise ValueError("MIGRATION_RECEIPT_BATCH_SIZE_INVALID")
+
+    errors: list[dict[str, str]] = []
+    receipt_query_batches = 0
+    target_query_batches = 0
+
+    for offset in range(0, len(legacy_items), batch_size):
+        batch = legacy_items[offset : offset + batch_size]
+        values_sql = ",".join("(?, ?)" for _ in batch)
+        parameters: list[str] = []
+        for _key, legacy in batch:
+            parameters.extend([str(legacy["capture_event_id"]), str(legacy["envelope_hash"])])
+
+        requested = (
+            "WITH requested(capture_event_id, envelope_hash) AS "
+            f"(VALUES {values_sql}) "
+        )
+        receipts_by_pin: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
+        receipt_rows = conn.execute(
+            requested
+            + """
+            SELECT r.source_capture_event_id, r.source_envelope_hash,
+                   r.source_batch_key, r.source_batch_fingerprint, r.source_first_job_id,
+                   r.source_recorded_at, r.source_ingest_sequence, r.source_batch_committed_at,
+                   r.target_batch_key, r.target_batch_fingerprint, r.target_first_job_id, r.status
+            FROM medallion_audit.option_stream_bronze_migrations r
+            JOIN requested q
+              ON q.capture_event_id=r.source_capture_event_id
+             AND q.envelope_hash=r.source_envelope_hash
+            """,
+            parameters,
+        ).fetchall()
+        receipt_query_batches += 1
+        for row in receipt_rows:
+            pin = (str(row[0]), str(row[1]))
+            receipts_by_pin.setdefault(pin, []).append(tuple(row[2:]))
+
+        targets_by_pin: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
+        target_rows = conn.execute(
+            requested
+            + """
+            SELECT e.capture_event_id, e.envelope_hash, e.payload, e.envelope_json,
+                   e.first_batch_key, e.first_job_id, b.batch_fingerprint,
+                   e.source, e.payload_format, e.origin_kind
+            FROM bronze.event_variants e
+            JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+            JOIN requested q
+              ON q.capture_event_id=e.capture_event_id
+             AND q.envelope_hash=e.envelope_hash
+            """,
+            parameters,
+        ).fetchall()
+        target_query_batches += 1
+        for row in target_rows:
+            pin = (str(row[0]), str(row[1]))
+            targets_by_pin.setdefault(pin, []).append(tuple(row[2:]))
+
+        for key, legacy in batch:
+            pin = (str(legacy["capture_event_id"]), str(legacy["envelope_hash"]))
+            receipts = receipts_by_pin.get(pin, [])
+            if len(receipts) != 1 or receipts[0][9] not in {"MIGRATED", "EXACT_RETRY"}:
+                errors.append(
+                    {
+                        "session": key[0],
+                        "timestamp": key[1],
+                        "reason": "OPTION_STREAM_OWNER_MIGRATION_RECEIPT_MISSING_OR_INVALID",
+                    }
+                )
+                continue
+
+            (
+                source_batch_key,
+                source_fingerprint,
+                source_first_job_id,
+                source_recorded_at,
+                source_sequence,
+                source_batch_committed_at,
+                target_batch_key,
+                target_fingerprint,
+                target_job_id,
+                _status,
+            ) = receipts[0]
+            if (
+                source_batch_key != legacy["source_batch_key"]
+                or source_fingerprint != legacy["recording_fingerprint"]
+                or source_first_job_id != legacy["source_first_job_id"]
+                or source_recorded_at != legacy["source_recorded_at"]
+                or source_sequence != legacy["source_ingest_sequence"]
+                or source_batch_committed_at != legacy["source_batch_committed_at"]
+            ):
+                errors.append(
+                    {
+                        "session": key[0],
+                        "timestamp": key[1],
+                        "reason": "OPTION_STREAM_OWNER_MIGRATION_SOURCE_LINEAGE_MISMATCH",
+                    }
+                )
+                continue
+
+            targets = targets_by_pin.get(pin, [])
+            if (
+                len(targets) != 1
+                or bytes(targets[0][0]) != legacy["document_bytes"]
+                or targets[0][1] != legacy["envelope_json"]
+                or targets[0][2] != target_batch_key
+                or targets[0][3] != target_job_id
+                or targets[0][4] != target_fingerprint
+                or targets[0][4] != legacy["recording_fingerprint"]
+                or targets[0][5] != LEGACY_SOURCE
+                or targets[0][6] != LEGACY_FORMAT
+                or targets[0][7] != "live_provider"
+            ):
+                errors.append(
+                    {
+                        "session": key[0],
+                        "timestamp": key[1],
+                        "reason": "OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH",
+                    }
+                )
+
+    return errors, receipt_query_batches, target_query_batches
+
+
 def reconcile(
     source_path: Path,
     owner_path: Path,
@@ -492,12 +628,14 @@ def reconcile(
     duckdb_threads: int = 4,
     duckdb_memory_limit: str = "2GB",
     progress_interval: int = 1_000,
+    receipt_batch_size: int = 250,
 ) -> dict[str, Any]:
     total_started = perf_counter()
     effective = MedallionReconciliationSettings(
         duckdb_threads=duckdb_threads,
         duckdb_memory_limit=duckdb_memory_limit,
         progress_interval=progress_interval,
+        receipt_batch_size=receipt_batch_size,
     )
     legacy_metrics: dict[str, float | int] = {}
     legacy_inventory, historical_count = _read_legacy(
@@ -525,16 +663,21 @@ def reconcile(
         mismatches: list[dict[str, Any]] = []
         migration_errors: list[dict[str, str]] = []
         receipt_started = perf_counter()
-        migration_receipts_checked = 0
-        for key, legacy in legacy_inventory.items():
-            native = native_inventory.get(key)
-            if native is None:
-                continue
-            migration_receipts_checked += 1
-            try:
-                _verify_migration_receipt(owner, legacy)
-            except Exception as exc:  # noqa: BLE001
-                migration_errors.append({"session": key[0], "timestamp": key[1], "reason": str(exc)})
+        matched_legacy_items = [
+            (key, legacy)
+            for key, legacy in legacy_inventory.items()
+            if key in native_inventory
+        ]
+        migration_receipts_checked = len(matched_legacy_items)
+        (
+            migration_errors,
+            receipt_query_batches,
+            target_query_batches,
+        ) = _verify_migration_receipts_batch(
+            owner,
+            matched_legacy_items,
+            batch_size=effective.receipt_batch_size,
+        )
         receipt_seconds = perf_counter() - receipt_started
         comparison_started = perf_counter()
         for key, legacy in legacy_inventory.items():
@@ -585,6 +728,8 @@ def reconcile(
             "legacy_rows_scanned": int(legacy_metrics.get("rows_scanned", 0)),
             "legacy_live_recordings_verified": int(legacy_metrics.get("live_recordings_verified", 0)),
             "migration_receipts_checked": migration_receipts_checked,
+            "migration_receipt_query_batches": receipt_query_batches,
+            "migration_target_query_batches": target_query_batches,
             "quote_comparisons_completed": len(matched),
             "quote_field_mismatches": len(mismatches),
         },
@@ -604,6 +749,7 @@ def reconcile(
             "duckdb_threads": effective.duckdb_threads,
             "duckdb_memory_limit": effective.duckdb_memory_limit,
             "progress_interval": effective.progress_interval,
+            "receipt_batch_size": effective.receipt_batch_size,
         },
         "quote_field_mismatches": mismatches,
         "sidecar_retirement_authorized": False,
@@ -623,6 +769,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threads", type=int, help="Override medallion.reconciliation.duckdb_threads")
     parser.add_argument("--memory-limit", help="Override medallion.reconciliation.duckdb_memory_limit")
     parser.add_argument("--progress-every", type=int, help="Override medallion.reconciliation.progress_interval")
+    parser.add_argument(
+        "--receipt-batch-size",
+        type=int,
+        help="Override medallion.reconciliation.receipt_batch_size",
+    )
     args = parser.parse_args(argv)
     requested_source = args.option_stream_bronze_db.expanduser()
     requested_owner = args.owner_db.expanduser()
@@ -637,6 +788,11 @@ def main(argv: list[str] | None = None) -> int:
         duckdb_threads=args.threads if args.threads is not None else configured.duckdb_threads,
         duckdb_memory_limit=args.memory_limit if args.memory_limit is not None else configured.duckdb_memory_limit,
         progress_interval=args.progress_every if args.progress_every is not None else configured.progress_interval,
+        receipt_batch_size=(
+            args.receipt_batch_size
+            if args.receipt_batch_size is not None
+            else configured.receipt_batch_size
+        ),
     )
     report = reconcile(
         source_path,
@@ -644,6 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         duckdb_threads=effective.duckdb_threads,
         duckdb_memory_limit=effective.duckdb_memory_limit,
         progress_interval=effective.progress_interval,
+        receipt_batch_size=effective.receipt_batch_size,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
