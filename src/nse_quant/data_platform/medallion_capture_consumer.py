@@ -5154,7 +5154,8 @@ class MedallionCaptureConsumer:
                         try:
                             option_stream_outcome = self._run_timed_owner_stage(
                                 "option_stream_bronze",
-                                lambda: self._process_live_option_stream_bronze_on_connection(
+                                partial(
+                                    self._process_live_option_stream_bronze_on_connection,
                                     conn,
                                     bronze_path=option_stream_bronze_db,
                                 ),
