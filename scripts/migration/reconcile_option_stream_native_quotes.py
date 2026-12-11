@@ -488,7 +488,7 @@ def reconcile(
         and not mismatches
     )
     report: dict[str, Any] = {
-        "schema_version": "option-stream-native-quote-reconciliation@2",
+        "schema_version": "option-stream-native-quote-reconciliation@3",
         "generated_at": datetime.now(UTC).isoformat(),
         "status": "PASS" if complete else "FAIL",
         "legacy_live_snapshot_count": len(legacy_inventory),
