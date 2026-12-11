@@ -350,9 +350,9 @@ The native observation component is now implemented in
 `medallion_return_windows_observation.py`. It reads the same immutable Gold
 build twice through the full reader, brackets each read with separate UTC
 start/completion clocks, and compares canonical bytes for the complete reader
-result. The complete observation includes policy, instrument, source manifest,
-full payload, payload hash, source row count, audit job identity and publication
-clock—not only the build ID or payload hash.
+result. The complete observation includes policy, instrument, source manifest, every
+validated source-pin row, full payload, payload hash, source row count, audit
+job identity and publication clock—not only the build ID or payload hash.
 
 The frozen recording includes both read brackets, actor, code revision,
 recording clock, observation bytes/hash and explicit false publication,
