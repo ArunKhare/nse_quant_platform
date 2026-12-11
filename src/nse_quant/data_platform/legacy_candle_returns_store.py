@@ -10,7 +10,7 @@ from typing import Any
 
 from nse_quant.data_platform import legacy_candle_returns as features
 from nse_quant.data_platform import legacy_market_gold_store as source
-from nse_quant.data_platform import legacy_market_publication as foundation
+from nse_quant.data_platform import research_publication_primitives as foundation
 from nse_quant.data_platform.admission_capture_reader import _lifecycle
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
@@ -213,7 +213,7 @@ def persist_candle_return_gold(
     ):
         raise ValueError("EXPLICIT_CANDLE_RETURN_EXECUTION_IDENTIFIERS_REQUIRED")
     for conn in (bronze, silver, gold):
-        source.foundation._separate(conn, target)
+        foundation.foundation._separate(conn, target)
     _schema(target)
     for n in DOMAIN[1:]:
         column = "scope_id" if n == DOMAIN[4] else "source_build_id"
