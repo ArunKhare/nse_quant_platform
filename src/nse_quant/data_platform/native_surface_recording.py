@@ -153,7 +153,9 @@ def assemble(
     for pins in ordered:
         if set(pins) != PIN_FIELDS:
             raise ValueError("EXACT_NATIVE_SNAPSHOT_PINS_REQUIRED")
-        for raw in read_option_chain_snapshot_bronze(bronze, **pins):
+        for raw in read_option_chain_snapshot_bronze(
+            bronze, **pins, owner_connection=owner_connection
+        ):
             row = json.loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]
