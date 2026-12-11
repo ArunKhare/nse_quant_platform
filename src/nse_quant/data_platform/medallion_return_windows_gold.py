@@ -177,18 +177,21 @@ def _build_content(
             or type(volume) is not int or volume < 0
         ):
             raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_LINEAGE_INVALID")
-        try:
-            prices = tuple(float(value) for value in (opened, high, low, close))
-        except (TypeError, ValueError, OverflowError):
-            raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_OHLC_INVALID") from None
+        if any(
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            for value in (opened, high, low, close)
+        ):
+            raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_OHLC_INVALID")
+        prices = tuple(float(value) for value in (opened, high, low, close))
+        open_value, high_value, low_value, close_value = prices
         if (
             any(not math.isfinite(value) or value <= 0 for value in prices)
-            or high < max(opened, close, low)
-            or low > min(opened, close, high)
+            or high_value < max(open_value, close_value, low_value)
+            or low_value > min(open_value, close_value, high_value)
         ):
             raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_OHLC_INVALID")
         ts = candle_ts.astimezone(UTC)
-        observations.append({"ts": ts, "close": close, "source_id": source_id})
+        observations.append({"ts": ts, "close": close_value, "source_id": source_id})
         source_pins.append((
             source_id, revision_id, event_id, envelope_hash, payload_hash,
             capture_session_id, source_record_id, source_name, ts.isoformat(),
@@ -380,8 +383,28 @@ def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
     try:
         document = json.loads(raw_payload)
         policy_doc = json.loads(bytes(policy))
+        pin_rows = json.loads(raw_pins)
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_INTEGRITY_FAILURE") from None
+    if (
+        not isinstance(pin_rows, list)
+        or any(not isinstance(item, list) or len(item) != 12 for item in pin_rows)
+        or max(datetime.fromisoformat(item[10]) for item in pin_rows) != knowledge
+    ):
+        raise ReturnWindowsGoldRejected("RETURN_WINDOW_INTEGRITY_FAILURE")
+    audit = conn.execute(
+        """
+        SELECT command_name, scope_ref, config_hash,
+               (SELECT state FROM "medallion_audit"."job_events" e
+                WHERE e.job_id=j.job_id ORDER BY event_index DESC LIMIT 1)
+        FROM "medallion_audit"."jobs" j WHERE job_id=?
+        """,
+        [job_id],
+    ).fetchone()
+    if audit != (
+        COMMAND, f"NSE:{symbol}:return-window:{build_id}", manifest, "SUCCEEDED"
+    ):
+        raise ReturnWindowsGoldRejected("RETURN_WINDOW_AUDIT_NOT_SUCCEEDED")
     expected_build_id = _sha(_canonical([
         VERSION, symbol, token, policy_doc, as_of.astimezone(UTC).isoformat(),
         manifest, payload_sha,
@@ -392,6 +415,12 @@ def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or document.get("source_manifest_sha256") != manifest
         or document.get("decision_eligibility_asserted") is not False
         or document.get("policy") != policy_doc
+        or document.get("instrument") != f"NSE:{symbol}"
+        or document.get("instrument_token") != token
+        or document.get("as_of") != as_of.astimezone(UTC).isoformat()
+        or document.get("knowledge_cutoff") != knowledge.astimezone(UTC).isoformat()
+        or not isinstance(published, datetime)
+        or published.utcoffset() is None
     ):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_INTEGRITY_FAILURE")
     return {
