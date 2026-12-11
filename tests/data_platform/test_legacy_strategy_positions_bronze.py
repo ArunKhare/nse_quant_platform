@@ -58,7 +58,7 @@ def seed(path):
                 realized_pnl=125.0,
             )
         )
-        table = native.common.name(legacy.conn, "main", codec.TABLE)
+        table = native.common.name(legacy.conn, "main", codec.TABLE, rejected=codec.Rejected)
         legacy.conn.execute(
             f"INSERT INTO {table} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CAST(? AS JSON))",
             [
