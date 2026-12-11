@@ -77,7 +77,7 @@ def _start_optional_redis_heartbeat(
     run_id: str,
     ttl_seconds: int = 90,
 ) -> RedisProcessHeartbeatWorker | None:
-    """Start non-authoritative Redis telemetry when REDIS_URL is configured."""
+    """Start non-authoritative Redis telemetry when enabled and REDIS_URL is configured."""
     try:
         settings = load_settings()
         if not settings.redis.enabled:
