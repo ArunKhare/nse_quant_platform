@@ -300,12 +300,10 @@ def read_option_chain_snapshot_bronze(
     capture_event_id: str,
     envelope_hash: str,
     expected_recording_fingerprint: str,
-    owner_connection: bool = False,
 ) -> tuple[bytes, ...]:
     if not pin(expected_recording_fingerprint):
         raise Rejected("EXACT_RECORDING_PIN_REQUIRED")
-    if not owner_connection:
-        common.readonly(bronze)
+    common.readonly(bronze)
     fingerprint, raw = read_recording_bytes(
         bronze,
         source_label=source_label,
