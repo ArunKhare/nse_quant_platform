@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import duckdb
@@ -14,6 +15,7 @@ from nse_quant.core.settings import (
     MedallionWarmupSettings,
 )
 from nse_quant.core.trading_calendar import NSETradingCalendar
+from nse_quant.data_platform import medallion_capture_consumer as consumer_module
 from nse_quant.data_platform.historical_candle_capture import capture_provider_candles
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 
@@ -142,6 +144,53 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
     finally:
         conn.close()
 
+
+
+def test_mtf_gold_scheduler_runs_when_warmup_evaluator_is_disabled(
+    tmp_path: Path, monkeypatch
+) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    owner = _consumer(
+        tmp_path / "medallion",
+        journal_root,
+        warmup_settings=_warmup_settings(enabled=False),
+    )
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA medallion_audit")
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.multi_timeframe_gold_schedule (
+            symbol VARCHAR, instrument_token BIGINT, timeframe_key VARCHAR,
+            last_attempt_at TIMESTAMPTZ, last_status VARCHAR, last_build_id VARCHAR,
+            last_error VARCHAR, PRIMARY KEY(symbol, instrument_token, timeframe_key)
+        )
+        """
+    )
+    monkeypatch.setattr(
+        consumer_module,
+        "select_due_active_instruments",
+        lambda *_args, **_kwargs: [SimpleNamespace(symbol="NIFTY", instrument_token=256265)],
+    )
+    calls: list[dict[str, object]] = []
+
+    def publish(_conn, **kwargs):
+        calls.append(kwargs)
+        return {"status": "PUBLISHED", "build_id": "a" * 64, "decision_eligibility_asserted": False}
+
+    monkeypatch.setattr(consumer_module, "publish_multi_timeframe_gold", publish)
+    try:
+        result = owner._run_multi_timeframe_gold_cycle(
+            conn,
+            now=datetime(2026, 12, 11, 10, 0, tzinfo=UTC),
+        )
+        assert result[0]["status"] == "PUBLISHED"
+        assert calls[0]["timeframes"] == ("60m",)
+        assert conn.execute(
+            "SELECT last_status,last_build_id FROM medallion_audit.multi_timeframe_gold_schedule"
+        ).fetchone() == ("PUBLISHED", "a" * 64)
+    finally:
+        conn.close()
 
 def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
     journal_root = tmp_path / "bronze" / "journals"
