@@ -71,14 +71,18 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _start_optional_redis_heartbeat(*, run_id: str) -> RedisProcessHeartbeatWorker | None:
+def _start_optional_redis_heartbeat(
+    *,
+    run_id: str,
+    ttl_seconds: int = 90,
+) -> RedisProcessHeartbeatWorker | None:
     """Start non-authoritative Redis telemetry when REDIS_URL is configured."""
     try:
         return RedisProcessHeartbeatWorker.from_url(
             load_settings().redis_url,
             role="medallion_store_owner",
             run_id=run_id,
-            ttl_seconds=90,
+            ttl_seconds=ttl_seconds,
         )
     except Exception as exc:  # noqa: BLE001
         print(
@@ -211,7 +215,11 @@ def main(argv: list[str] | None = None) -> int:
 
     heartbeat_stop = threading.Event()
     heartbeat_thread: threading.Thread | None = None
-    redis_heartbeat = _start_optional_redis_heartbeat(run_id=run_id)
+    heartbeat_interval = max(args.poll_seconds, 5.0)
+    redis_heartbeat = _start_optional_redis_heartbeat(
+        run_id=run_id,
+        ttl_seconds=max(90, int(heartbeat_interval * 3)),
+    )
     owner_final_status = "failed"
     outcomes: list[dict[str, object]] = []
 
@@ -273,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         redis_heartbeat = _publish_optional_redis_heartbeat(redis_heartbeat, "running")
         heartbeat_thread = threading.Thread(
             target=_heartbeat,
-            args=(heartbeat_stop, max(args.poll_seconds, 5.0), redis_heartbeat),
+            args=(heartbeat_stop, heartbeat_interval, redis_heartbeat),
             name="medallion-owner-heartbeat",
             daemon=True,
         )
