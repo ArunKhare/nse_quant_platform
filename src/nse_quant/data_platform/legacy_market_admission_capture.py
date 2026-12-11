@@ -8,8 +8,8 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform import legacy_publication_replay as publication
 from nse_quant.data_platform import legacy_market_publication_admission as policy
+from nse_quant.data_platform import legacy_publication_replay as publication
 from nse_quant.data_platform.admission_capture_reader import _lifecycle
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.publication_admission import (
@@ -44,10 +44,7 @@ class LegacyAdmissionPins:
     recording_fingerprint: str
 
     def __post_init__(self) -> None:
-        if not all(
-            publication.pin(p)
-            for p in (self.publication_id, self.recording_fingerprint)
-        ):
+        if not all(publication.pin(p) for p in (self.publication_id, self.recording_fingerprint)):
             raise ValueError("EXACT_CAPTURE_PUBLICATION_PINS_REQUIRED")
 
     def arguments(self) -> dict[str, str]:
@@ -94,9 +91,7 @@ def _capture_id(scope: str, pins: LegacyAdmissionPins, receipt_id: str) -> str:
 
 
 def _owned(conn: Any, *, complete: bool) -> None:
-    paths = conn.execute(
-        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
-    ).fetchall()
+    paths = conn.execute("SELECT path FROM duckdb_databases() WHERE database_name=current_database()").fetchall()
     if len(paths) != 1 or not paths[0][0]:
         raise ValueError("FILE_BACKED_LEGACY_ADMISSION_CAPTURE_REQUIRED")
     rows = conn.execute(
@@ -104,12 +99,7 @@ def _owned(conn: Any, *, complete: bool) -> None:
         "WHERE table_catalog=current_database() ORDER BY table_schema,table_name LIMIT 8"
     ).fetchall()
     known = {(s, t) for s, t, _ in rows}
-    if (
-        known - TABLES
-        or any(kind != "BASE TABLE" for _, _, kind in rows)
-        or complete
-        and known != TABLES
-    ):
+    if known - TABLES or any(kind != "BASE TABLE" for _, _, kind in rows) or complete and known != TABLES:
         raise ValueError("DEDICATED_LEGACY_ADMISSION_CAPTURE_REQUIRED")
 
 
@@ -150,8 +140,7 @@ def _schema(conn: Any) -> None:
     versions = name(conn, "decision_inputs", DOMAIN[0])
     audit = name(conn, "medallion_audit", "schema_versions")
     if conn.execute(
-        f"SELECT version,CASE WHEN octet_length(definition)<=32768 THEN definition END "
-        f"FROM {versions} LIMIT 2"
+        f"SELECT version,CASE WHEN octet_length(definition)<=32768 THEN definition END FROM {versions} LIMIT 2"
     ).fetchall() != [(1, _definition())]:
         raise ValueError("LEGACY_CAPTURE_DEFINITION_OR_CONTRACT_DRIFT")
     if conn.execute(f"SELECT version FROM {audit} LIMIT 2").fetchall() != [(1,)]:
@@ -231,9 +220,7 @@ def capture_legacy_publication_use(
         raw = _observe(publications, pins, request)
         if _observe(publications, pins, request) != raw:
             raise ValueError("LEGACY_CAPTURE_NATIVE_ASSESSMENT_DRIFT")
-        receipt = policy.replay_legacy_admission(
-            raw, expected_receipt_id=publication.sha_bytes(raw)
-        )
+        receipt = policy.replay_legacy_admission(raw, expected_receipt_id=publication.sha_bytes(raw))
         reasons = publication.canonical_bytes(receipt.reason_codes)
         if not 0 < len(reasons) <= MAX_REASON_BYTES:
             raise ValueError("LEGACY_CAPTURE_OBSERVED_REASON_BYTE_BOUND")
@@ -242,8 +229,7 @@ def capture_legacy_publication_use(
         target.execute("BEGIN TRANSACTION")
         try:
             target.execute(
-                f"INSERT INTO {name(target, 'decision_inputs', DOMAIN[1])} "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                f"INSERT INTO {name(target, 'decision_inputs', DOMAIN[1])} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [
                     key,
                     scope,
@@ -432,9 +418,9 @@ def read_legacy_admission_capture(
     """Pinned original capture and policy replay, NOT current publication/upstream truth."""
     if not publication.pin(expected_recording_fingerprint):
         raise ValueError("EXACT_LEGACY_CAPTURE_RECORDING_PIN_REQUIRED")
-    if conn.execute(
-        "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
-    ).fetchall() != [(True,)]:
+    if conn.execute("SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()").fetchall() != [
+        (True,)
+    ]:
         raise ValueError("READONLY_LEGACY_ADMISSION_CAPTURE_REQUIRED")
     result = _recording(conn, capture_id)
     if result.recording_fingerprint != expected_recording_fingerprint:

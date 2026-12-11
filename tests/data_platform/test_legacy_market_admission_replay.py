@@ -2,12 +2,11 @@
 
 import builtins
 import importlib
-from datetime import UTC, datetime
 
 import pytest
 
-from nse_quant.data_platform import legacy_publication_replay as replay
 from nse_quant.data_platform import legacy_market_publication_admission as policy
+from nse_quant.data_platform import legacy_publication_replay as replay
 from nse_quant.data_platform.publication_admission import (
     ARCHIVED_RESEARCH,
     AdmissionRequest,
@@ -72,9 +71,7 @@ def test_archived_admission_receipt_replays_without_source_writer():
     frozen = _frozen_input()
     receipt = policy._evaluate(frozen)
     raw = policy.encode_legacy_admission(receipt)
-    replayed = policy.replay_legacy_admission(
-        raw, expected_receipt_id=replay.sha_bytes(raw)
-    )
+    replayed = policy.replay_legacy_admission(raw, expected_receipt_id=replay.sha_bytes(raw))
     assert replayed == receipt
     assert replayed.status == "ACCEPTED_RESEARCH_ONLY"
     assert replayed.research_analysis_permitted
