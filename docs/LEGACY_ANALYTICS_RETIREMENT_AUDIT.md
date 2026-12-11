@@ -30,22 +30,28 @@ The legacy paper-loop entrypoints `src/nse_quant/core/loop.py` and `scripts/run_
 
 These modules implemented calculations or research publication over retained legacy data; they were not the native Medallion builders. Section 12 records the completed retirement, including the branch-local consumer scan and paired legacy-only test/specification removals.
 
-### 3.1 Legacy price-geometry Gold and publication chain
+### 3.1 Legacy price-geometry Gold and publication chain — retirement status
 
-| Production path | Paired test path | Proposed action |
+The legacy price-geometry, candle-return, return-window, bundle,
+publication and admission implementation rows listed below were retired as
+application code in section 12. This table is retained as a historical
+inventory; it is not a current deletion manifest. The separately retained
+archived market-admission policy reader is identified explicitly.
+
+| Historical production path | Historical paired test path | Current disposition |
 |---|---|---|
-| `src/nse_quant/data_platform/legacy_market_gold.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold codec and test. |
-| `src/nse_quant/data_platform/legacy_market_gold_features.py` | `tests/data_platform/test_legacy_market_gold_features.py` | Delete legacy price-geometry kernel and test. |
-| `src/nse_quant/data_platform/legacy_market_gold_store.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold persistence. |
-| `src/nse_quant/data_platform/legacy_market_publication.py` | No dedicated publication test found; archived admission replay is isolated in `legacy_publication_replay.py`. | Removed in the 2026-12-11 writer-retirement tranche. |
-| `src/nse_quant/data_platform/legacy_market_publication_admission.py` | Frozen v1 policy replay for archived market-admission receipts; separated from the removed publication writer. | Retain while archived receipt replay and its evidence-retention contract remain supported. Do not treat it as a fresh publication writer. |
-| `src/nse_quant/data_platform/legacy_candle_returns.py` | `tests/data_platform/test_legacy_candle_returns.py` | Delete legacy adjacent-candle feature kernel and test. |
-| `src/nse_quant/data_platform/legacy_candle_returns_store.py` | No dedicated store test found in the inspected test tree. | Delete legacy return-build persistence. |
-| `src/nse_quant/data_platform/legacy_return_windows.py` | `tests/data_platform/test_legacy_return_windows.py` | Delete legacy fixed-elapsed return-window kernel and test. |
-| `src/nse_quant/data_platform/legacy_return_window_store.py` | No dedicated store test found in the inspected test tree. | Delete legacy return-window persistence. |
-| `src/nse_quant/data_platform/legacy_window_bundle.py` | No dedicated bundle test found in the inspected test tree. | Delete legacy return-window bundle. |
-| `src/nse_quant/data_platform/legacy_window_publication.py` | No dedicated publication test found in the inspected test tree. | Delete legacy return-window publication. |
-| `src/nse_quant/data_platform/legacy_window_admission.py` | No dedicated admission test found in the inspected test tree. | Delete legacy return-window admission. |
+| `src/nse_quant/data_platform/legacy_market_gold.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_market_gold_features.py` | `tests/data_platform/test_legacy_market_gold_features.py` | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_market_gold_store.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_market_publication.py` | No dedicated publication test found; archived admission replay is isolated in `legacy_publication_replay.py`. | Writer retired in the 2026-12-11 writer-retirement tranche. |
+| `src/nse_quant/data_platform/legacy_market_publication_admission.py` | Frozen v1 policy replay for archived market-admission receipts; separated from the removed publication writer. | Retained for archived receipt replay and its evidence-retention contract only; not a fresh publication writer. |
+| `src/nse_quant/data_platform/legacy_candle_returns.py` | `tests/data_platform/test_legacy_candle_returns.py` | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_candle_returns_store.py` | No dedicated store test found in the inspected test tree. | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_return_windows.py` | `tests/data_platform/test_legacy_return_windows.py` | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_return_window_store.py` | No dedicated store test found in the inspected test tree. | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_window_bundle.py` | No dedicated bundle test found in the inspected test tree. | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_window_publication.py` | No dedicated publication test found in the inspected test tree. | Retired in section 12. |
+| `src/nse_quant/data_platform/legacy_window_admission.py` | No dedicated admission test found in the inspected test tree. | Retired in section 12. |
 
 
 ### 3.2 Legacy-derived RV and underlying-IV preservation packages — retired
@@ -162,26 +168,30 @@ The following source-preservation and operational-history areas are not in the d
 4. Keep the captured-RV import contract and its exact source lineage; do not confuse it with daily-RV table snapshots.
 5. Retain immutable source files and reports. No automatic deletion of source databases, sidecars, manifests, journals, Parquet files or runtime logs.
 
-## 7. Required pre-delete checks
+## 7. Historical pre-delete checks and current validation
 
-The repository connector's code-search endpoint did not return indexed code matches during this inspection. The following must be run against the exact checkout before applying the deletion manifest:
+The repository connector's code-search endpoint did not return indexed code
+matches during the original inspection. The commands below are preserved as
+the historical pre-delete checklist for the retirement recorded in sections
+4 and 12. They are not instructions to repeat the already completed deletion.
 
 ```powershell
-# Confirm branch/head and enumerate all direct imports/call sites.
+# Historical branch/head and direct-reference inventory.
 git rev-parse HEAD
 git grep -n -E "legacy_market_gold|legacy_market_publication|legacy_candle_returns|legacy_return_window|legacy_spot_candles_gold|legacy_daily_rv|legacy_underlying_iv|legacy_spot_features"
 
-# Inspect all packaging/entrypoint references and docs.
+# Historical packaging, entrypoint and documentation inventory.
 git grep -n -E "Legacy_inspect_data_coverage|legacy_market_gold_bundle|legacy_window_bundle|daily_rv_bronze|underlying_iv_observations_bronze" -- pyproject.toml config docs scripts src tests
-
-# Then remove the approved files and paired legacy-only tests in one bounded PR.
-uv run ruff check .
-uv run mypy
-uv run pytest -q
-git diff --check
 ```
 
-Do not delete a candidate if the grep reveals a retained migration, external CLI, audit, or test dependency. Split mixed tests instead of removing provider-candle coverage with legacy-derived RV assertions.
+For any future retirement, run a fresh branch-local import/call-site scan
+against the exact candidate symbols and inspect packaging, CLI, configuration,
+documentation and tests before changing code. Do not infer current consumers
+from this historical grep output. Preserve mixed provider-candle coverage when
+removing legacy-only tests.
+
+For the completed deletion tranche, the user must validate the updated
+checkout with repository-wide Ruff, mypy, full pytest and `git diff --check`.
 
 ## 8. Acceptance boundary
 
