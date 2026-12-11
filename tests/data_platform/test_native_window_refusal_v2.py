@@ -72,6 +72,7 @@ def test_two_complete_observations_match_and_replay_exactly(monkeypatch):
     assert result["reason_codes"] == ["NATIVE_GOLD_OBSERVATION_NOT_DECISION_ELIGIBLE"]
     assert result["native_gold_observation_sha256"] == "b" * 64
     assert result["native_gold_observation_recordings_count"] == 2
+    assert result["native_gold_observation_observed"] is True
     assert result["decision_eligibility_asserted"] is False
     assert result["strategy_evaluated"] is False
 
