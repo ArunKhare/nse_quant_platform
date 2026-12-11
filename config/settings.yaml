@@ -273,6 +273,12 @@ medallion:
   root_path: data/medallion
   ingestion:
     segment_prepare_workers: 4
+  reconciliation:
+    # Dedicated limits for offline read-only source reconciliation; independent
+    # of the serialized Medallion writer and ingestion preparation workers.
+    duckdb_threads: 4
+    duckdb_memory_limit: 2GB
+    progress_interval: 1000
   bronze:
     enabled: true
     root_path: data/medallion/bronze

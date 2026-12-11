@@ -798,3 +798,34 @@ tick cases. Those require separate journal-event and conflict accounting
 before source-writer retirement. No producer cutover, source deletion, sidecar
 deletion, writer change or decision-eligibility change is authorized by this
 section.
+
+
+### Reconciliation execution and lineage-validation efficiency
+
+The native quote reconciliation reuses an in-memory validation cache scoped to
+one read-only owner connection and one report run. Each capture session's
+receipt, complete session counts and parent audit lifecycle are verified once.
+Each segment's child job, complete batch membership/fingerprint and retained
+input-artifact hash are verified once. Per-record payload hash, envelope,
+source identity, event membership and event-clock checks remain mandatory.
+The cache is never persisted and cannot authorize a later run or a source
+cutover. Rejected records remain explicit failures.
+
+Dedicated resource limits are governed by
+`medallion.reconciliation` in `config/settings.yaml`, independently of
+`medallion.ingestion.segment_prepare_workers` and legacy
+`storage.db_threads`:
+
+- `duckdb_threads`: bounded to 1–16 (configured default: 4).
+- `duckdb_memory_limit`: bounded to 256MB–16GB (configured default: 2GB).
+- `progress_interval`: emits progress every configured number of native
+  recordings (configured default: 1,000).
+
+The version-4 report records the effective resource limits and counts of
+native recordings examined, sessions and segments checked, and cached
+lineage rejections. Rejected events are grouped by session and reason with
+counts and up to 20 event/envelope samples per group, preventing a large
+failed capture from producing hundreds of thousands of duplicate JSON error
+objects. Resource settings tune this read-only utility only; they do not change the production owner or its writer
+concurrency. Quote parity remains necessary but insufficient for decoded-tick
+completeness and cutover acceptance.

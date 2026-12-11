@@ -125,6 +125,17 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | `run_replay_backtest.py` | Replays a saved chain snapshot through the decision loop. | `python scripts/run_replay_backtest.py --help` |
 | `sweep_iron_condor.py` | Sweeps iron-condor parameters. | `python scripts/sweep_iron_condor.py --symbol NIFTY` |
 
+## Data migration and reconciliation
+
+| Script | Purpose | How to run |
+|---|---|---|
+| `migration/reconcile_option_stream_native_quotes.py` | Read-only enriched/native option-chain quote parity and exact Bronze lineage reconciliation. Reuses session/segment validation within one run and reports rejected recordings without bypassing verification. | `uv run python scripts/migration/reconcile_option_stream_native_quotes.py --option-stream-bronze-db <option-stream-bronze.duckdb> --owner-db <medallion.duckdb> --output reports/option-stream-native-quote-reconciliation.json` |
+
+Resource limits come from `medallion.reconciliation` in
+`config/settings.yaml`. Optional CLI overrides are `--threads`,
+`--memory-limit` and `--progress-every`. A passing quote-parity report does
+not authorize producer cutover or sidecar retirement.
+
 ## Debugging
 
 | Script | Purpose | How to run |

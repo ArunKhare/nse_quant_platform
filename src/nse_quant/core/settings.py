@@ -752,6 +752,26 @@ class MedallionIngestionSettings(StrictSettingsModel):
         return value
 
 
+class MedallionReconciliationSettings(StrictSettingsModel):
+    """Resource bounds for offline, read-only Medallion reconciliation jobs."""
+
+    duckdb_threads: int = Field(default=4, ge=1, le=16, strict=True)
+    duckdb_memory_limit: str = "2GB"
+    progress_interval: int = Field(default=1_000, ge=1, le=100_000, strict=True)
+
+    @field_validator("duckdb_memory_limit")
+    @classmethod
+    def validate_duckdb_memory_limit(cls, value: str) -> str:
+        if re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", value) is None:
+            raise ValueError("medallion.reconciliation.duckdb_memory_limit must use a positive MB or GB value")
+        amount = int(value[:-2])
+        unit = value[-2:]
+        megabytes = amount if unit == "MB" else amount * 1024
+        if not 256 <= megabytes <= 16 * 1024:
+            raise ValueError("medallion.reconciliation.duckdb_memory_limit must be between 256MB and 16GB")
+        return value
+
+
 class MedallionBronzeSettings(MedallionLayerSettings):
     # Per-event and aggregate batch limits are independent memory guardrails.
     max_payload_bytes: int = Field(default=4 * 1024 * 1024, ge=1, le=64 * 1024 * 1024, strict=True)
@@ -1044,6 +1064,7 @@ class MedallionSettings(StrictSettingsModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
     ingestion: MedallionIngestionSettings = Field(default_factory=MedallionIngestionSettings)
+    reconciliation: MedallionReconciliationSettings = Field(default_factory=MedallionReconciliationSettings)
     bronze: MedallionBronzeSettings = Field(default_factory=MedallionBronzeSettings)
     silver: MedallionSilverSettings = Field(default_factory=MedallionSilverSettings)
     gold: MedallionGoldSettings = Field(default_factory=MedallionGoldSettings)

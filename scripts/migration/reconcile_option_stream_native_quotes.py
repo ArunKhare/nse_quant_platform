@@ -10,12 +10,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
+from nse_quant.core.settings import MedallionReconciliationSettings, get_settings
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     SOURCE as NATIVE_SOURCE,
@@ -175,7 +177,12 @@ def compare_snapshot_documents(
     return mismatches
 
 
-def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], int]:
+def _read_legacy(
+    path: Path,
+    *,
+    duckdb_threads: int,
+    duckdb_memory_limit: str,
+) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], int]:
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError(f"OPTION_STREAM_SOURCE_BRONZE_NOT_FOUND:{path}")
     try:
@@ -189,6 +196,9 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     historical_count = 0
     with duckdb.connect(str(path), read_only=True) as conn:
+        conn.execute(f"SET threads = {duckdb_threads}")
+        conn.execute(f"SET memory_limit = '{duckdb_memory_limit}'")
+        conn.execute("BEGIN TRANSACTION")
         BronzeEventStore(conn).verify_target()
         rows = conn.execute(
             """
@@ -250,12 +260,19 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
                 "source_batch_committed_at": source_batch_committed_at,
                 "document": document,
             }
+        conn.execute("COMMIT")
     return inventory, historical_count
 
 
 def _read_native(
     conn: duckdb.DuckDBPyConnection,
-) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], list[dict[str, str]]]:
+    *,
+    progress_interval: int = 1_000,
+) -> tuple[
+    dict[tuple[str, str, str, str], dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, int],
+]:
     rows = conn.execute(
         """
         SELECT capture_event_id, envelope_hash, payload_hash,
@@ -267,8 +284,9 @@ def _read_native(
         [NATIVE_SOURCE, NATIVE_FORMAT],
     ).fetchall()
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    recording_errors: list[dict[str, str]] = []
-    for event_id, envelope_hash, snapshot_id, session_id, payload_value in rows:
+    recording_errors: dict[tuple[str, str], dict[str, Any]] = {}
+    validation_cache: dict[str, Any] = {"sessions": {}, "segments": {}}
+    for row_number, (event_id, envelope_hash, snapshot_id, session_id, payload_value) in enumerate(rows, start=1):
         provisional = json.loads(bytes(payload_value))
         source_label = provisional.get("source_label")
         if not isinstance(source_label, str):
@@ -280,18 +298,46 @@ def _read_native(
                 snapshot_id=str(snapshot_id),
                 capture_event_id=str(event_id),
                 envelope_hash=str(envelope_hash),
+                validation_cache=validation_cache,
             )
         except NativeBronzeRejected as exc:
             # Never bypass native lineage verification. Preserve the rejected
             # event as explicit failed evidence and continue auditing peers.
-            recording_errors.append(
+            error_key = (str(session_id), str(exc))
+            error_entry = recording_errors.setdefault(
+                error_key,
                 {
                     "session": str(session_id),
-                    "capture_event_id": str(event_id),
-                    "envelope_hash": str(envelope_hash),
                     "reason": str(exc),
-                }
+                    "rejected_count": 0,
+                    "sample_events": [],
+                },
             )
+            error_entry["rejected_count"] += 1
+            if len(error_entry["sample_events"]) < 20:
+                error_entry["sample_events"].append(
+                    {
+                        "capture_event_id": str(event_id),
+                        "envelope_hash": str(envelope_hash),
+                    }
+                )
+            if progress_interval > 0 and row_number % progress_interval == 0:
+                print(
+                    json.dumps(
+                        {
+                            "event": "NATIVE_RECONCILIATION_PROGRESS",
+                            "recordings_examined": row_number,
+                            "recordings_total": len(rows),
+                            "accepted": len(inventory),
+                            "rejected": sum(item["rejected_count"] for item in recording_errors.values()),
+                            "sessions_checked": len(validation_cache["sessions"]),
+                            "segments_checked": len(validation_cache["segments"]),
+                        },
+                        sort_keys=True,
+                    ),
+                    file=sys.stderr,
+                    flush=True,
+                )
             continue
         document = json.loads(verified_payload)
         snapshot = document.get("snapshot")
@@ -306,7 +352,32 @@ def _read_native(
             "snapshot_id": str(snapshot_id),
             "document": document,
         }
-    return inventory, recording_errors
+        if progress_interval > 0 and row_number % progress_interval == 0:
+            print(
+                json.dumps(
+                    {
+                        "event": "NATIVE_RECONCILIATION_PROGRESS",
+                        "recordings_examined": row_number,
+                        "recordings_total": len(rows),
+                        "accepted": len(inventory),
+                        "rejected": sum(item["rejected_count"] for item in recording_errors.values()),
+                        "sessions_checked": len(validation_cache["sessions"]),
+                        "segments_checked": len(validation_cache["segments"]),
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+    stats = {
+        "recordings_examined": len(rows),
+        "recordings_rejected": sum(item["rejected_count"] for item in recording_errors.values()),
+        "sessions_checked": len(validation_cache["sessions"]),
+        "sessions_rejected": sum("error" in item for item in validation_cache["sessions"].values()),
+        "segments_checked": len(validation_cache["segments"]),
+        "segments_rejected": sum("error" in item for item in validation_cache["segments"].values()),
+    }
+    return inventory, list(recording_errors.values()), stats
 
 
 def _verify_migration_receipt(
@@ -365,13 +436,35 @@ def _verify_migration_receipt(
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH")
 
 
-def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
-    legacy_inventory, historical_count = _read_legacy(source_path)
+def reconcile(
+    source_path: Path,
+    owner_path: Path,
+    *,
+    duckdb_threads: int = 4,
+    duckdb_memory_limit: str = "2GB",
+    progress_interval: int = 1_000,
+) -> dict[str, Any]:
+    effective = MedallionReconciliationSettings(
+        duckdb_threads=duckdb_threads,
+        duckdb_memory_limit=duckdb_memory_limit,
+        progress_interval=progress_interval,
+    )
+    legacy_inventory, historical_count = _read_legacy(
+        source_path,
+        duckdb_threads=effective.duckdb_threads,
+        duckdb_memory_limit=effective.duckdb_memory_limit,
+    )
     if owner_path.is_symlink() or not owner_path.is_file():
         raise FileNotFoundError(f"UNIFIED_MEDALLION_DB_NOT_FOUND:{owner_path}")
     with duckdb.connect(str(owner_path), read_only=True) as owner:
+        owner.execute(f"SET threads = {effective.duckdb_threads}")
+        owner.execute(f"SET memory_limit = '{effective.duckdb_memory_limit}'")
+        owner.execute("BEGIN TRANSACTION")
         BronzeEventStore(owner).verify_target()
-        native_inventory, native_recording_errors = _read_native(owner)
+        native_inventory, native_recording_errors, native_validation_stats = _read_native(
+            owner,
+            progress_interval=effective.progress_interval,
+        )
         matched = sorted(set(legacy_inventory) & set(native_inventory))
         missing_native = sorted(set(legacy_inventory) - set(native_inventory))
         native_only = sorted(set(native_inventory) - set(legacy_inventory))
@@ -395,6 +488,7 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
                 }
                 for item in compare_snapshot_documents(legacy["document"], native["document"])
             )
+        owner.execute("COMMIT")
 
     complete = (
         bool(legacy_inventory)
@@ -405,7 +499,7 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
         and not mismatches
     )
     report: dict[str, Any] = {
-        "schema_version": "option-stream-native-quote-reconciliation@2",
+        "schema_version": "option-stream-native-quote-reconciliation@4",
         "generated_at": datetime.now(UTC).isoformat(),
         "status": "PASS" if complete else "FAIL",
         "legacy_live_snapshot_count": len(legacy_inventory),
@@ -424,6 +518,12 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
         "derived_fields_excluded_from_provider_parity": ["iv", "delta", "gamma", "vega", "theta", "quote_status"],
         "migration_receipt_errors": migration_errors,
         "native_recording_errors": native_recording_errors,
+        "native_recording_validation": native_validation_stats,
+        "reconciliation_resources": {
+            "duckdb_threads": effective.duckdb_threads,
+            "duckdb_memory_limit": effective.duckdb_memory_limit,
+            "progress_interval": effective.progress_interval,
+        },
         "quote_field_mismatches": mismatches,
         "sidecar_retirement_authorized": False,
         "producer_cutover_authorized": False,
@@ -439,6 +539,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--option-stream-bronze-db", type=Path, required=True)
     parser.add_argument("--owner-db", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--threads", type=int, help="Override medallion.reconciliation.duckdb_threads")
+    parser.add_argument("--memory-limit", help="Override medallion.reconciliation.duckdb_memory_limit")
+    parser.add_argument("--progress-every", type=int, help="Override medallion.reconciliation.progress_interval")
     args = parser.parse_args(argv)
     requested_source = args.option_stream_bronze_db.expanduser()
     requested_owner = args.owner_db.expanduser()
@@ -448,7 +551,19 @@ def main(argv: list[str] | None = None) -> int:
     source_path, owner_path = requested_source.resolve(), requested_owner.resolve()
     if source_path == owner_path or output.resolve() in {source_path, owner_path}:
         parser.error("Source, owner and output paths must be distinct")
-    report = reconcile(source_path, owner_path)
+    configured = get_settings().medallion.reconciliation
+    effective = MedallionReconciliationSettings(
+        duckdb_threads=args.threads if args.threads is not None else configured.duckdb_threads,
+        duckdb_memory_limit=args.memory_limit if args.memory_limit is not None else configured.duckdb_memory_limit,
+        progress_interval=args.progress_every if args.progress_every is not None else configured.progress_interval,
+    )
+    report = reconcile(
+        source_path,
+        owner_path,
+        duckdb_threads=effective.duckdb_threads,
+        duckdb_memory_limit=effective.duckdb_memory_limit,
+        progress_interval=effective.progress_interval,
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps(report, sort_keys=True), flush=True)
