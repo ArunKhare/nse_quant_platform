@@ -326,8 +326,21 @@ def _read_recording_bytes_unchecked(
     cache = validation_cache if validation_cache is not None else {}
     sessions = cache.setdefault("sessions", {})
     segments = cache.setdefault("segments", {})
+    cache_stats = cache.setdefault(
+        "stats",
+        {
+            "session_cache_hits": 0,
+            "session_cache_misses": 0,
+            "segment_cache_hits": 0,
+            "segment_cache_misses": 0,
+        },
+    )
 
     session_entry = sessions.get(session_id)
+    if session_entry is None:
+        cache_stats["session_cache_misses"] += 1
+    else:
+        cache_stats["session_cache_hits"] += 1
     if session_entry is not None and "error" in session_entry:
         raise NativeBronzeRejected(str(session_entry["error"]))
     if session_entry is None:
@@ -395,6 +408,10 @@ def _read_recording_bytes_unchecked(
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_PLAN_PIN_MISMATCH")
 
     segment_entry = segments.get(batch_key)
+    if segment_entry is None:
+        cache_stats["segment_cache_misses"] += 1
+    else:
+        cache_stats["segment_cache_hits"] += 1
     if segment_entry is not None and "error" in segment_entry:
         raise NativeBronzeRejected(str(segment_entry["error"]))
     if segment_entry is None:
