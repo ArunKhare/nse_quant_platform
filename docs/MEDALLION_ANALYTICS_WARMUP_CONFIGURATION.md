@@ -4,6 +4,16 @@
 
 > **Current-state reconciliation — 2026-12-11**  
 > Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup scheduler therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. No realized-volatility warmup policy is configured.  
+>  
+> Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
+>  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
 > Inspected HEAD: `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
 > This addendum supersedes older "current status" statements below; dated implementation checkpoints remain historical evidence.  
 >  
@@ -142,7 +152,7 @@ inferred from the instrument universe.
 ```yaml
 medallion:
   warmup:
-    enabled: true
+    enabled: false
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     instruments: []  # legacy compatibility only; ignored
@@ -182,12 +192,11 @@ medallion:
 ```
 
 Enabling warmup requires a non-empty versioned policy registry, not an
-instrument list. The checked-in configuration currently enables warmup with the four MTF policy
-records listed below. Their thresholds remain candidates pending the empirical
-review in `docs/MTF_4H_POLICY_REVIEW.md`; the checked-in enablement is therefore
-not evidence that the thresholds have been approved. No realized-volatility
-warmup policy is configured. The runtime does not invent HAR-RV or MTF policy
-thresholds.
+instrument list. The checked-in configuration keeps the owner scheduler
+disabled while retaining the four candidate MTF policy records below. Their
+thresholds remain pending the empirical review in
+`docs/MTF_4H_POLICY_REVIEW.md`. No realized-volatility warmup policy is
+configured. The runtime does not invent HAR-RV or MTF policy thresholds.
 
 Configuration file resolution is deterministic:
 - An explicit runner `--config` path takes precedence.
@@ -196,14 +205,12 @@ Configuration file resolution is deterministic:
 - Process environment variables and `.env` values override YAML values; process
   environment values take precedence over `.env`.
 
-The checked-in YAML currently enables warmup. This conflicts with the MTF
-policy review's requirement to keep candidate thresholds inactive until
-empirical Silver coverage and explicit threshold approval are complete. Treat
-this as a configuration/governance mismatch. Do not interpret a READY
-checkpoint as policy approval, Gold publication, strategy readiness or
-decision eligibility. Environment and `.env` overrides may further change the
-effective runtime configuration; inspect the actual process environment when
-auditing a deployment.
+The checked-in YAML keeps warmup disabled until empirical Silver coverage and
+explicit threshold approval are complete. Environment and `.env` overrides can
+still change the effective runtime configuration; verify that neither
+`MEDALLION__WARMUP__ENABLED` nor an alternate `NSE_QUANT_SETTINGS` file enables
+warmup before starting the owner. Do not interpret a READY checkpoint as
+policy approval, Gold publication, strategy readiness or decision eligibility.
 
 ## Safety
 
