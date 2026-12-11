@@ -38,7 +38,7 @@ These modules implement calculations or research publication over retained legac
 | `src/nse_quant/data_platform/legacy_market_gold_features.py` | `tests/data_platform/test_legacy_market_gold_features.py` | Delete legacy price-geometry kernel and test. |
 | `src/nse_quant/data_platform/legacy_market_gold_store.py` | `tests/data_platform/test_legacy_market_gold_native.py` | Delete legacy derived Gold persistence. |
 | `src/nse_quant/data_platform/legacy_market_publication.py` | No dedicated publication test found; archived admission replay is isolated in `legacy_publication_replay.py`. | Removed in the 2026-12-11 writer-retirement tranche. |
-| `src/nse_quant/data_platform/legacy_market_publication_admission.py` | No dedicated admission test found in the inspected test tree. | Delete legacy research admission adapter. |
+| `src/nse_quant/data_platform/legacy_market_publication_admission.py` | Frozen v1 policy replay for archived market-admission receipts; separated from the removed publication writer. | Retain while archived receipt replay and its evidence-retention contract remain supported. Do not treat it as a fresh publication writer. |
 | `src/nse_quant/data_platform/legacy_candle_returns.py` | `tests/data_platform/test_legacy_candle_returns.py` | Delete legacy adjacent-candle feature kernel and test. |
 | `src/nse_quant/data_platform/legacy_candle_returns_store.py` | No dedicated store test found in the inspected test tree. | Delete legacy return-build persistence. |
 | `src/nse_quant/data_platform/legacy_return_windows.py` | `tests/data_platform/test_legacy_return_windows.py` | Delete legacy fixed-elapsed return-window kernel and test. |
@@ -118,17 +118,30 @@ and the canonical Bronze/Silver pipeline. This deletion retires only the
 legacy SQL snapshot/reconciliation adapter; it does not authorize deletion of
 source databases or operational evidence.
 
-The remaining price-geometry/return-window/publication chain is not deleted in this
-tranche. The branch-local grep shows it is still coupled to window refusal and
-admission: `native_window_refusal.py` and `native_window_refusal_service.py` import
-`legacy_window_admission.py`, which depends on window publication/bundle and the
-legacy price-publication helpers. `legacy_market_admission_capture.py` and
-`legacy_market_admission_revalidation.py` also depend on the legacy publication
-chain. In addition, `legacy_market_publication.py` imports
-`legacy_market_gold_bundle.py`, which is absent from the current branch tree. This
-is a concrete import-integrity issue to resolve before removing or relying on that
-chain. Preserve the refusal path fail-closed; do not remove its dependency until a
-versioned replacement and replay compatibility are tested.
+The price-geometry/return-window chain remains retained for a narrower,
+verified reason: `native_window_refusal_service.py` imports
+`legacy_window_admission.py`, and `native_window_refusal.py` lazily imports the
+same policy when it replays an observed admission. Window admission reads
+`legacy_window_publication.py`; publication assembles/replays
+`legacy_window_bundle.py`; the bundle depends on `legacy_return_window_store.py`,
+which reaches the candle-return and legacy price-geometry stores. These are
+therefore not dead modules while the existing refusal record contract remains
+supported.
+
+The previous coupling statement about `legacy_market_publication.py` is obsolete:
+that writer was removed in commit
+`660fbf48ac1ba23af2f3f84ef46057f47c65a266`. The window refusal/admission path
+uses `research_publication_primitives.py` and the retained window publication
+reader; market-admission archive capture/revalidation uses
+`legacy_publication_replay.py` for frozen v1 receipt replay. Those paths must not
+be conflated with the removed writer.
+
+Do not delete the return-window chain in this tranche. A safe next change must
+first define and test a versioned refusal-only replacement that preserves the
+early safety-gate ordering, exact two-observation comparison, frozen-record
+replay, and explicit non-decision-eligibility. Until then, retain the chain and
+its evidence readers. This is a dependency-driven hold, not an assertion that
+the legacy calculations are target Medallion analytics.
 
 Local Ruff, mypy, pytest and diff checks were reported passed by the user before
 this spot-projection deletion tranche. Rerun all four gates on the updated checkout
@@ -250,3 +263,37 @@ separate native replacement and acceptance gate.
 The user reported QA passed before this tranche. The helper extraction and
 archive-replay changes in this subsection are newer and require another local
 Ruff, mypy, pytest and diff-check run before merge.
+
+
+## 9. Current dependency audit — 2026-12-11
+
+The branch-local module inspection confirms the following live import path:
+
+`native_window_refusal_service` → `legacy_window_admission` →
+`legacy_window_publication` → `legacy_window_bundle` →
+`legacy_return_window_store` → `legacy_candle_returns_store` and
+`legacy_market_gold_store` → legacy price geometry and partition Silver.
+
+The refusal kernel also lazily imports `legacy_window_admission` during exact
+replay of source-observed receipts. This chain is still part of the current
+refusal evidence contract, even though its derived analytics are not accepted
+as target Medallion calculations.
+
+The safe retirement boundary is therefore:
+
+- Keep the refusal kernel, service, admission reader, publication reader,
+  bundle replay, and source-store readers intact for now.
+- Keep the existing early kill-switch/safety checks ahead of any publication
+  or source observation.
+- Keep the requirement for two actual point-in-time admission observations;
+  do not substitute a fabricated "always refused" record without a new
+  versioned record definition and replay compatibility tests.
+- Do not delete source databases, publication/admission rows, receipts,
+  manifests, audit events, or rollback evidence.
+- Revisit the derived calculation modules only after a native refusal-evidence
+  contract can replay old records and no longer imports those calculations.
+
+The 2026-12-11 writer-retirement commit has not been reported as locally
+validated in this audit. The user must run the focused tests, Ruff, mypy,
+full pytest, and `git diff --check` on the exact checkout before another
+code-deletion tranche is started.
