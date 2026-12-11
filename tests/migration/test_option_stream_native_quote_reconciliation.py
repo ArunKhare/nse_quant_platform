@@ -186,10 +186,20 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
     assert seen_caches[0] is seen_caches[1]
     assert stats == {
         "recordings_examined": 2,
+        "recordings_rejected": 2,
         "sessions_checked": 0,
         "sessions_rejected": 0,
         "segments_checked": 0,
         "segments_rejected": 0,
     }
-    assert [item["capture_event_id"] for item in errors] == ["event-001", "event-002"]
-    assert all(item["reason"] == "NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED" for item in errors)
+    assert errors == [
+        {
+            "session": "session-001",
+            "reason": "NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED",
+            "rejected_count": 2,
+            "sample_events": [
+                {"capture_event_id": "event-001", "envelope_hash": "envelope-001"},
+                {"capture_event_id": "event-002", "envelope_hash": "envelope-002"},
+            ],
+        }
+    ]
