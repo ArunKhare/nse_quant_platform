@@ -192,7 +192,7 @@ def test_mtf_gold_scheduler_runs_when_warmup_evaluator_is_disabled(
         conn.close()
 
 
-def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
+def test_disabled_warmup_skips_evaluation_but_har_rv_gold_cycle_continues(tmp_path: Path) -> None:
     journal_root = tmp_path / "bronze" / "journals"
     journal_root.mkdir(parents=True)
     _capture_one_candle(journal_root)
