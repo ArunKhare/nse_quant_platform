@@ -344,7 +344,7 @@ def revalidate_window_refusal_v2(
     )
     request = kernel._request(entry["frozen_input"]["request"])
     frozen_parts = entry["frozen_input"]["observation_recordings_hex"]
-    if entry["result"]["native_gold_observation_observed"] and gold is not None:
+    if kernel.common.admission_may_be_observed(request) and gold is not None:
         _separate(gold, records)
     fresh = evaluate_window_refusal_v2(gold, request=request, actor_id=actor_id)
     fresh_entry = kernel.replay_window_refusal_v2_entry(
