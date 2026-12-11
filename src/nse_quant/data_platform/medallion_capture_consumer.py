@@ -1890,7 +1890,7 @@ class MedallionCaptureConsumer:
         """Publish bounded native MTF Gold builds for explicitly configured intervals."""
         if self.warmup_settings is None:
             return []
-        # MTF Gold publication is independent of the schedule_settings evaluator switch.
+        # MTF Gold publication is independent of the warmup evaluator switch.
         # The registered timeframe policies still define the Gold build scope.
         schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         calendar = self.trading_calendar
@@ -1985,7 +1985,7 @@ class MedallionCaptureConsumer:
         """Publish bounded native daily-RV/HAR-RV Gold builds from canonical Silver."""
         if self.warmup_settings is None:
             return []
-        # HAR-RV Gold publication is independent of schedule_settings evaluation.
+        # HAR-RV Gold publication is independent of warmup evaluation.
         schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         policies = [
             item
@@ -3301,14 +3301,14 @@ class MedallionCaptureConsumer:
             raise ValueError("DECISION_CONTEXT_SCHEDULE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
-        # Decision-context publication is independent of schedule_settings evaluation.
+        # Decision-context publication is independent of warmup evaluation.
         # The retained policy registry supplies the configured MTF member scopes.
         schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
         }
-        # Analytics schedule_settings scope is wider than the six-family decision-context
+        # Active processing scope may be wider than the six-family decision-context
         # scope. Only enabled strategy underlyings may receive context bundles.
         symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
@@ -3677,7 +3677,7 @@ class MedallionCaptureConsumer:
             raise ValueError("GOLD_COVERAGE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
-        # Gold coverage checks continue while schedule_settings evaluation is disabled.
+        # Gold coverage checks continue while warmup evaluation is disabled.
         schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         instruments = {
             item.symbol: item.instrument_token
