@@ -14,6 +14,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
 )
 from nse_quant.data_platform.live_option_stream_bronze import build_live_option_stream_capture_rows
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_recording_bytes
+from nse_quant.market_data.normalizer import normalize_tick
 
 AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "c" * 40
@@ -63,19 +64,16 @@ def _snapshot() -> ChainSnapshot:
 
 def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None:
     snapshot = _snapshot()
-    ticks = {
-        101: {
-            "instrument_token": 101,
-            "ltp": 102.0,
-            "bid": 101.0,
-            "ask": 103.0,
-            "volume": 120,
-            "oi": 1_200,
-            "exchange_ts": AT,
-            "trade_ts": AT,
-            "received_at": AT,
-        }
+    raw_tick = {
+        "instrument_token": 101,
+        "last_price": 102.0,
+        "depth": {"buy": [{"price": 101.0}], "sell": [{"price": 103.0}]},
+        "volume_traded": 120,
+        "oi": 1_200,
+        "exchange_timestamp": AT,
+        "last_trade_time": AT,
     }
+    ticks = {101: normalize_tick(raw_tick, AT).model_dump(mode="json")}
     # Match the production cycle: _refresh_snapshot_quotes applies the latest
     # normalized tick marks to the snapshot before either codec is built.
     quote = snapshot.quotes[0]
@@ -123,6 +121,14 @@ def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None
     for field in ("exchange_ts", "trade_ts", "received_at"):
         assert native_quote[field] == normalized_tick[field].replace(" ", "T")
     assert native_quote["received_at"] == AT.isoformat()
+
+    # The legacy payload_json is the normalized tick-state document, not the
+    # original decoded Kite tick. The original decoded provider tick is
+    # journaled separately by RawFrameJournalWorker.
+    assert normalized_tick["ltp"] == raw_tick["last_price"]
+    assert normalized_tick["bid"] == raw_tick["depth"]["buy"][0]["price"]
+    assert normalized_tick["ask"] == raw_tick["depth"]["sell"][0]["price"]
+    assert normalized_tick["volume"] == raw_tick["volume_traded"]
 
     # These fields are intentionally legacy-derived analytics, not provider
     # observations. They must not be required in native quote Bronze/Silver.
