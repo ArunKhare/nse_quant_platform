@@ -3,7 +3,7 @@
 **Audit date:** 2026-12-10  
 **Inspected branch:** `chore/legacy-analytics-retirement-20261210`  
 **Inspected code head before this audit update:** `977f075b429004aefeef93ef98f83fb7bc19bae9`  
-**Disposition:** Staged retirement record. Legacy-derived daily-RV/underlying-IV adapters, unused legacy spot-feature codec, and legacy spot-candle Gold projection/test are retired in PR #19. Provider-source rows, captured-RV evidence, source databases and operational history remain preserved.
+**Disposition:** Retirement record. Legacy-derived daily-RV/underlying-IV adapters and legacy spot projections are retired; the legacy price-geometry Gold, candle-return, return-window, and research-publication chain is retired in section 12. Provider-source rows, captured-RV evidence, source databases and operational history remain preserved.
 
 ## 1. Retirement rule
 
@@ -26,9 +26,9 @@ The retirement scope does not include legacy operational decision/order/position
 
 The legacy paper-loop entrypoints `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are quarantined fail-closed stubs. Keep the stubs until callers and external runbooks have been migrated; do not restore the old runner.
 
-## 3. Candidate removal manifest — legacy-derived analytics
+## 3. Retirement inventory — legacy-derived analytics
 
-These modules implement calculations or research publication over retained legacy data. They are not the native Medallion builders. Their removal must be paired with removal of their legacy-only tests and documentation references, after a repository-wide import/call-site scan confirms there are no hidden entrypoints.
+These modules implemented calculations or research publication over retained legacy data; they were not the native Medallion builders. Section 12 records the completed retirement, including the branch-local consumer scan and paired legacy-only test/specification removals.
 
 ### 3.1 Legacy price-geometry Gold and publication chain
 
@@ -133,12 +133,11 @@ reader; market-admission archive capture/revalidation uses
 `legacy_publication_replay.py` for frozen v1 receipt replay. Those paths must not
 be conflated with the removed writer.
 
-Do not delete the return-window chain in this tranche. A safe next change must
-first define and test a versioned refusal-only replacement that preserves the
-early safety-gate ordering, exact two-observation comparison, frozen-record
-replay, and explicit non-decision-eligibility. Until then, retain the chain and
-its evidence readers. This is a dependency-driven hold, not an assertion that
-the legacy calculations are target Medallion analytics.
+This paragraph records the historical V1-era hold only. It was superseded by
+the user-authorized complete V1 removal in section 11 and the independent
+branch-local consumer scan plus full legacy analytics retirement in section 12.
+The legacy calculation/publication chain is no longer an active refusal path
+or a supported dependency of the V2 refusal-only implementation.
 
 Local Ruff, mypy, pytest and diff checks were reported passed by the user before
 this spot-projection deletion tranche. Rerun all four gates on the updated checkout
@@ -188,7 +187,7 @@ Do not delete a candidate if the grep reveals a retained migration, external CLI
 
 This audit authorizes planning and review of the listed code retirement only. It does not authorize deleting legacy source data, retiring Kite capture/market-state handoff, removing the Medallion compatibility importer, cutting over operational writers, enabling decision eligibility, or live execution.
 
-The remaining legacy Gold/return-window/publication candidates are still subject to independent call-site and replacement-contract verification. The legacy-derived daily-RV/underlying-IV adapter packages are retired in PR #19.
+The legacy Gold/return-window/publication candidates listed in section 3 were retired in section 12 after the branch-local consumer scan found no retained external callers. The native Medallion return-window Gold calculation and observation components remain separate and are retained.
 
 ## 4.2 Window-refusal publication dependency repair
 
@@ -443,11 +442,9 @@ mechanism: its negative result is not strategy validation, strategy eligibility,
 portfolio approval, paper-trading authorization, or live execution permission.
 No production caller is inferred or added by this deletion.
 
-The legacy return-window calculation/publication modules are not deleted in
-this change. They are separate modules and require a complete branch-local
-import/call-site scan before removal; their prior retention rationale based
-solely on v1 is no longer valid. Treat them as unapproved legacy candidates,
-not as an active v1 dependency or supported v2 input.
+The legacy return-window calculation/publication modules were subsequently
+removed in section 12 after the complete branch-local import/call-site scan.
+They were not an active V1 dependency or supported V2 input.
 
 The user previously reported that the focused v1/v2/Gold tests, Ruff, mypy,
 full pytest and `git diff --check` passed before this deletion. Those results
@@ -459,8 +456,67 @@ the updated Windows checkout before merge.
 ### 11.1 Documentation correction after V1 retirement QA — 2026-12-11
 
 The user reported that focused tests and full repository QA passed after the
-V1 deletion. This correction removes the now-stale V1 dependency claims from
-sections 4.2 and 9. Those paragraphs are explicitly marked as historical and
-superseded; they no longer describe a live import path or a reason to retain
-the legacy return-window chain. The independent consumer scan remains the
-required basis for the next deletion decision.
+V1 deletion. This correction removed stale V1 dependency claims from sections
+4.2 and 9. The later consumer scan and complete legacy analytics retirement
+are recorded in section 12.
+
+
+## 12. Complete retirement of legacy price-geometry and return-window analytics — 2026-12-11
+
+The user supplied the branch-local `git grep` inventory. It showed the
+legacy price-geometry, adjacent-candle return, return-window, bundle,
+publication and admission modules referenced only one another, their
+legacy-only tests, and the legacy specification/audit documents. No retained
+application caller, CLI entrypoint, configuration reference or strategy
+consumer appeared in the supplied output.
+
+The following 10 application modules were deleted:
+
+- `legacy_market_gold.py`, `legacy_market_gold_features.py`, and
+  `legacy_market_gold_store.py` — legacy price-geometry Gold codec,
+  calculation kernel and persistence.
+- `legacy_candle_returns.py` and `legacy_candle_returns_store.py` —
+  legacy adjacent-candle return kernel and persistence.
+- `legacy_return_windows.py` and `legacy_return_window_store.py` —
+  legacy fixed-elapsed return-window kernel and persistence.
+- `legacy_window_bundle.py`, `legacy_window_publication.py`, and
+  `legacy_window_admission.py` — legacy research bundle, publication and
+  admission chain.
+
+The four paired legacy-only tests were deleted:
+
+- `test_legacy_market_gold_features.py`
+- `test_legacy_market_gold_native.py`
+- `test_legacy_candle_returns.py`
+- `test_legacy_return_windows.py`
+
+The four obsolete specifications were deleted:
+
+- `LEGACY_MARKET_PRICE_GOLD.md`
+- `LEGACY_CANDLE_RETURNS.md`
+- `LEGACY_RETURN_WINDOWS.md`
+- `LEGACY_WINDOW_RESEARCH_PUBLICATION.md`
+
+The branch-local scan showed `legacy_market_gold_store.py` was used by
+`legacy_candle_returns_store.py`, and the remaining return-window modules
+were internally chained. The native Medallion implementation is not part of
+this deletion: `medallion_return_windows_gold.py` and
+`medallion_return_windows_observation.py`, their tests, and the V2 refusal
+codec/service/store and tests remain.
+
+This is application-code and obsolete-specification retirement only. It does
+not delete or rewrite any provider source rows, partition Bronze/Silver
+adapters, option-stream capture, captured-RV snapshots, source databases,
+operational state, publication/admission/audit records, manifests, journals,
+or rollback evidence. Shared audit and research-publication primitives remain
+outside the deletion set.
+
+The 18 file deletions were committed sequentially on
+`chore/legacy-analytics-retirement-20261210`. Final deletion commit:
+`f4fc725ab4bf3cf044dfef9e2f47a291830e4a8c`.
+
+The user has not yet reported QA for this deletion tranche. On the updated
+Windows checkout, run the focused Medallion return-window Gold/observation and
+V2 refusal tests, then repository-wide Ruff, mypy, full pytest and
+`git diff --check`. These deletions are not considered locally QA-accepted
+until those gates pass.
