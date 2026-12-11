@@ -57,7 +57,7 @@ class StorageSettings(StrictSettingsModel):
 class RedisSettings(StrictSettingsModel):
     """Optional Redis process-liveness telemetry and read-only health inspection."""
 
-    enabled: bool = False
+    enabled: bool = True
     heartbeat_ttl_seconds: int = Field(default=90, ge=15, le=86_400, strict=True)
     heartbeat_ttl_multiplier: int = Field(default=3, ge=1, le=10, strict=True)
     connect_timeout_seconds: float = Field(default=1.0, gt=0, le=30)
@@ -1198,9 +1198,6 @@ class Settings(BaseSettings):
             raise ValueError("Live mode requires DRY_RUN=false and PAPER_TRADING=false")
         if self.safety.trading_enabled:
             raise ValueError("Live trading is blocked in this milestone")
-
-        if self.redis.enabled and not (self.redis_url and self.redis_url.strip()):
-            raise ValueError("redis_enabled_requires_REDIS_URL")
 
         if self.runtime.stale_seconds <= 0 or self.runtime.loop_interval_seconds <= 0:
             raise ValueError("Runtime timing must be positive")
