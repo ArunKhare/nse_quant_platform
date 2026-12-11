@@ -77,12 +77,7 @@ def test_native_gold_observation_records_two_independent_full_reads(monkeypatch)
 def test_native_gold_observation_rejects_drift_in_recording_metadata(monkeypatch):
     changed = _value(job_id="different-audit-job")
     with pytest.raises(observation.ReturnWindowsObservationRejected, match="FULL_READ_DRIFT"):
-        observation.observe_return_windows_gold(
-            object(),
-            build_id="a" * 64,
-            actor_id="qa",
-            code_revision="d" * 40,
-        ) if False else _record_drifting(monkeypatch, [_value(), changed])
+        _record_drifting(monkeypatch, [_value(), changed])
 
 
 def _record_drifting(monkeypatch, values):
