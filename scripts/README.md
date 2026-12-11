@@ -49,7 +49,7 @@ worker and its separate Silver/Gold stores are rollback/diagnostic artifacts
 only: do not launch them as a production worker or concurrently with the
 unified owner. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
 `docs/MD02_COMPLETION_TRANCHE.md` for source-specific migration and acceptance
-.
+gates.
 
 For read-only live quote parity between the enriched option-stream sidecar and
 native option-chain Bronze, use
@@ -59,7 +59,7 @@ timestamp, expiry, instrument identity, spot and provider quote marks. A PASS is
 necessary evidence for source parity but does not authorize producer cutover,
 sidecar deletion or live execution. See
 `docs/LEGACY_ANALYTICS_RETIREMENT_AUDIT.md`.
-gates. No command in this section authorizes a migration, writer cutover,
+No command in this section authorizes a migration, writer cutover,
 publication disablement, or sidecar deletion.
 
 ### Isolated replay testing
