@@ -122,8 +122,8 @@ process heartbeat under role `medallion_store_owner`. It uses the shared
 `RedisProcessHeartbeatWorker`: Redis I/O runs on its background thread,
 status updates are coalesced, and connection failures retry without blocking
 Bronze ingestion. The owner refreshes liveness at the same cadence as its
-console process heartbeat (at least every five seconds). The record expires
-after 90 seconds without a refresh.
+console process heartbeat (at least every five seconds). Its TTL is at least
+90 seconds and expands to three times the configured refresh interval.
 
 Redis is optional telemetry only. It is not a task queue, market-data store,
 decision authority, owner lock, or ingestion dependency. If Redis is absent or
@@ -142,13 +142,18 @@ Inspect only the roles that should currently be running. For the owner alone:
 uv run python scripts/inspect/redis_process_health.py --expected-role medallion_store_owner
 ```
 
-When both the owner and Kite stream are running:
+When the owner, Kite stream and paper loop are all running:
 
 ```powershell
 uv run python scripts/inspect/redis_process_health.py `
   --expected-role medallion_store_owner `
-  --expected-role kite_stream
+  --expected-role kite_stream `
+  --expected-role paper_loop
 ```
+
+The health inspector's default maximum age is 45 seconds. If the owner is
+configured with a refresh interval longer than 15 seconds, raise that bound
+with `--max-age-seconds` to match the expected cadence.
 
 Without `--expected-role`, an empty Redis registry reports
 `NO_EXPECTATIONS`; that means no role expectations were supplied, not that
