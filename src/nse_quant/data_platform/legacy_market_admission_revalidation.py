@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from nse_quant.data_platform import legacy_market_admission_capture as capture
-from nse_quant.data_platform import legacy_market_publication as publication
+from nse_quant.data_platform import legacy_publication_replay as publication
 from nse_quant.data_platform import legacy_market_publication_admission as policy
 from nse_quant.data_platform.publication_admission import _request_from_json
 
@@ -62,8 +62,8 @@ def revalidate_legacy_admission_capture(
             VERSION,
             before.recording_fingerprint,
             after.recording_fingerprint,
-            publication.bundle.gold.sha(fresh),
-            publication.bundle.gold.sha(repeated),
+            publication.sha_bytes(fresh),
+            publication.sha_bytes(repeated),
             "CURRENT_PUBLICATION_NOT_CURRENT_NATIVE_UPSTREAM",
         ]
     )
