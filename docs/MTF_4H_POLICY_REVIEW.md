@@ -1,5 +1,7 @@
 # Medallion MTF 4h policy and review
 
+> **Configuration reconciliation — 2026-12-11:** the checked-in `config/settings.yaml` currently has `medallion.warmup.enabled: true` and activates the candidate MTF policy records below. This conflicts with the policy's approval gate. Empirical Silver coverage review and explicit threshold approval remain pending. Until that review is accepted, the configuration should be treated as out of governance; a warmup evaluation or READY checkpoint is not policy approval, Gold publication or decision eligibility. This documentation update does not change runtime configuration.
+
 **Status:** 4h implementation and structural review complete; read-only coverage evaluator/CLI implemented; empirical Silver coverage run against the configured store pending.  
 **Policy activation:** disabled.  
 **Decision eligibility:** always false.
@@ -43,11 +45,11 @@ For 4h, the zero-gap setting is effectively vacuous within a regular session bec
 - **Policy validation:** the settings model accepts 4h only with at least 16 observations.
 - **Fail-closed behavior:** incomplete/missing source minutes, insufficient completed buckets, stale evidence or missing pins do not become READY.
 - **Eligibility:** warmup and Gold do not grant decision eligibility.
-- **Activation:** `medallion.warmup.enabled` remains `false`; adding policy records does not start warmup, Gold publication or decision-context construction.
+- **Activation:** the checked-in YAML currently sets `medallion.warmup.enabled: true`, so the owner warmup evaluator is active when this configuration is effective. This is inconsistent with the pending empirical approval gate. Warmup evaluates/checkpoints Silver-backed readiness; it does not itself publish Gold or construct decision context.
 
 ## Empirical review still required
 
-This repository review cannot establish whether the user's local `data/medallion/medallion.duckdb` contains sufficient clean Silver coverage. Before enabling warmup, run a read-only review against the actual unified Silver store and report, per active instrument and timeframe:
+This repository review cannot establish whether the user's local `data/medallion/medallion.duckdb` contains sufficient clean Silver coverage. The checked-in configuration is already enabled, contrary to this approval gate. Before treating its results as operationally accepted, run a read-only review against the actual unified Silver store and report, per active instrument and timeframe:
 
 1. Completed 1m/15m/60m/4h bucket counts as of a pinned timestamp.
 2. Number of sessions inspected and complete/incomplete session counts.
@@ -85,4 +87,4 @@ Then run repository Ruff, mypy, pytest and `git diff --check`. The committed tes
 
 ## Activation gate
 
-Keep warmup disabled until empirical review has been inspected and the thresholds explicitly approved. Then validate in a bounded paper environment, inspect immutable checkpoint hashes/source pins and MTF Gold coverage, and only then consider enabling the owner workflow. QA passing is code verification, not policy calibration or operational acceptance.
+The intended governed sequence remains: keep warmup disabled until empirical review has been inspected and thresholds explicitly approved; then validate in a bounded paper environment, inspect immutable checkpoint hashes/source pins and MTF Gold coverage, and only then enable the owner workflow. The checked-in YAML currently violates that sequence and should be corrected in a separately authorized configuration change. QA passing is code verification, not policy calibration or operational acceptance.
