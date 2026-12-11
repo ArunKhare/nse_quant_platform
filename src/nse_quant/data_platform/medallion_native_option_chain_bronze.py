@@ -221,6 +221,7 @@ def _read_recording_bytes_unchecked(
     capture_event_id: str,
     envelope_hash: str,
     validation_cache: dict[str, Any] | None = None,
+    event_row: tuple[Any, ...] | None = None,
 ) -> tuple[str, bytes]:
     """Read one native snapshot and verify unified Bronze, session, segment and audit pins."""
 
@@ -233,20 +234,25 @@ def _read_recording_bytes_unchecked(
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_HASH_PIN_INVALID")
 
-    rows = conn.execute(
-        """
-        SELECT capture_event_id, envelope_hash, ingest_sequence, source,
-               capture_session_id, source_record_id, received_at, recorded_at,
-               exchange_ts, payload, payload_hash, payload_format, origin_kind,
-               envelope_json, first_batch_key, first_job_id
-        FROM bronze.event_variants
-        WHERE capture_event_id = ?
-        """,
-        [capture_event_id],
-    ).fetchall()
-    if len(rows) != 1:
-        raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
-    row = rows[0]
+    if event_row is None:
+        rows = conn.execute(
+            """
+            SELECT capture_event_id, envelope_hash, ingest_sequence, source,
+                   capture_session_id, source_record_id, received_at, recorded_at,
+                   exchange_ts, payload, payload_hash, payload_format, origin_kind,
+                   envelope_json, first_batch_key, first_job_id
+            FROM bronze.event_variants
+            WHERE capture_event_id = ?
+            """,
+            [capture_event_id],
+        ).fetchall()
+        if len(rows) != 1:
+            raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
+        row = rows[0]
+    else:
+        if len(event_row) != 16 or event_row[0] != capture_event_id:
+            raise NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
+        row = event_row
     (
         event_id,
         stored_envelope_hash,
@@ -781,6 +787,7 @@ def read_recording_owner(
     capture_event_id: str,
     envelope_hash: str,
     validation_cache: dict[str, Any] | None = None,
+    event_row: tuple[Any, ...] | None = None,
 ) -> tuple[str, bytes]:
     """Verify and return an exact native recording using the owner connection.
 
@@ -794,4 +801,5 @@ def read_recording_owner(
         capture_event_id=capture_event_id,
         envelope_hash=envelope_hash,
         validation_cache=validation_cache,
+        event_row=event_row,
     )
