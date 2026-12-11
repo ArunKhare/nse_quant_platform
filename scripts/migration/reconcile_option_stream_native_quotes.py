@@ -307,8 +307,10 @@ def _read_native(
     query_started = perf_counter()
     rows = conn.execute(
         """
-        SELECT capture_event_id, envelope_hash, payload_hash,
-               capture_session_id, payload
+        SELECT capture_event_id, envelope_hash, ingest_sequence, source,
+               capture_session_id, source_record_id, received_at, recorded_at,
+               exchange_ts, payload, payload_hash, payload_format, origin_kind,
+               envelope_json, first_batch_key, first_job_id
         FROM bronze.event_variants
         WHERE source=? AND payload_format=? AND origin_kind='live_provider'
         ORDER BY ingest_sequence, capture_event_id
@@ -320,7 +322,33 @@ def _read_native(
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     recording_errors: dict[tuple[str, str], dict[str, Any]] = {}
     validation_cache: dict[str, Any] = {"sessions": {}, "segments": {}}
-    for row_number, (event_id, envelope_hash, snapshot_id, session_id, payload_value) in enumerate(rows, start=1):
+    rows_by_event_id: dict[str, list[tuple[Any, ...]]] = {}
+    for raw_row in rows:
+        rows_by_event_id.setdefault(str(raw_row[0]), []).append(tuple(raw_row))
+    for row_number, event_row in enumerate(rows, start=1):
+        event_id = str(event_row[0])
+        envelope_hash = str(event_row[1])
+        session_id = str(event_row[4])
+        snapshot_id = str(event_row[10])
+        if len(rows_by_event_id[event_id]) != 1:
+            exc = NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
+            error_key = (session_id, str(exc))
+            error_entry = recording_errors.setdefault(
+                error_key,
+                {
+                    "session": session_id,
+                    "reason": str(exc),
+                    "rejected_count": 0,
+                    "sample_events": [],
+                },
+            )
+            error_entry["rejected_count"] += 1
+            if len(error_entry["sample_events"]) < 20:
+                error_entry["sample_events"].append(
+                    {"capture_event_id": event_id, "envelope_hash": envelope_hash}
+                )
+            continue
+        payload_value = event_row[9]
         provisional = json.loads(bytes(payload_value))
         source_label = provisional.get("source_label")
         if not isinstance(source_label, str):
@@ -329,10 +357,11 @@ def _read_native(
             _fingerprint, verified_payload = read_recording_owner(
                 conn,
                 source_label=source_label,
-                snapshot_id=str(snapshot_id),
-                capture_event_id=str(event_id),
-                envelope_hash=str(envelope_hash),
+                snapshot_id=snapshot_id,
+                capture_event_id=event_id,
+                envelope_hash=envelope_hash,
                 validation_cache=validation_cache,
+                event_row=event_row,
             )
         except NativeBronzeRejected as exc:
             # Never bypass native lineage verification. Preserve the rejected
