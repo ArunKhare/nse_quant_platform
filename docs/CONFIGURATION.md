@@ -28,7 +28,11 @@ Environment and dotenv values override YAML values. Nested settings use
 
 - Every runtime-affecting deployment parameter must have a typed owner, validation rule, documented default and runtime consumer.
 - Components receive typed settings through construction boundaries; runtime components must not independently parse YAML.
-- Environment overrides must pass through Pydantic validation.
+- Environment overrides must pass through Pydantic validation. Reconciliation
+resource controls are nested under `MEDALLION__RECONCILIATION__*`, including
+`DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`, `PROGRESS_INTERVAL` and
+`RECEIPT_BATCH_SIZE`. The receipt batch size bounds the set-based receipt and
+target-event verification query fan-out; it does not change parity semantics.
 - Secrets must be excluded from logs, effective-configuration fingerprints and durable evidence payloads.
 - Critical missing or invalid settings fail at startup. Optional capabilities remain disabled unless explicitly enabled; the native-surface Quack endpoint requires an explicit deployment opt-in and its local authentication token.
 - Configuration identity must be attached to durable evidence when settings affect ingestion, analytics, publication or decisions.
