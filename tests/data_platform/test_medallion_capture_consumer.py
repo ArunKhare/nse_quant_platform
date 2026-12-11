@@ -1486,7 +1486,7 @@ def record_call(calls: list[str], name: str) -> list[object]:
     return []
 
 
-def test_real_capture_to_context_path_publishes_no_bundle_when_gold_sources_are_incomplete(tmp_path):
+def test_real_capture_to_context_path_runs_with_warmup_disabled_and_publishes_no_incomplete_bundle(tmp_path):
     journal_root = tmp_path / "bronze" / "journals"
     journal_root.mkdir(parents=True)
     calendar = NSETradingCalendar()
