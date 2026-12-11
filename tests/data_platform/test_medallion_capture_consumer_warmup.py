@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import duckdb
 
@@ -145,9 +145,8 @@ def test_warmup_runs_inside_owner_and_cadence_survives_restart(tmp_path: Path) -
         conn.close()
 
 
-
 def test_mtf_gold_scheduler_runs_when_warmup_evaluator_is_disabled(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: Any
 ) -> None:
     journal_root = tmp_path / "bronze" / "journals"
     journal_root.mkdir(parents=True)
@@ -174,7 +173,7 @@ def test_mtf_gold_scheduler_runs_when_warmup_evaluator_is_disabled(
     )
     calls: list[dict[str, object]] = []
 
-    def publish(_conn, **kwargs):
+    def publish(_conn: duckdb.DuckDBPyConnection, **kwargs: object) -> dict[str, object]:
         calls.append(kwargs)
         return {"status": "PUBLISHED", "build_id": "a" * 64, "decision_eligibility_asserted": False}
 
@@ -192,6 +191,7 @@ def test_mtf_gold_scheduler_runs_when_warmup_evaluator_is_disabled(
     finally:
         conn.close()
 
+
 def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
     journal_root = tmp_path / "bronze" / "journals"
     journal_root.mkdir(parents=True)
@@ -204,5 +204,8 @@ def test_disabled_warmup_does_not_schedule_or_evaluate(tmp_path: Path) -> None:
     conn = duckdb.connect(str(root / "medallion.duckdb"), read_only=True)
     try:
         assert conn.execute('SELECT count(*) FROM "analytics_warmup"."runtime_schedule"').fetchone() == (0,)
+        assert conn.execute(
+            'SELECT last_status FROM "medallion_audit"."har_rv_gold_schedule" WHERE symbol=\'NIFTY\''
+        ).fetchone() == ("INCOMPLETE_SOURCE_COVERAGE",)
     finally:
         conn.close()
