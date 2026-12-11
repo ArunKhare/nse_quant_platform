@@ -1,8 +1,8 @@
 # Legacy analytics retirement audit
 
-**Audit date:** 2026-12-10  
+**Audit date:** 2026-12-11  
 **Inspected branch:** `chore/legacy-analytics-retirement-20261210`  
-**Inspected code head before this audit update:** `977f075b429004aefeef93ef98f83fb7bc19bae9`  
+**Inspected code head:** `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
 **Disposition:** Retirement record. Legacy-derived daily-RV/underlying-IV adapters and legacy spot projections are retired; the legacy price-geometry Gold, candle-return, return-window, and research-publication chain is retired in section 12. Provider-source rows, captured-RV evidence, source databases and operational history remain preserved.
 
 ## 1. Retirement rule
@@ -530,3 +530,30 @@ Windows checkout, run the focused Medallion return-window Gold/observation and
 V2 refusal tests, then repository-wide Ruff, mypy, full pytest and
 `git diff --check`. These deletions are not considered locally QA-accepted
 until those gates pass.
+
+
+## 13. Documentation cleanup — retired legacy spot-feature preservation package (2026-12-11)
+
+The legacy spot-feature Bronze/Silver/Gold preservation package had already
+been removed from application code and tests. Its three standalone contract
+documents no longer describe a supported or retained migration workflow and
+had no repository documentation references:
+
+- `docs/LEGACY_SPOT_FEATURES_BRONZE.md`
+- `docs/LEGACY_SPOT_FEATURES_SILVER.md`
+- `docs/LEGACY_SPOT_FEATURES_GOLD.md`
+
+These documents are retired. Their removal does not delete the legacy SQL
+source table, historical rows, source databases or audit evidence. The target
+migration boundary remains: do not promote legacy calculated spot-feature
+values into current Gold; recalculate from canonical provider-backed Silver.
+
+The current warmup configuration discrepancy is documented in the warmup,
+MTF policy, roadmap and migration guides: checked-in YAML enables four MTF
+warmup policies while empirical threshold approval remains pending. No runtime
+configuration was changed in this documentation-only tranche.
+
+The enriched option-stream producer and decision-context fallback remain active
+at this audit head. Native-only decision-context resolution and full enriched
+producer retirement are still open implementation work; this document cleanup
+does not claim either has been completed.
