@@ -220,6 +220,9 @@ def replay_return_windows_gold_observation(
         or doc["recording_id"] != expected_recording_id
     ):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_SCHEMA_OR_PIN_MISMATCH")
+    body = {key: value for key, value in doc.items() if key != "recording_id"}
+    if _sha(_canonical(body)) != doc["recording_id"]:
+        raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_ID_MISMATCH")
     if (
         not _pin(doc["build_id"])
         or type(doc["actor_id"]) is not str
