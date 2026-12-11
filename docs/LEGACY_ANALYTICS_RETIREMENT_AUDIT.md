@@ -765,11 +765,36 @@ contract identity, snapshot context and quote marks. It also asserts that
 legacy IV/Greeks remain derived-only fields and are absent from the native
 quote contract.
 
-This is a code-contract reconciliation, not yet a production data-parity
-report. Operator execution of the new focused test and full QA is pending.
-A production reconciliation still needs to compare matching captured session,
-snapshot timestamp, expiry, instrument token and source clocks across
-historical sidecar events, decoded-tick journal events and native option-chain
-Bronze, including missing/late tick cases and duplicate/conflict accounting.
-No producer cutover, source deletion, sidecar deletion, writer change or
-decision-eligibility change is authorized by this section.
+This is a code-contract reconciliation plus a read-only production
+reconciliation utility. The utility
+`scripts/migration/reconcile_option_stream_native_quotes.py` verifies the
+enriched source-sidecar payload/audit pins, exact unified-owner migration
+receipt and target bytes, and the native option-chain Bronze session/segment
+lineage. It then compares the two capture contracts by session, timestamp,
+expiry and underlying, including every instrument token, contract identity,
+spot and quote mark. When normalized tick clocks are present in the enriched
+`payload_json`, those clocks are compared to the native quote clocks. The
+report fails on missing native snapshots, native-only snapshots, missing or
+invalid migration receipts, duplicate quote tokens and field mismatches.
+Legacy IV/Greeks and `quote_status` are explicitly excluded from provider
+parity.
+
+Run it read-only against the live enriched Bronze sidecar and unified owner:
+
+```powershell
+uv run python scripts/migration/reconcile_option_stream_native_quotes.py `
+  --option-stream-bronze-db <option-stream-bronze.duckdb> `
+  --owner-db <medallion.duckdb> `
+  --output reports/option-stream-native-quote-reconciliation.json
+```
+
+The new focused test and full QA for this reconciliation tranche are pending.
+The report is a production source-parity gate, not a producer cutover command.
+Decoded Kite tick events are separately journaled as
+`kite_decoded_tick_json@1`; the legacy row's `payload_json` is normalized
+tick state, not the original decoded tick. A successful quote reconciliation
+does not by itself prove raw decoded-tick completeness or resolve missing/late
+tick cases. Those require separate journal-event and conflict accounting
+before source-writer retirement. No producer cutover, source deletion, sidecar
+deletion, writer change or decision-eligibility change is authorized by this
+section.
