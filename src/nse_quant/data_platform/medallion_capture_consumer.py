@@ -13,7 +13,7 @@ import math
 import os
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -4975,6 +4975,30 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+
+    def _run_timed_owner_stage(
+        self,
+        name: str,
+        operation: Callable[[], Any],
+        timings: dict[str, dict[str, object]],
+    ) -> Any:
+        """Measure an owner stage without changing its result or failure semantics."""
+        started = time.perf_counter()
+        try:
+            result = operation()
+        except Exception as exc:
+            timings[name] = {
+                "elapsed_seconds": round(time.perf_counter() - started, 6),
+                "status": "ERROR",
+                "error_type": type(exc).__name__,
+            }
+            raise
+        timings[name] = {
+            "elapsed_seconds": round(time.perf_counter() - started, 6),
+            "status": "COMPLETED",
+        }
+        return result
+
     def run_forever(self) -> None:
         """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
@@ -5009,8 +5033,14 @@ class MedallionCaptureConsumer:
                 last_reference_outcome: dict[str, object] | None = None
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
+                    cycle_started = time.perf_counter()
+                    stage_timings: dict[str, dict[str, object]] = {}
                     try:
-                        outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                        outcomes = self._run_timed_owner_stage(
+                            "capture_ingestion",
+                            lambda: self._consume_ready_sessions(conn, store, ledger, manifests),
+                            stage_timings,
+                        )
                     except Exception as exc:
                         outcomes = [
                             {
@@ -5040,7 +5070,11 @@ class MedallionCaptureConsumer:
                         )
                     ):
                         try:
-                            registry_outcome = self._refresh_instrument_processing_registry(conn)
+                            registry_outcome = self._run_timed_owner_stage(
+                                "instrument_registry",
+                                lambda: self._refresh_instrument_processing_registry(conn),
+                                stage_timings,
+                            )
                             outcomes.append(registry_outcome)
                             self._instrument_registry_initialized = registry_outcome.get("status") != "BLOCKED"
                         except Exception as exc:
@@ -5054,12 +5088,26 @@ class MedallionCaptureConsumer:
                                     "decision_eligibility_asserted": False,
                                 }
                             )
-                    vix_outcome = self._run_india_vix_history_import_cycle(conn)
+                    vix_outcome = self._run_timed_owner_stage(
+                        "india_vix_history",
+                        lambda: self._run_india_vix_history_import_cycle(conn),
+                        stage_timings,
+                    )
                     if vix_outcome is not None and vix_outcome.get("status") != "EXACT_RETRY":
                         outcomes.append(vix_outcome)
-                    outcomes.extend(self._run_warmup_cycle(conn))
+                    outcomes.extend(
+                        self._run_timed_owner_stage(
+                            "analytics_warmup", lambda: self._run_warmup_cycle(conn), stage_timings
+                        )
+                    )
                     try:
-                        outcomes.extend(self._run_spot_features_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "spot_features_gold",
+                                lambda: self._run_spot_features_gold_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5070,7 +5118,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "multi_timeframe_gold",
+                                lambda: self._run_multi_timeframe_gold_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5081,7 +5135,11 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_har_rv_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "har_rv_gold", lambda: self._run_har_rv_gold_cycle(conn), stage_timings
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5093,9 +5151,13 @@ class MedallionCaptureConsumer:
                         )
                     if self.option_stream_bronze_db is not None:
                         try:
-                            option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
-                                conn,
-                                bronze_path=self.option_stream_bronze_db,
+                            option_stream_outcome = self._run_timed_owner_stage(
+                                "option_stream_bronze",
+                                lambda: self._process_live_option_stream_bronze_on_connection(
+                                    conn,
+                                    bronze_path=self.option_stream_bronze_db,
+                                ),
+                                stage_timings,
                             )
                             if (
                                 option_stream_outcome["bronze_migrated"]
@@ -5119,7 +5181,11 @@ class MedallionCaptureConsumer:
                         next_native_retry_at = 0.0
                         next_surface_retry_at = 0.0
                     if last_reference_success_day != current_day and time.monotonic() >= next_reference_retry_at:
-                        reference_outcome = self._run_rbi_reference_data_cycle(conn, silver)
+                        reference_outcome = self._run_timed_owner_stage(
+                            "rbi_reference",
+                            lambda: self._run_rbi_reference_data_cycle(conn, silver),
+                            stage_timings,
+                        )
                         outcomes.append(reference_outcome)
                         last_reference_outcome = reference_outcome
                         if reference_outcome.get("status") == "NORMALIZED":
@@ -5143,12 +5209,16 @@ class MedallionCaptureConsumer:
                                 if identity in completed_native_sessions:
                                     continue
                                 try:
-                                    native_outcome = self._run_native_surface_reference_cycle(
-                                        conn,
-                                        silver,
-                                        underlying=underlying,
-                                        session_day=current_day,
-                                        rbi_outcome=last_reference_outcome,
+                                    native_outcome = self._run_timed_owner_stage(
+                                        f"native_surface_reference:{underlying}",
+                                        lambda: self._run_native_surface_reference_cycle(
+                                            conn,
+                                            silver,
+                                            underlying=underlying,
+                                            session_day=current_day,
+                                            rbi_outcome=last_reference_outcome,
+                                        ),
+                                        stage_timings,
                                     )
                                 except Exception as exc:
                                     native_outcome = {
@@ -5181,14 +5251,18 @@ class MedallionCaptureConsumer:
                         if session is not None and session.contains(now_local):
                             for underlying in self.native_surface_underlyings:
                                 try:
-                                    surface_outcome = self._run_native_surface_recording_cycle(
-                                        conn,
-                                        silver,
-                                        underlying=underlying,
-                                        session_day=current_day,
-                                        rbi_outcome=last_reference_outcome,
-                                        last_snapshot_at=last_surface_snapshot_at.get(underlying),
-                                        quack_publisher=quack_publisher,
+                                    surface_outcome = self._run_timed_owner_stage(
+                                        f"native_surface_recording:{underlying}",
+                                        lambda: self._run_native_surface_recording_cycle(
+                                            conn,
+                                            silver,
+                                            underlying=underlying,
+                                            session_day=current_day,
+                                            rbi_outcome=last_reference_outcome,
+                                            last_snapshot_at=last_surface_snapshot_at.get(underlying),
+                                            quack_publisher=quack_publisher,
+                                        ),
+                                        stage_timings,
                                     )
                                 except Exception as exc:
                                     surface_outcome = {
@@ -5213,7 +5287,13 @@ class MedallionCaptureConsumer:
                                         last_surface_snapshot_at[underlying] = str(surface_outcome["snapshot_as_of"])
                             next_surface_retry_at = time.monotonic() + 30.0
                     try:
-                        outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "institutional_regime_gold",
+                                lambda: self._run_institutional_regime_gold_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5224,7 +5304,11 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_vrp_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "vrp_gold", lambda: self._run_vrp_gold_cycle(conn), stage_timings
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5235,7 +5319,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_decision_context_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "decision_context",
+                                lambda: self._run_decision_context_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5246,7 +5336,11 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_gold_coverage_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "gold_coverage", lambda: self._run_gold_coverage_cycle(conn), stage_timings
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5257,7 +5351,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_decision_context_outbox_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "decision_context_outbox",
+                                lambda: self._run_decision_context_outbox_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5281,6 +5381,21 @@ class MedallionCaptureConsumer:
                         if reported.get(outcome_identity) != rendered:
                             print(rendered, flush=True)
                             reported[outcome_identity] = rendered
+                    cycle_seconds = time.perf_counter() - cycle_started
+                    if cycle_seconds >= max(2.0, self.poll_seconds * 2.0):
+                        print(
+                            json.dumps(
+                                {
+                                    "event": "OWNER_CYCLE_TIMING",
+                                    "cycle_seconds": round(cycle_seconds, 6),
+                                    "poll_seconds": self.poll_seconds,
+                                    "stage_timings": stage_timings,
+                                    "decision_eligibility_asserted": False,
+                                },
+                                sort_keys=True,
+                            ),
+                            flush=True,
+                        )
                     time.sleep(self.poll_seconds)
             finally:
                 if silver is not None and silver is not conn:
