@@ -1,5 +1,16 @@
 # Option Stream Medallion Migration
 
+> **Current-state reconciliation — 2026-12-11**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Inspected HEAD: `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
+> This addendum supersedes older "current status" statements below; dated implementation checkpoints remain historical evidence.  
+>  
+> The checked-in `config/settings.yaml` currently sets `medallion.warmup.enabled: true`, with four versioned `multi_timeframe_trend` policies (1m, 15m, 60m and 4h), a 60-second evaluation interval and a five-instrument cycle limit. The MTF policy review still identifies those thresholds as candidates pending empirical coverage review. This is a configuration/governance mismatch, not evidence of policy approval or strategy readiness. No configuration change is made by this documentation correction. Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop context-cache warmup; no realized-volatility warmup policy is configured.  
+>  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native Research Black-76 Gold scheduling is implemented, but `medallion_audit.option_chain_gold_schedule` remains shared with the legacy cohort path. Native-only resolution and legacy producer retirement are not yet complete.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+
 **Status (2026-12-01):** Live and historical enriched option-stream Bronze imports and read-only Bronze reconciliation are implemented; regression coverage now compares legacy-sidecar and unified-owner Silver/Gold semantics. User-confirmed QA passed for prior import/reconciliation tranches; the new consolidated MD-02 tests and actual production source reconciliation still require local Windows execution. Backup/restore, rollback acceptance and sidecar retirement remain pending. See `docs/MD02_COMPLETION_TRANCHE.md`.  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
@@ -95,18 +106,23 @@ The enriched option-stream Bronze path is retained only as explicitly labelled
 legacy/derived evidence. It must not be used as a substitute for native raw
 option-chain source observations or treated as a pristine provider payload.
 
-The current compatibility importer still normalizes this enriched payload and
-builds the legacy option-stream Silver/Gold projection for source-parity and
-historical diagnostics. Those outputs carry the
-`kite_live_option_stream:` source label and are **not** canonical option-chain
-analytics. The decision-context reader now accepts an option-chain Gold member
-only when its exact Bronze source label is `kite_live_option_chain:`; it rejects
-the enriched legacy label. This is deliberately fail-closed: the current
-compatibility importer does not yet build a native-source option-chain Gold
-member, so the option-chain cohort remains unavailable until that separate
-native Silver-to-Gold calculation path exists. Do not remove this source gate
-to make a bundle appear complete, and do not promote the compatibility Gold
-projection to current analytical truth.
+The compatibility importer still normalizes this enriched payload and builds the
+legacy option-stream Silver/Gold projection for source-parity and historical
+diagnostics. Those outputs carry the `kite_live_option_stream:` source label
+and are **not** canonical option-chain analytics.
+
+The native Research Black-76 Gold reader path is now implemented and resolves
+immutable artifacts from `gold.research_black76_surface_artifacts` with
+`medallion_audit.research_gold_black76_schedule` lineage. However, the current
+decision-context option-chain resolver still retains a legacy cohort fallback
+through `medallion_audit.option_chain_gold_schedule`. That schedule is
+currently written by both native Research Gold publication/retry and the
+legacy option-stream cohort path. Therefore, the architecture is **not yet
+native-only**: missing native evidence can still reach the legacy cohort
+fallback. The fallback and shared-schedule coupling must be removed in a
+separate tested implementation tranche before legacy enriched Gold can be
+retired. Do not treat the native-first resolution as proof that the fallback
+has already been removed.
 
 ### Live enriched Bronze owner migration — implementation tranche
 
