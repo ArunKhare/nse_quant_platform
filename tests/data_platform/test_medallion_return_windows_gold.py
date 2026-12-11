@@ -147,3 +147,20 @@ def test_native_return_windows_gold_rejects_unsupported_policy_and_tampering():
             read_return_windows_gold(conn, build_id=build_id)
     finally:
         conn.close()
+
+
+def test_native_return_windows_gold_is_provider_neutral_at_silver_boundary():
+    conn = _connection()
+    try:
+        as_of = _seed(conn)
+        conn.execute(
+            'UPDATE "silver"."market_candles_1m" SET source=?',
+            ["alternate_historical_provider"],
+        )
+        result = _publish(conn, as_of)
+        assert result["status"] == "PUBLISHED"
+        stored = read_return_windows_gold(conn, build_id=str(result["build_id"]))
+        assert stored["payload"]["source_interval"] == "1m"
+        assert stored["decision_eligibility_asserted"] is False
+    finally:
+        conn.close()
