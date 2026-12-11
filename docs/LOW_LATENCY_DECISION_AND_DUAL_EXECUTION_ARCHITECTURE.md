@@ -131,9 +131,11 @@ No step authorizes live trading merely because its code or unit tests pass. Live
 **Warmup configuration reconciliation (2026-12-11):** the checked-in YAML now
 sets `medallion.warmup.enabled: false` and retains four candidate MTF policies
 without activating the owner scheduler. Their empirical Silver coverage review
-and explicit threshold approval remain pending. The owner warmup
-evaluator/checkpoint cycle is distinct from Gold feature construction and from
-the paper-loop decision-context cache warmup. No realized-volatility warmup
+and explicit threshold approval remain pending. The warmup evaluator switch gates only warmup evaluation/checkpointing. MTF
+Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain
+independent. HAR-RV Gold requires a separate realized-volatility policy, which
+is not configured. The paper-loop decision-context cache warmup is consumer-side
+and independent. No realized-volatility warmup
 policy is configured. A warmup READY result does not authorize a strategy,
 decision or order. Environment and `.env` overrides must not enable warmup
 before approval.
