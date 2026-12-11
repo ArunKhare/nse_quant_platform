@@ -2,8 +2,8 @@
 
 **Audit date:** 2026-12-10  
 **Inspected branch:** `chore/legacy-analytics-retirement-20261210`  
-**Inspected head:** `21462c7f871e0c9be921f01f36a28d94f81ab876`  
-**Disposition:** Staged retirement record. The legacy-derived daily-RV and underlying-IV adapters and adapter-only tests are retired in PR #19; source databases and source rows remain untouched.
+**Inspected code head before this audit update:** `977f075b429004aefeef93ef98f83fb7bc19bae9`  
+**Disposition:** Staged retirement record. Legacy-derived daily-RV/underlying-IV adapters, unused legacy spot-feature codec, and legacy spot-candle Gold projection/test are retired in PR #19. Provider-source rows, captured-RV evidence, source databases and operational history remain preserved.
 
 ## 1. Retirement rule
 
@@ -17,12 +17,12 @@ The retirement scope does not include legacy operational decision/order/position
 
 | Path | Observed dependency | Disposition |
 |---|---|---|
-| `src/nse_quant/market_data/kite_stream.py` | Still writes option-stream rows through the operational store; still publishes immutable market-state snapshots/history; also captures option-stream Bronze and native source observations. | Retain until capture handoff and RV-source lineage are cut over and reconciled. Remove only the obsolete derived-row write after producer/consumer migration. |
+| `src/nse_quant/market_data/kite_stream.py` | Still writes option-stream rows through the operational store; still publishes immutable market-state snapshots/history; also captures option-stream Bronze and native source observations. | RV-source migration is reported complete; retain until option-stream capture handoff and every operational market-state consumer are cut over and reconciled. Remove only the obsolete derived-row write after producer/consumer migration. |
 | `scripts/run_paper_loop.py` | Imports `DuckDBStore`; has a legacy store path for replay. | Retain until replay and paper-loop storage responsibilities are separated and tested. |
 | `src/nse_quant/persistence/store_factory.py` | Constructs `DuckDBStore` for role-specific stores. | Retain; this is currently a shared persistence factory, not just a legacy monolith wrapper. |
-| `src/nse_quant/data_platform/medallion_capture_consumer.py` | Imports the legacy option-stream Silver builder in its bounded compatibility migration path; processes historical/live enriched Bronze and captured-RV snapshot imports. | Retain until option-stream migration/reconciliation and captured-RV import acceptance are complete. |
+| `src/nse_quant/data_platform/medallion_capture_consumer.py` | Imports the legacy option-stream Silver builder in its bounded compatibility migration path; processes historical/live enriched Bronze and captured-RV snapshot imports. | Retain until option-stream migration/reconciliation and compatibility-importer retirement checks are complete; captured-RV migration is reported complete. |
 | `scripts/run_option_stream_medallion.py` | Standalone sidecar Silver/Gold worker. | Retain only for rollback/diagnostics until unified-owner parity and backup/restore acceptance; do not run concurrently with the unified owner. |
-| `src/nse_quant/market_data/market_state_publication.py`, `market_state_history.py`, `market_state_consumer.py` | Immutable market-state snapshots, history manifests and consumer handoff; snapshots also contain the candidate captured-RV lineage. | Retain until the RV source import and every operational snapshot consumer have moved. |
+| `src/nse_quant/market_data/market_state_publication.py`, `market_state_history.py`, `market_state_consumer.py` | Immutable market-state snapshots, history manifests and consumer handoff; snapshots also contain the candidate captured-RV lineage. | Captured-RV migration is reported complete; retain immutable market-state history until every operational snapshot consumer and rollback/restore acceptance are complete. |
 
 The legacy paper-loop entrypoints `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are quarantined fail-closed stubs. Keep the stubs until callers and external runbooks have been migrated; do not restore the old runner.
 
@@ -46,7 +46,7 @@ These modules implement calculations or research publication over retained legac
 | `src/nse_quant/data_platform/legacy_window_bundle.py` | No dedicated bundle test found in the inspected test tree. | Delete legacy return-window bundle. |
 | `src/nse_quant/data_platform/legacy_window_publication.py` | No dedicated publication test found in the inspected test tree. | Delete legacy return-window publication. |
 | `src/nse_quant/data_platform/legacy_window_admission.py` | No dedicated admission test found in the inspected test tree. | Delete legacy return-window admission. |
-| `src/nse_quant/data_platform/legacy_spot_candles_gold.py` | `tests/data_platform/test_legacy_spot_candles_gold.py` | Delete legacy spot-candle Gold projection and test. |
+
 
 ### 3.2 Legacy-derived RV and underlying-IV preservation packages — retired
 
@@ -72,12 +72,47 @@ This removes application migration adapters, not source evidence. The
 original `daily_rv_observations` and `underlying_iv_observations` tables,
 source databases, snapshots, manifests and audit artifacts are not deleted.
 The captured-RV market-state snapshot importer and its 492 replay-verified
-measurements plus eight explicit absences remain separate and in scope.
+measurements plus eight explicit absences were a separate lineage from daily-RV SQL
+snapshots. The user has confirmed RV migration is complete. Preserve the original
+captured-RV snapshots, manifests, journals and audit artifacts as governed evidence;
+this completion does not authorize source-artifact or sidecar deletion.
 
-The stale `native_strategy_input_coverage_silver.py` bridge was removed in the repair tranche: it imported retired daily-RV/underlying-IV Silver adapters and a non-existent legacy spot-features Silver reader. No replacement pin is inferred from those legacy inputs. Native coverage remains fail-closed until a source-backed native reader contract is implemented and verified. `legacy_spot_features.py` remains a separate candidate pending exact call-site verification.
+The stale `native_strategy_input_coverage_silver.py` bridge was removed in the repair tranche: it imported retired daily-RV/underlying-IV Silver adapters and a non-existent legacy spot-features Silver reader. No replacement pin is inferred from those legacy inputs. Native coverage remains fail-closed until a source-backed native reader contract is implemented and verified. In the current tranche, `legacy_spot_features.py` was removed after the supplied branch-local grep showed no import/call-site references; `legacy_spot_candles_gold.py` and its paired Gold-only test were removed. Provider-candle Bronze/Silver coverage remains in `test_legacy_spot_candles_bronze_silver.py`.
 ## 4. PR #19 repair tranche
 
 The repair tranche extracts shared validation and audit-metadata helpers from the retired daily-RV Bronze adapter into `legacy_bronze_common.py`. Eleven retained operational/provider Bronze adapters now import this neutral module and pass their own codec rejection type, preserving fail-closed error codes. The retired daily-RV and underlying-IV adapters are not restored. The daily-RV build/export rows were removed from `scripts/README.md`; the obsolete daily-RV export test/import was removed while IV-capture and replay-export tests remain. Ruff import ordering and the inventory contract type-narrowing issue were corrected. Full Windows checkout QA remains required before merge.
+
+## 4.1 Subsequent retirement tranche — spot-derived legacy projections
+
+The supplied branch-local `git grep` output showed no imports/call sites for
+`legacy_spot_features.py`, and only its own paired test referenced
+`legacy_spot_candles_gold.py`. The following application artifacts were removed:
+
+- `src/nse_quant/data_platform/legacy_spot_features.py` (no paired test or runtime caller found).
+- `src/nse_quant/data_platform/legacy_spot_candles_gold.py`.
+- `tests/data_platform/test_legacy_spot_candles_gold.py`.
+
+The dedicated `test_legacy_spot_candles_bronze_silver.py` remains, so provider-candle
+Bronze/Silver capture and preservation coverage is not removed. No provider source
+records or database files were changed. User-reported RV migration completion is
+recorded as a milestone; it does not waive source-retention or operational consumer
+acceptance gates.
+
+The remaining price-geometry/return-window/publication chain is not deleted in this
+tranche. The branch-local grep shows it is still coupled to window refusal and
+admission: `native_window_refusal.py` and `native_window_refusal_service.py` import
+`legacy_window_admission.py`, which depends on window publication/bundle and the
+legacy price-publication helpers. `legacy_market_admission_capture.py` and
+`legacy_market_admission_revalidation.py` also depend on the legacy publication
+chain. In addition, `legacy_market_publication.py` imports
+`legacy_market_gold_bundle.py`, which is absent from the current branch tree. This
+is a concrete import-integrity issue to resolve before removing or relying on that
+chain. Preserve the refusal path fail-closed; do not remove its dependency until a
+versioned replacement and replay compatibility are tested.
+
+Local Ruff, mypy, pytest and diff checks were reported passed by the user before
+this spot-projection deletion tranche. Rerun all four gates on the updated checkout
+before merge.
 
 ## 5. Preserve source and operational evidence
 
