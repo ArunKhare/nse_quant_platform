@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from scripts.migration.reconcile_option_stream_native_quotes import compare_snapshot_documents
 
 
-def _documents() -> tuple[dict[str, object], dict[str, object]]:
+def _documents() -> tuple[dict[str, Any], dict[str, Any]]:
     tick_state = {
         "instrument_token": 101,
         "ltp": 102.0,
