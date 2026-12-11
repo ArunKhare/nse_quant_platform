@@ -17,6 +17,7 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.core.settings import MedallionReconciliationSettings, get_settings
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     SOURCE as NATIVE_SOURCE,
@@ -24,7 +25,6 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_recording_owner,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import VERSION as NATIVE_FORMAT
-from nse_quant.core.settings import MedallionReconciliationSettings, get_settings
 
 LEGACY_SOURCE = "kite_live_option_stream"
 LEGACY_FORMAT = "live-option-stream-snapshot@2"
@@ -320,8 +320,8 @@ def _read_native(
                             "recordings_total": len(rows),
                             "accepted": len(inventory),
                             "rejected": len(recording_errors),
-                            "sessions_validated": len(validation_cache["sessions"]),
-                            "segments_validated": len(validation_cache["segments"]),
+                            "sessions_checked": len(validation_cache["sessions"]),
+                            "segments_checked": len(validation_cache["segments"]),
                         },
                         sort_keys=True,
                     ),
@@ -351,8 +351,8 @@ def _read_native(
                         "recordings_total": len(rows),
                         "accepted": len(inventory),
                         "rejected": len(recording_errors),
-                        "sessions_validated": len(validation_cache["sessions"]),
-                        "segments_validated": len(validation_cache["segments"]),
+                        "sessions_checked": len(validation_cache["sessions"]),
+                        "segments_checked": len(validation_cache["segments"]),
                     },
                     sort_keys=True,
                 ),
@@ -361,8 +361,10 @@ def _read_native(
             )
     stats = {
         "recordings_examined": len(rows),
-        "sessions_validated": len(validation_cache["sessions"]),
-        "segments_validated": len(validation_cache["segments"]),
+        "sessions_checked": len(validation_cache["sessions"]),
+        "sessions_rejected": sum("error" in item for item in validation_cache["sessions"].values()),
+        "segments_checked": len(validation_cache["segments"]),
+        "segments_rejected": sum("error" in item for item in validation_cache["segments"].values()),
     }
     return inventory, recording_errors, stats
 
