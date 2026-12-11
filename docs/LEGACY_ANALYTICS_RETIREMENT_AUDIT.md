@@ -700,3 +700,76 @@ Local Windows focused tests, Ruff, mypy, full pytest and
 not QA-accepted. A fresh branch-local reference scan and reconciliation of
 the raw fields in the enriched payload against native option-chain Bronze
 remain prerequisites before retiring the producer or sidecar code.
+
+
+## 18. Enriched-to-native option quote field reconciliation — 2026-12-11
+
+The live producer path was traced from the Kite WebSocket callback through
+`normalize_tick`, `_refresh_snapshot_quotes`, both capture builders, and
+native option-chain Silver.
+
+### Shared source and capture boundary
+
+Both option-chain builders receive the same in-memory `snapshots` and
+normalized `current` tick-state mapping in one Kite capture cycle. Before
+either builder runs, `_refresh_snapshot_quotes` applies the current normalized
+tick marks to each option quote and refreshes the snapshot spot from the spot
+token. The native and enriched payloads are therefore parallel encodings of
+that same snapshot cycle, not independent provider requests.
+
+The full decoded Kite tick dictionary is separately submitted by
+`_submit_capture_intake_ticks` to `RawFrameJournalWorker`, encoded as
+`kite_decoded_tick_json@1` and ingested with the capture session. This is the
+decoded SDK tick mapping, not a claim that the original WebSocket wire frame
+is retained. The enriched `payload_json` field is also not the original tick:
+it serializes the normalized tick-state mapping for that instrument.
+
+### Field mapping
+
+| Source / normalized field | Native option-chain Bronze/Silver | Enriched compatibility row |
+| --- | --- | --- |
+| `instrument_token` | `quote.instrument.instrument_token` | `instrument_token` |
+| `last_price` | `quote.ltp` | `ltp` |
+| first `depth.buy[].price` | `quote.bid` | `bid` |
+| first `depth.sell[].price` | `quote.ask` | `ask` |
+| `volume_traded` (fallback `volume`) | `quote.volume` | `volume` |
+| `oi` | `quote.oi` | `oi` |
+| `exchange_timestamp` | `quote.exchange_ts` | normalized tick state in `payload_json`; native also falls back to snapshot quote clock |
+| `last_trade_time` | `quote.trade_ts` | normalized tick state in `payload_json`; native also falls back to snapshot quote clock |
+| intake `received_at` | `quote.received_at` | normalized tick state in `payload_json` |
+| instrument master | tradingsymbol, underlying, expiry, strike, option type, lot size | same values as row fields |
+| snapshot context | timestamp, underlying, spot, expiry, market-open flag | timestamp, underlying, spot, expiry |
+| derived analytics | intentionally absent | IV, delta, gamma, vega, theta |
+| compatibility metadata | intentionally absent | `quote_status`, normalized-state `payload_json` |
+
+The raw tick normalization is explicit: `last_price` becomes `ltp`;
+the first depth buy/sell price becomes bid/ask; volume prefers
+`volume_traded` and falls back to `volume`; exchange and trade clocks are
+normalized from `exchange_timestamp` and `last_trade_time`. Native
+option-chain Silver preserves these provider quote marks and contract
+identifiers and does not calculate IV/Greeks.
+
+The legacy `payload_json` is not a canonical source-of-truth field. It
+contains the normalized current tick mapping and may not contain the quote
+object's fallback clocks when the tick omits them. The native snapshot codec
+stores the resolved quote clocks. The separately journaled
+`kite_decoded_tick_json@1` event is the retained decoded provider tick
+evidence. Do not migrate IV/Greeks or `quote_status` as provider observations.
+
+### Reconciliation status and remaining gate
+
+A cross-codec regression test now constructs a normalized Kite tick from
+`last_price`, depth, `volume_traded`, `oi`, and source clocks, applies the
+same marks to the snapshot, and asserts equality of native and enriched
+contract identity, snapshot context and quote marks. It also asserts that
+legacy IV/Greeks remain derived-only fields and are absent from the native
+quote contract.
+
+This is a code-contract reconciliation, not yet a production data-parity
+report. Operator execution of the new focused test and full QA is pending.
+A production reconciliation still needs to compare matching captured session,
+snapshot timestamp, expiry, instrument token and source clocks across
+historical sidecar events, decoded-tick journal events and native option-chain
+Bronze, including missing/late tick cases and duplicate/conflict accounting.
+No producer cutover, source deletion, sidecar deletion, writer change or
+decision-eligibility change is authorized by this section.
