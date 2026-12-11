@@ -644,7 +644,6 @@ def read_option_chain_snapshot_bronze_owner(
         snapshot_id=snapshot_id,
         capture_event_id=capture_event_id,
         envelope_hash=envelope_hash,
-        validation_cache=validation_cache,
     )
 
 

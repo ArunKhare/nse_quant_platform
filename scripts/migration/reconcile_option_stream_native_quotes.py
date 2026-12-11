@@ -19,8 +19,8 @@ import duckdb
 
 from nse_quant.core.settings import MedallionReconciliationSettings, get_settings
 from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.medallion_native_option_chain_bronze import SOURCE as NATIVE_SOURCE
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
-    SOURCE as NATIVE_SOURCE,
     NativeBronzeRejected,
     read_recording_owner,
 )
