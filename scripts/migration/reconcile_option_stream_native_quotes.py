@@ -27,7 +27,6 @@ LEGACY_SOURCE = "kite_live_option_stream"
 LEGACY_FORMAT = "live-option-stream-snapshot@2"
 HISTORICAL_SOURCE = "legacy_option_stream_historical_import"
 HISTORICAL_FORMAT = "legacy-option-stream-snapshot@1"
-DERIVED_FIELDS = ("iv", "delta", "gamma", "vega", "theta")
 QUOTE_FIELDS = ("ltp", "bid", "ask", "volume", "oi")
 INSTRUMENT_FIELDS = (
     "tradingsymbol",
@@ -293,7 +292,7 @@ def _verify_migration_receipt(
     target = conn.execute(
         """
         SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
-               b.batch_fingerprint
+               b.batch_fingerprint, e.source, e.payload_format, e.origin_kind
         FROM bronze.event_variants e
         JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
         WHERE e.capture_event_id=? AND e.envelope_hash=?
@@ -309,6 +308,9 @@ def _verify_migration_receipt(
         or target[0][3] != target_job_id
         or target[0][4] != target_fingerprint
         or target[0][4] != legacy["recording_fingerprint"]
+        or target[0][5] != LEGACY_SOURCE
+        or target[0][6] != LEGACY_FORMAT
+        or target[0][7] != "live_provider"
     ):
         raise ValueError("OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH")
 
@@ -347,6 +349,7 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
     complete = (
         bool(legacy_inventory)
         and not missing_native
+        and not native_only
         and not migration_errors
         and not mismatches
     )
@@ -362,7 +365,12 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
             for key in missing_native
         ],
         "native_only_snapshot_count": len(native_only),
+        "native_only_snapshots": [
+            {"session": key[0], "timestamp": key[1], "expiry": key[2], "underlying": key[3]}
+            for key in native_only
+        ],
         "historical_legacy_events_excluded": historical_count,
+        "derived_fields_excluded_from_provider_parity": ["iv", "delta", "gamma", "vega", "theta", "quote_status"],
         "migration_receipt_errors": migration_errors,
         "quote_field_mismatches": mismatches,
         "sidecar_retirement_authorized": False,
