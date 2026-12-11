@@ -54,6 +54,29 @@ class StorageSettings(StrictSettingsModel):
     db_memory_limit: str = "512MB"
     db_threads: int = 2
 
+class RedisSettings(StrictSettingsModel):
+    """Optional Redis process-liveness telemetry and read-only health inspection."""
+
+    enabled: bool = False
+    heartbeat_ttl_seconds: int = Field(default=90, ge=15, le=86_400, strict=True)
+    heartbeat_ttl_multiplier: int = Field(default=3, ge=1, le=10, strict=True)
+    connect_timeout_seconds: float = Field(default=1.0, gt=0, le=30)
+    socket_timeout_seconds: float = Field(default=1.0, gt=0, le=30)
+    health_check_interval_seconds: int = Field(default=15, ge=1, le=3600, strict=True)
+    retry_initial_seconds: float = Field(default=1.0, gt=0, le=60)
+    retry_max_seconds: float = Field(default=30.0, gt=0, le=300)
+    worker_join_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
+    health_max_age_seconds: float = Field(default=45.0, gt=0, le=3600)
+    health_scan_count: int = Field(default=100, ge=1, le=10_000, strict=True)
+    health_max_records: int = Field(default=1000, ge=1, le=100_000, strict=True)
+
+    @model_validator(mode="after")
+    def validate_retry_bounds(self) -> Self:
+        if self.retry_max_seconds < self.retry_initial_seconds:
+            raise ValueError("redis.retry_max_seconds_must_be_at_least_retry_initial_seconds")
+        return self
+
+
 class DecisionEventTransportSettings(StrictSettingsModel):
     """Authenticated loopback TCP event channel shared by capture and paper processes."""
 
@@ -1154,6 +1177,7 @@ class Settings(BaseSettings):
     market_data: MarketDataSettings = Field(default_factory=MarketDataSettings)
     notifier: NotifierSettings = Field(default_factory=NotifierSettings)
     redis_url: str | None = Field(default=None, repr=False)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
     decision_event_transport: DecisionEventTransportSettings = Field(default_factory=DecisionEventTransportSettings)
     quack: QuackSettings = Field(default_factory=QuackSettings)
     native_surface_quack: NativeSurfaceQuackSettings = Field(default_factory=NativeSurfaceQuackSettings)
