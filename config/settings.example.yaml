@@ -126,6 +126,20 @@ strategies:
 # Optional history import source; normally set via NSE_INDIA_VIX_HISTORY_CSV.
 # india_vix_history_csv: data/reference/india_vix.csv
 
+redis:
+  enabled: false
+  heartbeat_ttl_seconds: 90
+  heartbeat_ttl_multiplier: 3
+  connect_timeout_seconds: 1.0
+  socket_timeout_seconds: 1.0
+  health_check_interval_seconds: 15
+  retry_initial_seconds: 1.0
+  retry_max_seconds: 30.0
+  worker_join_timeout_seconds: 3.0
+  health_max_age_seconds: 45.0
+  health_scan_count: 100
+  health_max_records: 1000
+
 quack:
   enabled: false
 
