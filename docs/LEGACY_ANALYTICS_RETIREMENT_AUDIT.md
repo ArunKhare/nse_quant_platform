@@ -159,3 +159,26 @@ Do not delete a candidate if the grep reveals a retained migration, external CLI
 This audit authorizes planning and review of the listed code retirement only. It does not authorize deleting legacy source data, retiring Kite capture/market-state handoff, removing the Medallion compatibility importer, cutting over operational writers, enabling decision eligibility, or live execution.
 
 The remaining legacy Gold/return-window/publication candidates are still subject to independent call-site and replacement-contract verification. The legacy-derived daily-RV/underlying-IV adapter packages are retired in PR #19.
+
+## 4.2 Window-refusal publication dependency repair
+
+The window-refusal/admission path no longer imports
+`legacy_market_publication.py`. That module imports the absent
+`legacy_market_gold_bundle.py`, so it is not a valid shared dependency for
+window refusal. The common integrity helpers needed by window publication
+(hash/canonicalization, publication clock normalization, lifecycle validation,
+identifier/text validation, and Silver-store ownership/name helpers) are now
+isolated in `research_publication_primitives.py`. The window publication
+reader uses this neutral helper module; its native window bundle and
+admission policy remain intact.
+
+A regression test reloads the window publication and admission modules while
+blocking imports of `legacy_market_publication`. This protects the fail-closed
+window refusal path from the unrelated broken price-publication writer.
+
+This does **not** repair the separate legacy market admission capture and
+revalidation modules, which still import `legacy_market_publication.py`.
+Those modules remain retained pending a separate audit/replay-compatible
+decoupling. No publication, refusal, source, or operational records were
+modified. Local QA must be run on the updated checkout before treating this
+tranche as validated.
