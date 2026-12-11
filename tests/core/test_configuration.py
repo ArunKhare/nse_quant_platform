@@ -160,7 +160,7 @@ def test_unaccepted_production_opt_ins_remain_disabled_in_checked_in_config(
     assert settings.quack.enabled is False
     assert settings.native_surface_quack.enabled is False
     assert settings.medallion.decision_context_relay_retention.enabled is False
-    # Candidate MTF thresholds remain registered but inactive pending empirical review.
+    # Candidate MTF thresholds remain registered; warmup evaluation is inactive pending review.
     assert settings.medallion.warmup.enabled is False
     assert [policy.policy_id for policy in settings.medallion.warmup.policies] == [
         "mtf-1m",
