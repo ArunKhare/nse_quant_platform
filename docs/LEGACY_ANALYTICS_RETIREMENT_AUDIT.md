@@ -297,3 +297,48 @@ The 2026-12-11 writer-retirement commit has not been reported as locally
 validated in this audit. The user must run the focused tests, Ruff, mypy,
 full pytest, and `git diff --check` on the exact checkout before another
 code-deletion tranche is started.
+
+
+## 10. Native Medallion return-window Gold foundation — 2026-12-11
+
+The first native replacement tranche is now present:
+
+- `medallion_return_windows_gold.py` reads canonical
+  `silver.market_candles_1m` directly. It does not import the legacy
+  market-geometry, candle-return, return-window, bundle, publication or
+  admission packages.
+- The caller supplies a bounded `ReturnWindowPolicy` with explicit return
+  count and elapsed cadence. The builder emits one output per retained source
+  observation, including warmup/unavailable rows, and never bridges timestamp
+  gaps or drops unavailable windows.
+- Complete-window sum/mean squared simple returns use bounded exact rational
+  arithmetic. They are not conventional realized volatility or annualized RV.
+- The immutable Gold build pins normalized Silver observation/revision/event/
+  envelope/payload/capture/source/time/job lineage, the exact policy, as-of
+  clock, source manifest and full output payload.
+- A retained reader checks schema, source-manifest and payload hashes, policy,
+  false eligibility and recomputed build identity. Replay re-reads Silver at
+  the original as-of clock and requires exact build/payload/manifest equality.
+- All outputs explicitly retain `publication_asserted=false` and
+  `decision_eligibility_asserted=false`.
+
+The builder is provider-neutral at the normalized Silver boundary; it does not
+parse Kite-specific payload fields or hard-code a provider name. It currently
+consumes the canonical 1-minute historical-import lineage and uses the
+explicit caller-supplied cadence. It does not assert exchange-session
+coverage, independent provider authenticity, availability, economic validity,
+strategy input coverage, publication admission or decision eligibility.
+
+This is only the Silver-to-Gold calculation foundation. The v1 native window
+refusal service still consumes the legacy publication/admission receipt chain.
+Do not switch that consumer or delete legacy dependencies yet. The next required
+tranche is a native Gold current-observation/recording contract, followed by a
+separately versioned refusal-evidence v2 with two independently bracketed full
+observations and exact frozen replay. Preserve v1 archived replay and all
+original source/refusal/audit evidence during that transition.
+
+The new module and tests are repository changes but have NOT yet been reported
+as locally QA-passed. User-confirmed QA for the preceding archived-clock fix
+does not cover this new Gold implementation. Run focused new tests, existing
+Medallion Gold tests, Ruff, mypy, full pytest and diff checks on the exact
+Windows checkout before proceeding to the refusal-consumer tranche.
