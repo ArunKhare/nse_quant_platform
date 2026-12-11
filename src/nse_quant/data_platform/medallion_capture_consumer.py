@@ -3764,7 +3764,7 @@ class MedallionCaptureConsumer:
         target_ledger = AuditLedger(conn)
 
         for pins, payload, metadata in source_candidates:
-            source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
+            _source_label, _snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
             (
                 source_name,
                 capture_session_id,
@@ -3778,13 +3778,13 @@ class MedallionCaptureConsumer:
                 source_first_job_id,
                 source_recorded_at,
                 source_sequence,
-                source_batch_job_id,
+                _source_batch_job_id,
                 source_batch_committed_at,
-                source_input_hash,
-                source_input_events,
-                source_inserted,
-                source_retries,
-                source_conflicts,
+                _source_input_hash,
+                _source_input_events,
+                _source_inserted,
+                _source_retries,
+                _source_conflicts,
             ) = metadata
             existing_migration = conn.execute(
                 """
