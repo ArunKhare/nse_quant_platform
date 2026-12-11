@@ -65,11 +65,40 @@ in the untracked local `.env`; never copy actual values into the example.
 | `NSE_QUANT_SETTINGS` | Select settings YAML | Used only when no explicit path is passed to `load_settings`. |
 | `TRADING_DATA_ROOT` | Relocate data roots | Rebases Medallion layer roots and the Parquet root; the legacy monolithic DB path is deliberately not rebased. |
 | `NSE_INDIA_VIX_HISTORY_CSV` | Optional historical India VIX CSV | Parsed into typed `Settings.india_vix_history_csv` and passed to the Medallion owner. |
+| `REDIS_URL` | Redis connection URL | Secret endpoint consumed only when `redis.enabled: true`; never stored in YAML. |
+| `REDIS__*` | Redis telemetry overrides | Nested typed overrides for the `RedisSettings` fields. |
 | `MEDALLION__INGESTION__SEGMENT_PREPARE_WORKERS` | Segment preparation concurrency | Overrides YAML and is validated as an integer from 1 through 8. |
 | `MARKET_DATA__ACQUISITION__MAX_IN_FLIGHT_REQUESTS` | Shared provider request admission | Overrides YAML and is validated from 1 through 16; default is serial (1). |
 | `MARKET_DATA__REFERENCE__RBI_HTTP_TIMEOUT_SECONDS` | RBI reference HTTP timeout | Overrides YAML; 1–120 seconds. |
 | `MARKET_DATA__REFERENCE__NSE_HTTP_TIMEOUT_SECONDS` | NSE contract-master HTTP timeout | Overrides YAML; 1–120 seconds. |
 | `MARKET_DATA__REFERENCE__KITE_FORWARD_MAX_QUOTE_AGE_SECONDS` | Matched-futures quote freshness | Overrides YAML; 1–3,600 seconds. |
+
+## Optional Redis telemetry
+
+Redis is used only for expiring process-liveness heartbeats and read-only
+health inspection. It is not a market-data store, queue, owner lock, decision
+authority, or trading dependency. The feature is disabled by default.
+
+Set `redis.enabled: true` in the selected YAML configuration and provide the
+connection URL through the untracked local `.env` or process environment:
+
+```env
+REDIS_URL=redis://127.0.0.1:6379/0
+```
+
+The typed `redis` section controls heartbeat TTL (with a multiplier for
+longer owner polling intervals), connection/socket timeouts, Redis health
+checks, bounded retry backoff, worker shutdown wait, and health-inspection
+age/scan limits. Every value is validated by `RedisSettings`; override
+non-secret values with nested names such as
+`REDIS__HEALTH_MAX_AGE_SECONDS=60`. Keep the URL out of YAML, logs and
+committed examples.
+
+The Medallion owner and Kite stream use the same Redis settings. Redis
+connection and publish failures remain non-fatal to capture/ingestion. The
+health inspector reads the same settings; its
+`--max-age-seconds` argument, when supplied, overrides the configured
+`redis.health_max_age_seconds`.
 
 ## Native-surface Quack endpoint
 
