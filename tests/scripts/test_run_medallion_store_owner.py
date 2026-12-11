@@ -152,6 +152,8 @@ def test_owner_once_publishes_optional_redis_lifecycle(
 ) -> None:
     from types import SimpleNamespace
 
+    from nse_quant.core.settings import RedisSettings
+
     class _FakeHeartbeat:
         def __init__(self) -> None:
             self.statuses: list[str] = []
@@ -167,7 +169,7 @@ def test_owner_once_publishes_optional_redis_lifecycle(
     monkeypatch.setattr(
         owner,
         "load_settings",
-        lambda: SimpleNamespace(redis_url="redis://127.0.0.1:6379/0"),
+        lambda: SimpleNamespace(redis_url="redis://127.0.0.1:6379/0", redis=RedisSettings(enabled=True)),
     )
     monkeypatch.setattr(
         owner.RedisProcessHeartbeatWorker,
@@ -220,6 +222,8 @@ def test_owner_failure_publishes_failed_redis_terminal_status(
 ) -> None:
     from types import SimpleNamespace
 
+    from nse_quant.core.settings import RedisSettings
+
     class _FakeHeartbeat:
         final_status: str | None = None
 
@@ -237,7 +241,7 @@ def test_owner_failure_publishes_failed_redis_terminal_status(
     monkeypatch.setattr(
         owner,
         "load_settings",
-        lambda: SimpleNamespace(redis_url="redis://127.0.0.1:6379/0"),
+        lambda: SimpleNamespace(redis_url="redis://127.0.0.1:6379/0", redis=RedisSettings(enabled=True)),
     )
     monkeypatch.setattr(
         owner.RedisProcessHeartbeatWorker,
