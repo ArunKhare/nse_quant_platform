@@ -117,7 +117,7 @@ decision eligibility or production cutover.
 
 ### Optional Redis process heartbeat
 
-When `redis.enabled: true` is configured and `REDIS_URL` is supplied, the
+When `redis.enabled: true` (the default) and `REDIS_URL` is supplied, the
 owner publishes a non-authoritative process heartbeat under role
 `medallion_store_owner`. It uses the shared
 `RedisProcessHeartbeatWorker`: Redis I/O runs on its background thread,
