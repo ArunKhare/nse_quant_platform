@@ -383,7 +383,7 @@ medallion:
 
   # Keep the owner warmup scheduler disabled until empirical Silver coverage
   # review and explicit approval of the versioned MTF policy thresholds.
-  # Policy definitions remain registered below but are inactive while disabled.
+  # MTF policies remain available to Gold scheduling; only warmup evaluation is disabled.
   warmup:
     enabled: false
     evaluation_interval_seconds: 60
