@@ -3354,7 +3354,9 @@ class MedallionCaptureConsumer:
                 reasons.append("SPOT_FEATURES_PIN_UNAVAILABLE")
             configured_timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe) for item in schedule_settings.policies if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe)
+                    for item in schedule_settings.policies
+                    if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(configured_timeframes)
@@ -3706,7 +3708,9 @@ class MedallionCaptureConsumer:
             token = instruments[symbol]
             timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe) for item in schedule_settings.policies if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe)
+                    for item in schedule_settings.policies
+                    if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(timeframes)
