@@ -403,3 +403,31 @@ focused v2 codec tests plus existing observation/v1 refusal tests, followed
 by Ruff, mypy, full pytest and diff checks on the exact Windows checkout.
 Only after those pass should a separately reviewed v2 service/store integration
 be considered. No legacy dependency or source evidence is removed here.
+
+
+## 10.3 Native refusal-evidence v2 service and audited store — 2026-12-11
+
+The v2 service and its dedicated first-write store are now implemented as
+separate modules:
+
+- `native_window_refusal_v2_service.py` performs two sequential reads of the
+  requested native Gold build through the complete observation recorder.
+  Early kill-switch/safety refusal does not touch Gold. A missing Gold handle
+  yields an explicit unobserved refusal; operational observation failures
+  propagate as failed jobs.
+- `native_window_refusal_v2_store.py` uses distinct v2 tables and command
+  identity, an explicit initialization step, first-write-only attempt binding,
+  a separate file-backed target, and the existing AuditLedger lifecycle.
+  Recording reads verify the exact v2 entry and original audit/link evidence.
+- Current revalidation compares the complete embedded Gold observation bytes
+  from the frozen pair with a newly acquired pair. It does not compare the
+  recording envelopes because their bracket clocks necessarily differ.
+- The v1 service/store and v1 archived replay remain unchanged.
+
+Tests cover service ordering, two sequential observations, operational error
+propagation, dedicated store first-write behavior, read-only exact recording,
+and early-refusal revalidation. These commits have not yet been locally
+validated. Run the v2 codec/service/store tests together with existing v1
+refusal, Gold, observation and audit tests, then Ruff, mypy, full pytest and
+`git diff --check`. Do not switch production callers or remove v1 until the
+focused and full QA gates pass on the Windows checkout.
