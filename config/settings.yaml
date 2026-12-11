@@ -33,7 +33,7 @@ storage:
   parquet_dir: data/parquet
   dashboard_host: 127.0.0.1
   dashboard_port: 8050
-  db_memory_limit: 512MB
+  db_memory_limit: 2048MB
   db_threads: 2
 
 analytics:
@@ -276,15 +276,15 @@ medallion:
   bronze:
     enabled: true
     root_path: data/medallion/bronze
-    # 4 MiB per event, 256 MiB aggregate event + input-artifact budget.
-    max_payload_bytes: 4194304
-    max_batch_payload_bytes: 268435456
+    # 8 MiB per event, 512 MiB aggregate event + input-artifact budget.
+    max_payload_bytes: 8388608
+    max_batch_payload_bytes: 536870912
     require_original_first_write: true
   silver:
     enabled: true
     root_path: data/medallion/silver
-    # Per-revision serialization ceiling; writer enforcement is a separate gate.
-    max_revision_bytes: 8388608
+    # 16MiB Per-revision serialization ceiling; writer enforcement is a separate gate.
+    max_revision_bytes: 16777216
     require_source_link: true
   gold:
     enabled: true
