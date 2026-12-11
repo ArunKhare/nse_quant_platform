@@ -15,7 +15,6 @@ from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureC
 from nse_quant.data_platform.option_stream_gold import (
     build_option_chain_features,
     initialize_option_chain_gold,
-    register_option_chain_gold_contract,
 )
 from nse_quant.data_platform.option_stream_history_migration import (
     OptionStreamSnapshot,
