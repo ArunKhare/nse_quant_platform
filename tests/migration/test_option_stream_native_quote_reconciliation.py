@@ -3,6 +3,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import duckdb
+
+from nse_quant.data_platform.medallion_native_option_chain_bronze import NativeBronzeRejected
+from scripts.migration import reconcile_option_stream_native_quotes as reconciliation
 from scripts.migration.reconcile_option_stream_native_quotes import compare_snapshot_documents
 
 
@@ -123,3 +127,62 @@ def test_native_quote_reconciliation_rejects_unmatched_quote_tokens() -> None:
 
     assert any(item.get("reason") == "MISSING_NATIVE_QUOTE" for item in mismatches)
     assert any(item.get("reason") == "NATIVE_ONLY_QUOTE" for item in mismatches)
+
+
+
+def test_native_quote_reconciliation_reports_rejected_recording_lineage(
+    monkeypatch: Any,
+) -> None:
+    conn = duckdb.connect(":memory:")
+    conn.execute("CREATE SCHEMA bronze")
+    conn.execute(
+        """
+        CREATE TABLE bronze.event_variants (
+            capture_event_id VARCHAR,
+            envelope_hash VARCHAR,
+            payload_hash VARCHAR,
+            capture_session_id VARCHAR,
+            payload BLOB,
+            source VARCHAR,
+            payload_format VARCHAR,
+            origin_kind VARCHAR,
+            ingest_sequence BIGINT
+        )
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO bronze.event_variants
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            "event-001",
+            "envelope-001",
+            "payload-001",
+            "session-001",
+            json.dumps({"source_label": "kite_live_option_chain:session-001"}).encode(),
+            reconciliation.NATIVE_SOURCE,
+            reconciliation.NATIVE_FORMAT,
+            "live_provider",
+            1,
+        ],
+    )
+
+    def reject_recording(*_args: Any, **_kwargs: Any) -> tuple[str, bytes]:
+        raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
+
+    monkeypatch.setattr(reconciliation, "read_recording_owner", reject_recording)
+    try:
+        inventory, errors = reconciliation._read_native(conn)
+    finally:
+        conn.close()
+
+    assert inventory == {}
+    assert errors == [
+        {
+            "session": "session-001",
+            "capture_event_id": "event-001",
+            "envelope_hash": "envelope-001",
+            "reason": "NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED",
+        }
+    ]
