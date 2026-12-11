@@ -15,6 +15,9 @@ from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_option_chain_snapshot_bronze,
 )
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_option_chain_snapshot_bronze_owner,
+)
 from nse_quant.data_platform.rbi_91day_tbill_proxy import (
     METHODOLOGY_ID as RBI_PROXY_METHODOLOGY_ID,
 )
@@ -151,12 +154,15 @@ def assemble(
     identity = None
     expiries = set()
     premiums = []
+    snapshot_reader = (
+        read_option_chain_snapshot_bronze_owner
+        if owner_connection
+        else read_option_chain_snapshot_bronze
+    )
     for pins in ordered:
         if set(pins) != PIN_FIELDS:
             raise ValueError("EXACT_NATIVE_SNAPSHOT_PINS_REQUIRED")
-        for raw in read_option_chain_snapshot_bronze(
-            bronze, **pins, owner_connection=owner_connection
-        ):
+        for raw in snapshot_reader(bronze, **pins):
             row = json.loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]
