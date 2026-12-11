@@ -184,14 +184,19 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
     assert len(seen_caches) == 2
     assert seen_caches[0] is not None
     assert seen_caches[0] is seen_caches[1]
-    assert stats == {
-        "recordings_examined": 2,
-        "recordings_rejected": 2,
-        "sessions_checked": 0,
-        "sessions_rejected": 0,
-        "segments_checked": 0,
-        "segments_rejected": 0,
-    }
+    assert stats["recordings_examined"] == 2
+    assert stats["recordings_rejected"] == 2
+    assert stats["sessions_checked"] == 0
+    assert stats["sessions_rejected"] == 0
+    assert stats["segments_checked"] == 0
+    assert stats["segments_rejected"] == 0
+    assert stats["session_cache_hits"] == 0
+    assert stats["session_cache_misses"] == 0
+    assert stats["segment_cache_hits"] == 0
+    assert stats["segment_cache_misses"] == 0
+    assert stats["query_seconds"] >= 0
+    assert stats["validation_seconds"] >= 0
+    assert stats["total_seconds"] >= 0
     assert errors == [
         {
             "session": "session-001",
