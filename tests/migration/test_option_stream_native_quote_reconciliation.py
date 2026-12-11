@@ -139,13 +139,20 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
         CREATE TABLE bronze.event_variants (
             capture_event_id VARCHAR,
             envelope_hash VARCHAR,
-            payload_hash VARCHAR,
-            capture_session_id VARCHAR,
-            payload BLOB,
+            ingest_sequence BIGINT,
             source VARCHAR,
+            capture_session_id VARCHAR,
+            source_record_id VARCHAR,
+            received_at TIMESTAMP,
+            recorded_at TIMESTAMP,
+            exchange_ts TIMESTAMP,
+            payload BLOB,
+            payload_hash VARCHAR,
             payload_format VARCHAR,
             origin_kind VARCHAR,
-            ingest_sequence BIGINT
+            envelope_json VARCHAR,
+            first_batch_key VARCHAR,
+            first_job_id VARCHAR
         )
         """
     )
@@ -153,25 +160,34 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
         conn.execute(
             """
             INSERT INTO bronze.event_variants
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 f"event-{index:03d}",
                 f"envelope-{index:03d}",
-                f"payload-{index:03d}",
-                "session-001",
-                json.dumps({"source_label": "kite_live_option_chain:session-001"}).encode(),
+                index,
                 reconciliation.NATIVE_SOURCE,
+                "session-001",
+                f"record-{index:03d}",
+                "2026-12-11T10:00:00",
+                "2026-12-11T10:00:00",
+                "2026-12-11T10:00:00",
+                json.dumps({"source_label": "kite_live_option_chain:session-001"}).encode(),
+                f"payload-{index:03d}",
                 reconciliation.NATIVE_FORMAT,
                 "live_provider",
-                index,
+                "{}",
+                f"batch-{index:03d}",
+                f"job-{index:03d}",
             ],
         )
 
     seen_caches: list[dict[str, Any] | None] = []
+    seen_event_rows: list[tuple[Any, ...] | None] = []
 
     def reject_recording(*_args: Any, **kwargs: Any) -> tuple[str, bytes]:
         seen_caches.append(kwargs.get("validation_cache"))
+        seen_event_rows.append(kwargs.get("event_row"))
         raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
 
     monkeypatch.setattr(reconciliation, "read_recording_owner", reject_recording)
@@ -182,6 +198,8 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
 
     assert inventory == {}
     assert len(seen_caches) == 2
+    assert [row[0] for row in seen_event_rows if row is not None] == ["event-001", "event-002"]
+    assert all(row is not None and len(row) == 16 for row in seen_event_rows)
     assert seen_caches[0] is not None
     assert seen_caches[0] is seen_caches[1]
     assert stats["recordings_examined"] == 2
