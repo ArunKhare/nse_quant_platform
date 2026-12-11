@@ -239,9 +239,6 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
             "DATE '2026-12-31', 0.14, 24000.0, 'legacy')"
         )
         conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)")
-        conn.execute(
-            "CREATE TABLE main.spot_candles (instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
-        )
 
     report = build_inventory(
         [("legacy_market_data", database, {})],
@@ -258,13 +255,6 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert option_stream["payload_format"] == "legacy-option-stream-snapshot@1"
     assert option_stream["origin_kind"] == "historical_import"
     assert option_stream["calculated_fields_policy"] == ("RETAINED_AUDIT_ONLY_RECOMPUTE_IN_MEDALLION")
-
-    spot_candles = contracts["legacy_spot_candles_sql_source"]
-    assert spot_candles["source_table"] == "main.spot_candles"
-    assert spot_candles["source_table_status"] == "INSPECTED"
-    assert spot_candles["source_tables_observed"][0]["row_count"] == 0
-    assert spot_candles["payload_format"] == "legacy-spot-candles-snapshot@1"
-    assert spot_candles["origin_kind"] == "legacy_snapshot"
 
     iv = contracts["legacy_underlying_iv_excluded"]
     assert iv["source_table"] == "main.underlying_iv_observations"

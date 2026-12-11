@@ -66,15 +66,6 @@ LEGACY_SOURCE_CONTRACTS = (
         "bronze_target_status": "EXPLICIT_STAGING_DATABASE_ARGUMENT_REQUIRED",
     },
     {
-        "family": "legacy_spot_candles_sql_source",
-        "source_table": "main.spot_candles",
-        "producer_module": "legacy_spot_candles_bronze",
-        "payload_format": "legacy-spot-candles-snapshot@1",
-        "origin_kind": "legacy_snapshot",
-        "classification": "RETAINED_LEGACY_CANDLE_SNAPSHOT_NOT_NATIVE_MARKET_TRUTH",
-        "bronze_target_status": "EXPLICIT_TARGET_DATABASE_REQUIRED",
-    },
-    {
         "family": "legacy_daily_rv_excluded",
         "source_table": "main.daily_rv_observations",
         "payload_format": "legacy-daily-rv-snapshot@1",

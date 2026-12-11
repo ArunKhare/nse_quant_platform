@@ -88,9 +88,11 @@ a migration input or an authoritative target artifact. In particular,
 `legacy_daily_rv.py` and its Bronze/Silver/Gold adapters, together with
 `legacy_underlying_iv.py` and its Bronze/Silver/Gold adapters, were removed in
 PR #19. Their source SQL tables remain untouched and are excluded from target
-migration. `legacy_spot_features_gold.py`, `legacy_market_regimes_gold.py`,
-and `legacy_spot_candles_gold.py` remain reference-only during the transition;
-their persisted outputs are not copied into target Gold. The research-only
+migration. `legacy_spot_features_gold.py` and `legacy_market_regimes_gold.py` remain
+reference-only during the transition; their persisted outputs are not copied
+into target Gold. The legacy spot-candle SQL snapshot/reconciliation adapter
+has been retired; canonical provider-captured candles continue through the
+provider-neutral Bronze/Silver path. The research-only
 legacy bundle is not a target decision-context dependency.
 
 The target calculation path is exclusively:

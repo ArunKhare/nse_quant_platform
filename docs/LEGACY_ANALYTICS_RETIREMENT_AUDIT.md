@@ -63,10 +63,9 @@ after the inventory disposition changed to
 - `legacy_underlying_iv_observations_silver.py`, `legacy_underlying_iv_silver_store.py`
 
 Their dedicated adapter tests and the legacy daily-RV build/export scripts
-were also removed. The mixed provider-candle/RV Silver test was split into
-`tests/data_platform/test_legacy_spot_candles_bronze_silver.py`, retaining
-provider-candle Bronze-to-Silver, tamper-detection, first-write and
-same-file-alias assertions.
+were also removed. Provider-candle Bronze/Silver correctness is covered by the
+canonical provider acquisition and Medallion ingestion tests; it is not tested
+through a legacy SQL snapshot migration adapter.
 
 This removes application migration adapters, not source evidence. The
 original `daily_rv_observations` and `underlying_iv_observations` tables,
@@ -77,26 +76,47 @@ snapshots. The user has confirmed RV migration is complete. Preserve the origina
 captured-RV snapshots, manifests, journals and audit artifacts as governed evidence;
 this completion does not authorize source-artifact or sidecar deletion.
 
-The stale `native_strategy_input_coverage_silver.py` bridge was removed in the repair tranche: it imported retired daily-RV/underlying-IV Silver adapters and a non-existent legacy spot-features Silver reader. No replacement pin is inferred from those legacy inputs. Native coverage remains fail-closed until a source-backed native reader contract is implemented and verified. In the current tranche, `legacy_spot_features.py` was removed after the supplied branch-local grep showed no import/call-site references; `legacy_spot_candles_gold.py` and its paired Gold-only test were removed. Provider-candle Bronze/Silver coverage remains in `test_legacy_spot_candles_bronze_silver.py`.
+The stale `native_strategy_input_coverage_silver.py` bridge was removed in the repair tranche: it imported retired daily-RV/underlying-IV Silver adapters and a non-existent legacy spot-features Silver reader. No replacement pin is inferred from those legacy inputs. Native coverage remains fail-closed until a source-backed native reader contract is implemented and verified. The unused `legacy_spot_features.py` and legacy spot-candle Gold projection were also removed. The remaining legacy spot-candle Bronze/Silver snapshot path is retired in the 2026-12-11 tranche below; canonical provider-candle acquisition and Medallion ingestion remain separate and are retained.
 ## 4. PR #19 repair tranche
 
 The repair tranche extracts shared validation and audit-metadata helpers from the retired daily-RV Bronze adapter into `legacy_bronze_common.py`. Eleven retained operational/provider Bronze adapters now import this neutral module and pass their own codec rejection type, preserving fail-closed error codes. The retired daily-RV and underlying-IV adapters are not restored. The daily-RV build/export rows were removed from `scripts/README.md`; the obsolete daily-RV export test/import was removed while IV-capture and replay-export tests remain. Ruff import ordering and the inventory contract type-narrowing issue were corrected. Full Windows checkout QA remains required before merge.
 
 ## 4.1 Subsequent retirement tranche — spot-derived legacy projections
 
-The supplied branch-local `git grep` output showed no imports/call sites for
-`legacy_spot_features.py`, and only its own paired test referenced
-`legacy_spot_candles_gold.py`. The following application artifacts were removed:
+The supplied branch-local grep showed no imports/call sites for
+`legacy_spot_features.py`, and only its paired test referenced
+`legacy_spot_candles_gold.py`. Both the unused spot-feature codec and the
+legacy spot-candle Gold projection were removed. Canonical provider-candle
+Bronze/Silver coverage remains in the provider acquisition and Medallion
+ingestion tests; it does not depend on the legacy SQL snapshot adapter.
 
-- `src/nse_quant/data_platform/legacy_spot_features.py` (no paired test or runtime caller found).
-- `src/nse_quant/data_platform/legacy_spot_candles_gold.py`.
-- `tests/data_platform/test_legacy_spot_candles_gold.py`.
+## 4.2 Retirement tranche — legacy spot-candle SQL snapshot path (2026-12-11)
 
-The dedicated `test_legacy_spot_candles_bronze_silver.py` remains, so provider-candle
-Bronze/Silver capture and preservation coverage is not removed. No provider source
-records or database files were changed. User-reported RV migration completion is
-recorded as a milestone; it does not waive source-retention or operational consumer
-acceptance gates.
+The branch-local reference inventory identified the remaining
+`legacy_spot_candles` path as a migration snapshot of
+`main.spot_candles` with `origin_kind=legacy_snapshot`, followed by an
+optional legacy Bronze-to-Silver reconciliation. It was not the canonical
+provider acquisition path and did not establish native market truth.
+
+The following application and migration artifacts were removed:
+
+- `legacy_spot_candles.py`, `legacy_spot_candles_bronze.py`,
+  `legacy_spot_candles_silver.py`, and
+  `legacy_spot_candles_silver_store.py`.
+- `scripts/migration/reconcile_legacy_spot_candles.py`.
+- The three legacy spot-candle data-platform tests and the migration
+  reconciliation test.
+- The four `LEGACY_SPOT_CANDLES_*.md` adapter/contract documents.
+- The `legacy_spot_candles_sql_source` inventory contract and its paired
+  test assertions.
+
+The original legacy SQL database and its `main.spot_candles` table are not
+modified or deleted. No provider observation, option-stream capture, captured
+RV evidence, or canonical Medallion candle dataset is removed. Provider
+candle acquisition continues through the provider-neutral capture interface
+and the canonical Bronze/Silver pipeline. This deletion retires only the
+legacy SQL snapshot/reconciliation adapter; it does not authorize deletion of
+source databases or operational evidence.
 
 The remaining price-geometry/return-window/publication chain is not deleted in this
 tranche. The branch-local grep shows it is still coupled to window refusal and
@@ -118,7 +138,7 @@ before merge.
 
 The following source-preservation and operational-history areas are not in the derived-analytics deletion set:
 
-- Provider source capture/preservation: `legacy_market_snapshot.py`, `legacy_market_partitions.py`, `legacy_market_partitions_store.py`, `legacy_market_silver.py`, `legacy_market_silver_store.py`, `legacy_market_partition_silver.py`, `legacy_market_partition_silver_store.py`, `legacy_spot_candles.py`, `legacy_spot_candles_bronze.py`, `legacy_spot_candles_silver.py`, and `legacy_spot_candles_silver_store.py`. These need a separate field-level check to ensure only provider observations are retained.
+- Provider source capture/preservation: `legacy_market_snapshot.py`, `legacy_market_partitions.py`, `legacy_market_partitions_store.py`, `legacy_market_silver.py`, `legacy_market_silver_store.py`, `legacy_market_partition_silver.py`, and `legacy_market_partition_silver_store.py`. These remaining adapters require their own field-level provenance checks.
 - Native option-chain capture and its exact Bronze/Silver lineage.
 - Capture journal, immutable market-state snapshots/history, and captured-RV import/reconciliation.
 - Operational records: legacy decisions, orders, positions, risk decisions, gate results, evidence snapshots, event impact evidence, market events and post-trade reviews. These are historical operational evidence, not derived feature outputs.
