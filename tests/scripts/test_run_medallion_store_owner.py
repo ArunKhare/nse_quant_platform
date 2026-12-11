@@ -214,3 +214,50 @@ def test_owner_heartbeat_thread_refreshes_redis_liveness() -> None:
 
     assert heartbeat.statuses == ["running", "running"]
 
+def test_owner_failure_publishes_failed_redis_terminal_status(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    class _FakeHeartbeat:
+        final_status: str | None = None
+
+        def publish(self, _status: str) -> None:
+            return None
+
+        def close(self, final_status: str | None = None) -> None:
+            self.final_status = final_status
+
+    class _FailingConsumer:
+        def run_once(self) -> list[dict[str, object]]:
+            raise RuntimeError("injected owner failure")
+
+    heartbeat = _FakeHeartbeat()
+    monkeypatch.setattr(
+        owner,
+        "load_settings",
+        lambda: SimpleNamespace(redis_url="redis://127.0.0.1:6379/0"),
+    )
+    monkeypatch.setattr(
+        owner.RedisProcessHeartbeatWorker,
+        "from_url",
+        classmethod(lambda _cls, *_args, **_kwargs: heartbeat),
+    )
+    monkeypatch.setattr(owner, "configured_consumer", lambda **_: _FailingConsumer())
+
+    with pytest.raises(RuntimeError, match="injected owner failure"):
+        owner.main(
+            [
+                "--code-revision",
+                "test-revision",
+                "--once",
+                "--log-file",
+                str(tmp_path / "owner.log"),
+                "--report-dir",
+                str(tmp_path / "reports"),
+            ]
+        )
+
+    assert heartbeat.final_status == "failed"
+
