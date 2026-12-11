@@ -291,7 +291,7 @@ def _read_native(
 ) -> tuple[
     dict[tuple[str, str, str, str], dict[str, Any]],
     list[dict[str, Any]],
-    dict[str, int],
+    dict[str, int | float],
 ]:
     read_started = perf_counter()
     query_started = perf_counter()
