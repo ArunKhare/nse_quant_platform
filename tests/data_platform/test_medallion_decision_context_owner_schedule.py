@@ -30,7 +30,7 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
         actor="context-owner-test",
         code_revision="a" * 40,
         warmup_settings=SimpleNamespace(
-            enabled=True,
+            enabled=False,
             evaluation_interval_seconds=60,
             max_instruments_per_cycle=5,
             instruments=[SimpleNamespace(symbol="NIFTY", instrument_token=256265)],
