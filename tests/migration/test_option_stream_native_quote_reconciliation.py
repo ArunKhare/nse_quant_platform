@@ -129,7 +129,6 @@ def test_native_quote_reconciliation_rejects_unmatched_quote_tokens() -> None:
     assert any(item.get("reason") == "NATIVE_ONLY_QUOTE" for item in mismatches)
 
 
-
 def test_native_quote_reconciliation_reports_rejected_recording_lineage(
     monkeypatch: Any,
 ) -> None:
