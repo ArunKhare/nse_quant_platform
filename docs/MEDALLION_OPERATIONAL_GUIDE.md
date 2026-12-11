@@ -115,6 +115,22 @@ unaudited capture sessions are not ingested. This owner currently performs
 Bronze intake only; it does not imply Silver/Gold readiness, publication,
 decision eligibility or production cutover.
 
+### Owner cycle performance diagnostics
+
+The continuous owner measures the elapsed time of its major sequential stages:
+capture ingestion, instrument registry refresh, India VIX history, analytics
+warmup, spot and multi-timeframe Gold, HAR/RV Gold, option-stream Bronze,
+reference-data acquisition, native-surface work, institutional regime, VRP,
+decision context, Gold coverage and the decision-context outbox.
+
+When a full owner cycle takes at least the greater of two seconds or twice
+the configured poll interval, the owner emits one `OWNER_CYCLE_TIMING` JSON
+record. It includes per-stage elapsed seconds and whether the stage completed
+or raised an error. Timing is diagnostic: it does not change scheduling,
+writer ownership, data acceptance, decision eligibility or trading
+authorization. Use repeated records to identify the dominant stage before
+changing cadence or adding concurrency.
+
 ### Optional Redis process heartbeat
 
 When `redis.enabled: true` (the default) and `REDIS_URL` is supplied, the
