@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.data_platform import legacy_market_publication as publication
+from nse_quant.data_platform import legacy_publication_replay as publication
 from nse_quant.data_platform import legacy_market_publication_admission as policy
 from nse_quant.data_platform.admission_capture_reader import _lifecycle
 from nse_quant.data_platform.audit import AuditLedger
@@ -45,7 +45,7 @@ class LegacyAdmissionPins:
 
     def __post_init__(self) -> None:
         if not all(
-            publication.bundle.gold.pin(p)
+            publication.pin(p)
             for p in (self.publication_id, self.recording_fingerprint)
         ):
             raise ValueError("EXACT_CAPTURE_PUBLICATION_PINS_REQUIRED")
@@ -64,13 +64,13 @@ def checked_request(request: AdmissionRequest) -> AdmissionRequest:
 
 
 def scope_id(publication_id: str, request: AdmissionRequest) -> str:
-    if not publication.bundle.gold.pin(publication_id):
+    if not publication.pin(publication_id):
         raise ValueError("EXACT_CAPTURE_PUBLICATION_ID_REQUIRED")
     return publication._hash([VERSION, publication_id, _request_dict(checked_request(request))])
 
 
 def _definition() -> bytes:
-    return publication.bundle.gold.canonical(
+    return publication.canonical_bytes(
         [
             VERSION,
             COMMAND,
@@ -216,7 +216,7 @@ def capture_legacy_publication_use(
     _schema(target)
     scope = scope_id(pins.publication_id, request)
     _unused(target, scope)
-    request_bytes = publication.bundle.gold.canonical(_request_dict(request))
+    request_bytes = publication.canonical_bytes(_request_dict(request))
     if len(request_bytes) > MAX_REQUEST_BYTES:
         raise ValueError("LEGACY_CAPTURE_REQUEST_BYTE_BOUND")
     ledger = AuditLedger(target)
@@ -232,9 +232,9 @@ def capture_legacy_publication_use(
         if _observe(publications, pins, request) != raw:
             raise ValueError("LEGACY_CAPTURE_NATIVE_ASSESSMENT_DRIFT")
         receipt = policy.replay_legacy_admission(
-            raw, expected_receipt_id=publication.bundle.gold.sha(raw)
+            raw, expected_receipt_id=publication.sha_bytes(raw)
         )
-        reasons = publication.bundle.gold.canonical(receipt.reason_codes)
+        reasons = publication.canonical_bytes(receipt.reason_codes)
         if not 0 < len(reasons) <= MAX_REASON_BYTES:
             raise ValueError("LEGACY_CAPTURE_OBSERVED_REASON_BYTE_BOUND")
         key = _capture_id(scope, pins, receipt.receipt_id)
@@ -299,7 +299,7 @@ class LegacyAdmissionCapture:
 
 
 def _recording(conn: Any, key: str) -> LegacyAdmissionCapture:
-    if not publication.bundle.gold.pin(key):
+    if not publication.pin(key):
         raise ValueError("EXACT_LEGACY_CAPTURE_ID_REQUIRED")
     conn.execute("BEGIN TRANSACTION")
     try:
@@ -310,7 +310,7 @@ def _recording(conn: Any, key: str) -> LegacyAdmissionCapture:
             f"SELECT {text('scope_id', 64)} FROM {table} WHERE capture_id=?",
             [key],
         ).fetchone()
-        if header is None or not publication.bundle.gold.pin(header[0]):
+        if header is None or not publication.pin(header[0]):
             raise ValueError("LEGACY_CAPTURE_MISSING_OR_SCOPE_BOUND")
         scope = header[0]
         budget = conn.execute(
@@ -370,7 +370,7 @@ def _recording(conn: Any, key: str) -> LegacyAdmissionCapture:
     frozen = json.loads(receipt.frozen_input_json)
     if (
         scope != scope_id(pins.publication_id, request)
-        or bytes(row[2]) != publication.bundle.gold.canonical(_request_dict(request))
+        or bytes(row[2]) != publication.canonical_bytes(_request_dict(request))
         or _capture_id(scope, pins, receipt.receipt_id) != key
         or frozen["source"]["publication_id"] != pins.publication_id
         or frozen["source"]["recording_fingerprint"] != pins.recording_fingerprint
@@ -379,7 +379,7 @@ def _recording(conn: Any, key: str) -> LegacyAdmissionCapture:
         != (
             len(raw),
             receipt.status,
-            publication.bundle.gold.canonical(receipt.reason_codes),
+            publication.canonical_bytes(receipt.reason_codes),
             receipt.research_analysis_permitted,
             False,
         )
@@ -405,7 +405,7 @@ def _recording(conn: Any, key: str) -> LegacyAdmissionCapture:
         *row[:2],
         bytes(row[2]).hex(),
         row[3],
-        publication.bundle.gold.sha(raw),
+        publication.sha_bytes(raw),
         *row[5:7],
         bytes(row[7]).hex(),
         *row[8:],
@@ -430,7 +430,7 @@ def read_legacy_admission_capture(
     expected_recording_fingerprint: str,
 ) -> LegacyAdmissionCapture:
     """Pinned original capture and policy replay, NOT current publication/upstream truth."""
-    if not publication.bundle.gold.pin(expected_recording_fingerprint):
+    if not publication.pin(expected_recording_fingerprint):
         raise ValueError("EXACT_LEGACY_CAPTURE_RECORDING_PIN_REQUIRED")
     if conn.execute(
         "SELECT readonly FROM duckdb_databases() WHERE database_name=current_database()"
