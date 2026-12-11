@@ -775,6 +775,10 @@ def test_unified_medallion_surface_persist_replay_matches_sidecar_result(tmp_pat
     with consumer._owner_lock():
         owner_conn, _store, _ledger = consumer._open_store()
         try:
+            # The sidecar API must remain read-only; owner access is routed
+            # through the dedicated unified-Medallion reader below.
+            with pytest.raises(ValueError, match="READONLY_SILVER_READER_REQUIRED"):
+                bronze_api.read_option_chain_snapshot_bronze(owner_conn, **unified_pins[0])
             unified_raw = surface.assemble(
                 owner_conn,
                 snapshots=unified_pins,
