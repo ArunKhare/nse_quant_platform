@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+
 from nse_quant.core.settings import load_settings
 from nse_quant.ops.redis_health import inspect_redis_process_health
 
@@ -49,9 +50,7 @@ def main() -> int:
             client,
             expected_roles=tuple(args.expected_role),
             max_age_seconds=(
-                args.max_age_seconds
-                if args.max_age_seconds is not None
-                else redis_settings.health_max_age_seconds
+                args.max_age_seconds if args.max_age_seconds is not None else redis_settings.health_max_age_seconds
             ),
             scan_count=redis_settings.health_scan_count,
             max_records=redis_settings.health_max_records,
