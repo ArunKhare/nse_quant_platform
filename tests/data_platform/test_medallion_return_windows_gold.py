@@ -125,8 +125,9 @@ def test_native_return_windows_gold_marks_cadence_gaps_unavailable():
         observations = stored["payload"]["observations"]
         assert observations[4]["status"] == "UNAVAILABLE"
         assert "ELAPSED_CADENCE_MISMATCH" in observations[4]["reason_codes"]
-        assert observations[7]["status"] == "UNAVAILABLE"
-        assert "ELAPSED_CADENCE_MISMATCH" in observations[7]["reason_codes"]
+        assert observations[6]["source_ordinal"] == 6
+        assert observations[6]["status"] == "UNAVAILABLE"
+        assert "ELAPSED_CADENCE_MISMATCH" in observations[6]["reason_codes"]
     finally:
         conn.close()
 
