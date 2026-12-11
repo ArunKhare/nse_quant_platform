@@ -1890,16 +1890,16 @@ class MedallionCaptureConsumer:
         """Publish bounded native MTF Gold builds for explicitly configured intervals."""
         if self.warmup_settings is None:
             return []
-        # MTF Gold publication is independent of the warmup evaluator switch.
+        # MTF Gold publication is independent of the schedule_settings evaluator switch.
         # The registered timeframe policies still define the Gold build scope.
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         calendar = self.trading_calendar
         if calendar is None:
             raise RuntimeError("MULTI_TIMEFRAME_GOLD_GOVERNED_CALENDAR_UNAVAILABLE")
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("MULTI_TIMEFRAME_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        policy_settings = list(warmup.policies)
+        policy_settings = list(schedule_settings.policies)
         timeframes = tuple(
             dict.fromkeys(
                 str(item.timeframe) for item in policy_settings if item.analytics_family == "multi_timeframe_trend"
@@ -1907,8 +1907,8 @@ class MedallionCaptureConsumer:
         )
         if not timeframes:
             return []
-        interval_seconds = warmup.evaluation_interval_seconds
-        max_instruments = warmup.max_instruments_per_cycle
+        interval_seconds = schedule_settings.evaluation_interval_seconds
+        max_instruments = schedule_settings.max_instruments_per_cycle
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("MULTI_TIMEFRAME_GOLD_SCHEDULE_BOUNDS_INVALID")
         timeframe_key = ",".join(timeframes)
@@ -1985,11 +1985,11 @@ class MedallionCaptureConsumer:
         """Publish bounded native daily-RV/HAR-RV Gold builds from canonical Silver."""
         if self.warmup_settings is None:
             return []
-        # HAR-RV Gold publication is independent of warmup evaluation.
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        # HAR-RV Gold publication is independent of schedule_settings evaluation.
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         policies = [
             item
-            for item in warmup.policies
+            for item in schedule_settings.policies
             if item.analytics_family == "realized_volatility" and item.timeframe == "1d"
         ]
         if not policies:
@@ -2000,8 +2000,8 @@ class MedallionCaptureConsumer:
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("HAR_RV_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        interval_seconds = warmup.evaluation_interval_seconds
-        max_instruments = warmup.max_instruments_per_cycle
+        interval_seconds = schedule_settings.evaluation_interval_seconds
+        max_instruments = schedule_settings.max_instruments_per_cycle
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("HAR_RV_GOLD_SCHEDULE_BOUNDS_INVALID")
         initialize_har_rv_gold(conn)
@@ -3301,14 +3301,14 @@ class MedallionCaptureConsumer:
             raise ValueError("DECISION_CONTEXT_SCHEDULE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
-        # Decision-context publication is independent of warmup evaluation.
+        # Decision-context publication is independent of schedule_settings evaluation.
         # The retained policy registry supplies the configured MTF member scopes.
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
         }
-        # Analytics warmup scope is wider than the six-family decision-context
+        # Analytics schedule_settings scope is wider than the six-family decision-context
         # scope. Only enabled strategy underlyings may receive context bundles.
         symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
@@ -3354,7 +3354,7 @@ class MedallionCaptureConsumer:
                 reasons.append("SPOT_FEATURES_PIN_UNAVAILABLE")
             configured_timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe) for item in warmup.policies if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe) for item in schedule_settings.policies if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(configured_timeframes)
@@ -3677,8 +3677,8 @@ class MedallionCaptureConsumer:
             raise ValueError("GOLD_COVERAGE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
-        # Gold coverage checks continue while warmup evaluation is disabled.
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
+        # Gold coverage checks continue while schedule_settings evaluation is disabled.
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
@@ -3706,7 +3706,7 @@ class MedallionCaptureConsumer:
             token = instruments[symbol]
             timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe) for item in warmup.policies if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe) for item in schedule_settings.policies if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(timeframes)
