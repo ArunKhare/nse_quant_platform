@@ -79,6 +79,21 @@ def test_archived_admission_receipt_replays_without_source_writer():
     assert not replayed.replay_authenticity_asserted
 
 
+@pytest.mark.parametrize(
+    "clock",
+    ["2026-01-01T15:30:00+05:30", "2026-01-01T10:00:00"],
+    ids=["non-utc-offset", "naive"],
+)
+def test_archived_admission_rejects_noncanonical_publication_clocks(clock):
+    import json
+
+    document = json.loads(_frozen_input())
+    document["source"]["publication_recorded_at"] = clock
+    frozen = replay._canonical(document)
+    with pytest.raises(ValueError):
+        policy._evaluate(frozen)
+
+
 def test_fresh_assessment_fails_closed_when_legacy_publication_writer_is_unavailable():
     with pytest.raises(ValueError, match="LEGACY_RESEARCH_PUBLICATION_SOURCE_UNAVAILABLE"):
         policy.assess_legacy_publication_use(
