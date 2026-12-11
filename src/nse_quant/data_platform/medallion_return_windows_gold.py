@@ -117,7 +117,9 @@ def initialize_return_windows_gold(conn: Any) -> None:
         )
 
 
-def _source_rows(conn: Any, *, symbol: str, instrument_token: int, as_of: datetime):
+def _source_rows(
+    conn: Any, *, symbol: str, instrument_token: int, as_of: datetime
+) -> list[tuple[Any, ...]]:
     rows = conn.execute(
         """
         SELECT source_observation_id, revision_id, capture_event_id, envelope_hash,
@@ -242,7 +244,7 @@ def _build_content(
 
     pins_bytes = _canonical(source_pins)
     manifest = _sha(pins_bytes)
-    knowledge_cutoff = max(datetime.fromisoformat(item[9]) for item in source_pins)
+    knowledge_cutoff = max(datetime.fromisoformat(item[10]) for item in source_pins)
     payload = _canonical({
         "version": VERSION,
         "instrument": f"NSE:{symbol}",
