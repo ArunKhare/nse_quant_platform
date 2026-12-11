@@ -9,6 +9,10 @@ from nse_quant.data_platform import medallion_return_windows_observation as obse
 
 
 def _value(**changes):
+    source_pins = [["a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64,
+                    "capture-001", "record-001", "provider", "2026-12-10T09:59:00+00:00",
+                    "2026-12-10T09:59:02+00:00", "2026-12-10T09:59:03+00:00", "source-job"]]
+    source_manifest = observation._sha(observation._canonical(source_pins))
     value = {
         "build_id": "a" * 64,
         "version": "medallion-return-windows-gold@1",
@@ -18,11 +22,12 @@ def _value(**changes):
         "as_of": datetime(2026, 12, 10, 10, 0, tzinfo=UTC),
         "evaluated_at": datetime(2026, 12, 10, 10, 0, 1, tzinfo=UTC),
         "knowledge_cutoff": datetime(2026, 12, 10, 9, 59, tzinfo=UTC),
-        "source_manifest_sha256": "b" * 64,
-        "source_row_count": 8,
+        "source_manifest_sha256": source_manifest,
+        "source_row_count": 1,
+        "source_pins": source_pins,
         "payload": {
             "version": "medallion-return-windows-gold@1",
-            "source_manifest_sha256": "b" * 64,
+            "source_manifest_sha256": source_manifest,
             "publication_asserted": False,
             "decision_eligibility_asserted": False,
             "observations": [{"source_ordinal": 0, "status": "UNAVAILABLE"}],
