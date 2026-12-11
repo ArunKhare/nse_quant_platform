@@ -431,3 +431,42 @@ validated. Run the v2 codec/service/store tests together with existing v1
 refusal, Gold, observation and audit tests, then Ruff, mypy, full pytest and
 `git diff --check`. Do not switch production callers or remove v1 until the
 focused and full QA gates pass on the Windows checkout.
+
+
+## 11. Complete retirement of native window-refusal v1 — 2026-12-11
+
+The user explicitly authorized complete removal of the v1 native window-refusal
+implementation because no strategies have been run and verified. This supersedes
+the earlier v1-retention and v1-archive-compatibility holds in sections 9 and 10.
+
+Removed application components:
+
+- `native_window_refusal.py` — v1 codec and frozen refusal replay.
+- `native_window_refusal_service.py` — v1 legacy-publication admission consumer.
+- `native_window_refusal_store.py` — v1 audited first-write persistence and
+  historical recording reader/revalidation.
+- `test_native_window_refusal.py` — v1-only contract and replay tests.
+- `NATIVE_WINDOW_PRESTRATEGY_REFUSAL.md` — v1 contract documentation.
+
+No v1 archived replay or v1 historical refusal-reader compatibility is retained.
+The v1 application contract and its persisted-record verification path are
+intentionally unsupported after this retirement. This code deletion does not
+delete any existing database, table, decision row, audit event, receipt, source
+snapshot, manifest, journal, or rollback artifact.
+
+The v2 codec, service, store, and their tests remain. V2 remains a refusal-only
+mechanism: its negative result is not strategy validation, strategy eligibility,
+portfolio approval, paper-trading authorization, or live execution permission.
+No production caller is inferred or added by this deletion.
+
+The legacy return-window calculation/publication modules are not deleted in
+this change. They are separate modules and require a complete branch-local
+import/call-site scan before removal; their prior retention rationale based
+solely on v1 is no longer valid. Treat them as unapproved legacy candidates,
+not as an active v1 dependency or supported v2 input.
+
+The user previously reported that the focused v1/v2/Gold tests, Ruff, mypy,
+full pytest and `git diff --check` passed before this deletion. Those results
+do not validate this deletion. Run the v2 codec/service/store and Gold
+observation tests, repository-wide Ruff, mypy, full pytest and diff checks on
+the updated Windows checkout before merge.
