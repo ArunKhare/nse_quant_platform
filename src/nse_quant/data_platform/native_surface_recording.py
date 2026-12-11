@@ -125,7 +125,8 @@ def assemble(
     session_freeze: dict[str, Any] | None = None,
 ) -> bytes:
     """Project reviewed native records; never use caller-supplied premium rows."""
-    base.readonly(bronze)
+    if not owner_connection:
+        base.readonly(bronze)
     if not 1 <= len(snapshots) <= 16 or set(artifacts) != {"calendar", "forward", "rate"}:
         raise ValueError("EXACT_SURFACE_SOURCE_SET_REQUIRED")
     parts = {kind: _artifact(raw, pin, kind) for kind, (raw, pin) in artifacts.items()}
