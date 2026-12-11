@@ -145,3 +145,72 @@ def test_owner_returns_partial_exit_code_and_persists_warning_summary(
     summary = json.loads(reports[0].read_text(encoding="utf-8"))
     assert summary["status"] == "PARTIAL"
     assert summary["warnings"][0]["reason"] == "governed calendar unavailable"
+
+def test_owner_once_publishes_optional_redis_lifecycle(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    class _FakeHeartbeat:
+        def __init__(self) -> None:
+            self.statuses: list[str] = []
+            self.final_status: str | None = None
+
+        def publish(self, status: str) -> None:
+            self.statuses.append(status)
+
+        def close(self, final_status: str | None = None) -> None:
+            self.final_status = final_status
+
+    heartbeat = _FakeHeartbeat()
+    monkeypatch.setattr(
+        owner,
+        "load_settings",
+        lambda: SimpleNamespace(redis_url="redis://127.0.0.1:6379/0"),
+    )
+    monkeypatch.setattr(
+        owner.RedisProcessHeartbeatWorker,
+        "from_url",
+        classmethod(lambda _cls, *_args, **_kwargs: heartbeat),
+    )
+    monkeypatch.setattr(owner, "configured_consumer", lambda **_: _FakeConsumer())
+
+    result = owner.main(
+        [
+            "--code-revision",
+            "test-revision",
+            "--once",
+            "--log-file",
+            str(tmp_path / "owner.log"),
+            "--report-dir",
+            str(tmp_path / "reports"),
+        ]
+    )
+
+    assert result == 0
+    assert heartbeat.statuses == ["running"]
+    assert heartbeat.final_status == "stopped"
+
+
+def test_owner_heartbeat_thread_refreshes_redis_liveness() -> None:
+    class _StopAfterTwoWaits:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def wait(self, _interval: float) -> bool:
+            self.calls += 1
+            return self.calls > 2
+
+    class _FakeHeartbeat:
+        def __init__(self) -> None:
+            self.statuses: list[str] = []
+
+        def publish(self, status: str) -> None:
+            self.statuses.append(status)
+
+    heartbeat = _FakeHeartbeat()
+    owner._heartbeat(_StopAfterTwoWaits(), 5.0, heartbeat)  # type: ignore[arg-type]
+
+    assert heartbeat.statuses == ["running", "running"]
+
