@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
@@ -48,7 +49,6 @@ def _sha(raw: bytes) -> str:
 
 
 def _pin(value: object) -> bool:
-    import re
     return type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
@@ -121,12 +121,12 @@ def _source_rows(conn: Any, *, symbol: str, instrument_token: int, as_of: dateti
     rows = conn.execute(
         """
         SELECT source_observation_id, revision_id, capture_event_id, envelope_hash,
-               payload_hash, capture_session_id, source_record_id, candle_ts,
+               payload_hash, capture_session_id, source_record_id, source, candle_ts,
                received_at, recorded_at, job_id, source_payload,
                open, high, low, close, volume
         FROM "silver"."market_candles_1m"
         WHERE symbol = ? AND instrument_token = ? AND "interval" = '1m'
-          AND source = 'kite_rest_historical' AND origin_kind = 'historical_import'
+          AND source IS NOT NULL AND origin_kind = 'historical_import'
           AND publication_asserted = FALSE AND decision_eligibility_asserted = FALSE
           AND candle_ts < (? - INTERVAL '1 minute') AND recorded_at <= ?
         QUALIFY row_number() OVER (
@@ -146,7 +146,6 @@ def _build_content(
     conn: Any, *, symbol: str, instrument_token: int, policy: ReturnWindowPolicy,
     as_of: datetime,
 ) -> tuple[bytes, bytes, str, datetime, int]:
-    import re
     rows = _source_rows(conn, symbol=symbol, instrument_token=instrument_token, as_of=as_of)
     if not rows:
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_HISTORY_UNAVAILABLE")
@@ -156,13 +155,14 @@ def _build_content(
     for row in rows:
         (
             source_id, revision_id, event_id, envelope_hash, payload_hash,
-            capture_session_id, source_record_id, candle_ts, received_at,
+            capture_session_id, source_record_id, source_name, candle_ts, received_at,
             recorded_at, source_job_id, source_payload, opened, high, low, close, volume,
         ) = row
         if (
             any(not _pin(value) for value in (source_id, revision_id, event_id, envelope_hash, payload_hash))
             or not isinstance(capture_session_id, str) or not capture_session_id
             or not isinstance(source_record_id, str) or not source_record_id
+            or not isinstance(source_name, str) or not source_name
             or not isinstance(source_job_id, str) or not source_job_id
             or not isinstance(source_payload, (bytes, bytearray))
             or _sha(bytes(source_payload)) != payload_hash
@@ -173,35 +173,20 @@ def _build_content(
         ):
             raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_LINEAGE_INVALID")
         try:
-            source_doc = json.loads(bytes(source_payload))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_PAYLOAD_INVALID") from None
-        if not isinstance(source_doc, dict):
-            raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_PAYLOAD_INVALID")
-        try:
             prices = tuple(float(value) for value in (opened, high, low, close))
-            source_prices = tuple(float(source_doc[key]) for key in ("open", "high", "low", "close"))
-        except (TypeError, ValueError, KeyError, OverflowError):
+        except (TypeError, ValueError, OverflowError):
             raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_OHLC_INVALID") from None
         if (
             any(not math.isfinite(value) or value <= 0 for value in prices)
-            or prices != source_prices
-            or source_doc.get("symbol") != symbol
-            or source_doc.get("instrument_token") != instrument_token
-            or source_doc.get("interval") != "1m"
-            or source_doc.get("volume") != volume
-            or not isinstance(source_doc.get("date"), str)
-            or datetime.fromisoformat(source_doc["date"]).astimezone(UTC)
-               != candle_ts.astimezone(UTC)
             or high < max(opened, close, low)
             or low > min(opened, close, high)
         ):
-            raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_PROJECTION_MISMATCH")
+            raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_OHLC_INVALID")
         ts = candle_ts.astimezone(UTC)
         observations.append({"ts": ts, "close": close, "source_id": source_id})
         source_pins.append((
             source_id, revision_id, event_id, envelope_hash, payload_hash,
-            capture_session_id, source_record_id, ts.isoformat(),
+            capture_session_id, source_record_id, source_name, ts.isoformat(),
             received_at.astimezone(UTC).isoformat(),
             recorded_at.astimezone(UTC).isoformat(), source_job_id,
         ))
@@ -246,7 +231,9 @@ def _build_content(
             "reason_codes": reasons,
             "window_returns": policy.window_returns,
             "observed_close_count": len(selected),
-            "member_source_observation_ids": [item["source_id"] for item in selected],
+            "member_source_observation_ids": [
+                item["source_id"] for item in selected
+            ],
             "sum_squared_simple_returns": _ratio(total) if total is not None and not reasons else None,
             "mean_squared_simple_returns": _ratio(average) if average is not None and not reasons else None,
             "authoritative_market_coverage_verified": False,
@@ -296,7 +283,11 @@ def publish_return_windows_gold(
     cutoff, evaluated = as_of.astimezone(UTC), evaluated_at.astimezone(UTC)
     if evaluated < cutoff:
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_EVALUATION_PRECEDES_AS_OF")
-    if not isinstance(actor_id, str) or not actor_id.strip() or not isinstance(code_revision, str) or not __import__("re").fullmatch(r"[a-f0-9]{40}", code_revision):
+    if (
+        not isinstance(actor_id, str) or not actor_id.strip()
+        or not isinstance(code_revision, str)
+        or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None
+    ):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_AUDIT_IDENTITY_REQUIRED")
     if _persist:
         initialize_return_windows_gold(conn)
@@ -334,7 +325,8 @@ def publish_return_windows_gold(
         conn.execute("BEGIN TRANSACTION")
         try:
             conn.execute(
-                'INSERT INTO "gold"."return_windows_builds" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
+                'INSERT INTO "gold"."return_windows_builds" '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
                 [build_id, VERSION, symbol, instrument_token, _canonical(asdict(policy)),
                  cutoff, evaluated, knowledge_cutoff, manifest, pins_bytes, payload,
                  payload_sha, row_count, job_id, datetime.now(UTC)],
@@ -343,9 +335,12 @@ def publish_return_windows_gold(
         except BaseException:
             conn.execute("ROLLBACK")
             raise
-    return {"status": "PUBLISHED", "build_id": build_id, "payload_sha256": payload_sha,
-            "source_manifest_sha256": manifest, "source_row_count": row_count,
-            "job_id": job_id, "decision_eligibility_asserted": False}
+    return {
+        "status": "PUBLISHED", "build_id": build_id,
+        "payload_sha256": payload_sha, "source_manifest_sha256": manifest,
+        "source_row_count": row_count, "job_id": job_id,
+        "decision_eligibility_asserted": False,
+    }
 
 
 def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
@@ -358,7 +353,8 @@ def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
                payload_sha256, source_row_count, job_id, published_at,
                decision_eligibility_asserted
         FROM "gold"."return_windows_builds" WHERE build_id=?
-        """, [build_id],
+        """,
+        [build_id],
     ).fetchone()
     if row is None:
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_BUILD_NOT_FOUND")
@@ -376,8 +372,13 @@ def read_return_windows_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         policy_doc = json.loads(bytes(policy))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_INTEGRITY_FAILURE") from None
+    expected_build_id = _sha(_canonical([
+        VERSION, symbol, token, policy_doc, as_of.astimezone(UTC).isoformat(),
+        manifest, payload_sha,
+    ]))
     if (
-        document.get("version") != VERSION
+        expected_build_id != build_id
+        or document.get("version") != VERSION
         or document.get("source_manifest_sha256") != manifest
         or document.get("decision_eligibility_asserted") is not False
         or document.get("policy") != policy_doc
@@ -410,5 +411,7 @@ def replay_return_windows_gold(
         or rebuilt["source_manifest_sha256"] != stored["source_manifest_sha256"]
     ):
         raise ReturnWindowsGoldRejected("RETURN_WINDOW_REPLAY_MISMATCH")
-    return {"status": "REPLAYED", "build_id": build_id,
-            "decision_eligibility_asserted": False}
+    return {
+        "status": "REPLAYED", "build_id": build_id,
+        "decision_eligibility_asserted": False,
+    }
