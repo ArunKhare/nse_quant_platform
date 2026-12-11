@@ -33,12 +33,14 @@ def test_redis_retry_maximum_must_not_be_below_initial_delay() -> None:
 def test_redis_nested_environment_overrides_are_typed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REDIS__ENABLED", "true")
     monkeypatch.setenv("REDIS__HEALTH_MAX_AGE_SECONDS", "60")
+    monkeypatch.setenv("REDIS__HEALTH_SCAN_COUNT", "250")
     monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/0")
 
     settings = Settings(_env_file=None)
 
     assert settings.redis.enabled is True
     assert settings.redis.health_max_age_seconds == 60.0
+    assert settings.redis.health_scan_count == 250
     assert settings.redis_url == "redis://127.0.0.1:6379/0"
 
 
