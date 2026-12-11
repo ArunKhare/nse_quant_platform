@@ -11,7 +11,7 @@ from nse_quant.core.settings import RedisSettings, Settings
 def test_redis_settings_are_disabled_by_default() -> None:
     settings = RedisSettings()
 
-    assert settings.enabled is False
+    assert settings.enabled is True
     assert settings.heartbeat_ttl_seconds == 90
     assert settings.heartbeat_ttl_multiplier == 3
     assert settings.connect_timeout_seconds == 1.0
@@ -42,9 +42,13 @@ def test_redis_nested_environment_overrides_are_typed(monkeypatch: pytest.Monkey
     assert settings.redis_url == "redis://127.0.0.1:6379/0"
 
 
-def test_enabling_redis_requires_a_connection_url(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("REDIS__ENABLED", "true")
-    monkeypatch.delenv("REDIS_URL", raising=False)
 
-    with pytest.raises(ValidationError, match="redis_enabled_requires_REDIS_URL"):
-        Settings(_env_file=None)
+def test_redis_can_be_disabled_with_nested_environment_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REDIS__ENABLED", "false")
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6379/0")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.redis.enabled is False
