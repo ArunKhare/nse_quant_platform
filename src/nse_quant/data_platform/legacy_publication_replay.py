@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform import legacy_market_silver_store as foundation
@@ -18,6 +19,13 @@ POLICY = "legacy-price-research-only-policy@1"
 PURPOSE = "RESEARCH_ONLY"
 CLOCK = "PLATFORM_RECORD_CLOCK_NOT_PROVIDER_OR_ECONOMIC_VALIDITY"
 name = foundation.name
+
+
+def _instant(value: object) -> str:
+    """Normalize an aware timestamp to the canonical UTC ISO-8601 form."""
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("AWARE_PUBLICATION_CLOCK_REQUIRED")
+    return value.astimezone(UTC).isoformat()
 
 
 def canonical_bytes(value: object) -> bytes:
