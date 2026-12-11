@@ -118,15 +118,12 @@ and the canonical Bronze/Silver pipeline. This deletion retires only the
 legacy SQL snapshot/reconciliation adapter; it does not authorize deletion of
 source databases or operational evidence.
 
-The price-geometry/return-window chain remains retained for a narrower,
-verified reason: `native_window_refusal_service.py` imports
-`legacy_window_admission.py`, and `native_window_refusal.py` lazily imports the
-same policy when it replays an observed admission. Window admission reads
-`legacy_window_publication.py`; publication assembles/replays
-`legacy_window_bundle.py`; the bundle depends on `legacy_return_window_store.py`,
-which reaches the candle-return and legacy price-geometry stores. These are
-therefore not dead modules while the existing refusal record contract remains
-supported.
+The dependency rationale recorded in this paragraph was superseded by
+the complete V1 refusal retirement in section 11. The V1 service, codec and
+store no longer exist. Consequently, this historical V1 dependency chain is
+not a current justification for retaining the legacy return-window modules.
+Their remaining consumers must be established independently by a fresh
+branch-local import/call-site scan before any further deletion.
 
 The previous coupling statement about `legacy_market_publication.py` is obsolete:
 that writer was removed in commit
@@ -267,31 +264,18 @@ Ruff, mypy, pytest and diff-check run before merge.
 
 ## 9. Current dependency audit — 2026-12-11
 
-The branch-local module inspection confirms the following live import path:
+This section records the V1-era dependency assessment only. It is
+superseded by the user-authorized complete V1 removal documented in section 11.
+The former import path through `native_window_refusal_service`,
+`legacy_window_admission`, `legacy_window_publication` and the return-window
+bundle is no longer an active refusal path.
 
-`native_window_refusal_service` → `legacy_window_admission` →
-`legacy_window_publication` → `legacy_window_bundle` →
-`legacy_return_window_store` → `legacy_candle_returns_store` and
-`legacy_market_gold_store` → legacy price geometry and partition Silver.
-
-The refusal kernel also lazily imports `legacy_window_admission` during exact
-replay of source-observed receipts. This chain is still part of the current
-refusal evidence contract, even though its derived analytics are not accepted
-as target Medallion calculations.
-
-The safe retirement boundary is therefore:
-
-- Keep the refusal kernel, service, admission reader, publication reader,
-  bundle replay, and source-store readers intact for now.
-- Keep the existing early kill-switch/safety checks ahead of any publication
-  or source observation.
-- Keep the requirement for two actual point-in-time admission observations;
-  do not substitute a fabricated "always refused" record without a new
-  versioned record definition and replay compatibility tests.
-- Do not delete source databases, publication/admission rows, receipts,
-  manifests, audit events, or rollback evidence.
-- Revisit the derived calculation modules only after a native refusal-evidence
-  contract can replay old records and no longer imports those calculations.
+Do not use this historical dependency assessment as evidence that the legacy
+return-window chain is still required. Its current consumers and deletion
+boundary must be established independently from the updated branch. Source
+databases, publication/admission rows, receipts, manifests, audit events and
+rollback evidence remain outside the application-code deletion scope unless
+separately authorized.
 
 The 2026-12-11 writer-retirement commit has not been reported as locally
 validated in this audit. The user must run the focused tests, Ruff, mypy,
@@ -470,3 +454,13 @@ full pytest and `git diff --check` passed before this deletion. Those results
 do not validate this deletion. Run the v2 codec/service/store and Gold
 observation tests, repository-wide Ruff, mypy, full pytest and diff checks on
 the updated Windows checkout before merge.
+
+
+### 11.1 Documentation correction after V1 retirement QA — 2026-12-11
+
+The user reported that focused tests and full repository QA passed after the
+V1 deletion. This correction removes the now-stale V1 dependency claims from
+sections 4.2 and 9. Those paragraphs are explicitly marked as historical and
+superseded; they no longer describe a live import path or a reason to retain
+the legacy return-window chain. The independent consumer scan remains the
+required basis for the next deletion decision.
