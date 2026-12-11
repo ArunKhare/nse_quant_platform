@@ -17,7 +17,7 @@ from nse_quant.data_platform.medallion_return_windows_observation import (
 )
 
 VERSION = "native-window-prestrategy-refusal@2"
-MAX_BYTES = 160 * 1024 * 1024
+MAX_BYTES = 300 * 1024 * 1024
 MAX_OBSERVATION_BYTES = 72 * 1024 * 1024
 STAGES = (
     "kill_switch",
