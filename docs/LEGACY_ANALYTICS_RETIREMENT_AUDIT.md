@@ -557,3 +557,5 @@ The enriched option-stream producer and decision-context fallback remain active
 at this audit head. Native-only decision-context resolution and full enriched
 producer retirement are still open implementation work; this document cleanup
 does not claim either has been completed.
+
+The obsolete V1 pre-strategy refusal specification, `docs/NATIVE_PRESTRATEGY_REFUSAL.md`, was also retired in this cleanup. It described the removed V1 `native_refusal_service.py` / `native_refusal_store.py` implementation, had no remaining repository references, and is superseded by the retained V2 refusal contracts and current refusal governance documentation. No V1 historical audit rows or source data were deleted.
