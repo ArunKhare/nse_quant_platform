@@ -21,6 +21,21 @@ runtime:
 # Optional authenticated loopback tick-to-paper-runtime event transport.
 # Keep disabled until the same 43-character URL-safe token is configured in
 # both kite_stream and run_paper_loop via DECISION_EVENT_TRANSPORT__TOKEN.
+redis:
+  # Telemetry only. Requires REDIS_URL in the process environment or .env.
+  enabled: false
+  heartbeat_ttl_seconds: 90
+  heartbeat_ttl_multiplier: 3
+  connect_timeout_seconds: 1.0
+  socket_timeout_seconds: 1.0
+  health_check_interval_seconds: 15
+  retry_initial_seconds: 1.0
+  retry_max_seconds: 30.0
+  worker_join_timeout_seconds: 3.0
+  health_max_age_seconds: 45.0
+  health_scan_count: 100
+  health_max_records: 1000
+
 decision_event_transport:
   enabled: false
   host: 127.0.0.1
