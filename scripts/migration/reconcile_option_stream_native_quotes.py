@@ -1,0 +1,393 @@
+"""Read-only parity check for enriched option-stream and native option-chain captures.
+
+The utility verifies exact source/owner Bronze pins and compares shared provider
+quote fields for live snapshots captured in the same Kite session, timestamp,
+underlying and expiry. It never writes to any database and never authorizes a
+producer or sidecar cutover.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    SOURCE as NATIVE_SOURCE,
+    read_recording_owner,
+)
+from nse_quant.data_platform.native_option_chain_snapshot import VERSION as NATIVE_FORMAT
+
+LEGACY_SOURCE = "kite_live_option_stream"
+LEGACY_FORMAT = "live-option-stream-snapshot@2"
+DERIVED_FIELDS = ("iv", "delta", "gamma", "vega", "theta")
+QUOTE_FIELDS = ("ltp", "bid", "ask", "volume", "oi")
+INSTRUMENT_FIELDS = (
+    "tradingsymbol",
+    "instrument_token",
+    "underlying",
+    "expiry",
+    "strike",
+    "option_type",
+    "lot_size",
+)
+
+
+def _sha(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _utc(value: object) -> str:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    else:
+        raise ValueError("OPTION_QUOTE_CLOCK_INVALID")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("OPTION_QUOTE_CLOCK_NOT_AWARE")
+    return parsed.astimezone(UTC).isoformat()
+
+
+def _snapshot_key(session_id: str, snapshot: dict[str, Any], *, native: bool) -> tuple[str, str, str, str]:
+    timestamp = snapshot["ts"] if native else snapshot["snapshot_ts"]
+    return (
+        session_id,
+        _utc(timestamp),
+        date.fromisoformat(str(snapshot["expiry"])).isoformat(),
+        str(snapshot["underlying"]),
+    )
+
+
+def compare_snapshot_documents(
+    legacy_document: dict[str, Any],
+    native_document: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Compare shared source fields; derived legacy analytics are deliberately excluded."""
+    legacy = legacy_document.get("snapshot")
+    native = native_document.get("snapshot")
+    if not isinstance(legacy, dict) or not isinstance(native, dict):
+        return [{"field": "snapshot", "reason": "SNAPSHOT_OBJECT_MISSING"}]
+
+    mismatches: list[dict[str, Any]] = []
+
+    def compare(field: str, left: object, right: object) -> None:
+        if left != right:
+            mismatches.append({"field": field, "legacy": left, "native": right})
+
+    compare("underlying", legacy.get("underlying"), native.get("underlying"))
+    compare("expiry", str(legacy.get("expiry")), str(native.get("expiry")))
+    try:
+        compare("snapshot_ts", _utc(legacy.get("snapshot_ts")), _utc(native.get("ts")))
+    except (TypeError, ValueError):
+        mismatches.append({"field": "snapshot_ts", "reason": "INVALID_OR_NAIVE_CLOCK"})
+    compare("spot", legacy.get("spot"), native.get("spot"))
+
+    legacy_rows = legacy.get("rows")
+    native_quotes = native.get("quotes")
+    if not isinstance(legacy_rows, list) or not isinstance(native_quotes, list):
+        return mismatches + [{"field": "quotes", "reason": "QUOTE_LIST_MISSING"}]
+
+    legacy_by_token: dict[int, dict[str, Any]] = {}
+    native_by_token: dict[int, dict[str, Any]] = {}
+    for row in legacy_rows:
+        if not isinstance(row, dict) or type(row.get("instrument_token")) is not int:
+            mismatches.append({"field": "legacy.instrument_token", "reason": "INVALID_OR_MISSING"})
+            continue
+        token = row["instrument_token"]
+        if token in legacy_by_token:
+            mismatches.append({"field": "legacy.instrument_token", "token": token, "reason": "DUPLICATE"})
+        legacy_by_token[token] = row
+    for quote in native_quotes:
+        instrument = quote.get("instrument") if isinstance(quote, dict) else None
+        token = instrument.get("instrument_token") if isinstance(instrument, dict) else None
+        if type(token) is not int:
+            mismatches.append({"field": "native.instrument_token", "reason": "INVALID_OR_MISSING"})
+            continue
+        if token in native_by_token:
+            mismatches.append({"field": "native.instrument_token", "token": token, "reason": "DUPLICATE"})
+        native_by_token[token] = quote
+
+    legacy_tokens, native_tokens = set(legacy_by_token), set(native_by_token)
+    for token in sorted(legacy_tokens - native_tokens):
+        mismatches.append({"field": "quotes", "token": token, "reason": "MISSING_NATIVE_QUOTE"})
+    for token in sorted(native_tokens - legacy_tokens):
+        mismatches.append({"field": "quotes", "token": token, "reason": "NATIVE_ONLY_QUOTE"})
+
+    for token in sorted(legacy_tokens & native_tokens):
+        row = legacy_by_token[token]
+        quote = native_by_token[token]
+        instrument = quote["instrument"]
+        for field in INSTRUMENT_FIELDS:
+            legacy_value = row.get(field)
+            native_value = instrument.get(field)
+            if field == "expiry":
+                legacy_value = str(legacy_value)
+            compare(f"quotes[{token}].instrument.{field}", legacy_value, native_value)
+        for field in QUOTE_FIELDS:
+            compare(f"quotes[{token}].{field}", row.get(field), quote.get(field))
+
+        # payload_json is the normalized tick-state mapping, not the original
+        # decoded provider tick. Compare its clocks only when actually present.
+        payload_json = row.get("payload_json")
+        if payload_json:
+            try:
+                tick_state = json.loads(payload_json)
+            except (TypeError, json.JSONDecodeError):
+                mismatches.append({"field": f"quotes[{token}].payload_json", "reason": "INVALID_JSON"})
+                continue
+            if not isinstance(tick_state, dict):
+                mismatches.append({"field": f"quotes[{token}].payload_json", "reason": "NOT_AN_OBJECT"})
+                continue
+            for field in ("exchange_ts", "trade_ts", "received_at"):
+                tick_clock = tick_state.get(field)
+                native_clock = quote.get(field)
+                if tick_clock is not None:
+                    try:
+                        compare(
+                            f"quotes[{token}].{field}",
+                            _utc(tick_clock),
+                            _utc(native_clock),
+                        )
+                    except (TypeError, ValueError):
+                        mismatches.append(
+                            {"field": f"quotes[{token}].{field}", "reason": "INVALID_OR_MISSING_CLOCK"}
+                        )
+
+    return mismatches
+
+
+def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], int]:
+    if path.is_symlink() or not path.is_file():
+        raise FileNotFoundError(f"OPTION_STREAM_SOURCE_BRONZE_NOT_FOUND:{path}")
+    try:
+        from migration.build_option_stream_silver import read_bronze_payload
+    except ModuleNotFoundError:
+        try:
+            from scripts.migration.build_option_stream_silver import read_bronze_payload
+        except ModuleNotFoundError:
+            from build_option_stream_silver import read_bronze_payload
+
+    inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    historical_count = 0
+    with duckdb.connect(str(path), read_only=True) as conn:
+        BronzeEventStore(conn).verify_target()
+        rows = conn.execute(
+            """
+            SELECT e.capture_event_id, e.envelope_hash, e.payload_hash,
+                   e.capture_session_id, e.payload, b.batch_fingerprint,
+                   e.source, e.payload_format, e.origin_kind
+            FROM bronze.event_variants e
+            JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+            WHERE (e.source=? AND e.payload_format=? AND e.origin_kind='live_provider')
+               OR e.origin_kind='historical_import'
+            ORDER BY e.ingest_sequence, e.capture_event_id
+            """,
+            [LEGACY_SOURCE, LEGACY_FORMAT],
+        ).fetchall()
+        for row in rows:
+            event_id, envelope_hash, snapshot_id, session_id, payload_value, fingerprint, source, fmt, origin = row
+            if origin == "historical_import":
+                historical_count += 1
+                continue
+            if source != LEGACY_SOURCE or fmt != LEGACY_FORMAT:
+                raise ValueError("OPTION_STREAM_LIVE_SOURCE_CONTRACT_MISMATCH")
+            provisional = json.loads(bytes(payload_value))
+            source_label = provisional.get("source_label")
+            if not isinstance(source_label, str):
+                raise ValueError("OPTION_STREAM_SOURCE_LABEL_MISSING")
+            payload = read_bronze_payload(
+                conn,
+                source_label=source_label,
+                snapshot_id=str(snapshot_id),
+                capture_event_id=str(event_id),
+                envelope_hash=str(envelope_hash),
+                expected_recording_fingerprint=str(fingerprint),
+            )
+            document = json.loads(payload)
+            snapshot = document.get("snapshot")
+            if not isinstance(snapshot, dict):
+                raise ValueError("OPTION_STREAM_SNAPSHOT_MISSING")
+            key = _snapshot_key(str(session_id), snapshot, native=False)
+            if key in inventory:
+                raise ValueError("OPTION_STREAM_DUPLICATE_SNAPSHOT_KEY")
+            inventory[key] = {
+                "capture_event_id": str(event_id),
+                "envelope_hash": str(envelope_hash),
+                "snapshot_id": str(snapshot_id),
+                "document": document,
+            }
+    return inventory, historical_count
+
+
+def _read_native(
+    conn: duckdb.DuckDBPyConnection,
+) -> dict[tuple[str, str, str, str], dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT capture_event_id, envelope_hash, payload_hash,
+               capture_session_id, payload
+        FROM bronze.event_variants
+        WHERE source=? AND payload_format=? AND origin_kind='live_provider'
+        ORDER BY ingest_sequence, capture_event_id
+        """,
+        [NATIVE_SOURCE, NATIVE_FORMAT],
+    ).fetchall()
+    inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    for event_id, envelope_hash, snapshot_id, session_id, payload_value in rows:
+        provisional = json.loads(bytes(payload_value))
+        source_label = provisional.get("source_label")
+        if not isinstance(source_label, str):
+            raise ValueError("NATIVE_OPTION_CHAIN_SOURCE_LABEL_MISSING")
+        _fingerprint, verified_payload = read_recording_owner(
+            conn,
+            source_label=source_label,
+            snapshot_id=str(snapshot_id),
+            capture_event_id=str(event_id),
+            envelope_hash=str(envelope_hash),
+        )
+        document = json.loads(verified_payload)
+        snapshot = document.get("snapshot")
+        if not isinstance(snapshot, dict):
+            raise ValueError("NATIVE_OPTION_CHAIN_SNAPSHOT_MISSING")
+        key = _snapshot_key(str(session_id), snapshot, native=True)
+        if key in inventory:
+            raise ValueError("NATIVE_OPTION_CHAIN_DUPLICATE_SNAPSHOT_KEY")
+        inventory[key] = {
+            "capture_event_id": str(event_id),
+            "envelope_hash": str(envelope_hash),
+            "snapshot_id": str(snapshot_id),
+            "document": document,
+        }
+    return inventory
+
+
+def _verify_migration_receipt(
+    conn: duckdb.DuckDBPyConnection,
+    legacy: dict[str, Any],
+) -> None:
+    receipts = conn.execute(
+        """
+        SELECT status, target_batch_key, target_batch_fingerprint, target_first_job_id
+        FROM medallion_audit.option_stream_bronze_migrations
+        WHERE source_capture_event_id=? AND source_envelope_hash=?
+        """,
+        [legacy["capture_event_id"], legacy["envelope_hash"]],
+    ).fetchall()
+    if len(receipts) != 1 or receipts[0][0] not in {"MIGRATED", "EXACT_RETRY"}:
+        raise ValueError("OPTION_STREAM_OWNER_MIGRATION_RECEIPT_MISSING_OR_INVALID")
+    status, target_batch_key, target_fingerprint, target_job_id = receipts[0]
+    target = conn.execute(
+        """
+        SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
+               b.batch_fingerprint
+        FROM bronze.event_variants e
+        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+        WHERE e.capture_event_id=? AND e.envelope_hash=?
+        LIMIT 2
+        """,
+        [legacy["capture_event_id"], legacy["envelope_hash"]],
+    ).fetchall()
+    if (
+        len(target) != 1
+        or bytes(target[0][0]) != legacy["document_bytes"]
+        or target[0][2] != target_batch_key
+        or target[0][3] != target_job_id
+        or target[0][4] != target_fingerprint
+        or target[0][4] != legacy["recording_fingerprint"]
+    ):
+        raise ValueError("OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH")
+
+
+def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
+    legacy_inventory, historical_count = _read_legacy(source_path)
+    if owner_path.is_symlink() or not owner_path.is_file():
+        raise FileNotFoundError(f"UNIFIED_MEDALLION_DB_NOT_FOUND:{owner_path}")
+    with duckdb.connect(str(owner_path), read_only=True) as owner:
+        BronzeEventStore(owner).verify_target()
+        native_inventory = _read_native(owner)
+        matched = sorted(set(legacy_inventory) & set(native_inventory))
+        missing_native = sorted(set(legacy_inventory) - set(native_inventory))
+        native_only = sorted(set(native_inventory) - set(legacy_inventory))
+        mismatches: list[dict[str, Any]] = []
+        migration_errors: list[dict[str, str]] = []
+        for key, legacy in legacy_inventory.items():
+            native = native_inventory.get(key)
+            if native is None:
+                continue
+            legacy["document_bytes"] = json.dumps(
+                legacy["document"], sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+            try:
+                _verify_migration_receipt(owner, legacy)
+            except Exception as exc:  # noqa: BLE001
+                migration_errors.append({"session": key[0], "timestamp": key[1], "reason": str(exc)})
+            mismatches.extend(
+                {
+                    "session": key[0],
+                    "timestamp": key[1],
+                    "expiry": key[2],
+                    "underlying": key[3],
+                    **item,
+                }
+                for item in compare_snapshot_documents(legacy["document"], native["document"])
+            )
+
+    complete = (
+        bool(legacy_inventory)
+        and not missing_native
+        and not migration_errors
+        and not mismatches
+    )
+    report: dict[str, Any] = {
+        "schema_version": "option-stream-native-quote-reconciliation@1",
+        "generated_at": datetime.now(UTC).isoformat(),
+        "status": "PASS" if complete else "FAIL",
+        "legacy_live_snapshot_count": len(legacy_inventory),
+        "native_snapshot_count": len(native_inventory),
+        "matched_snapshot_count": len(matched),
+        "missing_native_snapshots": [
+            {"session": key[0], "timestamp": key[1], "expiry": key[2], "underlying": key[3]}
+            for key in missing_native
+        ],
+        "native_only_snapshot_count": len(native_only),
+        "historical_legacy_events_excluded": historical_count,
+        "migration_receipt_errors": migration_errors,
+        "quote_field_mismatches": mismatches,
+        "sidecar_retirement_authorized": False,
+        "producer_cutover_authorized": False,
+        "decision_eligibility_asserted": False,
+    }
+    canonical = json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    report["report_sha256"] = _sha(canonical)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--option-stream-bronze-db", type=Path, required=True)
+    parser.add_argument("--owner-db", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    requested_source = args.option_stream_bronze_db.expanduser()
+    requested_owner = args.owner_db.expanduser()
+    output = args.output.expanduser()
+    if requested_source.is_symlink() or requested_owner.is_symlink() or output.is_symlink():
+        parser.error("Database and output paths must not be symlinks")
+    source_path, owner_path = requested_source.resolve(), requested_owner.resolve()
+    if source_path == owner_path or output.resolve() in {source_path, owner_path}:
+        parser.error("Source, owner and output paths must be distinct")
+    report = reconcile(source_path, owner_path)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(report, sort_keys=True), flush=True)
+    return 0 if report["status"] == "PASS" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
