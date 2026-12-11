@@ -1,4 +1,4 @@
-"""Audited first-write native window-publication refusal decisions; never execution."""
+"""Audited first-write native window-publication refusal v2 decisions; never execution."""
 
 from __future__ import annotations
 
@@ -327,21 +327,39 @@ def read_window_refusal_recording(
 
 
 def revalidate_window_refusal_v2(
-    gold: Any | None, records: Any, *, decision_id: str, expected_recording_fingerprint: str
+    gold: Any | None,
+    records: Any,
+    *,
+    decision_id: str,
+    expected_recording_fingerprint: str,
+    actor_id: str,
 ) -> dict[str, object]:
-    """Re-run only original supported refusal stages; no current upstream or strategy claim."""
+    """Compare current full Gold observations with the exact frozen v2 pair."""
     args = dict(
         decision_id=decision_id, expected_recording_fingerprint=expected_recording_fingerprint
     )
     before = read_window_refusal_recording(records, **args)
-    entry = kernel.replay_window_refusal_v2_entry(before.entry_bytes, expected_decision_id=decision_id)
+    entry = kernel.replay_window_refusal_v2_entry(
+        before.entry_bytes, expected_decision_id=decision_id
+    )
     request = kernel._request(entry["frozen_input"]["request"])
-    if entry["result"]["native_gold_observation_observed"] and publications is not None:
-        _separate(publications, records)
+    frozen_parts = entry["frozen_input"]["observation_recordings_hex"]
+    if entry["result"]["native_gold_observation_observed"] and gold is not None:
+        _separate(gold, records)
     fresh = evaluate_window_refusal_v2(gold, request=request, actor_id=actor_id)
+    fresh_entry = kernel.replay_window_refusal_v2_entry(
+        fresh, expected_decision_id=kernel.sha(fresh)
+    )
+    fresh_parts = fresh_entry["frozen_input"]["observation_recordings_hex"]
+    frozen_observations = tuple(
+        kernel._validated_observation(bytes.fromhex(part))[1] for part in frozen_parts
+    )
+    fresh_observations = tuple(
+        kernel._validated_observation(bytes.fromhex(part))[1] for part in fresh_parts
+    )
     after = read_window_refusal_recording(records, **args)
-    if before != after or fresh != before.entry_bytes:
-        raise kernel.Rejected("WINDOW_REFUSAL_CURRENT_OBSERVATION_DRIFT")
+    if before != after or frozen_observations != fresh_observations:
+        raise kernel.Rejected("WINDOW_REFUSAL_V2_CURRENT_OBSERVATION_DRIFT")
     return dict(
         status="MATCHED_CURRENT_REFUSAL",
         decision_id=decision_id,
