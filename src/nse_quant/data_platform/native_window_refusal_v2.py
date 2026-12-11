@@ -17,7 +17,7 @@ from nse_quant.data_platform.medallion_return_windows_observation import (
 )
 
 VERSION = "native-window-prestrategy-refusal@2"
-MAX_BYTES = 64 *  1024 * 1024
+MAX_BYTES = 160 * 1024 * 1024
 MAX_OBSERVATION_BYTES = 72 * 1024 * 1024
 STAGES = (
     "kill_switch",
@@ -219,7 +219,20 @@ def replay_window_refusal_v2_entry(
         raise Rejected("WINDOW_REFUSAL_V2_ENTRY_BYTE_BOUND")
     if not pin(expected_decision_id) or sha(raw) != expected_decision_id:
         raise Rejected("WINDOW_REFUSAL_V2_ENTRY_PIN_MISMATCH")
-    value = common.parse(raw)
+    try:
+        def unique_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+            result: dict[str, Any] = {}
+            for key, item in items:
+                if key in result:
+                    raise ValueError("duplicate JSON key")
+                result[key] = item
+            return result
+
+        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
+        if type(value) is not dict or canonical(value) != raw:
+            raise ValueError("noncanonical JSON")
+    except (ValueError, TypeError, UnicodeError, RecursionError, OverflowError):
+        raise Rejected("WINDOW_REFUSAL_V2_MALFORMED_OR_NONCANONICAL") from None
     if (
         set(value) != {"version", "frozen_input", "result"}
         or value["version"] != VERSION
