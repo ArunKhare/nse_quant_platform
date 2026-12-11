@@ -119,7 +119,7 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_gold_coverage_verifies_all_six_exact_members_without_native_surface_and_persists_audit(
+def test_gold_coverage_verifies_all_six_exact_members_with_warmup_disabled_and_persists_audit(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     owner = _owner(tmp_path)
