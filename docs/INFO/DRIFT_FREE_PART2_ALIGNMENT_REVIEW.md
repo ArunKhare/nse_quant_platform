@@ -60,7 +60,11 @@ The best near-term work to pair with option-stream/native-quote reconciliation i
 
 The reconciliation utility is a read-only acceptance check. Performance work must preserve that property and must not weaken parity.
 
-### R0 — Add measurement before changing algorithms (recommended now)
+### R0 — Add measurement before changing algorithms
+
+**Implementation status (2026-12-12): instrumented; target-environment baseline still pending.** The native quote reconciliation report schema is now `option-stream-native-quote-reconciliation@5`. It records monotonic elapsed timings for legacy scan/payload verification, native query/lineage validation, inventory matching, migration receipt verification, quote comparison and total runtime. It also reports source/verification counts and session/segment validation-cache hits and misses. These timings are diagnostic only and do not affect parity status or authorization flags.
+
+No batching or parity algorithm has been changed in this R0 step. Run the focused tests and capture a representative report on the target Windows environment before selecting R1.
 
 Record per-stage elapsed time and counts in the JSON report:
 - legacy Bronze scan and payload verification;
