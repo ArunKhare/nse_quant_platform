@@ -102,7 +102,7 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_vrp_scheduler_uses_exact_surface_and_har_pins_and_skips_unchanged(
+def test_vrp_scheduler_uses_exact_pins_with_warmup_disabled_and_skips_unchanged(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     owner = _owner(tmp_path)
