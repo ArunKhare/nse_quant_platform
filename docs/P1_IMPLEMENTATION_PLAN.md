@@ -1,5 +1,16 @@
 # P1 Architecture Implementation Plan
 
+> **Current-state reconciliation — 2026-12-11**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Inspected HEAD: `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
+> This addendum supersedes older "current status" statements below; dated implementation checkpoints remain historical evidence.  
+>  
+> The checked-in `config/settings.yaml` currently sets `medallion.warmup.enabled: true`, with four versioned `multi_timeframe_trend` policies (1m, 15m, 60m and 4h), a 60-second evaluation interval and a five-instrument cycle limit. The MTF policy review still identifies those thresholds as candidates pending empirical coverage review. This is a configuration/governance mismatch, not evidence of policy approval or strategy readiness. No configuration change is made by this documentation correction. Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop context-cache warmup; no realized-volatility warmup policy is configured.  
+>  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native Research Black-76 Gold scheduling is implemented, but `medallion_audit.option_chain_gold_schedule` remains shared with the legacy cohort path. Native-only resolution and legacy producer retirement are not yet complete.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+
 **Status:** In progress  
 **Last reconciled:** 2026-12-05  
 **Working branch:** `feat/md03-evidence-calibration`  
@@ -96,9 +107,12 @@ implemented in `analytics_warmup_store.py`.
   timeframe), pins selected sessions with SHA-256 source manifests and can
   persist each timeframe checkpoint through the existing audited CAS store.
   It does not add intervals, calculate/publish Gold, or grant decision
-  eligibility. The adapter is currently an explicit callable; runtime
-  scheduling and governed policy-registry integration are not part of this
-  tranche.
+  eligibility. The Medallion owner now invokes bounded warmup evaluation from
+  its scheduled owner cycle using the governed policy registry and active
+  instrument registry. The checked-in YAML enables four MTF policies; the
+  empirical policy review remains pending, so this configuration conflicts
+  with the documented approval gate. No realized-volatility warmup policy is
+  configured.
 
 Focused acceptance:
 `uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py tests/data_platform/test_medallion_har_rv_warmup.py tests/data_platform/test_medallion_multi_timeframe_warmup.py -q`
