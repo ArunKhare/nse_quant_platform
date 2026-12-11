@@ -755,7 +755,6 @@ def latest_snapshot_cohort_pins_owner(
     }
 
 
-
 def read_recording_owner(
     conn: Any,
     *,
