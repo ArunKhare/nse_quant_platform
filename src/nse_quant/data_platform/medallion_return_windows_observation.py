@@ -198,7 +198,7 @@ def replay_return_windows_gold_observation(
     """Validate the exact frozen observation and all read/recording metadata."""
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_RECORDING_BYTES:
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_BYTE_BOUND")
-    if not _pin(expected_recording_id) or _sha(raw) != expected_recording_id:
+    if not _pin(expected_recording_id):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_PIN_MISMATCH")
     try:
         doc = json.loads(raw)
@@ -212,8 +212,14 @@ def replay_return_windows_gold_observation(
         "economic_validity_verified", "authoritative_market_coverage_verified",
         "recording_id",
     }
-    if type(doc) is not dict or set(doc) != expected_fields or doc["version"] != VERSION:
-        raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_SCHEMA")
+    if (
+        type(doc) is not dict
+        or set(doc) != expected_fields
+        or doc["version"] != VERSION
+        or _canonical(doc) != raw
+        or doc["recording_id"] != expected_recording_id
+    ):
+        raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_SCHEMA_OR_PIN_MISMATCH")
     if (
         not _pin(doc["build_id"])
         or type(doc["actor_id"]) is not str
@@ -237,7 +243,8 @@ def replay_return_windows_gold_observation(
     ):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_METADATA_INVALID")
     try:
-        _instant(datetime.fromisoformat(doc["recorded_at"]))
+        recorded_at = datetime.fromisoformat(doc["recorded_at"])
+        _instant(recorded_at)
         first, second = doc["first_read"], doc["second_read"]
         if (
             type(first) is not dict
@@ -254,8 +261,11 @@ def replay_return_windows_gold_observation(
             datetime.fromisoformat(second["started_at"]),
             datetime.fromisoformat(second["completed_at"]),
         )
-        if datetime.fromisoformat(second_bracket["started_at"]) < datetime.fromisoformat(
-            first_bracket["completed_at"]
+        second_completed = datetime.fromisoformat(second_bracket["completed_at"])
+        if (
+            datetime.fromisoformat(second_bracket["started_at"])
+            < datetime.fromisoformat(first_bracket["completed_at"])
+            or recorded_at < second_completed
         ):
             raise ValueError
         observation = bytes.fromhex(doc["observation_bytes_hex"])
