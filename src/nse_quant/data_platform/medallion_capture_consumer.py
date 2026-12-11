@@ -3647,7 +3647,7 @@ class MedallionCaptureConsumer:
         bronze_path: Path,
         max_silver_batch: int = 100,
     ) -> dict[str, int]:
-        """Migrate exact sidecar events into unified Bronze, then build Silver/Gold."""
+        """Migrate exact compatibility source events into unified Bronze only."""
         if not 1 <= max_silver_batch <= 500:
             raise ValueError("OPTION_STREAM_OWNER_BATCH_BOUND")
         requested_path = bronze_path.expanduser()
@@ -3906,14 +3906,42 @@ class MedallionCaptureConsumer:
                     if len(target_event) != 1 or target_event[0][1] != source_fingerprint:
                         raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_EVENT_OR_FINGERPRINT_MISMATCH")
                     target_variant_row = conn.execute(
-                "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
-                [capture_event_id],
-            ).fetchone()
-            if target_variant_row is None:
-                raise RuntimeError("OPTION_STREAM_TARGET_VARIANT_COUNT_UNAVAILABLE")
-            if int(target_variant_row[0]) > 1:
-                bronze_conflicted += 1
-                continue
+                        "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
+                        [capture_event_id],
+                    ).fetchone()
+                    if target_variant_row is None:
+                        raise RuntimeError("OPTION_STREAM_TARGET_VARIANT_COUNT_UNAVAILABLE")
+                    if int(target_variant_row[0]) > 1:
+                        status = "CONFLICTED"
+                    conn.execute(
+                        """
+                        INSERT INTO medallion_audit.option_stream_bronze_migrations (
+                            source_capture_event_id, source_envelope_hash, source_batch_key,
+                            source_batch_fingerprint, source_first_job_id, source_recorded_at,
+                            source_ingest_sequence, source_batch_committed_at, target_batch_key,
+                            target_batch_fingerprint, target_first_job_id, migration_job_id,
+                            status, migrated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        [
+                            capture_event_id,
+                            envelope_hash,
+                            source_batch_key,
+                            source_fingerprint,
+                            source_first_job_id,
+                            source_recorded_at,
+                            source_sequence,
+                            source_batch_committed_at,
+                            target_event[0][2],
+                            target_event[0][1],
+                            target_event[0][0],
+                            migration_job_id,
+                            status,
+                            datetime.now(UTC),
+                        ],
+                    )
+                if status == "CONFLICTED":
+                    bronze_conflicted += 1
             # The exact source event is preserved in Bronze. Enriched legacy
             # fields are never projected to target Silver or Gold.
         return {
@@ -3937,7 +3965,7 @@ class MedallionCaptureConsumer:
         end_date: date,
         max_silver_batch: int = 100,
     ) -> dict[str, int]:
-        """Import exact historical-import Bronze events through the unified owner."""
+        """Import exact historical-import source events into unified Bronze only."""
         if not 1 <= max_silver_batch <= 500 or start_date > end_date:
             raise ValueError("OPTION_STREAM_HISTORICAL_MIGRATION_RANGE_OR_BATCH_INVALID")
         if not underlying or underlying != underlying.strip() or underlying != underlying.upper():
