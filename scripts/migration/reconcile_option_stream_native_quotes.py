@@ -270,7 +270,7 @@ def _read_native(
     progress_interval: int = 1_000,
 ) -> tuple[
     dict[tuple[str, str, str, str], dict[str, Any]],
-    list[dict[str, str]],
+    list[dict[str, Any]],
     dict[str, int],
 ]:
     rows = conn.execute(
@@ -360,7 +360,7 @@ def _read_native(
                         "recordings_examined": row_number,
                         "recordings_total": len(rows),
                         "accepted": len(inventory),
-                        "rejected": len(recording_errors),
+                        "rejected": sum(item["rejected_count"] for item in recording_errors.values()),
                         "sessions_checked": len(validation_cache["sessions"]),
                         "segments_checked": len(validation_cache["segments"]),
                     },
