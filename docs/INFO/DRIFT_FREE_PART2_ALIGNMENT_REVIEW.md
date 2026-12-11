@@ -80,12 +80,13 @@ Use monotonic elapsed-time measurement. Keep timings diagnostic (not part of par
 
 **Implementation status (2026-12-12): first set-based query tranche implemented; target-environment benchmark and QA pending.**
 
-The reconciliation path now batches migration-receipt and target Bronze event lookups. Instead of issuing two queries for every matched snapshot, it issues two parameterized set-based queries per bounded batch (default 250 pins). The batch size is governed by `medallion.reconciliation.receipt_batch_size` and can be overridden with `--receipt-batch-size`. Exact one-to-one receipt/target cardinality, status, source lineage, payload bytes, envelope JSON, target batch/job/fingerprint, source/format and live-provider origin checks remain required. Batch query counts are included in the report.
+The reconciliation path batches migration-receipt and target Bronze event lookups. Instead of issuing two queries for every matched snapshot, it issues two parameterized set-based queries per bounded batch (default 250 pins). The batch size is governed by `medallion.reconciliation.receipt_batch_size` and can be overridden with `--receipt-batch-size`. Exact one-to-one receipt/target cardinality, status, source lineage, payload bytes, envelope JSON, target batch/job/fingerprint, source/format and live-provider origin checks remain required. Batch query counts are included in the report.
 
-This change does not parallelize workers, change native recording validation, stream the inventories, or alter the PASS/FAIL and authorization contract. Those remain separate measured steps.
+A second tranche now reuses the initial set-based native Bronze event scan rows during per-recording verification. It removes the repeated `SELECT ... WHERE capture_event_id = ?` round trip for each native event. The verifier still checks the exact event identity, envelope, payload hash, codec, source clocks, session receipt/counts, parent/child audit jobs, segment batch, full batch event membership, input artifact hash and lineage fingerprint. Duplicate event IDs in the scan are explicitly rejected as ambiguous. Session and segment validation caches remain run-local.
+
+Both R1 tranches are implemented in source; focused QA and a target-environment benchmark are pending. Neither change parallelizes workers, streams inventories, changes PASS/FAIL semantics, or changes the authorization contract.
 
 Next candidates, subject to target profiling:
-- Reduce repeated native recording metadata queries while retaining session/segment validation and every per-event payload/envelope/fingerprint check.
 - Avoid repeated decoding/materialization of immutable source artifacts with a bounded run-local cache keyed by verified immutable hashes.
 - Reduce Python object retention only if duplicate detection and complete mismatch reporting remain equivalent.
 - Benchmark DuckDB thread/memory settings and local worker counts against representative source sizes; do not assume more threads are faster or increase global acquisition/owner worker counts.
