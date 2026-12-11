@@ -15,6 +15,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -5211,12 +5212,13 @@ class MedallionCaptureConsumer:
                                 try:
                                     native_outcome = self._run_timed_owner_stage(
                                         f"native_surface_reference:{underlying}",
-                                        lambda underlying=underlying, current_day=current_day, rbi_outcome=last_reference_outcome: self._run_native_surface_reference_cycle(
+                                        partial(
+                                            self._run_native_surface_reference_cycle,
                                             conn,
                                             silver,
                                             underlying=underlying,
                                             session_day=current_day,
-                                            rbi_outcome=rbi_outcome,
+                                            rbi_outcome=last_reference_outcome,
                                         ),
                                         stage_timings,
                                     )
@@ -5253,13 +5255,14 @@ class MedallionCaptureConsumer:
                                 try:
                                     surface_outcome = self._run_timed_owner_stage(
                                         f"native_surface_recording:{underlying}",
-                                        lambda underlying=underlying, current_day=current_day, rbi_outcome=last_reference_outcome, last_snapshot_at=last_surface_snapshot_at.get(underlying): self._run_native_surface_recording_cycle(
+                                        partial(
+                                            self._run_native_surface_recording_cycle,
                                             conn,
                                             silver,
                                             underlying=underlying,
                                             session_day=current_day,
-                                            rbi_outcome=rbi_outcome,
-                                            last_snapshot_at=last_snapshot_at,
+                                            rbi_outcome=last_reference_outcome,
+                                            last_snapshot_at=last_surface_snapshot_at.get(underlying),
                                             quack_publisher=quack_publisher,
                                         ),
                                         stage_timings,
