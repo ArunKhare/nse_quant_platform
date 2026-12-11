@@ -1,13 +1,22 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from nse_quant.core.settings import MedallionReconciliationSettings, get_settings
+from nse_quant.core.settings import MedallionReconciliationSettings, load_settings
 
 
-def test_reconciliation_settings_load_from_governed_yaml() -> None:
-    configured = get_settings().medallion.reconciliation
+def test_reconciliation_settings_load_from_governed_yaml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Keep this YAML contract test independent of developer-specific env/.env
+    # overrides; those are intentionally allowed to supersede governed YAML.
+    monkeypatch.delenv("MEDALLION__RECONCILIATION__DUCKDB_MEMORY_LIMIT", raising=False)
+    settings_path = Path("config/settings.yaml").resolve()
+    monkeypatch.chdir(tmp_path)
+    configured = load_settings(settings_path).medallion.reconciliation
 
     assert configured.duckdb_threads == 4
     assert configured.duckdb_memory_limit == "2GB"
