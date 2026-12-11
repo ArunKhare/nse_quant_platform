@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import duckdb
-import pytest
 
 from nse_quant.core.settings import MedallionDecisionContextFreshnessSettings
 from nse_quant.core.trading_calendar import NSETradingCalendar
