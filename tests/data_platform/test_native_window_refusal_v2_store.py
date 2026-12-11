@@ -56,7 +56,7 @@ def test_v2_store_revalidates_early_refusal_without_gold(tmp_path):
     result = store.record_window_refusal_v2(
         None,
         target,
-        request(kill_switch="UNKNOWN"),
+        request=request(kill_switch="UNKNOWN"),
         actor_id="operator",
     )
     target.close()
