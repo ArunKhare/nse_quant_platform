@@ -58,7 +58,7 @@ def test_native_gold_observation_records_two_independent_full_reads(monkeypatch)
     raw, calls = _record(monkeypatch, [_value(), _value()])
     assert calls == ["a" * 64, "a" * 64]
     doc = observation.replay_return_windows_gold_observation(
-        raw, expected_recording_id=observation._sha(raw)
+        raw, expected_recording_id=json.loads(raw)["recording_id"]
     )
     assert doc["first_read"]["observation_sha256"] == doc["second_read"]["observation_sha256"]
     assert doc["observation_sha256"] == doc["first_read"]["observation_sha256"]
@@ -106,9 +106,9 @@ def test_native_gold_observation_replay_rejects_recording_tampering(monkeypatch)
     doc = json.loads(raw)
     doc["second_read"]["observation_sha256"] = "e" * 64
     tampered = observation._canonical(doc)
-    with pytest.raises(observation.ReturnWindowsObservationRejected, match="PIN_MISMATCH"):
+    with pytest.raises(observation.ReturnWindowsObservationRejected, match="RECORDING_ID_MISMATCH"):
         observation.replay_return_windows_gold_observation(
-            tampered, expected_recording_id=observation._sha(raw)
+            tampered, expected_recording_id=json.loads(raw)["recording_id"]
         )
 
 
@@ -121,5 +121,5 @@ def test_native_gold_observation_replay_rejects_rehashed_claim_promotion(monkeyp
     promoted = observation._canonical(doc)
     with pytest.raises(observation.ReturnWindowsObservationRejected, match="METADATA_INVALID"):
         observation.replay_return_windows_gold_observation(
-            promoted, expected_recording_id=observation._sha(promoted)
+            promoted, expected_recording_id=doc["recording_id"]
         )
