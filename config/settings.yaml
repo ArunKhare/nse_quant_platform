@@ -294,6 +294,7 @@ medallion:
     duckdb_threads: 4
     duckdb_memory_limit: 2GB
     progress_interval: 1000
+    receipt_batch_size: 250
   bronze:
     enabled: true
     root_path: data/medallion/bronze
