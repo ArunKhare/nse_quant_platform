@@ -553,10 +553,11 @@ cleanup was subsequently corrected in section 14: checked-in YAML now disables
 warmup evaluation while retaining the four MTF policy definitions for the
 separate MTF Gold scheduler. Empirical threshold approval remains pending.
 
-The enriched option-stream producer and decision-context fallback remain active
-at this audit head. Native-only decision-context resolution and full enriched
-producer retirement are still open implementation work; this document cleanup
-does not claim either has been completed.
+The enriched option-stream producer remains active as a bounded
+transitional producer; its retirement is a separate cutover/reconciliation
+gate. Native-only option-chain decision-context resolution is implemented in
+section 16. This does not retire the producer, delete source observations, or
+authorize a writer cutover.
 
 The obsolete V1 pre-strategy refusal specification, `docs/NATIVE_PRESTRATEGY_REFUSAL.md`, was also retired in this cleanup. It described the removed V1 `native_refusal_service.py` / `native_refusal_store.py` implementation, had no remaining repository references, and is superseded by the retained V2 refusal contracts and current refusal governance documentation. No V1 historical audit rows or source data were deleted.
 
@@ -606,3 +607,42 @@ that warmup checkpoints are not scheduled and the independent HAR-RV Gold cycle
 continues when its policy is configured. Test execution remains an operator
 QA gate; these changes do not set decision eligibility true or authorize live
 orders.
+
+
+
+## 16. Native-only option-chain decision-context resolution — 2026-12-11
+
+The option-chain member resolver in
+`src/nse_quant/data_platform/medallion_decision_context.py` now accepts only
+the immutable native Research Gold Black-76 artifact lineage:
+
+- A matching `research_gold_black76_schedule` row must be unique, have a
+  valid source-snapshot clock and exact artifact SHA-256, and be in
+  `PUBLISHED` or `EXACT_RETRY` state.
+- If the schedule has rotated, an already retained native Research Gold
+  artifact may still be resolved by its immutable artifact ID and verified
+  through the native reader.
+- Missing, duplicate or malformed native schedule/artifact evidence fails
+  closed. There is no fallback to `gold.option_chain_feature_sets`,
+  `gold.option_chain_feature_attempts`, or
+  `gold.option_chain_feature_observations`.
+- The legacy option-stream Gold feature resolver and per-expiry cohort
+  assembly path were removed from decision-context resolution and their
+  imports/tests were retired. The decision-context fixture now supplies a
+  pinned native Research Gold schedule entry, and a regression test verifies
+  that a missing native artifact is rejected.
+- Atomic context publication, exact member pins, knowledge/market cutoffs,
+  and explicit `decision_eligibility_asserted=false` remain unchanged.
+
+This is a decision-context consumer cutover only. It does not retire the
+enriched option-stream producer or its Bronze/Silver capture, remove any
+provider observations, mutate existing Gold/source databases, delete audit
+history, or authorize paper/live order execution. The producer and any
+remaining non-decision-context consumers must be separately inventoried before
+producer retirement.
+
+The source and test commits are
+`edf4274453b3a67611ec48533495d9f7fe2aa703` and
+`ba945470651443632e27d263f2abd88ee9970666`. Local Windows focused tests,
+Ruff, mypy, full pytest and `git diff --check` have not yet been reported for
+this tranche; it is implemented but not QA-accepted.
