@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
+from nse_quant.data_platform.live_option_stream_bronze import build_live_option_stream_capture_rows
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_recording_bytes
 
 AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
@@ -57,6 +59,75 @@ def _snapshot() -> ChainSnapshot:
         quotes=[quote],
         is_market_open=True,
     )
+
+
+def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None:
+    snapshot = _snapshot()
+    ticks = {
+        101: {
+            "instrument_token": 101,
+            "ltp": 102.0,
+            "bid": 101.0,
+            "ask": 103.0,
+            "volume": 120,
+            "oi": 1_200,
+            "exchange_ts": AT,
+            "trade_ts": AT,
+            "received_at": AT,
+        }
+    }
+    # Match the production cycle: _refresh_snapshot_quotes applies the latest
+    # normalized tick marks to the snapshot before either codec is built.
+    quote = snapshot.quotes[0]
+    quote.ltp = ticks[101]["ltp"]
+    quote.bid = ticks[101]["bid"]
+    quote.ask = ticks[101]["ask"]
+    quote.volume = ticks[101]["volume"]
+    quote.oi = ticks[101]["oi"]
+
+    native_payload, _, _, _ = build_live_native_option_chain_capture_records(
+        snapshots=[snapshot],
+        run_id="native-parity-001",
+        ticks=ticks,
+    )[0]
+    native = json.loads(native_payload)["snapshot"]
+    legacy_groups = build_live_option_stream_capture_rows(
+        snapshots=[snapshot],
+        ticks=ticks,
+    )
+    assert len(legacy_groups) == 1
+    expiry, rows = legacy_groups[0]
+    assert expiry == snapshot.expiry
+    assert len(rows) == 1
+    legacy = rows[0]
+    native_quote = native["quotes"][0]
+    instrument = native_quote["instrument"]
+
+    assert native["ts"] == legacy["ts"].isoformat()
+    assert native["underlying"] == legacy["underlying"]
+    assert native["spot"] == legacy["spot"]
+    assert native["expiry"] == legacy["expiry"].isoformat()
+    assert instrument == {
+        "tradingsymbol": legacy["tradingsymbol"],
+        "instrument_token": legacy["instrument_token"],
+        "underlying": legacy["underlying"],
+        "expiry": legacy["expiry"].isoformat(),
+        "strike": legacy["strike"],
+        "option_type": legacy["option_type"],
+        "lot_size": legacy["lot_size"],
+    }
+    for field in ("ltp", "bid", "ask", "volume", "oi"):
+        assert native_quote[field] == legacy[field]
+
+    normalized_tick = json.loads(legacy["payload_json"])
+    for field in ("exchange_ts", "trade_ts", "received_at"):
+        assert native_quote[field] == normalized_tick[field].replace(" ", "T")
+    assert native_quote["received_at"] == AT.isoformat()
+
+    # These fields are intentionally legacy-derived analytics, not provider
+    # observations. They must not be required in native quote Bronze/Silver.
+    assert {"iv", "delta", "gamma", "vega", "theta"} <= set(legacy)
+    assert not ({"iv", "delta", "gamma", "vega", "theta"} & set(native_quote))
 
 
 def test_live_native_option_chain_is_recorded_with_exact_raw_quote_pins(tmp_path: Path) -> None:
