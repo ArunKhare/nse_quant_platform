@@ -322,15 +322,16 @@ def _read_native(
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     recording_errors: dict[tuple[str, str], dict[str, Any]] = {}
     validation_cache: dict[str, Any] = {"sessions": {}, "segments": {}}
-    rows_by_event_id: dict[str, list[tuple[Any, ...]]] = {}
+    event_id_counts: dict[str, int] = {}
     for raw_row in rows:
-        rows_by_event_id.setdefault(str(raw_row[0]), []).append(tuple(raw_row))
+        event_id = str(raw_row[0])
+        event_id_counts[event_id] = event_id_counts.get(event_id, 0) + 1
     for row_number, event_row in enumerate(rows, start=1):
         event_id = str(event_row[0])
         envelope_hash = str(event_row[1])
         session_id = str(event_row[4])
         snapshot_id = str(event_row[10])
-        if len(rows_by_event_id[event_id]) != 1:
+        if event_id_counts[event_id] != 1:
             exc = NativeBronzeRejected("NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED")
             error_key = (session_id, str(exc))
             error_entry = recording_errors.setdefault(
@@ -346,6 +347,23 @@ def _read_native(
             if len(error_entry["sample_events"]) < 20:
                 error_entry["sample_events"].append(
                     {"capture_event_id": event_id, "envelope_hash": envelope_hash}
+                )
+            if progress_interval > 0 and row_number % progress_interval == 0:
+                print(
+                    json.dumps(
+                        {
+                            "event": "NATIVE_RECONCILIATION_PROGRESS",
+                            "recordings_examined": row_number,
+                            "recordings_total": len(rows),
+                            "accepted": len(inventory),
+                            "rejected": sum(item["rejected_count"] for item in recording_errors.values()),
+                            "sessions_checked": len(validation_cache["sessions"]),
+                            "segments_checked": len(validation_cache["segments"]),
+                        },
+                        sort_keys=True,
+                    ),
+                    file=sys.stderr,
+                    flush=True,
                 )
             continue
         payload_value = event_row[9]
@@ -435,6 +453,9 @@ def _read_native(
     cache_stats = validation_cache.get("stats", {})
     stats = {
         "recordings_examined": len(rows),
+        "event_rows_preloaded": len(rows),
+        "per_event_event_row_queries_avoided": len(rows),
+        "ambiguous_event_id_count": sum(count > 1 for count in event_id_counts.values()),
         "recordings_rejected": sum(item["rejected_count"] for item in recording_errors.values()),
         "sessions_checked": len(validation_cache["sessions"]),
         "sessions_rejected": sum("error" in item for item in validation_cache["sessions"].values()),
