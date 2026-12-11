@@ -88,6 +88,7 @@ def _observation_bytes(value: object, *, build_id: str) -> bytes:
         or payload.get("source_manifest_sha256") != value["source_manifest_sha256"]
         or payload.get("decision_eligibility_asserted") is not False
         or payload.get("publication_asserted") is not False
+        or _sha(_canonical(payload)) != value["payload_sha256"]
     ):
         raise ReturnWindowsObservationRejected("OBSERVATION_PAYLOAD_CONTRACT_INVALID")
     normalized = {
@@ -235,8 +236,8 @@ def replay_return_windows_gold_observation(
         or len(doc["observation_bytes_hex"]) > MAX_RECORDING_BYTES * 2
     ):
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_METADATA_INVALID")
-    _instant(datetime.fromisoformat(doc["recorded_at"]))
     try:
+        _instant(datetime.fromisoformat(doc["recorded_at"]))
         first, second = doc["first_read"], doc["second_read"]
         if (
             type(first) is not dict
