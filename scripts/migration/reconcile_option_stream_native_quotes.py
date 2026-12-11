@@ -284,7 +284,7 @@ def _read_native(
         [NATIVE_SOURCE, NATIVE_FORMAT],
     ).fetchall()
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    recording_errors: list[dict[str, str]] = []
+    recording_errors: dict[tuple[str, str], dict[str, Any]] = {}
     validation_cache: dict[str, Any] = {"sessions": {}, "segments": {}}
     for row_number, (event_id, envelope_hash, snapshot_id, session_id, payload_value) in enumerate(rows, start=1):
         provisional = json.loads(bytes(payload_value))
@@ -303,14 +303,24 @@ def _read_native(
         except NativeBronzeRejected as exc:
             # Never bypass native lineage verification. Preserve the rejected
             # event as explicit failed evidence and continue auditing peers.
-            recording_errors.append(
+            error_key = (str(session_id), str(exc))
+            error_entry = recording_errors.setdefault(
+                error_key,
                 {
                     "session": str(session_id),
-                    "capture_event_id": str(event_id),
-                    "envelope_hash": str(envelope_hash),
                     "reason": str(exc),
-                }
+                    "rejected_count": 0,
+                    "sample_events": [],
+                },
             )
+            error_entry["rejected_count"] += 1
+            if len(error_entry["sample_events"]) < 20:
+                error_entry["sample_events"].append(
+                    {
+                        "capture_event_id": str(event_id),
+                        "envelope_hash": str(envelope_hash),
+                    }
+                )
             if progress_interval > 0 and row_number % progress_interval == 0:
                 print(
                     json.dumps(
@@ -319,7 +329,7 @@ def _read_native(
                             "recordings_examined": row_number,
                             "recordings_total": len(rows),
                             "accepted": len(inventory),
-                            "rejected": len(recording_errors),
+                            "rejected": sum(item["rejected_count"] for item in recording_errors.values()),
                             "sessions_checked": len(validation_cache["sessions"]),
                             "segments_checked": len(validation_cache["segments"]),
                         },
@@ -361,12 +371,13 @@ def _read_native(
             )
     stats = {
         "recordings_examined": len(rows),
+        "recordings_rejected": sum(item["rejected_count"] for item in recording_errors.values()),
         "sessions_checked": len(validation_cache["sessions"]),
         "sessions_rejected": sum("error" in item for item in validation_cache["sessions"].values()),
         "segments_checked": len(validation_cache["segments"]),
         "segments_rejected": sum("error" in item for item in validation_cache["segments"].values()),
     }
-    return inventory, recording_errors, stats
+    return inventory, list(recording_errors.values()), stats
 
 
 def _verify_migration_receipt(
@@ -488,7 +499,7 @@ def reconcile(
         and not mismatches
     )
     report: dict[str, Any] = {
-        "schema_version": "option-stream-native-quote-reconciliation@3",
+        "schema_version": "option-stream-native-quote-reconciliation@4",
         "generated_at": datetime.now(UTC).isoformat(),
         "status": "PASS" if complete else "FAIL",
         "legacy_live_snapshot_count": len(legacy_inventory),
