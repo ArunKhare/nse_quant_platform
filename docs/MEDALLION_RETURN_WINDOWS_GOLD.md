@@ -51,7 +51,7 @@ Build identity binds the version, symbol/token, policy, as-of clock, exact sourc
 Module: `src/nse_quant/data_platform/medallion_return_windows_observation.py`
 
 - `observe_return_windows_gold(conn, build_id, actor_id, code_revision)` performs two sequential reads through the full Gold reader. Each read has its own UTC start/completion bracket; the second starts only after the first completes.
-- Each read is normalized to canonical bytes containing the complete Gold reader result: build/version/instrument, policy, source/evaluation clocks, source manifest, row count, full payload, payload hash, AuditLedger job ID, publication clock and eligibility flag.
+- Each read is normalized to canonical bytes containing the complete Gold reader result: build/version/instrument, policy, source/evaluation clocks, source manifest, every validated source-pin row, row count, full payload, payload hash, AuditLedger job ID, publication clock and eligibility flag.
 - The two complete byte sequences must match exactly. A difference in payload or any recording metadata rejects the observation.
 - The frozen recording includes both read brackets, their shared observation hash, actor, code revision, recording clock, and explicit false claims for publication, decision eligibility, source authenticity, availability, economic validity and authoritative market coverage.
 - `replay_return_windows_gold_observation(raw, expected_recording_id)` verifies canonical bytes, recording identity, both non-overlapping brackets, complete observation bytes, matching hashes and all non-eligibility claims.
