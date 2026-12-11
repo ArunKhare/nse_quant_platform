@@ -40,6 +40,9 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_option_chain_snapshot_bronze_owner as read_medallion_native_snapshot_owner,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_recording_owner as read_medallion_native_recording_owner,
+)
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     read_recording_bytes as read_medallion_native_recording_bytes,
 )
 from nse_quant.data_platform.native_kite_capture import (
@@ -577,6 +580,21 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             expected_recording_fingerprint=recording_fingerprint,
         )
         assert owner_records == replayed_records
+
+        # Re-reading the same segment through the validation cache must use
+        # the cached artifact lineage instead of relying on cache-miss locals.
+        validation_cache: dict[str, Any] = {"sessions": {}, "segments": {}}
+        for _ in range(2):
+            cached_fingerprint, cached_payload = read_medallion_native_recording_owner(
+                owner_conn,
+                source_label=source_label,
+                snapshot_id=snapshot_id,
+                capture_event_id=capture_event_id,
+                envelope_hash=envelope_hash,
+                validation_cache=validation_cache,
+            )
+            assert cached_fingerprint == recording_fingerprint
+            assert cached_payload == payload
         cohort = latest_snapshot_cohort_pins_owner(
             owner_conn,
             underlying="NIFTY",
