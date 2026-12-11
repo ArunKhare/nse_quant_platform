@@ -397,3 +397,60 @@ def test_native_recording_verifier_uses_preloaded_event_row_without_query() -> N
         assert str(exc) == "NATIVE_BRONZE_EVENT_ENVELOPE_INVALID"
     else:
         raise AssertionError("invalid preloaded envelope must be rejected")
+
+
+
+def test_native_quote_reconciliation_rejects_ambiguous_event_ids() -> None:
+    class ScanConnection:
+        def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+            self.rows = rows
+
+        def execute(self, *_args: Any, **_kwargs: Any) -> ScanConnection:
+            return self
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return self.rows
+
+    payload = json.dumps(
+        {"source_label": "kite_live_option_chain:session-001"}
+    ).encode()
+    common: tuple[Any, ...] = (
+        "event-duplicate",
+        "envelope-one",
+        1,
+        reconciliation.NATIVE_SOURCE,
+        "session-001",
+        "record-001",
+        "2026-12-11T10:00:00",
+        "2026-12-11T10:00:00",
+        "2026-12-11T10:00:00",
+        payload,
+        "a" * 64,
+        reconciliation.NATIVE_FORMAT,
+        "live_provider",
+        "{}",
+        "batch-001",
+        "job-001",
+    )
+    duplicate = (*common[:1], "envelope-two", *common[2:])
+    inventory, errors, stats = reconciliation._read_native(
+        ScanConnection([common, duplicate])  # type: ignore[arg-type]
+    )
+
+    assert inventory == {}
+    assert stats["recordings_examined"] == 2
+    assert stats["event_rows_preloaded"] == 2
+    assert stats["per_event_event_row_queries_avoided"] == 2
+    assert stats["ambiguous_event_id_count"] == 1
+    assert stats["recordings_rejected"] == 2
+    assert errors == [
+        {
+            "session": "session-001",
+            "reason": "NATIVE_BRONZE_EVENT_MISSING_OR_CONFLICTED",
+            "rejected_count": 2,
+            "sample_events": [
+                {"capture_event_id": "event-duplicate", "envelope_hash": "envelope-one"},
+                {"capture_event_id": "event-duplicate", "envelope_hash": "envelope-two"},
+            ],
+        }
+    ]
