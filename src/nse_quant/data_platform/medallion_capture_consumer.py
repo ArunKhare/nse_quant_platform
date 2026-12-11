@@ -5148,13 +5148,14 @@ class MedallionCaptureConsumer:
                                 "decision_eligibility_asserted": False,
                             }
                         )
-                    if self.option_stream_bronze_db is not None:
+                    option_stream_bronze_db = self.option_stream_bronze_db
+                    if option_stream_bronze_db is not None:
                         try:
                             option_stream_outcome = self._run_timed_owner_stage(
                                 "option_stream_bronze",
                                 lambda: self._process_live_option_stream_bronze_on_connection(
                                     conn,
-                                    bronze_path=self.option_stream_bronze_db,
+                                    bronze_path=option_stream_bronze_db,
                                 ),
                                 stage_timings,
                             )
@@ -5210,12 +5211,12 @@ class MedallionCaptureConsumer:
                                 try:
                                     native_outcome = self._run_timed_owner_stage(
                                         f"native_surface_reference:{underlying}",
-                                        lambda: self._run_native_surface_reference_cycle(
+                                        lambda underlying=underlying, current_day=current_day, rbi_outcome=last_reference_outcome: self._run_native_surface_reference_cycle(
                                             conn,
                                             silver,
                                             underlying=underlying,
                                             session_day=current_day,
-                                            rbi_outcome=last_reference_outcome,
+                                            rbi_outcome=rbi_outcome,
                                         ),
                                         stage_timings,
                                     )
@@ -5252,13 +5253,13 @@ class MedallionCaptureConsumer:
                                 try:
                                     surface_outcome = self._run_timed_owner_stage(
                                         f"native_surface_recording:{underlying}",
-                                        lambda: self._run_native_surface_recording_cycle(
+                                        lambda underlying=underlying, current_day=current_day, rbi_outcome=last_reference_outcome, last_snapshot_at=last_surface_snapshot_at.get(underlying): self._run_native_surface_recording_cycle(
                                             conn,
                                             silver,
                                             underlying=underlying,
                                             session_day=current_day,
-                                            rbi_outcome=last_reference_outcome,
-                                            last_snapshot_at=last_surface_snapshot_at.get(underlying),
+                                            rbi_outcome=rbi_outcome,
+                                            last_snapshot_at=last_snapshot_at,
                                             quack_publisher=quack_publisher,
                                         ),
                                         stage_timings,
