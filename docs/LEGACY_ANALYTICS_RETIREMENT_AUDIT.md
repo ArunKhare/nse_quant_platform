@@ -635,14 +635,68 @@ the immutable native Research Gold Black-76 artifact lineage:
   and explicit `decision_eligibility_asserted=false` remain unchanged.
 
 This is a decision-context consumer cutover only. It does not retire the
-enriched option-stream producer or its Bronze/Silver capture, remove any
-provider observations, mutate existing Gold/source databases, delete audit
-history, or authorize paper/live order execution. The producer and any
-remaining non-decision-context consumers must be separately inventoried before
-producer retirement.
+enriched option-stream producer, remove any provider observations, mutate
+existing Gold/source databases, delete audit history, or authorize paper/live
+order execution. The producer and any remaining non-decision-context
+consumers must be separately inventoried before producer retirement.
 
 The source and test commits are
 `edf4274453b3a67611ec48533495d9f7fe2aa703` and
 `ba945470651443632e27d263f2abd88ee9970666`. Local Windows focused tests,
 Ruff, mypy, full pytest and `git diff --check` have not yet been reported for
 this tranche; it is implemented but not QA-accepted.
+
+
+## 17. Enriched option-stream Bronze-only handoff — 2026-12-11
+
+The unified Medallion owner no longer promotes the enriched compatibility
+option-stream payload into target Silver or Gold:
+
+- Live sidecar events are still validated against the original source event,
+  envelope hash, payload hash, first-write batch fingerprint, source audit
+  identity and source clocks before exact payload bytes are appended to
+  unified Bronze.
+- Historical-import events retain their original migration-ledger and audit
+  validation before exact Bronze append and replay verification.
+- First-write migration receipts remain in
+  `medallion_audit.option_stream_bronze_migrations` and
+  `medallion_audit.option_stream_historical_bronze_migrations`. Exact retries
+  verify the target payload, envelope, first-write batch and fingerprint.
+- The owner no longer initializes `silver.option_stream_*` or
+  `gold.option_chain_feature_*`, rebuilds those projections, or schedules
+  legacy per-expiry option-chain cohorts. Existing tables and rows are left
+  untouched; no destructive schema or data migration is performed.
+- Native `silver.native_option_chain_snapshots` /
+  `silver.native_option_quotes` and immutable Research Gold Black-76 remain
+  the analytical option-chain path. Their source pins and audit lifecycle are
+  independent of the compatibility payload.
+
+The bounded `max_silver_batch` argument is retained for caller compatibility;
+it now bounds Bronze event migration only. Result fields for legacy Silver/Gold
+build counts are returned as zero. The standalone
+`scripts/run_option_stream_medallion.py` worker and its separate sidecar
+Silver/Gold implementation are retained as rollback/diagnostic artifacts only;
+they are not the target owner path and must not be launched alongside the
+unified owner.
+
+The enriched producer in `kite_stream.py` is not deleted or disabled by this
+change. The exact Bronze source events, source sidecar, historical import
+database, native option-chain capture, provider observations and captured-RV
+lineage remain intact. This tranche changes only the unified owner's
+compatibility projection boundary. It does not authorize sidecar deletion,
+producer cutover, source-file deletion, operational-writer changes, decision
+eligibility, or live execution.
+
+Commits:
+- Owner Bronze-only boundary:
+  `93edffce514460b8e1fd8b44db02a1506017f49e`
+- Receipt/replay integrity correction:
+  `9a9f476eedb3c9a132d33af258c2a4df5b15f6b3`
+- Focused contract tests:
+  `2d293ce4ee0a7bd740e31a29abe4bb3dd4a8cf97`
+
+Local Windows focused tests, Ruff, mypy, full pytest and
+`git diff --check` have not yet been reported. The change is implemented but
+not QA-accepted. A fresh branch-local reference scan and reconciliation of
+the raw fields in the enriched payload against native option-chain Bronze
+remain prerequisites before retiring the producer or sidecar code.
