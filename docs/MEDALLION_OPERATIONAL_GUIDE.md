@@ -117,8 +117,9 @@ decision eligibility or production cutover.
 
 ### Optional Redis process heartbeat
 
-When `REDIS_URL` is configured, the owner publishes a non-authoritative
-process heartbeat under role `medallion_store_owner`. It uses the shared
+When `redis.enabled: true` is configured and `REDIS_URL` is supplied, the
+owner publishes a non-authoritative process heartbeat under role
+`medallion_store_owner`. It uses the shared
 `RedisProcessHeartbeatWorker`: Redis I/O runs on its background thread,
 status updates are coalesced, and connection failures retry without blocking
 Bronze ingestion. The owner refreshes liveness at the same cadence as its
@@ -129,11 +130,14 @@ Redis is optional telemetry only. It is not a task queue, market-data store,
 decision authority, owner lock, or ingestion dependency. If Redis is absent or
 unavailable, the Medallion owner continues without Redis telemetry.
 
-Set the endpoint in the owner process environment (or the root settings
-`.env` file):
+Enable Redis in `config/settings.yaml` (or the selected settings file), then
+set the endpoint in the owner process environment or root `.env` file:
 
 ```powershell
 $env:REDIS_URL = "redis://127.0.0.1:6379/0"
+# In config/settings.yaml:
+# redis:
+#   enabled: true
 ```
 
 Inspect only the roles that should currently be running. For the owner alone:
