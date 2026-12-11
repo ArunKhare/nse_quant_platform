@@ -764,8 +764,8 @@ class MedallionReconciliationSettings(StrictSettingsModel):
     def validate_duckdb_memory_limit(cls, value: str) -> str:
         if re.fullmatch(r"[1-9][0-9]*(?:MB|GB)", value) is None:
             raise ValueError("medallion.reconciliation.duckdb_memory_limit must use a positive MB or GB value")
-        amount = int(re.match(r"[0-9]+", value).group())
-        unit = value[len(str(amount)):]
+        amount = int(value[:-2])
+        unit = value[-2:]
         megabytes = amount if unit == "MB" else amount * 1024
         if not 256 <= megabytes <= 16 * 1024:
             raise ValueError("medallion.reconciliation.duckdb_memory_limit must be between 256MB and 16GB")
