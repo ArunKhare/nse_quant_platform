@@ -77,7 +77,7 @@ in the untracked local `.env`; never copy actual values into the example.
 
 Redis is used only for expiring process-liveness heartbeats and read-only
 health inspection. It is not a market-data store, queue, owner lock, decision
-authority, or trading dependency. The feature is disabled by default.
+authority, or trading dependency. The feature is inactive until `REDIS_URL` is supplied; `redis.enabled: false` is an explicit kill switch.
 
 Set `redis.enabled: true` in the selected YAML configuration and provide the
 connection URL through the untracked local `.env` or process environment:
