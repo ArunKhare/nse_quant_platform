@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-11  
 **Inspected branch:** `chore/legacy-analytics-retirement-20261210`  
-**Inspected code head:** `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
+**Inspected code head before warmup configuration correction:** `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
 **Disposition:** Retirement record. Legacy-derived daily-RV/underlying-IV adapters and legacy spot projections are retired; the legacy price-geometry Gold, candle-return, return-window, and research-publication chain is retired in section 12. Provider-source rows, captured-RV evidence, source databases and operational history remain preserved.
 
 ## 1. Retirement rule
@@ -559,3 +559,21 @@ producer retirement are still open implementation work; this document cleanup
 does not claim either has been completed.
 
 The obsolete V1 pre-strategy refusal specification, `docs/NATIVE_PRESTRATEGY_REFUSAL.md`, was also retired in this cleanup. It described the removed V1 `native_refusal_service.py` / `native_refusal_store.py` implementation, had no remaining repository references, and is superseded by the retained V2 refusal contracts and current refusal governance documentation. No V1 historical audit rows or source data were deleted.
+
+
+## 14. Warmup scheduler deactivation pending MTF policy approval (2026-12-11)
+
+The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`.
+The four versioned MTF policy records (1m, 15m, 60m and 4h), cadence and batch
+limit are retained unchanged as candidate configuration. This prevents the
+owner warmup scheduler from running under the checked-in YAML while empirical
+Silver coverage review and explicit threshold approval remain outstanding.
+
+The configuration loader intentionally permits process-environment and
+`.env` values to override YAML. Deployment operators must therefore verify
+that `MEDALLION__WARMUP__ENABLED` is unset or false and that the selected
+`NSE_QUANT_SETTINGS` file also keeps warmup disabled. This change does not
+modify warmup evaluator code, Gold feature builders, decision-context cache
+warmup, existing checkpoints or audit records. No data or checkpoint history
+was deleted. The runtime owner must be restarted after deployment of this
+configuration change for the new setting to take effect.
