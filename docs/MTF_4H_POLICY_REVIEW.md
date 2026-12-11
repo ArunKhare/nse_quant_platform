@@ -1,6 +1,6 @@
 # Medallion MTF 4h policy and review
 
-> **Configuration reconciliation — 2026-12-11:** `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four candidate MTF policy definitions remain registered but inactive. Empirical Silver coverage review and explicit threshold approval are still pending. The owner scheduler must remain disabled until that review is accepted; a warmup READY checkpoint is not policy approval, Gold publication or decision eligibility. Environment and `.env` overrides can supersede YAML and must not enable warmup prematurely.
+> **Configuration reconciliation — 2026-12-11:** `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four candidate MTF policy definitions remain registered; the warmup evaluator is inactive while the separate MTF Gold cycle continues to use the configured timeframe scopes. Empirical Silver coverage review and explicit threshold approval are still pending. The owner scheduler must remain disabled until that review is accepted; a warmup READY checkpoint is not policy approval, Gold publication or decision eligibility. Environment and `.env` overrides can supersede YAML and must not enable warmup prematurely.
 
 **Status:** 4h implementation and structural review complete; read-only coverage evaluator/CLI implemented; empirical Silver coverage run against the configured store pending.  
 **Warmup evaluator activation:** disabled; the four policy records remain available to the separate MTF Gold publication cycle.  
