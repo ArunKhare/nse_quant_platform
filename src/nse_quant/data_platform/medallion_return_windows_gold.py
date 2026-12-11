@@ -12,7 +12,7 @@ import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
-from typing import Any
+from typing import Any, cast
 
 VERSION = "medallion-return-windows-gold@1"
 COMMAND = "medallion.publish_return_windows_gold@1"
@@ -441,11 +441,33 @@ def replay_return_windows_gold(
     conn: Any, *, build_id: str, actor_id: str, code_revision: str,
 ) -> dict[str, object]:
     stored = read_return_windows_gold(conn, build_id=build_id)
+    symbol = stored["symbol"]
+    instrument_token = stored["instrument_token"]
+    policy_doc = stored["policy"]
+    as_of = stored["as_of"]
+    evaluated_at = stored["evaluated_at"]
+    if (
+        type(symbol) is not str
+        or type(instrument_token) is not int
+        or type(policy_doc) is not dict
+        or set(policy_doc) != {"window_returns", "cadence_microseconds"}
+        or type(policy_doc["window_returns"]) is not int
+        or type(policy_doc["cadence_microseconds"]) is not int
+        or not isinstance(as_of, datetime)
+        or not isinstance(evaluated_at, datetime)
+    ):
+        raise ReturnWindowsGoldRejected("RETURN_WINDOW_STORED_BUILD_TYPE_INVALID")
+    policy_values = cast(dict[str, int], policy_doc)
     rebuilt = publish_return_windows_gold(
-        conn, symbol=str(stored["symbol"]), instrument_token=int(stored["instrument_token"]),
-        policy=ReturnWindowPolicy(**stored["policy"]),
-        as_of=stored["as_of"], evaluated_at=stored["evaluated_at"],
-        actor_id=actor_id, code_revision=code_revision, _persist=False,
+        conn,
+        symbol=symbol,
+        instrument_token=instrument_token,
+        policy=ReturnWindowPolicy(**policy_values),
+        as_of=as_of,
+        evaluated_at=evaluated_at,
+        actor_id=actor_id,
+        code_revision=code_revision,
+        _persist=False,
     )
     if (
         rebuilt["build_id"] != build_id
