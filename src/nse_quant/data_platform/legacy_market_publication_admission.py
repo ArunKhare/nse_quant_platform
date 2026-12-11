@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
-from nse_quant.data_platform import legacy_market_publication as publication
+from nse_quant.data_platform import legacy_publication_replay as publication
 from nse_quant.data_platform.publication_admission import (
     ARCHIVED_RESEARCH,
     AdmissionRequest,
@@ -43,7 +43,7 @@ class LegacyResearchAdmission:
     replay_authenticity_asserted: bool = False
 
 
-def _summary(evidence: publication.LegacyResearchPublication) -> dict[str, object]:
+def _summary(evidence: Any) -> dict[str, object]:
     return dict(
         publication_id=evidence.publication_id,
         recording_fingerprint=evidence.recording_fingerprint,
@@ -98,7 +98,7 @@ def _evaluate(frozen: str) -> LegacyResearchAdmission:
             type(source) is not dict
             or set(source) != fields
             or any(
-                not publication.bundle.gold.pin(source[k])
+                not publication.pin(source[k])
                 for k in ("publication_id", "recording_fingerprint", "bundle_id", "gold_build_id")
             )
             or source["publication_id"]
@@ -173,7 +173,11 @@ def assess_legacy_publication_use(
     args = dict(
         publication_id=publication_id, expected_recording_fingerprint=expected_recording_fingerprint
     )
-    first = publication.read_legacy_research_publication(conn, **args)
+    try:
+        from nse_quant.data_platform import legacy_market_publication as source
+    except ImportError:
+        publication.publication_source_unavailable()
+    first = source.read_legacy_research_publication(conn, **args)
     frozen = publication._canonical(
         dict(
             definition=publication._hash(DEFINITION),
@@ -181,7 +185,7 @@ def assess_legacy_publication_use(
             source=_summary(first),
         )
     )
-    if first != publication.read_legacy_research_publication(conn, **args):
+    if first != source.read_legacy_research_publication(conn, **args):
         raise ValueError("LEGACY_ADMISSION_PUBLICATION_DRIFT")
     return _evaluate(frozen)
 
@@ -204,8 +208,8 @@ def replay_legacy_admission(raw: bytes, *, expected_receipt_id: str) -> LegacyRe
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_BYTES:
         raise ValueError("LEGACY_ADMISSION_RECEIPT_BYTE_BOUND")
     if (
-        not publication.bundle.gold.pin(expected_receipt_id)
-        or publication.bundle.gold.sha(raw) != expected_receipt_id
+        not publication.pin(expected_receipt_id)
+        or publication.sha_bytes(raw) != expected_receipt_id
     ):
         raise ValueError("LEGACY_ADMISSION_RECEIPT_CHECKSUM")
     try:
