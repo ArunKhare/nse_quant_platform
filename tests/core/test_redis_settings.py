@@ -40,3 +40,11 @@ def test_redis_nested_environment_overrides_are_typed(monkeypatch: pytest.Monkey
     assert settings.redis.enabled is True
     assert settings.redis.health_max_age_seconds == 60.0
     assert settings.redis_url == "redis://127.0.0.1:6379/0"
+
+
+def test_enabling_redis_requires_a_connection_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REDIS__ENABLED", "true")
+    monkeypatch.delenv("REDIS_URL", raising=False)
+
+    with pytest.raises(ValidationError, match="redis_enabled_requires_REDIS_URL"):
+        Settings(_env_file=None)
