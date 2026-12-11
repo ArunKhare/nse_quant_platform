@@ -484,6 +484,8 @@ def _read_recording_bytes_unchecked(
                 "batch_events": batch_events,
                 "event_ids": {item[0] for item in batch_events},
                 "batch_committed_at": _aware(batch[8]),
+                "artifact_sha256": _sha(bytes(artifacts[0][0])),
+                "artifact_first_job_id": artifacts[0][1],
                 "artifact_recorded_at": _aware(artifacts[0][2]),
                 "child_running_at": _aware(child_history[1][2]),
                 "child_succeeded_at": _aware(child_history[2][2]),
@@ -541,9 +543,9 @@ def _read_recording_bytes_unchecked(
         "batch_events": [(item[0], item[1], item[2]) for item in batch_events],
         "artifact": [
             batch[1],
-            _sha(bytes(artifacts[0][0])),
-            artifacts[0][1],
-            _aware(artifacts[0][2]).isoformat(),
+            segment_entry["artifact_sha256"],
+            segment_entry["artifact_first_job_id"],
+            artifact_recorded_at.isoformat(),
         ],
     }
     return _sha(_canonical(metadata)), payload
