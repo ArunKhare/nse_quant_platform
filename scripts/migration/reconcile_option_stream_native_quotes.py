@@ -19,6 +19,7 @@ import duckdb
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     SOURCE as NATIVE_SOURCE,
+    NativeBronzeRejected,
     read_recording_owner,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import VERSION as NATIVE_FORMAT
@@ -254,7 +255,7 @@ def _read_legacy(path: Path) -> tuple[dict[tuple[str, str, str, str], dict[str, 
 
 def _read_native(
     conn: duckdb.DuckDBPyConnection,
-) -> dict[tuple[str, str, str, str], dict[str, Any]]:
+) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], list[dict[str, str]]]:
     rows = conn.execute(
         """
         SELECT capture_event_id, envelope_hash, payload_hash,
@@ -266,18 +267,32 @@ def _read_native(
         [NATIVE_SOURCE, NATIVE_FORMAT],
     ).fetchall()
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    recording_errors: list[dict[str, str]] = []
     for event_id, envelope_hash, snapshot_id, session_id, payload_value in rows:
         provisional = json.loads(bytes(payload_value))
         source_label = provisional.get("source_label")
         if not isinstance(source_label, str):
             raise ValueError("NATIVE_OPTION_CHAIN_SOURCE_LABEL_MISSING")
-        _fingerprint, verified_payload = read_recording_owner(
-            conn,
-            source_label=source_label,
-            snapshot_id=str(snapshot_id),
-            capture_event_id=str(event_id),
-            envelope_hash=str(envelope_hash),
-        )
+        try:
+            _fingerprint, verified_payload = read_recording_owner(
+                conn,
+                source_label=source_label,
+                snapshot_id=str(snapshot_id),
+                capture_event_id=str(event_id),
+                envelope_hash=str(envelope_hash),
+            )
+        except NativeBronzeRejected as exc:
+            # Never bypass native lineage verification. Preserve the rejected
+            # event as explicit failed evidence and continue auditing peers.
+            recording_errors.append(
+                {
+                    "session": str(session_id),
+                    "capture_event_id": str(event_id),
+                    "envelope_hash": str(envelope_hash),
+                    "reason": str(exc),
+                }
+            )
+            continue
         document = json.loads(verified_payload)
         snapshot = document.get("snapshot")
         if not isinstance(snapshot, dict):
@@ -291,7 +306,7 @@ def _read_native(
             "snapshot_id": str(snapshot_id),
             "document": document,
         }
-    return inventory
+    return inventory, recording_errors
 
 
 def _verify_migration_receipt(
@@ -356,7 +371,7 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"UNIFIED_MEDALLION_DB_NOT_FOUND:{owner_path}")
     with duckdb.connect(str(owner_path), read_only=True) as owner:
         BronzeEventStore(owner).verify_target()
-        native_inventory = _read_native(owner)
+        native_inventory, native_recording_errors = _read_native(owner)
         matched = sorted(set(legacy_inventory) & set(native_inventory))
         missing_native = sorted(set(legacy_inventory) - set(native_inventory))
         native_only = sorted(set(native_inventory) - set(legacy_inventory))
@@ -386,6 +401,7 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
         and not missing_native
         and not native_only
         and not migration_errors
+        and not native_recording_errors
         and not mismatches
     )
     report: dict[str, Any] = {
@@ -407,6 +423,7 @@ def reconcile(source_path: Path, owner_path: Path) -> dict[str, Any]:
         "historical_legacy_events_excluded": historical_count,
         "derived_fields_excluded_from_provider_parity": ["iv", "delta", "gamma", "vega", "theta", "quote_status"],
         "migration_receipt_errors": migration_errors,
+        "native_recording_errors": native_recording_errors,
         "quote_field_mismatches": mismatches,
         "sidecar_retirement_authorized": False,
         "producer_cutover_authorized": False,
