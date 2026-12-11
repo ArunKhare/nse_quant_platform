@@ -22,8 +22,8 @@ runtime:
 # Keep disabled until the same 43-character URL-safe token is configured in
 # both kite_stream and run_paper_loop via DECISION_EVENT_TRANSPORT__TOKEN.
 redis:
-  # Telemetry only. Requires REDIS_URL in the process environment or .env.
-  enabled: false
+  # Active only when REDIS_URL is supplied; set false to disable telemetry.
+  enabled: true
   heartbeat_ttl_seconds: 90
   heartbeat_ttl_multiplier: 3
   connect_timeout_seconds: 1.0
