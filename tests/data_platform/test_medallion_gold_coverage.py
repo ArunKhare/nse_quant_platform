@@ -21,7 +21,7 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
         actor="gold-coverage-test",
         code_revision="a" * 40,
         warmup_settings=SimpleNamespace(
-            enabled=True,
+            enabled=False,
             instruments=[SimpleNamespace(symbol="NIFTY", instrument_token=256265)],
             policies=[SimpleNamespace(analytics_family="multi_timeframe_trend", timeframe="15m")],
         ),
