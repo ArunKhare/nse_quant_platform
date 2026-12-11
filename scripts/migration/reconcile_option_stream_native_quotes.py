@@ -12,6 +12,7 @@ import hashlib
 import json
 import sys
 from datetime import UTC, date, datetime
+from time import perf_counter
 from pathlib import Path
 from typing import Any
 
@@ -182,7 +183,9 @@ def _read_legacy(
     *,
     duckdb_threads: int,
     duckdb_memory_limit: str,
+    metrics: dict[str, float | int] | None = None,
 ) -> tuple[dict[tuple[str, str, str, str], dict[str, Any]], int]:
+    read_started = perf_counter()
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError(f"OPTION_STREAM_SOURCE_BRONZE_NOT_FOUND:{path}")
     try:
@@ -200,6 +203,7 @@ def _read_legacy(
         conn.execute(f"SET memory_limit = '{duckdb_memory_limit}'")
         conn.execute("BEGIN TRANSACTION")
         BronzeEventStore(conn).verify_target()
+        scan_started = perf_counter()
         rows = conn.execute(
             """
             SELECT e.capture_event_id, e.envelope_hash, e.payload_hash,
@@ -215,6 +219,9 @@ def _read_legacy(
             """,
             [LEGACY_SOURCE, LEGACY_FORMAT, HISTORICAL_SOURCE, HISTORICAL_FORMAT],
         ).fetchall()
+        scan_seconds = perf_counter() - scan_started
+        payload_verification_started = perf_counter()
+        live_verified_count = 0
         for row in rows:
             (
                 event_id, envelope_hash, snapshot_id, session_id, payload_value,
@@ -260,7 +267,20 @@ def _read_legacy(
                 "source_batch_committed_at": source_batch_committed_at,
                 "document": document,
             }
+            live_verified_count += 1
+        payload_verification_seconds = perf_counter() - payload_verification_started
         conn.execute("COMMIT")
+    if metrics is not None:
+        metrics.update(
+            {
+                "rows_scanned": len(rows),
+                "live_recordings_verified": live_verified_count,
+                "historical_recordings_excluded": historical_count,
+                "scan_seconds": round(scan_seconds, 6),
+                "payload_verification_seconds": round(payload_verification_seconds, 6),
+                "total_seconds": round(perf_counter() - read_started, 6),
+            }
+        )
     return inventory, historical_count
 
 
@@ -273,6 +293,8 @@ def _read_native(
     list[dict[str, Any]],
     dict[str, int],
 ]:
+    read_started = perf_counter()
+    query_started = perf_counter()
     rows = conn.execute(
         """
         SELECT capture_event_id, envelope_hash, payload_hash,
@@ -283,6 +305,8 @@ def _read_native(
         """,
         [NATIVE_SOURCE, NATIVE_FORMAT],
     ).fetchall()
+    query_seconds = perf_counter() - query_started
+    validation_started = perf_counter()
     inventory: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     recording_errors: dict[tuple[str, str], dict[str, Any]] = {}
     validation_cache: dict[str, Any] = {"sessions": {}, "segments": {}}
@@ -369,6 +393,7 @@ def _read_native(
                 file=sys.stderr,
                 flush=True,
             )
+    cache_stats = validation_cache.get("stats", {})
     stats = {
         "recordings_examined": len(rows),
         "recordings_rejected": sum(item["rejected_count"] for item in recording_errors.values()),
@@ -376,6 +401,13 @@ def _read_native(
         "sessions_rejected": sum("error" in item for item in validation_cache["sessions"].values()),
         "segments_checked": len(validation_cache["segments"]),
         "segments_rejected": sum("error" in item for item in validation_cache["segments"].values()),
+        "session_cache_hits": int(cache_stats.get("session_cache_hits", 0)),
+        "session_cache_misses": int(cache_stats.get("session_cache_misses", 0)),
+        "segment_cache_hits": int(cache_stats.get("segment_cache_hits", 0)),
+        "segment_cache_misses": int(cache_stats.get("segment_cache_misses", 0)),
+        "query_seconds": round(query_seconds, 6),
+        "validation_seconds": round(perf_counter() - validation_started, 6),
+        "total_seconds": round(perf_counter() - read_started, 6),
     }
     return inventory, list(recording_errors.values()), stats
 
@@ -444,15 +476,18 @@ def reconcile(
     duckdb_memory_limit: str = "2GB",
     progress_interval: int = 1_000,
 ) -> dict[str, Any]:
+    total_started = perf_counter()
     effective = MedallionReconciliationSettings(
         duckdb_threads=duckdb_threads,
         duckdb_memory_limit=duckdb_memory_limit,
         progress_interval=progress_interval,
     )
+    legacy_metrics: dict[str, float | int] = {}
     legacy_inventory, historical_count = _read_legacy(
         source_path,
         duckdb_threads=effective.duckdb_threads,
         duckdb_memory_limit=effective.duckdb_memory_limit,
+        metrics=legacy_metrics,
     )
     if owner_path.is_symlink() or not owner_path.is_file():
         raise FileNotFoundError(f"UNIFIED_MEDALLION_DB_NOT_FOUND:{owner_path}")
@@ -465,19 +500,30 @@ def reconcile(
             owner,
             progress_interval=effective.progress_interval,
         )
+        matching_started = perf_counter()
         matched = sorted(set(legacy_inventory) & set(native_inventory))
         missing_native = sorted(set(legacy_inventory) - set(native_inventory))
         native_only = sorted(set(native_inventory) - set(legacy_inventory))
+        matching_seconds = perf_counter() - matching_started
         mismatches: list[dict[str, Any]] = []
         migration_errors: list[dict[str, str]] = []
+        receipt_started = perf_counter()
+        migration_receipts_checked = 0
         for key, legacy in legacy_inventory.items():
             native = native_inventory.get(key)
             if native is None:
                 continue
+            migration_receipts_checked += 1
             try:
                 _verify_migration_receipt(owner, legacy)
             except Exception as exc:  # noqa: BLE001
                 migration_errors.append({"session": key[0], "timestamp": key[1], "reason": str(exc)})
+        receipt_seconds = perf_counter() - receipt_started
+        comparison_started = perf_counter()
+        for key, legacy in legacy_inventory.items():
+            native = native_inventory.get(key)
+            if native is None:
+                continue
             mismatches.extend(
                 {
                     "session": key[0],
@@ -488,6 +534,7 @@ def reconcile(
                 }
                 for item in compare_snapshot_documents(legacy["document"], native["document"])
             )
+        comparison_seconds = perf_counter() - comparison_started
         owner.execute("COMMIT")
 
     complete = (
@@ -499,7 +546,7 @@ def reconcile(
         and not mismatches
     )
     report: dict[str, Any] = {
-        "schema_version": "option-stream-native-quote-reconciliation@4",
+        "schema_version": "option-stream-native-quote-reconciliation@5",
         "generated_at": datetime.now(UTC).isoformat(),
         "status": "PASS" if complete else "FAIL",
         "legacy_live_snapshot_count": len(legacy_inventory),
@@ -519,6 +566,25 @@ def reconcile(
         "migration_receipt_errors": migration_errors,
         "native_recording_errors": native_recording_errors,
         "native_recording_validation": native_validation_stats,
+        "reconciliation_counts": {
+            "legacy_rows_scanned": int(legacy_metrics.get("rows_scanned", 0)),
+            "legacy_live_recordings_verified": int(legacy_metrics.get("live_recordings_verified", 0)),
+            "migration_receipts_checked": migration_receipts_checked,
+            "quote_comparisons_completed": len(matched),
+            "quote_field_mismatches": len(mismatches),
+        },
+        "reconciliation_timings_seconds": {
+            "legacy_scan": float(legacy_metrics.get("scan_seconds", 0.0)),
+            "legacy_payload_verification": float(legacy_metrics.get("payload_verification_seconds", 0.0)),
+            "legacy_total": float(legacy_metrics.get("total_seconds", 0.0)),
+            "native_query": float(native_validation_stats.get("query_seconds", 0.0)),
+            "native_validation": float(native_validation_stats.get("validation_seconds", 0.0)),
+            "native_total": float(native_validation_stats.get("total_seconds", 0.0)),
+            "inventory_matching": round(matching_seconds, 6),
+            "migration_receipt_verification": round(receipt_seconds, 6),
+            "quote_comparison": round(comparison_seconds, 6),
+            "total": round(perf_counter() - total_started, 6),
+        },
         "reconciliation_resources": {
             "duckdb_threads": effective.duckdb_threads,
             "duckdb_memory_limit": effective.duckdb_memory_limit,
