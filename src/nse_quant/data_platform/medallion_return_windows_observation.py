@@ -275,10 +275,34 @@ def replay_return_windows_gold_observation(
         type(observation_doc) is not dict
         or set(observation_doc) != _OBSERVATION_FIELDS
         or observation_doc["build_id"] != doc["build_id"]
+        or observation_doc["version"] != "medallion-return-windows-gold@1"
+        or not isinstance(observation_doc["symbol"], str)
+        or not observation_doc["symbol"]
+        or type(observation_doc["instrument_token"]) is not int
+        or observation_doc["instrument_token"] <= 0
+        or type(observation_doc["policy"]) is not dict
+        or type(observation_doc["payload"]) is not dict
+        or not _pin(observation_doc["source_manifest_sha256"])
+        or not _pin(observation_doc["payload_sha256"])
+        or _sha(_canonical(observation_doc["payload"])) != observation_doc["payload_sha256"]
+        or type(observation_doc["source_row_count"]) is not int
+        or observation_doc["source_row_count"] <= 0
+        or not isinstance(observation_doc["job_id"], str)
+        or not observation_doc["job_id"]
         or observation_doc["decision_eligibility_asserted"] is not False
+        or observation_doc["payload"].get("version") != observation_doc["version"]
+        or observation_doc["payload"].get("source_manifest_sha256")
+        != observation_doc["source_manifest_sha256"]
+        or observation_doc["payload"].get("publication_asserted") is not False
+        or observation_doc["payload"].get("decision_eligibility_asserted") is not False
         or _canonical(observation_doc) != observation
     ):
         raise ReturnWindowsObservationRejected("OBSERVATION_COMPLETE_BYTES_INVALID")
+    try:
+        for key in ("as_of", "evaluated_at", "knowledge_cutoff", "published_at"):
+            _instant(datetime.fromisoformat(observation_doc[key]))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ReturnWindowsObservationRejected("OBSERVATION_COMPLETE_BYTES_INVALID") from None
     body = {key: value for key, value in doc.items() if key != "recording_id"}
     if _sha(_canonical(body)) != doc["recording_id"]:
         raise ReturnWindowsObservationRejected("OBSERVATION_RECORDING_ID_MISMATCH")
