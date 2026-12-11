@@ -161,16 +161,19 @@ def _build_content(
             recorded_at, source_job_id, source_payload, opened, high, low, close, volume,
         ) = row
         if (
-            any(not _pin(value) for value in (source_id, revision_id, event_id, envelope_hash, payload_hash))
+            any(
+                not _pin(value)
+                for value in (source_id, revision_id, event_id, envelope_hash, payload_hash)
+            )
             or not isinstance(capture_session_id, str) or not capture_session_id
             or not isinstance(source_record_id, str) or not source_record_id
             or not isinstance(source_name, str) or not source_name
             or not isinstance(source_job_id, str) or not source_job_id
             or not isinstance(source_payload, (bytes, bytearray))
             or _sha(bytes(source_payload)) != payload_hash
-            or not isinstance(candle_ts, datetime) or candle_ts.tzinfo is None
-            or not isinstance(received_at, datetime) or received_at.tzinfo is None
-            or not isinstance(recorded_at, datetime) or recorded_at.tzinfo is None
+            or not isinstance(candle_ts, datetime) or candle_ts.utcoffset() is None
+            or not isinstance(received_at, datetime) or received_at.utcoffset() is None
+            or not isinstance(recorded_at, datetime) or recorded_at.utcoffset() is None
             or type(volume) is not int or volume < 0
         ):
             raise ReturnWindowsGoldRejected("RETURN_WINDOW_SOURCE_LINEAGE_INVALID")
@@ -236,8 +239,12 @@ def _build_content(
             "member_source_observation_ids": [
                 item["source_id"] for item in selected
             ],
-            "sum_squared_simple_returns": _ratio(total) if total is not None and not reasons else None,
-            "mean_squared_simple_returns": _ratio(average) if average is not None and not reasons else None,
+            "sum_squared_simple_returns": (
+                _ratio(total) if total is not None and not reasons else None
+            ),
+            "mean_squared_simple_returns": (
+                _ratio(average) if average is not None and not reasons else None
+            ),
             "authoritative_market_coverage_verified": False,
             "decision_eligibility_asserted": False,
         })
@@ -308,7 +315,8 @@ def publish_return_windows_gold(
             "decision_eligibility_asserted": False,
         }
     existing = conn.execute(
-        'SELECT payload_sha256, source_manifest_sha256 FROM "gold"."return_windows_builds" WHERE build_id=?',
+        'SELECT payload_sha256, source_manifest_sha256 '
+        'FROM "gold"."return_windows_builds" WHERE build_id=?',
         [build_id],
     ).fetchone()
     if existing is not None:
