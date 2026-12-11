@@ -5,6 +5,7 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.data_platform import medallion_native_option_chain_bronze as native_bronze
 from nse_quant.data_platform.medallion_native_option_chain_bronze import NativeBronzeRejected
 from scripts.migration import reconcile_option_stream_native_quotes as reconciliation
 from scripts.migration.reconcile_option_stream_native_quotes import compare_snapshot_documents
@@ -203,6 +204,9 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
     assert seen_caches[0] is not None
     assert seen_caches[0] is seen_caches[1]
     assert stats["recordings_examined"] == 2
+    assert stats["event_rows_preloaded"] == 2
+    assert stats["per_event_event_row_queries_avoided"] == 2
+    assert stats["ambiguous_event_id_count"] == 0
     assert stats["recordings_rejected"] == 2
     assert stats["sessions_checked"] == 0
     assert stats["sessions_rejected"] == 0
@@ -350,3 +354,46 @@ def test_migration_receipt_verification_batches_queries_and_preserves_exact_chec
             "reason": "OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH",
         }
     ]
+
+
+
+def test_native_recording_verifier_uses_preloaded_event_row_without_query() -> None:
+    class NoQueryConnection:
+        def execute(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise AssertionError("preloaded event verification must not query event_variants")
+
+    capture_event_id = "a" * 64
+    snapshot_id = "b" * 64
+    envelope_hash = "c" * 64
+    event_row: tuple[Any, ...] = (
+        capture_event_id,
+        "d" * 64,
+        1,
+        reconciliation.NATIVE_SOURCE,
+        "session-001",
+        "record-001",
+        "2026-12-11T10:00:00",
+        "2026-12-11T10:00:00",
+        "2026-12-11T10:00:00",
+        b"{}",
+        snapshot_id,
+        reconciliation.NATIVE_FORMAT,
+        "live_provider",
+        "{}",
+        "batch-001",
+        "job-001",
+    )
+
+    try:
+        native_bronze._read_recording_bytes_unchecked(
+            NoQueryConnection(),
+            source_label="kite_live_option_chain:session-001:2026-12-11T10:00:00+00:00:2026-12-17",
+            snapshot_id=snapshot_id,
+            capture_event_id=capture_event_id,
+            envelope_hash=envelope_hash,
+            event_row=event_row,
+        )
+    except NativeBronzeRejected as exc:
+        assert str(exc) == "NATIVE_BRONZE_EVENT_ENVELOPE_INVALID"
+    else:
+        raise AssertionError("invalid preloaded envelope must be rejected")
