@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from nse_quant.core.settings import get_settings
 from nse_quant.persistence.duckdb_store import DuckDBStore
 from nse_quant.persistence.operational_schema import StoreSchemaRole
 from nse_quant.persistence.store_paths import (
@@ -46,7 +45,6 @@ def open_market_data_store(
         path=path,
         read_only=read_only,
         schema_role=StoreSchemaRole.MARKET_DATA,
-        memory_limit=get_settings().medallion.resources.live.market_data_memory_limit,
     )
 
 
