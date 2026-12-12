@@ -98,7 +98,12 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
         columns = {
             row[1]
             for row in target.execute(
-                "PRAGMA table_info('bronze.option_stream_provider_observations')"
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema='bronze'
+                  AND table_name='option_stream_provider_observations'
+                """
             ).fetchall()
         }
         assert not {"iv", "delta", "gamma", "vega", "theta", "quote_status"}.intersection(columns)
@@ -111,6 +116,12 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
         assert target.execute(
             "SELECT count(*) FROM medallion_audit.nse_quant_option_stream_provider_migrations"
         ).fetchone()[0] == 1
+        assert target.execute(
+            """
+            SELECT contract_version FROM medallion_audit.dataset_contracts
+            WHERE dataset_name='bronze.option_stream_provider_observations'
+            """
+        ).fetchone() == ("1",)
         assert target.execute(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver', 'gold')"
         ).fetchone()[0] == 0
