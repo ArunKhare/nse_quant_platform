@@ -1,16 +1,15 @@
 # Option Stream Medallion Migration
 
-> **Current-state reconciliation — 2026-12-11**  
-> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
-> The unified Medallion owner now validates and migrates live and historical enriched option-stream source events into Bronze only. It no longer initializes or builds the legacy option-stream Silver/Gold projections. Exact payload, event/envelope identity, source audit and migration receipt lineage are retained. Native option-chain Silver and immutable Research Gold Black-76 are the supported analytical path.  
+> **Current-state reconciliation — 2026-12-12**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`. The enriched `kite_live_option_stream:` producer has been removed from the active Kite runtime, and the unified Medallion owner no longer discovers or imports the enriched option-stream Bronze sidecar. Historical reconciliation/backfill of that enriched lineage is explicitly waived; existing sidecar and legacy Silver/Gold files are archival and are not deleted by repository changes.  
 >  
-> The decision-context option-chain resolver now accepts only native Research Gold artifacts; the legacy feature-set and per-expiry cohort fallback has been removed. The enriched `kite_live_option_stream:` producer remains active as a bounded compatibility capture path pending raw-field reconciliation against native option-chain Bronze and explicit source-writer cutover acceptance. The standalone option-stream Silver/Gold worker remains rollback/diagnostic code only and must not be run as a production worker.  
+> Native provider option-chain capture, raw capture journals and captured RV lineage remain preserved. Native option-chain Silver and immutable Research Gold Black-76 are the supported analytical path; derived IV/Greeks, features and regimes are recalculated through Medallion rather than migrated from enriched legacy outputs. The standalone option-stream Silver/Gold worker and historical enriched import utilities are not production runtime components.  
 >  
 > The checked-in `config/settings.yaml` sets `medallion.warmup.enabled: false`. The MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent of warmup evaluation. HAR-RV Gold requires its separate realized-volatility policy, which is not configured. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
 >  
 > The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized. Local Windows focused tests, Ruff, mypy, full pytest and `git diff --check` for the latest Bronze-only tranche remain pending.
 
-**Status (2026-12-11):** The owner Bronze-only handoff, historical-import replay behavior, regression tests and documentation are implemented. Existing sidecar/source data and existing unified legacy tables are not deleted or modified. Operator QA, backup/restore acceptance, native raw-field reconciliation and producer/sidecar cutover acceptance remain pending. See `docs/MD02_COMPLETION_TRANCHE.md`.  
+**Status (2026-12-12):** The enriched producer and automatic sidecar import are retired; operator-confirmed QA passed for the retirement and the native surface envelope-validation correction. No enriched historical reconciliation/backfill is required. Native capture, captured RV, native IV30 and reference-data lineages remain governed separately. Existing sidecar/source files are not deleted or modified. See `docs/MD02_COMPLETION_TRANCHE.md`.  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
