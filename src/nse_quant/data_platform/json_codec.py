@@ -53,7 +53,8 @@ def canonical_hash_bytes(
         separators=(",", ":"),
         ensure_ascii=ensure_ascii,
         allow_nan=False,
-    ).encode("utf-8")
+     ).encode("utf-8")
+
 
 def dumps_str_legacy(
     obj: Any,
