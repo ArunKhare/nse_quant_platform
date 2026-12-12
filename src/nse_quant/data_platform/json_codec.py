@@ -55,8 +55,6 @@ def canonical_hash_bytes(
         allow_nan=False,
     ).encode("utf-8")
 
-
-
 def dumps_str_legacy(
     obj: Any,
     *,
