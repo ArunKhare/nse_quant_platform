@@ -241,6 +241,9 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         "source_payload_sha256": source_payload_hash,
     }
     payload = _canonical(payload_document)
+    provider_event_id_value = provider_payload.get("provider_event_id")
+    if provider_event_id_value is not None and not isinstance(provider_event_id_value, (str, int)):
+        raise ValueError("OPTION_STREAM_PROVIDER_EVENT_ID_INVALID")
     event = BronzeEvent(
         source=SOURCE_NAME,
         capture_session_id=run_id,
@@ -250,7 +253,9 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         payload_format=PAYLOAD_FORMAT,
         origin_kind="historical_import",
         exchange_ts=exchange_ts,
-        provider_event_id=None,
+        provider_event_id=(
+            str(provider_event_id_value) if provider_event_id_value is not None else None
+        ),
         instrument_ref=instrument_ref,
     )
     projection = {
