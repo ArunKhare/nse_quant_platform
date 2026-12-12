@@ -14,7 +14,9 @@ from nse_quant.data_platform.nse_quant_option_stream_provider_migration import (
 )
 
 
-def _source_db(path: Path, *, include_derived_in_payload: bool = False) -> None:
+def _source_db(
+    path: Path, *, include_derived_in_payload: bool = False, empty_payload: bool = False
+) -> None:
     conn = duckdb.connect(str(path))
     try:
         conn.execute("""
@@ -41,6 +43,8 @@ def _source_db(path: Path, *, include_derived_in_payload: bool = False) -> None:
         }
         if include_derived_in_payload:
             payload["delta"] = 0.5
+        if empty_payload:
+            payload = {}
         conn.execute(
             """
             INSERT INTO option_stream VALUES (
@@ -139,3 +143,38 @@ def test_provider_migration_rejects_derived_fields_embedded_in_payload(tmp_path:
         end_date=date(2026, 11, 18),
     )
     assert inventory == {"source_rows": 1, "eligible_provider_rows": 0, "invalid_rows": 1}
+
+
+def test_provider_migration_retains_rows_with_empty_tick_payload(tmp_path: Path) -> None:
+    source_path = tmp_path / "nse_quant_empty_tick.duckdb"
+    _source_db(source_path, empty_payload=True)
+    inventory = inspect_source(
+        source_path,
+        underlying="NIFTY",
+        start_date=date(2026, 11, 18),
+        end_date=date(2026, 11, 18),
+    )
+    assert inventory == {"source_rows": 1, "eligible_provider_rows": 1, "invalid_rows": 0}
+
+    target = _target()
+    try:
+        result = migrate_source(
+            target,
+            source_path,
+            underlying="NIFTY",
+            start_date=date(2026, 11, 18),
+            end_date=date(2026, 11, 18),
+            actor_id="test-migration",
+            code_revision="a" * 40,
+            batch_size=10,
+        )
+        assert result["bronze_migrated"] == 1
+        row = target.execute(
+            """
+            SELECT received_at_basis, provider_payload_json, ltp, bid, ask, volume, oi
+            FROM bronze.option_stream_provider_observations
+            """
+        ).fetchone()
+        assert row == ("legacy_snapshot_ts_fallback", "{}", 101.5, 101.0, 102.0, 1000, 5000)
+    finally:
+        target.close()
