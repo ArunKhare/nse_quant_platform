@@ -337,6 +337,8 @@ schedule. Do not insert schedule rows for ineligible instruments.
 
 - `docs/architecture/medallion-implementation.md` — layer and native IV30 store implementation details.
 - `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` — option-stream/native-chain migration, legacy market-state publication and source reconciliation gates.
+- `docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md` — completed one-off NIFTY historical enriched Bronze import evidence and limitations.
+- `docs/NATIVE_OPTION_CHAIN_SILVER_VALIDATION.md` — native option-chain Silver reconciliation queries and acceptance boundary.
 - `docs/MARKET_DATA_MIGRATION_PLAN.md` — complete source inventory, migration and retirement acceptance.
 - `docs/MD01_OPERATIONAL_ACCEPTANCE.md` — capture/owner backup and restore acceptance.
 - `docs/OPERATIONS.md` — operator-facing stream status file.
