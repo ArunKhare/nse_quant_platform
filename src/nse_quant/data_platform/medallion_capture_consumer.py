@@ -5590,7 +5590,7 @@ def configured_consumer(
     if resource_profile == "historical":
         duckdb_memory_limit = settings.resources.historical.target_memory_limit
     else:
-        duckdb_memory_limit = settings.resources.live.memory_limit
+        duckdb_memory_limit = settings.resources.live.medallion_memory_limit
     historical_source_memory_limit = settings.resources.historical.source_memory_limit
     if not settings.enabled or not settings.bronze.enabled or not settings.silver.enabled:
         raise RuntimeError("Medallion, Bronze, and Silver must be enabled for the store owner")
