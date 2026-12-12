@@ -1022,15 +1022,26 @@ class MedallionHistoricalResourceSettings(StrictSettingsModel):
 
 
 class MedallionLiveResourceSettings(StrictSettingsModel):
-    """Reserved DuckDB budget for live Medallion owner work."""
+    """Aggregate live DuckDB budget split across the market-data and Medallion stores."""
 
     memory_limit: str = "4GB"
+    market_data_memory_limit: str = "2GB"
+    medallion_memory_limit: str = "2GB"
 
-    @field_validator("memory_limit")
+    @field_validator("memory_limit", "market_data_memory_limit", "medallion_memory_limit")
     @classmethod
-    def validate_memory_limit(cls, value: str) -> str:
+    def validate_memory_limits(cls, value: str) -> str:
         _memory_limit_bytes(value)
         return value
+
+    @model_validator(mode="after")
+    def validate_connection_split(self) -> Self:
+        allocated = _memory_limit_bytes(self.market_data_memory_limit) + _memory_limit_bytes(
+            self.medallion_memory_limit
+        )
+        if allocated > _memory_limit_bytes(self.memory_limit):
+            raise ValueError("Live market-data plus Medallion allocations exceed the aggregate live budget")
+        return self
 
 
 class MedallionResourceSettings(StrictSettingsModel):
