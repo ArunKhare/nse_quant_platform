@@ -987,9 +987,82 @@ class NativeSurfaceReferenceSettings(StrictSettingsModel):
             raise ValueError("medallion.native_surface underlyings must be unique uppercase symbols")
         return values
 
+def _memory_limit_bytes(value: str) -> int:
+    match = re.fullmatch(r"([1-9][0-9]*)(MB|GB)", value)
+    if match is None:
+        raise ValueError("Medallion memory limits must use a positive integer MB or GB value")
+    amount = int(match.group(1))
+    return amount * (1024**2 if match.group(2) == "MB" else 1024**3)
+
+
+class MedallionHistoricalResourceSettings(StrictSettingsModel):
+    """Aggregate historical DuckDB budget, split across source and target connections."""
+
+    memory_limit: str = "12GB"
+    source_memory_limit: str = "2GB"
+
+    @field_validator("memory_limit", "source_memory_limit")
+    @classmethod
+    def validate_memory_limits(cls, value: str) -> str:
+        _memory_limit_bytes(value)
+        return value
+
+    @model_validator(mode="after")
+    def validate_connection_split(self) -> Self:
+        if _memory_limit_bytes(self.source_memory_limit) >= _memory_limit_bytes(self.memory_limit):
+            raise ValueError("Historical source memory must be smaller than the aggregate historical budget")
+        return self
+
+    @property
+    def target_memory_limit(self) -> str:
+        target_bytes = _memory_limit_bytes(self.memory_limit) - _memory_limit_bytes(self.source_memory_limit)
+        if target_bytes % (1024**3) == 0:
+            return f"{target_bytes // (1024**3)}GB"
+        return f"{target_bytes // (1024**2)}MB"
+
+
+class MedallionLiveResourceSettings(StrictSettingsModel):
+    """Reserved DuckDB budget for live Medallion owner work."""
+
+    memory_limit: str = "4GB"
+
+    @field_validator("memory_limit")
+    @classmethod
+    def validate_memory_limit(cls, value: str) -> str:
+        _memory_limit_bytes(value)
+        return value
+
+
+class MedallionResourceSettings(StrictSettingsModel):
+    """Machine-level DuckDB budget shared by historical and live workloads."""
+
+    machine_budget_limit: str = "16GB"
+    historical: MedallionHistoricalResourceSettings = Field(
+        default_factory=MedallionHistoricalResourceSettings
+    )
+    live: MedallionLiveResourceSettings = Field(default_factory=MedallionLiveResourceSettings)
+
+    @field_validator("machine_budget_limit")
+    @classmethod
+    def validate_machine_budget(cls, value: str) -> str:
+        _memory_limit_bytes(value)
+        return value
+
+    @model_validator(mode="after")
+    def validate_aggregate_budget(self) -> Self:
+        allocated = (
+            _memory_limit_bytes(self.historical.memory_limit)
+            + _memory_limit_bytes(self.live.memory_limit)
+        )
+        if allocated > _memory_limit_bytes(self.machine_budget_limit):
+            raise ValueError("Historical plus live DuckDB budgets exceed medallion.resources.machine_budget_limit")
+        return self
+
+
 class MedallionSettings(StrictSettingsModel):
     enabled: bool = True
     root_path: Path = Path("data/medallion")
+    resources: MedallionResourceSettings = Field(default_factory=MedallionResourceSettings)
     ingestion: MedallionIngestionSettings = Field(default_factory=MedallionIngestionSettings)
     bronze: MedallionBronzeSettings = Field(default_factory=MedallionBronzeSettings)
     silver: MedallionSilverSettings = Field(default_factory=MedallionSilverSettings)
