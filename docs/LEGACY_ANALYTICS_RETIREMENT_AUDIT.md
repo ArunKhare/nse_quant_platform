@@ -883,3 +883,44 @@ The native surface recording tests exposed `NATIVE_SNAPSHOT_ENVELOPE_MISMATCH` i
 - `test_native_iv30_sidecar_migration_preserves_exact_surface_replay`
 
 This confirms those focused regressions only; it does not assert a full-suite QA run for commits after the previously reported producer-retirement QA.
+
+
+## 21. Retire dormant enriched writer and waived quote-reconciliation utility — 2026-12-12
+
+Following the operator-confirmed retirement of the enriched Kite producer and
+explicit waiver of historical enriched-sidecar reconciliation/backfill, the
+remaining dedicated enriched live Bronze writer module
+`src/nse_quant/data_platform/live_option_stream_bronze.py` was deleted. The
+Kite runtime no longer imports or invokes this writer; native provider
+option-chain capture remains the supported live source path. This removes
+application code only and does not delete any operator-local sidecar, Bronze
+store, legacy Silver/Gold database, journal, manifest or audit record.
+
+The waived enriched-to-native quote reconciliation utility
+`scripts/migration/reconcile_option_stream_native_quotes.py` and its paired
+`tests/migration/test_option_stream_native_quote_reconciliation.py` were also
+retired. The historical comparison was a pre-cutover gate for a migration
+that the operator explicitly waived; it is no longer a required command or
+acceptance criterion and must not be revived as a prerequisite for this
+retirement. Native capture integrity and native Medallion publication remain
+subject to their own source-envelope, journal, audit and analytical tests.
+
+This is not a blanket deletion of all option-stream migration code. The
+provider-only migration adapter from `nse_quant.main.option_stream` is
+separately scoped to provider observation fields and rejects derived IV/Greeks
+in the provider payload; it remains under review as a source-preservation
+adapter. The legacy option-stream history importer, Silver/Gold builders,
+scripted migration helpers and dormant owner import methods also remain to be
+individually classified and removed or retained based on exact callers. No
+legacy derived feature/regime output is promoted as Medallion truth. No live
+order execution or decision-eligibility change is authorized.
+
+Commits:
+- `b9c8799c1b94e7023761d3795d409c16937141bf` — remove dormant enriched live Bronze writer.
+- `ecbab7ba35ea070c672d5904356fc154c3ec1a1c` — remove waived quote reconciliation utility.
+- `078f7a5f35bddc68eb1c0c5644dd482e4c65f39b` — remove paired reconciliation tests.
+
+The operator reported QA passed before this tranche. These deletion commits
+have not been executed through local Ruff, mypy, full pytest or
+`git diff --check` in this environment; rerun those gates on the updated
+checkout before merge.
