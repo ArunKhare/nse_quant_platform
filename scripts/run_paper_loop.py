@@ -7,7 +7,6 @@ the persistent kill switch.
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import tempfile
 import threading
@@ -25,6 +24,7 @@ from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform import medallion_decision_context_relay
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_str_legacy, loads
 from nse_quant.data_platform.medallion_decision_context_cache import (
     MedallionDecisionContextCache,
     warmup_decision_context,
