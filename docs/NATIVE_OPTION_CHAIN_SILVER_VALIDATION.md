@@ -1,9 +1,9 @@
-# Unified Medallion native option-chain Bronze → Silver validation
+# Unified Medallion Bronze → Silver validation
 
 **Working branch:** `chore/legacy-analytics-retirement-20261210`  
-**Scope:** Validate the supported native provider option-chain lineage within the unified Medallion database. This is the next analytical validation after the one-off historical enriched Bronze import; it does not reopen enriched legacy Silver/Gold work.
+**Scope:** Validate the supported provider option-chain lineage within the unified Medallion database. This is the next analytical validation after the one-off historical enriched Bronze import; it does not reopen enriched legacy Silver/Gold work.
 
-**Database boundary:** In this document, “Unified Medallion Bronze → Silver” means the `bronze` and `silver` schemas owned by the unified Medallion database (`data/medallion/medallion.duckdb`). The separate `data/medallion_bronze.duckdb` file is not part of the unified Medallion database and is not an input, attachment, or alternate location for this workflow. Do not point these validation queries at that separate file.
+**Database boundary:** “Unified Medallion Bronze → Silver” refers to the `bronze` and `silver` schemas within the current Unified Medallion database (`data/medallion/medallion.duckdb`). The separate `data/medallion_bronze.duckdb`, `data/medallion_silver.duckdb`, and `data/medallion_gold.duckdb` files belong to the earlier separate-database architecture; they are not components or inputs to the current Unified Medallion workflow.
 
 ## Contract and ownership
 
@@ -16,22 +16,22 @@ kite_stream
   -> bronze.event_variants
   -> silver.native_option_chain_snapshots
   -> silver.native_option_quotes
-  -> immutable audited native surface Silver (silver.s2_surface_variants)
+  -> immutable audited surface Silver (silver.s2_surface_variants)
   -> Research Gold Black-76 artifacts
 ```
 
-The native snapshot codec is `native-option-chain-snapshot@1`. Bronze source is `kite_websocket`, origin is `live_provider`. The owner normalizes only a committed capture session with exactly one matching `medallion_audit.capture_session_receipts.ingestion_job_id` parent receipt. Normalization re-verifies the Bronze payload, snapshot codec, capture/session lineage, recording fingerprint, envelope/payload hashes and capture clock before writing Silver.
+The snapshot codec is `native-option-chain-snapshot@1`. Bronze source is `kite_websocket`, origin is `live_provider`. The owner normalizes only a committed capture session with exactly one matching `medallion_audit.capture_session_receipts.ingestion_job_id` parent receipt. Normalization re-verifies the Bronze payload, snapshot codec, capture/session lineage, recording fingerprint, envelope/payload hashes and capture clock before writing Silver.
 
 Silver v2 contracts:
 - `silver.native_option_chain_snapshots`: one immutable snapshot-level record per captured native snapshot.
 - `silver.native_option_quotes`: one immutable quote-level record per quote, preserving contract identity, quote marks, source clocks and source ordinal.
 - `silver.native_option_chain_session_receipts`: per-session normalization receipt with parent job, lineage hash, source snapshot/quote counts and false publication/eligibility flags.
 
-The normalizer is `medallion.normalize_native_option_chain@2`. The Medallion owner is the only writer. Do not run a second normalizer or open the unified DB writable outside the owner. Exact retries must be idempotent; conflicts fail closed. The historical enriched `bronze.option_stream_provider_observations` table is not an input to this native normalizer.
+The normalizer is `medallion.normalize_native_option_chain@2`. The Medallion owner is the only writer. Do not run a second normalizer or open the unified DB writable outside the owner. Exact retries must be idempotent; conflicts fail closed. The historical enriched `bronze.option_stream_provider_observations` table is not an input to this option-chain normalizer.
 
 ## Harlequin validation sequence
 
-Run these read-only queries against `data/medallion/medallion.duckdb` after the Medallion owner has processed at least one native Kite capture session.
+Run these read-only queries against `data/medallion/medallion.duckdb` after the Medallion owner has processed at least one Kite capture session.
 
 ### 1. Discover committed native sessions and their Silver receipts
 
@@ -219,4 +219,4 @@ Expected command: `medallion.normalize_native_option_chain@2`; parent must equal
 
 A pass requires source/session receipt identity, exact snapshot and quote counts, zero missing or mismatched pins, successful normalization audit, idempotent owner restart, and false publication/eligibility flags. Record the selected session, parent/Silver job IDs, SQL outputs and code revision.
 
-This is not yet native IV30/Research Gold readiness. Next, validate exact-pinned `silver.s2_surface_variants` replay against unified native Bronze and its calendar, matched-forward and rate artifacts; then validate immutable Research Gold Black-76 schedule/artifact lineage and read-only replay. Do not treat the existence of Silver rows as proof of quote completeness, a valid IV30 surface, Gold publication, strategy eligibility or PaperLoop readiness. No live order execution is authorized.
+This is not yet IV30/Research Gold readiness. Next, validate exact-pinned `silver.s2_surface_variants` replay against Unified Medallion Bronze and its calendar, matched-forward and rate artifacts; then validate immutable Research Gold Black-76 schedule/artifact lineage and read-only replay. Do not treat the existence of Silver rows as proof of quote completeness, a valid IV30 surface, Gold publication, strategy eligibility or PaperLoop readiness. No live order execution is authorized.
