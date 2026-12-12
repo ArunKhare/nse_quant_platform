@@ -12,9 +12,6 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.medallion_native_option_chain_bronze import (
-    read_option_chain_snapshot_bronze_owner,
-)
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_option_chain_snapshot_bronze,
 )
@@ -399,9 +396,7 @@ def read_recording_metadata_owner(
     return _object(raw), str(rows[0][2])
 
 
-def replay_medallion_owner(
-    conn: Any, *, observation_id: str, expected_sha256: str
-) -> dict[str, Any]:
+def replay_medallion_owner(conn: Any, *, observation_id: str, expected_sha256: str) -> dict[str, Any]:
     """Replay exact Bronze/Silver evidence without opening a competing connection."""
     if not base.pin(observation_id) or not base.pin(expected_sha256):
         raise ValueError("EXACT_SURFACE_PINS_REQUIRED")
