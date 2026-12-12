@@ -18,6 +18,7 @@ from typing import Any
 
 import duckdb
 
+from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
@@ -49,6 +50,49 @@ def iter_historical_candle_ranges(
         chunk_end = min(cursor + timedelta(days=max_days), end)
         yield cursor, chunk_end
         cursor = chunk_end
+
+
+def _capture_config_hash(
+    *,
+    interval: str,
+    acquisition_config: dict[str, object] | None,
+) -> str:
+    """Fingerprint effective, non-secret acquisition settings in the audit job."""
+    settings = get_settings()
+    chunk_setting = (
+        "historical_day_chunk_days" if interval == "day" else "historical_1m_chunk_days"
+    )
+    effective_config: dict[str, object] = {
+        "historical_request_min_interval_seconds": (
+            settings.market_data.kite.historical_request_min_interval_seconds
+        ),
+        chunk_setting: getattr(settings.market_data.kite, chunk_setting),
+        "max_in_flight_requests": settings.market_data.acquisition.max_in_flight_requests,
+    }
+    if acquisition_config is not None:
+        effective_config.update(acquisition_config)
+    allowed_keys = {
+        "historical_request_min_interval_seconds",
+        "historical_1m_chunk_days",
+        "historical_day_chunk_days",
+        "max_in_flight_requests",
+    }
+    if set(effective_config) - allowed_keys:
+        raise ValueError("HISTORICAL_CANDLE_ACQUISITION_CONFIG_UNSUPPORTED_KEYS")
+    document = {
+        "payload_format": PAYLOAD_FORMAT,
+        "provider": "kite",
+        "interval": interval,
+        "origin_kind": ORIGIN_KIND,
+        "acquisition": effective_config,
+    }
+    canonical = json.dumps(
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def _json_default(value: object) -> str:
@@ -104,6 +148,7 @@ class ProviderCandleCaptureSession:
         actor_id: str,
         code_revision: str,
         interval: str = "1m",
+        acquisition_config: dict[str, object] | None = None,
     ) -> None:
         if interval not in {"1m", "day"}:
             raise ValueError("HISTORICAL_CANDLE_INTERVAL_UNSUPPORTED")
@@ -122,9 +167,7 @@ class ProviderCandleCaptureSession:
         self._audit_conn = duckdb.connect(str(journal.directory / "audit.duckdb"))
         self._ledger = AuditLedger(self._audit_conn)
         self._ledger.initialize()
-        config = hashlib.sha256(
-            (PAYLOAD_FORMAT + f";provider=kite;interval={interval};origin=historical_import").encode()
-        ).hexdigest()
+        config = _capture_config_hash(interval=interval, acquisition_config=acquisition_config)
         self.job_id = self._ledger.plan_job(
             command_name="capture.kite_source_observations@1",
             actor_id=actor_id,
@@ -224,6 +267,7 @@ def capture_provider_candles(
     actor_id: str,
     code_revision: str,
     interval: str = "1m",
+    acquisition_config: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """One-shot wrapper for importing a finite historical candle batch."""
     if not candles:
@@ -234,6 +278,7 @@ def capture_provider_candles(
         actor_id=actor_id,
         code_revision=code_revision,
         interval=interval,
+        acquisition_config=acquisition_config,
     )
     try:
         submitted = session.submit_candles(

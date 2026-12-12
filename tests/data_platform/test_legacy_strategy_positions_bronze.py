@@ -58,7 +58,7 @@ def seed(path):
                 realized_pnl=125.0,
             )
         )
-        table = native.common.name(legacy.conn, "main", codec.TABLE)
+        table = native.common.name(legacy.conn, "main", codec.TABLE, rejected=codec.Rejected)
         legacy.conn.execute(
             f"INSERT INTO {table} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,CAST(? AS JSON))",
             [
@@ -129,7 +129,7 @@ def test_actual_writer_and_native_chain_retain_every_field(tmp_path):
         assert (
             native.revalidate_strategy_positions_source(source, connection, **args(result)) == rows
         )
-        table = native.common.name(source, "main", codec.TABLE)
+        table = native.common.name(source, "main", codec.TABLE, rejected=codec.Rejected)
         originals = source.execute(f"SELECT * FROM {table}").fetchall()
         by_id = {row[0]: row for row in originals}
         for ordinal, raw in enumerate(rows):
@@ -174,16 +174,16 @@ def test_retained_strategy_position_is_not_native_truth(tmp_path):
 def test_original_native_recording_tampering(tmp_path, kind):
     _legacy, bronze, result = record(tmp_path)
     with duckdb.connect(str(bronze)) as connection:
-        variants = native.common.name(connection, "bronze", "event_variants")
+        variants = native.common.name(connection, "bronze", "event_variants", rejected=codec.Rejected)
         if kind == "payload":
             connection.execute(f"UPDATE {variants} SET payload='bad'::BLOB")
         elif kind == "artifact":
-            table = native.common.name(connection, "bronze", "input_artifacts")
+            table = native.common.name(connection, "bronze", "input_artifacts", rejected=codec.Rejected)
             connection.execute(f"UPDATE {table} SET artifact_bytes='bad'::BLOB")
         elif kind == "event-id":
             connection.execute(f"UPDATE {variants} SET capture_event_id=?", ["f" * 64])
         elif kind == "audit":
-            table = native.common.name(connection, "medallion_audit", "job_events")
+            table = native.common.name(connection, "medallion_audit", "job_events", rejected=codec.Rejected)
             connection.execute(f"DELETE FROM {table} WHERE state='SUCCEEDED'")
         else:
             connection.execute(f"UPDATE {variants} SET recorded_at=recorded_at+INTERVAL '1 second'")
@@ -239,7 +239,7 @@ def test_extra_scoped_job_not_hidden(tmp_path):
 def test_retained_native_and_current_legacy_are_distinct(tmp_path):
     legacy, bronze, result = record(tmp_path)
     with duckdb.connect(str(legacy)) as connection:
-        table = native.common.name(connection, "main", codec.TABLE)
+        table = native.common.name(connection, "main", codec.TABLE, rejected=codec.Rejected)
         connection.execute(f"UPDATE {table} SET status='CHANGED'")
     assert len(read(bronze, result)) == 3
     with (
@@ -275,7 +275,7 @@ def test_injected_variant_sql_failure_rolls_back_native_rows(tmp_path):
                 code_revision=REVISION,
             )
         for name in ("event_variants", "input_artifacts", "ingest_batches"):
-            table = native.common.name(b, "bronze", name)
+            table = native.common.name(b, "bronze", name, rejected=codec.Rejected)
             assert b.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
         with pytest.raises(ValueError, match="FIRST_WRITE"):
             native.preserve_strategy_positions(
@@ -315,7 +315,7 @@ def test_final_audit_failure_blocks_original_recording(tmp_path, monkeypatch):
                 code_revision=REVISION,
             )
         monkeypatch.setattr(AuditLedger, "transition", original)
-        table = native.common.name(b, "bronze", "event_variants")
+        table = native.common.name(b, "bronze", "event_variants", rejected=codec.Rejected)
         row = b.execute(f"SELECT capture_event_id,envelope_hash FROM {table}").fetchone()
         assert row is not None
     with (

@@ -1,9 +1,20 @@
 # P1 Architecture Implementation Plan
 
+> **Current-state reconciliation — 2026-12-11**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup evaluator therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. The separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent and continue; they are not gated by the warmup evaluator switch. HAR-RV Gold also has an independent cycle but requires a realized-volatility policy, which is not configured. No realized-volatility warmup policy is configured.  
+>  
+> Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
+>  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+
 **Status:** In progress  
-**Last reconciled:** 2026-12-05  
-**Working branch:** `feat/md03-evidence-calibration`  
-**PR base:** `feat/md02-native-surface-integration`  
+**Last reconciled:** 2026-12-11  
+**Working branch:** `chore/legacy-analytics-retirement-20261210`  
+**Historical PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, approved P1 priority matrix, and migration contracts  
 **Prerequisite:** OP-01–03 and QK-01–03 code-level P0 implementation QA confirmed by user on 2026-11-29. P0 operational acceptance and data migration remain separate gates.
 
@@ -96,9 +107,12 @@ implemented in `analytics_warmup_store.py`.
   timeframe), pins selected sessions with SHA-256 source manifests and can
   persist each timeframe checkpoint through the existing audited CAS store.
   It does not add intervals, calculate/publish Gold, or grant decision
-  eligibility. The adapter is currently an explicit callable; runtime
-  scheduling and governed policy-registry integration are not part of this
-  tranche.
+  eligibility. The Medallion owner now invokes bounded warmup evaluation from
+  its scheduled owner cycle using the governed policy registry and active
+  instrument registry. The checked-in YAML enables four MTF policies; the
+  empirical policy review remains pending, so this configuration conflicts
+  with the documented approval gate. No realized-volatility warmup policy is
+  configured.
 
 Focused acceptance:
 `uv run pytest tests/data_platform/test_analytics_warmup.py tests/data_platform/test_analytics_warmup_store.py tests/data_platform/test_medallion_har_rv_warmup.py tests/data_platform/test_medallion_multi_timeframe_warmup.py -q`

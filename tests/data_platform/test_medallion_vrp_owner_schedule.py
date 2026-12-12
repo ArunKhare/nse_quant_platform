@@ -21,7 +21,7 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
         actor="vrp-test",
         code_revision="a" * 40,
         warmup_settings=SimpleNamespace(
-            enabled=True,
+            enabled=False,
             evaluation_interval_seconds=60,
             max_instruments_per_cycle=5,
             instruments=[SimpleNamespace(symbol="NIFTY", instrument_token=256265)],
@@ -102,7 +102,7 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_vrp_scheduler_uses_exact_surface_and_har_pins_and_skips_unchanged(
+def test_vrp_scheduler_uses_exact_pins_with_warmup_disabled_and_skips_unchanged(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     owner = _owner(tmp_path)

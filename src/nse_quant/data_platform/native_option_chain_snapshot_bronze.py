@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from nse_quant.data_platform import legacy_daily_rv_bronze as common
+from nse_quant.data_platform import legacy_silver_common as common
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.native_option_chain_snapshot import (
@@ -78,13 +78,13 @@ def preserve_option_chain_snapshot(
     if origin_kind not in ORIGIN_KINDS:
         raise Rejected("EXPLICIT_ORIGIN_KIND_REQUIRED")
     scope = scope_id(source_label)
-    if not pin(expected_snapshot_id) or not common._actor(actor_id) or not common._revision(code_revision):
+    if not pin(expected_snapshot_id) or not common.actor(actor_id) or not common.revision(code_revision):
         raise Rejected("REVIEWED_REQUEST_REQUIRED")
-    common._clock(imported_at)
+    common.clock(imported_at)
     store = BronzeEventStore(bronze)
     store.verify_target()
     for table, field, value in (
-        (common.name(bronze, "medallion_audit", "jobs"), "scope_ref", "sha256:" + scope),
+        ("medallion_audit.jobs", "scope_ref", "sha256:" + scope),
         (store.object_name("event_variants"), "capture_session_id", scope),
         (store.object_name("ingest_batches"), "batch_key", scope),
         (store.object_name("input_artifacts"), "artifact_hash", expected_snapshot_id),
@@ -167,8 +167,8 @@ def read_recording_bytes(
     variants = store.object_name("event_variants")
     batches = store.object_name("ingest_batches")
     artifacts = store.object_name("input_artifacts")
-    jobs = common.name(bronze, "medallion_audit", "jobs")
-    events = common.name(bronze, "medallion_audit", "job_events")
+    jobs = "medallion_audit.jobs"
+    events = "medallion_audit.job_events"
     bronze.execute("BEGIN TRANSACTION")
     try:
         rows = bronze.execute(
@@ -208,7 +208,7 @@ def read_recording_bytes(
             or event.envelope_hash != envelope_hash
         ):
             raise Rejected("NATIVE_SNAPSHOT_ENVELOPE_MISMATCH")
-        scoped = common._metadata(
+        scoped = common.metadata(
             bronze,
             "SELECT CASE WHEN length(job_id)<=128 THEN job_id END,"
             "CASE WHEN parent_job_id IS NULL THEN NULL ELSE 'PRESENT' END,"
@@ -219,16 +219,18 @@ def read_recording_bytes(
             f"FROM {jobs} WHERE scope_ref=?",
             ["sha256:" + scope],
             1,
+            transactional=False,
         )
-        history = common._metadata(
+        history = common.metadata(
             bronze,
             "SELECT event_index,CASE WHEN length(state)<=32 THEN state END,recorded_at,"
             "CASE WHEN reason_code IS NULL THEN NULL ELSE 'PRESENT' END "
             f"FROM {events} WHERE job_id=? ORDER BY event_index",
             [row[12]],
             3,
+            transactional=False,
         )
-        batch = common._metadata(
+        batch = common.metadata(
             bronze,
             "SELECT CASE WHEN length(batch_fingerprint)<=64 THEN batch_fingerprint END,"
             "CASE WHEN length(input_file_hash)<=64 THEN input_file_hash END,input_events,"
@@ -237,6 +239,7 @@ def read_recording_bytes(
             f"FROM {batches} WHERE batch_key=?",
             [scope],
             1,
+            transactional=False,
         )
         artifact = bronze.execute(
             "SELECT CASE WHEN octet_length(artifact_bytes)<=1048576 THEN artifact_bytes END,"
@@ -254,8 +257,8 @@ def read_recording_bytes(
         or scoped[0][0] != row[12]
         or scoped[0][1] is not None
         or scoped[0][2] != COMMAND
-        or not common._actor(scoped[0][3])
-        or not common._revision(scoped[0][4])
+        or not common.actor(scoped[0][3])
+        or not common.revision(scoped[0][4])
         or scoped[0][5] != config
         or [(h[0], h[1], h[3]) for h in history] != [(1, "PLANNED", None), (2, "RUNNING", None), (3, "SUCCEEDED", None)]
     ):
@@ -273,7 +276,7 @@ def read_recording_bytes(
     ):
         raise Rejected("ORIGINAL_SNAPSHOT_BATCH_NOT_VERIFIED")
     for at in [row[3], row[4], scoped[0][6], batch[0][8], artifact[0][2], *(h[2] for h in history)]:
-        common._clock(at)
+        common.clock(at)
     metadata = [
         VERSION,
         capture_event_id,
@@ -300,7 +303,7 @@ def read_option_chain_snapshot_bronze(
 ) -> tuple[bytes, ...]:
     if not pin(expected_recording_fingerprint):
         raise Rejected("EXACT_RECORDING_PIN_REQUIRED")
-    common._readonly(bronze)
+    common.readonly(bronze)
     fingerprint, raw = read_recording_bytes(
         bronze,
         source_label=source_label,
@@ -319,7 +322,7 @@ def read_option_chain_snapshot_bronze(
 
 
 def revalidate_option_chain_snapshot_source(payload: bytes, bronze: Any, **pins: Any) -> tuple[bytes, ...]:
-    common._separate(None, bronze)
+    common.separate(None, bronze)
     first = read_option_chain_snapshot_bronze(bronze, **pins)
     for _ in range(2):
         if (

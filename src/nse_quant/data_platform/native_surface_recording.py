@@ -125,7 +125,8 @@ def assemble(
     session_freeze: dict[str, Any] | None = None,
 ) -> bytes:
     """Project reviewed native records; never use caller-supplied premium rows."""
-    base.readonly(bronze)
+    if not owner_connection:
+        base.readonly(bronze)
     if not 1 <= len(snapshots) <= 16 or set(artifacts) != {"calendar", "forward", "rate"}:
         raise ValueError("EXACT_SURFACE_SOURCE_SET_REQUIRED")
     parts = {kind: _artifact(raw, pin, kind) for kind, (raw, pin) in artifacts.items()}
@@ -150,10 +151,15 @@ def assemble(
     identity = None
     expiries = set()
     premiums = []
+    snapshot_reader = (
+        read_option_chain_snapshot_bronze_owner
+        if owner_connection
+        else read_option_chain_snapshot_bronze
+    )
     for pins in ordered:
         if set(pins) != PIN_FIELDS:
             raise ValueError("EXACT_NATIVE_SNAPSHOT_PINS_REQUIRED")
-        for raw in read_option_chain_snapshot_bronze(bronze, **pins):
+        for raw in snapshot_reader(bronze, **pins):
             row = json.loads(raw)["stored_fields"]
             quote = row["quote"]
             inst = quote["instrument"]

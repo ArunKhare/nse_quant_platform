@@ -24,8 +24,9 @@ class NativeSurfaceIV30Provider:
     def __init__(
         self,
         *,
-        bronze_reader: ConnectionFactory,
-        silver_reader: ConnectionFactory,
+        bronze_reader: ConnectionFactory | None = None,
+        silver_reader: ConnectionFactory | None = None,
+        medallion_reader: ConnectionFactory | None = None,
         observation_id: str,
         expected_sha256: str,
         medallion_reader: ConnectionFactory | None = None,

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from nse_quant.market_data.acquisition import ProviderRequestLimiter
 from nse_quant.market_data.india_vix_inputs import KiteIndiaVixProvider, normalize_vix_capture
 
 NOW = datetime(2026, 1, 2, 6, tzinfo=UTC)
@@ -21,7 +22,9 @@ def captured(**changes):
     quote = dict(instrument_token=999, last_price=18.0, timestamp="2026-01-02T11:29:59")
     quote.update(changes)
     kite.quote.return_value = {"NSE:INDIA VIX": quote}
-    provider = KiteIndiaVixProvider(kite, quote_key="NSE:INDIA VIX", tradingsymbol="INDIA VIX", clock=lambda: NOW)
+    provider = KiteIndiaVixProvider(
+        kite, quote_key="NSE:INDIA VIX", tradingsymbol="INDIA VIX", clock=lambda: NOW
+    )
     return provider.capture(), kite
 
 
@@ -79,3 +82,39 @@ def test_ambiguous_index_identity_is_rejected_before_quote_request():
     with pytest.raises(ValueError, match="unique_india_vix"):
         KiteIndiaVixProvider(kite, quote_key=raw.quote_key, tradingsymbol="INDIA VIX").capture()
     kite.quote.assert_not_called()
+
+
+
+def test_india_vix_provider_uses_shared_admission_for_instrument_and_quote_requests():
+    class CountingLimiter(ProviderRequestLimiter):
+        def __init__(self):
+            super().__init__(1)
+            self.entries = 0
+
+        def __enter__(self):
+            self.entries += 1
+            return super().__enter__()
+
+    kite = Mock()
+    kite.instruments.return_value = [
+        dict(exchange="NSE", segment="INDICES", tradingsymbol="INDIA VIX", instrument_token=999)
+    ]
+    kite.quote.return_value = {
+        "NSE:INDIA VIX": {
+            "instrument_token": 999,
+            "last_price": 18.0,
+            "timestamp": "2026-01-02T11:29:59",
+        }
+    }
+    limiter = CountingLimiter()
+    provider = KiteIndiaVixProvider(
+        kite,
+        quote_key="NSE:INDIA VIX",
+        tradingsymbol="INDIA VIX",
+        clock=lambda: NOW,
+        request_limiter=limiter,
+    )
+
+    provider.capture()
+
+    assert limiter.entries == 2

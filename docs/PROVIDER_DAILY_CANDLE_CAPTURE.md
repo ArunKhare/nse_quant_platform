@@ -16,16 +16,27 @@ and audit job. Publication and decision eligibility remain false.
 
 ## Backfill
 
-Run from the repository root after Kite authentication is available and
-Medallion Bronze is enabled:
+For both provider-native intervals, use the shared audited historical capture
+CLI after Kite authentication is available and Medallion Bronze is enabled:
 
 ```powershell
-python scripts/capture_daily_candles.py --symbol NIFTY --from 2023-10-18 --to 2026-12-08
+python scripts/capture_historical_candles.py --symbol NIFTY --intervals 1m --from 2026-10-29 --to 2026-10-31
+python scripts/capture_historical_candles.py --symbol NIFTY --intervals day --from 2023-10-18 --to 2026-12-08
 ```
 
-Use the actual historical range required by the instrument. Kite daily history
-is requested in bounded 90-calendar-day windows. The date bounds are inclusive
-and windows do not overlap. A successful run prints the durable capture session
+Repeat `--symbol` for multiple instruments and pass `--intervals 1m,day`
+to capture both intervals. Naive ISO bounds are interpreted as IST; explicit
+offsets are converted to IST. Each symbol/interval receives its own sealed,
+audited session. The compatibility commands `scripts/backfill_candles.py`
+and `scripts/import_candle.py` now delegate to this path; they no longer
+write `DuckDBStore` or legacy `spot_candles` tables.
+
+Use the actual historical range required by the instrument. The dedicated daily
+job below remains the scheduled rolling refresh; the shared historical CLI is
+used for explicit 1m and daily backfills. Kite daily history is requested in bounded windows using
+`market_data.kite.historical_day_chunk_days` (default 2,000 calendar days).
+The date bounds are inclusive and windows do not overlap. A successful run
+prints the durable capture session
 ID and audit job ID. Keep the journal intact until the Medallion consumer has
 consumed and reconciled it.
 
@@ -58,3 +69,12 @@ receipt and `silver.market_candles_1d` row counts after the job.
 - Do not infer missing volume or open interest; preserve the provider values.
 - Retain all source sessions and revisions during the reconciliation period.
 - This job does not authorize migration, legacy retirement, or live execution.
+
+
+## Acquisition configuration provenance
+
+The capture audit job's `config_hash` includes the effective historical request
+interval, daily chunk limit and shared in-flight request ceiling. The fingerprint
+contains configuration values only; Kite credentials and other secrets are
+excluded. A change to these acquisition controls therefore produces a distinct
+audit configuration identity for subsequent captures.

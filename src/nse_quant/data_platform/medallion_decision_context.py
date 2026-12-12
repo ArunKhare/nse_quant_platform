@@ -1,8 +1,8 @@
 """Atomic point-in-time decision-context publication in the Medallion owner store.
 
 The bundle is a publication/read boundary, not a trading authorization. Every
-member is an exact immutable Gold build, Research Gold artifact, or retained
-legacy option-chain feature revision with independently verified lineage.
+member is an exact immutable Medallion Gold build or native Research Gold
+artifact with independently verified lineage.
 """
 
 from __future__ import annotations
@@ -26,10 +26,6 @@ from nse_quant.data_platform.medallion_multi_timeframe_gold import (
 from nse_quant.data_platform.medallion_multi_timeframe_gold import (
     read_multi_timeframe_gold,
 )
-from nse_quant.data_platform.medallion_option_chain_cohort import (
-    OptionChainCohortRejected,
-    assemble_option_chain_cohort,
-)
 from nse_quant.data_platform.medallion_spot_features_gold import (
     COMMAND as SPOT_FEATURES_COMMAND,
 )
@@ -37,12 +33,6 @@ from nse_quant.data_platform.medallion_spot_features_gold import (
     read_spot_features_gold,
 )
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot
-from nse_quant.data_platform.option_stream_gold import (
-    COMMAND as OPTION_CHAIN_COMMAND,
-)
-from nse_quant.data_platform.option_stream_gold import (
-    VERSION as OPTION_CHAIN_VERSION,
-)
 
 VERSION = "medallion-decision-context@1"
 COMMAND = "medallion.publish_decision_context@1"
@@ -60,7 +50,7 @@ MEMBER_COMMANDS = {
     "har_rv": "medallion.publish_har_rv_gold@2",
     "vrp": "medallion.publish_vrp_gold@1",
     "institutional_regime": "medallion.publish_institutional_regime_gold@1",
-    "option_chain": OPTION_CHAIN_COMMAND,
+    "option_chain": research_gold_black76_store.BUILD_COMMAND,
 }
 
 
@@ -337,135 +327,6 @@ def _verify_research_gold_job(
     normalized = [value.astimezone(UTC) for value in clocks]
     if normalized != sorted(normalized) or any(value > knowledge_cutoff for value in normalized):
         raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_GOLD_AUDIT_CUTOFF_INVALID")
-
-
-def _option_chain_feature_member(
-    conn: Any,
-    *,
-    feature_revision_id: str,
-    symbol: str,
-    market_as_of: datetime,
-    knowledge_cutoff: datetime,
-) -> dict[str, Any]:
-    """Verify one exact per-expiry option-chain Gold revision and its lineage."""
-    if not _pin(feature_revision_id):
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_BUILD_ID_INVALID")
-    rows = conn.execute(
-        """
-        SELECT silver_revision_id, feature_context, feature_context_sha256, recorded_at
-        FROM gold.option_chain_feature_sets
-        WHERE feature_revision_id=? LIMIT 2
-        """,
-        [feature_revision_id],
-    ).fetchall()
-    attempts = conn.execute(
-        """
-        SELECT job_id,recorded_at FROM gold.option_chain_feature_attempts
-        WHERE feature_revision_id=? LIMIT 2
-        """,
-        [feature_revision_id],
-    ).fetchall()
-    observations = conn.execute(
-        """
-        SELECT feature_ordinal,feature_record,recorded_at
-        FROM gold.option_chain_feature_observations
-        WHERE feature_revision_id=? ORDER BY feature_ordinal
-        """,
-        [feature_revision_id],
-    ).fetchall()
-    if len(rows) != 1 or len(attempts) != 1 or len(observations) != 1:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_LINEAGE_INVALID")
-    silver_revision, raw_value, digest, recorded_at = rows[0]
-    raw = bytes(raw_value)
-    if (
-        not _pin(str(silver_revision))
-        or not _pin(str(digest))
-        or _sha(raw) != digest
-        or observations[0][0] != 0
-        or bytes(observations[0][1]) != raw
-    ):
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_INTEGRITY_FAILURE")
-    try:
-        document = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_PAYLOAD_INVALID") from exc
-    if _canonical(document) != raw:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_NONCANONICAL")
-    feature = document.get("feature")
-    bronze = document.get("bronze_pins")
-    if (
-        document.get("version") != OPTION_CHAIN_VERSION
-        or document.get("silver_revision_id") != silver_revision
-        or document.get("silver_audit_verified") is not True
-        or not isinstance(feature, dict)
-        or feature.get("underlying") != symbol
-        or feature.get("quality_status") != "VALID"
-        or feature.get("decision_eligibility_asserted") is not False
-        or not _pin(document.get("silver_context_sha256"))
-        or not isinstance(bronze, dict)
-        or not _pin(bronze.get("recording_fingerprint"))
-        or any(
-            not isinstance(bronze.get(key), str) or not bronze[key]
-            for key in (
-                "snapshot_id",
-                "capture_event_id",
-                "envelope_hash",
-                "recording_fingerprint",
-                "source_label",
-            )
-        )
-        or not str(bronze.get("source_label", "")).startswith("kite_live_option_stream:")
-    ):
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_CONTEXT_INVALID")
-    try:
-        event_time = datetime.fromisoformat(str(feature["ts"]))
-    except (KeyError, TypeError, ValueError) as exc:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_EVENT_TIME_INVALID") from exc
-    event_clock = _clock(event_time, "OPTION_CHAIN_EVENT_TIME")
-    recorded_clock = _clock(recorded_at, "OPTION_CHAIN_RECORDED_AT")
-    attempt_clock = _clock(attempts[0][1], "OPTION_CHAIN_ATTEMPT_AT")
-    observation_clock = _clock(observations[0][2], "OPTION_CHAIN_OBSERVATION_AT")
-    if event_clock > market_as_of or max(recorded_clock, attempt_clock, observation_clock) > knowledge_cutoff:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_OUTSIDE_CUTOFF")
-    feature_context_sha = str(digest)
-    publication_clock = max(recorded_clock, attempt_clock, observation_clock)
-    expected_id = _sha(
-        _canonical(
-            [
-                OPTION_CHAIN_VERSION,
-                silver_revision,
-                document.get("silver_context_sha256"),
-                bronze.get("recording_fingerprint"),
-            ]
-        )
-    )
-    if expected_id != feature_revision_id:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_BUILD_ID_MISMATCH")
-    job_id = attempts[0][0]
-    _verify_job(
-        conn,
-        job_id=job_id,
-        expected_command=OPTION_CHAIN_COMMAND,
-        knowledge_cutoff=knowledge_cutoff,
-        expected_scope=f"sha256:{feature_revision_id}",
-        expected_config_hash=feature_context_sha,
-    )
-    return {
-        "build_id": feature_revision_id,
-        "version": OPTION_CHAIN_VERSION,
-        "payload_sha256": feature_context_sha,
-        "source_manifest_sha256": str(document.get("silver_context_sha256")),
-        "source_pins": {
-            "silver_revision_id": silver_revision,
-            "bronze_pins": bronze,
-        },
-        "payload": document,
-        "job_id": job_id,
-        "market_as_of": event_clock,
-        "knowledge_cutoff": publication_clock,
-        "published_at": publication_clock,
-        "decision_eligibility_asserted": False,
-    }
 
 
 def _native_research_gold_option_chain_member(
@@ -844,94 +705,6 @@ def _native_research_gold_option_chain_member(
     }
 
 
-def build_option_chain_cohort_member(
-    conn: Any,
-    *,
-    symbol: str,
-    market_as_of: datetime,
-    knowledge_cutoff: datetime,
-) -> dict[str, Any]:
-    """Build a point-in-time cohort from every exact expiry revision at one market time."""
-    market = _clock(market_as_of, "OPTION_CHAIN_COHORT_MARKET_AS_OF")
-    knowledge = _clock(knowledge_cutoff, "OPTION_CHAIN_COHORT_KNOWLEDGE_CUTOFF")
-    rows = conn.execute(
-        """
-        SELECT feature_revision_id, feature_context
-        FROM gold.option_chain_feature_sets
-        WHERE recorded_at <= ?
-        ORDER BY recorded_at, feature_revision_id
-        """,
-        [knowledge],
-    ).fetchall()
-    revisions: list[dict[str, Any]] = []
-    members: list[dict[str, Any]] = []
-    for feature_revision_id, raw_context in rows:
-        try:
-            document = json.loads(bytes(raw_context))
-            feature = document.get("feature")
-            if not isinstance(feature, dict) or feature.get("underlying") != symbol:
-                continue
-            event_clock = _clock(feature.get("ts"), "OPTION_CHAIN_COHORT_SOURCE_TS")
-        except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if event_clock != market:
-            continue
-        member = _option_chain_feature_member(
-            conn,
-            feature_revision_id=str(feature_revision_id),
-            symbol=symbol,
-            market_as_of=market,
-            knowledge_cutoff=knowledge,
-        )
-        members.append(member)
-        payload = member["payload"]
-        revisions.append(
-            {
-                "build_id": member["build_id"],
-                "version": member["version"],
-                "payload_sha256": member["payload_sha256"],
-                "source_manifest_sha256": member["source_manifest_sha256"],
-                "job_id": member["job_id"],
-                "market_as_of": member["market_as_of"],
-                "knowledge_cutoff": member["knowledge_cutoff"],
-                "payload": payload,
-                "decision_eligibility_asserted": False,
-            }
-        )
-    if not revisions:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_EMPTY")
-    cohort_knowledge = max(member["published_at"] for member in members)
-    try:
-        cohort = assemble_option_chain_cohort(
-            revisions,
-            underlying=symbol,
-            market_as_of=market,
-            knowledge_cutoff=cohort_knowledge,
-        )
-    except OptionChainCohortRejected as exc:
-        raise DecisionContextRejected(str(exc)) from exc
-    payload = cohort["payload"]
-    source_pins = {
-        "cohort_id": cohort["cohort_id"],
-        "source_feature_revision_ids": sorted(member["build_id"] for member in members),
-        "expiries": payload["expiries"],
-    }
-    published_at = max(member["published_at"] for member in members)
-    return {
-        "build_id": cohort["cohort_id"],
-        "version": payload["version"],
-        "payload_sha256": cohort["payload_sha256"],
-        "source_manifest_sha256": _sha(_canonical(source_pins)),
-        "source_pins": source_pins,
-        "payload": payload,
-        "job_id": "option-chain-cohort:" + cohort["cohort_id"],
-        "market_as_of": market,
-        "knowledge_cutoff": cohort_knowledge,
-        "published_at": published_at,
-        "decision_eligibility_asserted": False,
-    }
-
-
 def _option_chain_member(
     conn: Any,
     *,
@@ -940,8 +713,10 @@ def _option_chain_member(
     market_as_of: datetime,
     knowledge_cutoff: datetime,
 ) -> dict[str, Any]:
-    """Resolve native Black-76 artifacts or the current Medallion option-chain cohort."""
-    native_schedule_table = conn.execute(
+    """Resolve one exact immutable native Research Gold option-chain artifact."""
+    if not _pin(feature_revision_id):
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_BUILD_ID_INVALID")
+    schedule_table = conn.execute(
         """
         SELECT 1 FROM information_schema.tables
         WHERE table_schema='medallion_audit'
@@ -949,7 +724,7 @@ def _option_chain_member(
         LIMIT 1
         """
     ).fetchone()
-    native_schedule = (
+    schedule = (
         conn.execute(
             """
             SELECT source_snapshot_ts, artifact_sha256
@@ -959,24 +734,26 @@ def _option_chain_member(
             """,
             [symbol, feature_revision_id],
         ).fetchall()
-        if native_schedule_table is not None
+        if schedule_table is not None
         else []
     )
-    if len(native_schedule) == 1 and isinstance(native_schedule[0][0], datetime):
+    if len(schedule) > 1:
+        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
+    if schedule:
+        source_snapshot_ts, expected_sha256 = schedule[0]
+        if not isinstance(source_snapshot_ts, datetime) or not _pin(str(expected_sha256)):
+            raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
         return _native_research_gold_option_chain_member(
             conn,
             artifact_id=feature_revision_id,
-            expected_sha256=str(native_schedule[0][1]),
-            source_snapshot_ts=native_schedule[0][0],
+            expected_sha256=str(expected_sha256),
+            source_snapshot_ts=source_snapshot_ts,
             symbol=symbol,
             market_as_of=market_as_of,
             knowledge_cutoff=knowledge_cutoff,
         )
-    if native_schedule:
-        raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_SCHEDULE_INVALID")
-    # A schedule can rotate while immutable native artifacts remain addressable
-    # by ID. This lookup is native Research Gold only; it is not a legacy-table
-    # fallback and must treat an uninitialized artifact store as absent.
+    # Immutable artifacts remain addressable by ID after schedule rotation.
+    # This is the only schedule-independent resolution path.
     if research_gold_black76_store.research_gold_black76_artifact_exists_owner(
         conn,
         artifact_id=feature_revision_id,
@@ -990,45 +767,8 @@ def _option_chain_member(
             market_as_of=market_as_of,
             knowledge_cutoff=knowledge_cutoff,
         )
-    schedule_table = conn.execute(
-        """
-        SELECT 1 FROM information_schema.tables
-        WHERE table_schema='medallion_audit'
-          AND table_name='option_chain_gold_schedule'
-        LIMIT 1
-        """
-    ).fetchone()
-    schedule = (
-        conn.execute(
-            """
-            SELECT market_as_of FROM medallion_audit.option_chain_gold_schedule
-            WHERE underlying=? AND feature_revision_id=? AND last_status='PUBLISHED'
-            LIMIT 2
-            """,
-            [symbol, feature_revision_id],
-        ).fetchall()
-        if schedule_table is not None
-        else []
-    )
-    if len(schedule) == 1 and isinstance(schedule[0][0], datetime):
-        member = build_option_chain_cohort_member(
-            conn,
-            symbol=symbol,
-            market_as_of=schedule[0][0],
-            knowledge_cutoff=knowledge_cutoff,
-        )
-        if member["build_id"] != feature_revision_id:
-            raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_PIN_MISMATCH")
-        return member
-    if schedule:
-        raise DecisionContextRejected("DECISION_CONTEXT_OPTION_CHAIN_COHORT_SCHEDULE_INVALID")
-    return _option_chain_feature_member(
-        conn,
-        feature_revision_id=feature_revision_id,
-        symbol=symbol,
-        market_as_of=market_as_of,
-        knowledge_cutoff=knowledge_cutoff,
-    )
+    raise DecisionContextRejected("DECISION_CONTEXT_NATIVE_OPTION_CHAIN_ARTIFACT_MISSING")
+
 
 def _gold_member(
     conn: Any,

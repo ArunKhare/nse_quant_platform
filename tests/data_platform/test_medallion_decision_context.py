@@ -12,7 +12,6 @@ import pytest
 
 from nse_quant.data_platform import medallion_decision_context as context
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.option_stream_gold import VERSION as OPTION_CHAIN_VERSION
 
 
 def _canonical(value: object) -> bytes:
@@ -267,30 +266,6 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
     conn.execute(
         'CREATE TABLE "gold"."vrp_builds" (build_id VARCHAR, published_at TIMESTAMPTZ)'
     )
-    conn.execute(
-        """
-        CREATE TABLE "gold"."option_chain_feature_sets" (
-            feature_revision_id VARCHAR, silver_revision_id VARCHAR,
-            feature_context BLOB, feature_context_sha256 VARCHAR, recorded_at TIMESTAMPTZ
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE "gold"."option_chain_feature_attempts" (
-            feature_revision_id VARCHAR, job_id VARCHAR, recorded_at TIMESTAMPTZ
-        )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TABLE "gold"."option_chain_feature_observations" (
-            feature_revision_id VARCHAR, feature_ordinal BIGINT,
-            feature_record BLOB, recorded_at TIMESTAMPTZ
-        )
-        """
-    )
-
     market = datetime.now(UTC) - timedelta(minutes=10)
     commands = {
         "spot_features": context.MEMBER_COMMANDS["spot_features"],
@@ -324,45 +299,57 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
         ),
     }
 
-    silver_revision = "e" * 64
-    silver_context = "f" * 64
-    recording_fingerprint = "9" * 64
-    bronze_pins = {
-        "snapshot_id": "snapshot-1",
-        "capture_event_id": "capture-1",
-        "envelope_hash": "1" * 64,
-        "recording_fingerprint": recording_fingerprint,
-        "source_label": "kite_live_option_stream:test",
-    }
-    option_document = {
-        "version": OPTION_CHAIN_VERSION,
-        "silver_revision_id": silver_revision,
-        "silver_context_sha256": silver_context,
-        "silver_audit_job_id": "silver-audit-job",
-        "silver_audit_verified": True,
-        "bronze_pins": bronze_pins,
-        "feature": {
-            "version": OPTION_CHAIN_VERSION,
-            "ts": market.isoformat(),
-            "underlying": "NIFTY",
-            "quality_status": "VALID",
-            "decision_eligibility_asserted": False,
-        },
-    }
-    option_raw = _canonical(option_document)
-    option_id = _sha(
-        _canonical(
-            [OPTION_CHAIN_VERSION, silver_revision, silver_context, recording_fingerprint]
+    option_id = "6" * 64
+    native_artifact_sha = "b" * 64
+    conn.execute(
+        """
+        CREATE TABLE medallion_audit.research_gold_black76_schedule (
+            underlying VARCHAR,
+            source_snapshot_ts TIMESTAMPTZ,
+            artifact_id VARCHAR,
+            artifact_sha256 VARCHAR,
+            status VARCHAR
         )
+        """
     )
-    option_job = _job(
-        ledger,
-        context.OPTION_CHAIN_COMMAND,
-        f"sha256:{option_id}",
-        config_hash=_sha(option_raw),
+    conn.execute(
+        "INSERT INTO medallion_audit.research_gold_black76_schedule VALUES (?,?,?,?,?)",
+        ["NIFTY", market, option_id, native_artifact_sha, "PUBLISHED"],
     )
-    job_ids["option_chain"] = option_job
     knowledge = datetime.now(UTC)
+
+    def native_option_member(connection: Any, **kwargs: Any) -> dict[str, Any]:
+        assert connection is conn
+        assert kwargs == {
+            "artifact_id": option_id,
+            "expected_sha256": native_artifact_sha,
+            "source_snapshot_ts": market,
+            "symbol": "NIFTY",
+            "market_as_of": market,
+            "knowledge_cutoff": knowledge,
+        }
+        return {
+            "build_id": option_id,
+            "version": "native-black76-contract-analytics@1",
+            "payload_sha256": "c" * 64,
+            "source_manifest_sha256": "d" * 64,
+            "source_pins": {"native_artifact_id": option_id},
+            "payload": {
+                "version": "native-black76-contract-analytics@1",
+                "instrument": "NSE:NIFTY",
+                "instrument_token": 256265,
+                "market_as_of": market.isoformat(),
+            },
+            "job_id": "native-research-gold-job",
+            "market_as_of": market,
+            "knowledge_cutoff": knowledge - timedelta(seconds=2),
+            "published_at": knowledge - timedelta(seconds=1),
+            "decision_eligibility_asserted": False,
+        }
+
+    monkeypatch.setattr(
+        context, "_native_research_gold_option_chain_member", native_option_member
+    )
 
     spot_id, multi_id, har_id, vrp_id, regime_id = (
         "1" * 64, "2" * 64, "3" * 64, "4" * 64, "5" * 64
@@ -468,18 +455,6 @@ def _fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, str], date
     conn.execute(
         'INSERT INTO "gold"."vrp_builds" VALUES (?,?)',
         [vrp_id, knowledge - timedelta(seconds=1)],
-    )
-    conn.execute(
-        'INSERT INTO "gold"."option_chain_feature_sets" VALUES (?,?,?,?,?)',
-        [option_id, silver_revision, option_raw, _sha(option_raw), knowledge - timedelta(seconds=3)],
-    )
-    conn.execute(
-        'INSERT INTO "gold"."option_chain_feature_attempts" VALUES (?,?,?)',
-        [option_id, option_job, knowledge - timedelta(seconds=2)],
-    )
-    conn.execute(
-        'INSERT INTO "gold"."option_chain_feature_observations" VALUES (?,?,?,?)',
-        [option_id, 0, option_raw, knowledge - timedelta(seconds=1)],
     )
     return conn, {
         "spot_features": spot_id,
@@ -792,58 +767,25 @@ def test_context_rejects_freshness_assessment_with_false_freshness_summary(
         conn.close()
 
 
-def test_context_rejects_native_option_chain_label_in_option_stream_gold(
+def test_option_chain_member_fails_closed_when_native_artifact_is_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    conn, pins, market, knowledge = _fixture(monkeypatch)
-    try:
-        raw_value = conn.execute(
-            """
-            SELECT feature_context
-            FROM "gold"."option_chain_feature_sets"
-            WHERE feature_revision_id=?
-            """,
-            [pins["option_chain"]],
-        ).fetchone()[0]
-        document = json.loads(bytes(raw_value))
-        document["bronze_pins"]["source_label"] = "kite_live_option_chain:legacy"
-        raw = _canonical(document)
-        digest = _sha(raw)
-        conn.execute(
-            """
-            UPDATE "gold"."option_chain_feature_sets"
-            SET feature_context=?, feature_context_sha256=?
-            WHERE feature_revision_id=?
-            """,
-            [raw, digest, pins["option_chain"]],
+    conn = duckdb.connect(":memory:")
+    monkeypatch.setattr(
+        context.research_gold_black76_store,
+        "research_gold_black76_artifact_exists_owner",
+        lambda _conn, *, artifact_id: False,
+    )
+    market = datetime.now(UTC)
+    with pytest.raises(
+        context.DecisionContextRejected,
+        match="DECISION_CONTEXT_NATIVE_OPTION_CHAIN_ARTIFACT_MISSING",
+    ):
+        context._option_chain_member(
+            conn,
+            feature_revision_id="a" * 64,
+            symbol="NIFTY",
+            market_as_of=market,
+            knowledge_cutoff=market + timedelta(seconds=1),
         )
-        conn.execute(
-            """
-            UPDATE "gold"."option_chain_feature_observations"
-            SET feature_record=?
-            WHERE feature_revision_id=?
-            """,
-            [raw, pins["option_chain"]],
-        )
-        job_id = conn.execute(
-            'SELECT job_id FROM "gold"."option_chain_feature_attempts" WHERE feature_revision_id=?',
-            [pins["option_chain"]],
-        ).fetchone()[0]
-        conn.execute(
-            "UPDATE medallion_audit.jobs SET config_hash=? WHERE job_id=?",
-            [digest, job_id],
-        )
-
-        with pytest.raises(
-            context.DecisionContextRejected,
-            match="DECISION_CONTEXT_OPTION_CHAIN_CONTEXT_INVALID",
-        ):
-            context._option_chain_feature_member(
-                conn,
-                feature_revision_id=pins["option_chain"],
-                symbol="NIFTY",
-                market_as_of=market,
-                knowledge_cutoff=knowledge,
-            )
-    finally:
-        conn.close()
+    conn.close()

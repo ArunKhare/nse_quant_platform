@@ -1941,7 +1941,6 @@ redis = [
 dev = [
     { name = "harlequin" },
     { name = "mypy" },
-    { name = "orjson" },
     { name = "pre-commit" },
     { name = "pylint" },
     { name = "pylint-pydantic" },
@@ -1993,7 +1992,6 @@ provides-extras = ["dev", "redis", "quack"]
 dev = [
     { name = "harlequin", specifier = ">=2.0.0" },
     { name = "mypy", specifier = ">=1.13.0" },
-    { name = "orjson", specifier = ">=3.10.0" },
     { name = "pre-commit", specifier = ">=4.0.0" },
     { name = "pylint", specifier = ">=3.0.0" },
     { name = "pylint-pydantic", specifier = ">=0.4.0" },

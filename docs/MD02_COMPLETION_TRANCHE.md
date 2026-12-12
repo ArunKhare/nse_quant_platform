@@ -19,9 +19,9 @@ Do not migrate calculated option-stream IV/Greeks as pristine native observation
 
 `scripts/migration/inventory_medallion_sources.py` inventories explicitly supplied DuckDB files and artifact roots. It records file SHA-256, schema/table inventory, row counts, available timestamp ranges, file sizes, audit job counts by command/state, contract/registry table names, and operator-declared owner, writer, readers and writer-lock status. Every required family must include all four ownership fields; use an explicit `readers=none` when no reader exists and a truthful lock state such as `NOT_HELD`, `HELD` or `NOT_APPLICABLE`. It fails closed for missing, busy, unstable, duplicate-family or symlinked sources. `source_scope_complete=true` is emitted only when every required family is declared, inspected and has complete ownership metadata. Ownership and lock state are operator-declared, not inferred from database metadata.
 
-Default required family keys: `legacy_market_data`, `operational_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver`, `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `native_iv30_silver_sidecar`, `black76_gold`, `kite_capture_journal`, `immutable_market_state_snapshots`, `captured_rv`, `legacy_daily_rv_bronze`, `legacy_daily_rv_observations_bronze`, `legacy_underlying_iv_observations_bronze`, `reference_data`, `reference_data_silver_sidecar`, `decisions`, `paper_orders`, `other_analytics`.
+Default required family keys: `legacy_market_data`, `operational_market_data`, `option_stream_live_bronze`, `option_stream_historical_bronze`, `option_stream_silver`, `option_stream_gold`, `native_iv30_bronze`, `native_iv30_silver`, `native_iv30_silver_sidecar`, `black76_gold`, `kite_capture_journal`, `immutable_market_state_snapshots`, `captured_rv`, `reference_data`, `reference_data_silver_sidecar`, `decisions`, `paper_orders`, `other_analytics`.
 
-The three retained legacy RV/IV Bronze families are inventoried separately from native provider observations. Their `legacy_snapshot` origin and explicit limitations must be preserved; inventory does not authorize importing them as native RV/IV truth or making them decision-eligible. `kite_capture_journal` and immutable market-state snapshots are artifact roots and must be supplied with `--artifact-root` using their actual resolved locations.
+Legacy `daily_rv_observations` and `underlying_iv_observations` are discovered as tables inside `legacy_market_data` and explicitly classified `EXCLUDED_LEGACY_DERIVED_OUTPUT`. They are not separate required Bronze families and do not block target source-scope completion. The source database and its rows remain unchanged for audit/rollback; no legacy-derived RV/IV adapter may promote them into target Bronze, Silver or Gold. This exclusion does not apply to the separately governed option-stream-time captured-RV lineage. `kite_capture_journal` and immutable market-state snapshots are artifact roots and must be supplied with `--artifact-root` using their actual resolved locations.
 
 Example (replace every path with the actual resolved path from the active configuration; repeat for all required families):
 
@@ -32,9 +32,6 @@ uv run python scripts/migration/inventory_medallion_sources.py `
   --artifact-root kite_capture_journal=.\data\medallion\bronze\journals `
   --artifact-root immutable_market_state_snapshots=.\data\market_state `
   --database captured_rv=.\data\captured_rv.duckdb `
-  --database legacy_daily_rv_bronze=.\data\legacy\daily_rv_bronze.duckdb `
-  --database legacy_daily_rv_observations_bronze=.\data\legacy\daily_rv_observations_bronze.duckdb `
-  --database legacy_underlying_iv_observations_bronze=.\data\legacy\underlying_iv_observations_bronze.duckdb `
   --owner legacy_market_data=legacy_market_data_owner `
   --writer legacy_market_data=legacy_market_data_writer `
   --readers legacy_market_data=paper_loop,dashboard,research `
@@ -162,33 +159,36 @@ migration acceptance. The completed source investigation found no native
 captured-RV producer or typed measurement in the inspected option-stream
 lineage; see
 `docs/CAPTURED_RV_SOURCE_GAP.md` for the evidence boundary and disposition.
-Do not populate `bronze.captured_rv_measurements` from legacy calculated
-features, option IV/Greeks, India VIX or derived Gold HAR-RV. The required
-`captured_rv` family intentionally remains absent from declared inventory
-sources and therefore remains in `missing_required_families` until a genuine
-source contract is implemented and inventoried.
+Do not populate `bronze.captured_rv_measurements` from legacy daily-RV table
+outputs, option IV/Greeks, India VIX or derived Gold HAR-RV. The required
+`captured_rv` family remains outstanding until the immutable market-state
+source files are imported and their Bronze receipts are reconciled.
 
-### 2.6 Retained legacy RV/IV Bronze families
+### 2.6 Excluded legacy-derived RV/IV tables
 
-The inventory separately requires `legacy_daily_rv_bronze`,
-`legacy_daily_rv_observations_bronze` and
-`legacy_underlying_iv_observations_bronze`. These are retained legacy SQL-table
-snapshots with `legacy_snapshot` origin, not native provider observations.
-Their existing source contracts and dedicated Bronze audit chains must remain
-inspectable and unchanged. MD-02 does not relabel these payloads as native RV,
-native IV30, provider-captured evidence or decision-eligible inputs.
+The original `legacy_market_data` database may still contain
+`main.daily_rv_observations` and `main.underlying_iv_observations`. These are
+legacy-calculated outputs, not provider source observations and not the
+approved option-stream-time captured-RV lineage. The inventory reports their
+observed row counts and columns under the `legacy_market_data` source entry
+with `migration_disposition=EXCLUDED_LEGACY_DERIVED_OUTPUT` and
+`target_migration_required=false`.
 
-There is deliberately no generic import into unified Bronze for these three
-families in this tranche: the retained snapshots have different field
-semantics and do not prove provider availability, economic validity, sampling
-semantics or a canonical volatility methodology. A future import requires a
-separate field-level mapping, an explicit legacy-evidence dataset contract and
-an exact source-to-target replay test. The `captured_rv` family is distinct
-from these legacy preservation packages. The current source investigation
-found no native captured-RV producer or typed measurement in the inspected
-option-stream payloads. Keep the required family missing from declared
-inventory sources until a real producer and durable source contract exist;
-do not satisfy it by reclassifying legacy RV/IV snapshots or derived analytics.
+These tables are deliberately not separate required Bronze families. Their
+presence, absence, or historical row counts do not satisfy or block any target
+source family. Do not run their legacy Bronze/Silver/Gold adapters as part of
+the target migration, and do not copy their values into target Bronze, Silver,
+Gold, HAR-RV, IV30 or VRP. Preserve the original source database and inventory
+evidence unchanged until migration acceptance and retention approval.
+
+The independently governed option-stream-time captured-RV lineage remains a
+separate migration input. It must retain its own capture identity, clocks,
+method/version, source payload pins and exact reconciliation; it must never be
+substituted with `daily_rv_observations` or recomputed HAR-RV.
+
+`captured_rv` remains a required family until its approved source contract and
+inventory evidence are satisfied. Excluding the legacy daily-RV table does not
+satisfy that requirement.
 ### 2.7 MD2-03 through MD2-06 acceptance runner
 
 The implementation tranche is complete; the remaining acceptance work is split
@@ -243,7 +243,7 @@ not authorize cutover, sidecar deletion, decision eligibility or live trading.
 Run on the supported Windows environment from the repository root:
 
 ```powershell
-uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_legacy_daily_rv_bronze_native.py tests/data_platform/test_legacy_daily_rv_observations_bronze.py tests/data_platform/test_legacy_underlying_iv_observations_bronze.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py -q
+uv run pytest tests/data_platform/test_native_iv30_store.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py -q
 uv run ruff check scripts/migration/reconcile_option_stream_medallion.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/reconcile_medallion_source_families.py tests/data_platform/test_option_stream_medallion_reconciliation.py tests/migration/test_option_stream_analytics_reconciliation.py src/nse_quant/analytics/constant_maturity_inputs.py src/nse_quant/data_platform/research_gold_black76.py src/nse_quant/data_platform/research_gold_black76_store.py src/nse_quant/data_platform/medallion_decision_context.py src/nse_quant/data_platform/medallion_capture_consumer.py src/nse_quant/data_platform/research_gold_black76_quack.py src/nse_quant/data_platform/native_iv30_migration.py src/nse_quant/data_platform/medallion_native_option_chain_bronze.py scripts/migration/inventory_medallion_sources.py scripts/migration/migrate_native_iv30_sidecars_to_medallion.py scripts/migration/reconcile_medallion_source_families.py scripts/migration/reconcile_option_stream_analytics.py scripts/migration/accept_medallion_migration.py tests/migration/test_option_stream_analytics_reconciliation.py tests/data_platform/test_medallion_decision_context.py tests/data_platform/test_research_gold_black76.py tests/data_platform/test_native_surface_recording.py tests/data_platform/test_medallion_source_inventory.py tests/data_platform/test_medallion_source_inventory_audit.py tests/data_platform/test_medallion_source_family_reconciliation.py tests/data_platform/test_live_option_stream_medallion_pipeline.py tests/data_platform/test_medallion_migration_acceptance.py
 uv run mypy
 uv run pytest -q
@@ -264,7 +264,7 @@ completed implementation scope:
 4. The full repository quality gates pass on the operator's Windows environment.
 5. Quiescent backup/restore and rollback rehearsal are completed with exact file hashes, source retention and owner replay evidence.
 6. The sustained multi-day operational acceptance is reviewed where it is a prerequisite to the next cutover stage.
-7. The three legacy RV/IV families (`legacy_daily_rv_bronze`, `legacy_daily_rv_observations_bronze`, `legacy_underlying_iv_observations_bronze`) are explicitly classified. Preserve their `legacy_snapshot` origin and limitations, or retain/quarantine them with a documented disposition. They must not be relabelled as native provider RV/IV truth or made decision-eligible. Any promotion into unified Bronze requires a separately reviewed adapter and exact source-target replay contract.
+7. Legacy `daily_rv_observations` and `underlying_iv_observations` are classified as `EXCLUDED_LEGACY_DERIVED_OUTPUT` within the source-database inventory. They are not required Bronze families and are not promoted by adapters. Their source database remains unchanged for audit/rollback. The separate option-stream-time captured-RV lineage remains in scope and requires its own exact source-to-target reconciliation.
 
 No sidecar is deleted or redirected by these tools. `sidecar_retirement_authorized=false`, `writer_cutover_authorized=false` and `decision_eligibility_asserted=false` remain invariant. The separate MD-01 soak/backup acceptance and MD-03 Gold/publication work are not silently closed by MD-02.
 

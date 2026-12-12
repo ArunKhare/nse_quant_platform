@@ -15,6 +15,7 @@ import json
 import os
 import queue
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -164,9 +165,7 @@ class RawFrameJournal:
 
     def append_batch(
         self,
-        records: tuple[
-            tuple[bytes, datetime, str, datetime | None, str | None, str | None], ...
-        ],
+        records: tuple[tuple[bytes, datetime, str, datetime | None, str | None, str | None], ...],
     ) -> tuple[str, ...]:
         """Append a bounded ordered batch and fsync each touched segment."""
         if not isinstance(records, tuple) or not records or len(records) > 256:
@@ -184,9 +183,7 @@ class RawFrameJournal:
             if received_at.tzinfo is None or received_at.utcoffset() is None:
                 raise ValueError("Receipt timestamp must be timezone-aware")
             if exchange_ts is not None and (
-                not isinstance(exchange_ts, datetime)
-                or exchange_ts.tzinfo is None
-                or exchange_ts.utcoffset() is None
+                not isinstance(exchange_ts, datetime) or exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
             ):
                 raise ValueError("Exchange timestamp must be timezone-aware")
             if provider_event_id is not None and not isinstance(provider_event_id, str):
@@ -225,9 +222,7 @@ class RawFrameJournal:
                                 "payload_format": payload_format,
                                 "origin_kind": self.origin_kind,
                                 "exchange_ts": (
-                                    exchange_ts.astimezone(UTC).isoformat()
-                                    if exchange_ts is not None
-                                    else None
+                                    exchange_ts.astimezone(UTC).isoformat() if exchange_ts is not None else None
                                 ),
                                 "provider_event_id": provider_event_id,
                                 "instrument_ref": instrument_ref,
@@ -401,9 +396,9 @@ class RawFrameJournalWorker:
             raise ValueError("Capture close timeout must be positive")
         self.journal = journal
         self.audit_job_id = audit_job_id
-        self._queue: queue.Queue[
-            tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]
-        ] = queue.Queue(maxsize=queue_capacity)
+        self._queue: queue.Queue[tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]] = (
+            queue.Queue(maxsize=queue_capacity)
+        )
         self._stop = Event()
         self._failed = Event()
         self._writer_failed = Event()
@@ -444,16 +439,13 @@ class RawFrameJournalWorker:
         ).encode("utf-8")
         exchange_ts = tick.get("exchange_timestamp")
         if exchange_ts is not None and (
-            not isinstance(exchange_ts, datetime)
-            or exchange_ts.tzinfo is None
-            or exchange_ts.utcoffset() is None
+            not isinstance(exchange_ts, datetime) or exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
         ):
             exchange_ts = None
         instrument_token = tick.get("instrument_token")
         instrument_ref = (
             str(instrument_token)
-            if isinstance(instrument_token, (str, int))
-            and not isinstance(instrument_token, bool)
+            if isinstance(instrument_token, (str, int)) and not isinstance(instrument_token, bool)
             else None
         )
         return (
@@ -512,9 +504,7 @@ class RawFrameJournalWorker:
             raise ValueError("Source observation payload format is required")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("Receipt timestamp must be timezone-aware")
-        if exchange_ts is not None and (
-            exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
-        ):
+        if exchange_ts is not None and (exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None):
             raise ValueError("Exchange timestamp must be timezone-aware")
         if instrument_ref is not None and not isinstance(instrument_ref, str):
             raise ValueError("Instrument reference must be a string")
@@ -675,7 +665,12 @@ class VerifiedSegment:
     records: int
 
 
-def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
+def verify_sealed_session(
+    session_dir: Path,
+    *,
+    trusted_segment_receipt: Callable[[VerifiedSegment], bool] | None = None,
+    acknowledgement_manifest_root: Path | None = None,
+) -> tuple[VerifiedSegment, ...]:
     if session_dir.is_symlink() or any(
         (session_dir / name).is_symlink() for name in ("session_start.json", "session_final.json")
     ):
@@ -697,8 +692,38 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
     ):
         raise CaptureFailure("Unsupported capture session source/origin")
     paths = []
-    observed_payload_hashes: list[str] = []
+    observed_payload_hashes: list[str | None] = []
     observed_record_segments: list[str] = []
+    # A segment receipt can bypass repeated JSONL decoding only when the
+    # acknowledgement bytes were preserved by an earlier verified attempt.
+    acknowledgement_files = sorted(session_dir.glob("ack-*.json"))
+    if start.get("acknowledgement_version") == 1:
+        acknowledgements_preserved = (
+            acknowledgement_manifest_root is not None
+            and not acknowledgement_manifest_root.is_symlink()
+            and type(final.get("acknowledgement_count")) is int
+            and len(acknowledgement_files) == final.get("acknowledgement_count")
+        )
+        if acknowledgements_preserved:
+            for ack_path in acknowledgement_files:
+                if ack_path.is_symlink():
+                    acknowledgements_preserved = False
+                    break
+                ack_bytes = ack_path.read_bytes()
+                ack_digest = hashlib.sha256(ack_bytes).hexdigest()
+                if acknowledgement_manifest_root is None:
+                    acknowledgements_preserved = False
+                    break
+                preserved_path = acknowledgement_manifest_root / f"{ack_digest}.json"
+                if (
+                    preserved_path.is_symlink()
+                    or not preserved_path.is_file()
+                    or preserved_path.read_bytes() != ack_bytes
+                ):
+                    acknowledgements_preserved = False
+                    break
+    else:
+        acknowledgements_preserved = not acknowledgement_files
     total = 0
     expected = 1
     for seal_name in final["seals"]:
@@ -721,31 +746,48 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
             raise CaptureFailure("Segment file/size mismatch")
         if path.stat().st_size > 8_388_608 or file_hash(path) != seal["sha256"]:
             raise CaptureFailure("Segment capacity/checksum mismatch")
-        records = 0
-        with path.open("rb") as handle:
-            for line in handle:
-                envelope = json.loads(line)
-                records += 1
-                wanted_record = f"frame-{total + records:012d}"
-                if (
-                    envelope["source_record_id"] != wanted_record
-                    or envelope["capture_session_id"] != final["capture_session_id"]
-                    or envelope["source"] != session_source
-                    or envelope["origin_kind"] != session_origin
-                ):
-                    raise CaptureFailure("Envelope identity/order mismatch")
-                payload = base64.b64decode(envelope["payload_base64"], validate=True)
-                payload_hash = hashlib.sha256(payload).hexdigest()
-                declared_payload_hash = envelope.get("payload_sha256")
-                if start.get("acknowledgement_version") == 1:
-                    if declared_payload_hash != payload_hash:
-                        raise CaptureFailure("Envelope payload checksum missing or mismatched")
-                elif declared_payload_hash not in (None, payload_hash):
-                    raise CaptureFailure("Envelope payload checksum mismatch")
-                observed_payload_hashes.append(payload_hash)
-                observed_record_segments.append(filename)
-        if records != seal["records"] or not 1 <= records <= 1000:
+        records = seal["records"]
+        if type(records) is not int or not 1 <= records <= 1000:
             raise CaptureFailure("Segment record count mismatch")
+        verified_segment = VerifiedSegment(path, seal["sha256"], records)
+        reuse_receipt = (
+            acknowledgements_preserved
+            and trusted_segment_receipt is not None
+            and trusted_segment_receipt(verified_segment)
+        )
+        if reuse_receipt:
+            # The exact sealed bytes have already passed full source-envelope,
+            # payload and acknowledgement validation before their Bronze
+            # receipt was committed. The current file hash and preserved
+            # acknowledgement bytes were checked above; do not decode rows again.
+            observed_payload_hashes.extend([None] * records)
+            observed_record_segments.extend([filename] * records)
+        else:
+            observed_records = 0
+            with path.open("rb") as handle:
+                for line in handle:
+                    envelope = json.loads(line)
+                    observed_records += 1
+                    wanted_record = f"frame-{total + observed_records:012d}"
+                    if (
+                        envelope["source_record_id"] != wanted_record
+                        or envelope["capture_session_id"] != final["capture_session_id"]
+                        or envelope["source"] != session_source
+                        or envelope["origin_kind"] != session_origin
+                    ):
+                        raise CaptureFailure("Envelope identity/order mismatch")
+                    payload = base64.b64decode(envelope["payload_base64"], validate=True)
+                    payload_hash = hashlib.sha256(payload).hexdigest()
+                    declared_payload_hash = envelope.get("payload_sha256")
+                    if start.get("acknowledgement_version") == 1:
+                        if declared_payload_hash != payload_hash:
+                            raise CaptureFailure("Envelope payload checksum missing or mismatched")
+                    elif declared_payload_hash not in (None, payload_hash):
+                        raise CaptureFailure("Envelope payload checksum mismatch")
+                    observed_payload_hashes.append(payload_hash)
+                    observed_record_segments.append(filename)
+            if observed_records != records:
+                raise CaptureFailure("Segment record count mismatch")
         total += records
         paths.append(VerifiedSegment(path, seal["sha256"], records))
         expected += 1
@@ -757,7 +799,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
         raise CaptureFailure("Unsealed or unlisted segment remains")
 
     if start.get("acknowledgement_version") == 1:
-        ack_files = sorted(session_dir.glob("ack-*.json"))
+        ack_files = acknowledgement_files
         ack_count = final.get("acknowledgement_count")
         if type(ack_count) is not int or len(ack_files) != ack_count:
             raise CaptureFailure("Capture acknowledgement count mismatch")
@@ -776,13 +818,7 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 last_record = f"frame-{next_record + record_count - 1:012d}"
             durable_at = ack.get("data_durable_at")
             expected_segments = (
-                list(
-                    dict.fromkeys(
-                        observed_record_segments[
-                            next_record - 1 : next_record - 1 + record_count
-                        ]
-                    )
-                )
+                list(dict.fromkeys(observed_record_segments[next_record - 1 : next_record - 1 + record_count]))
                 if type(record_count) is int and 1 <= record_count <= 256
                 else []
             )
@@ -805,17 +841,25 @@ def verify_sealed_session(session_dir: Path) -> tuple[VerifiedSegment, ...]:
                 or not ack_segments
                 or ack_segments != expected_segments
                 or any(not isinstance(name, str) or name not in declared for name in ack_segments)
-                or any(
-                    not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
-                    for value in hashes
-                )
+                or any(not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None for value in hashes)
                 or parsed_durable_at.tzinfo is None
                 or parsed_durable_at.utcoffset() is None
             ):
                 raise CaptureFailure("Capture acknowledgement contract mismatch")
             acknowledged_hashes.extend(hashes)
             next_record += record_count
-        if next_record - 1 != total or acknowledged_hashes != observed_payload_hashes:
+        if (
+            next_record - 1 != total
+            or len(acknowledged_hashes) != len(observed_payload_hashes)
+            or any(
+                expected_hash is not None and expected_hash != actual_hash
+                for expected_hash, actual_hash in zip(
+                    observed_payload_hashes,
+                    acknowledged_hashes,
+                    strict=True,
+                )
+            )
+        ):
             raise CaptureFailure("Capture acknowledgement does not cover durable observations")
         actual_ack_files = {path.name for path in session_dir.glob("ack-*.json")}
         declared_ack_files = {path.name for path in ack_files}

@@ -6,6 +6,7 @@ import yaml
 from nse_quant.core.settings import (
     KiteAcquisitionSettings,
     MedallionIngestionSettings,
+    ReferenceProviderAcquisitionSettings,
     Settings,
     get_settings,
     load_settings,
@@ -141,7 +142,7 @@ def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_
     assert settings.runtime.allow_out_of_hours_testing is True
 
 
-def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
+def test_unaccepted_production_opt_ins_remain_disabled_in_checked_in_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for name in (
@@ -159,13 +160,14 @@ def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
     assert settings.quack.enabled is False
     assert settings.native_surface_quack.enabled is False
     assert settings.medallion.decision_context_relay_retention.enabled is False
-    # Warmup was explicitly accepted and enabled for the Medallion owner.
-    assert settings.medallion.warmup.enabled is True
+    # Candidate MTF thresholds remain registered; warmup evaluation is inactive pending review.
+    assert settings.medallion.warmup.enabled is False
     assert [policy.policy_id for policy in settings.medallion.warmup.policies] == [
         "mtf-1m",
         "mtf-15m",
         "mtf-60m",
         "mtf-4h",
+        "har-rv-1d",
     ]
 
 

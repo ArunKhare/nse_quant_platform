@@ -332,3 +332,28 @@ def test_import_plan_does_not_create_db_or_manifests(tmp_path, capsys):
     )
     assert '"PLANNED"' in capsys.readouterr().out
     assert not database.exists() and not manifests.exists()
+
+def test_immutable_event_hashes_and_envelope_are_computed_once(monkeypatch):
+    import nse_quant.data_platform.bronze as bronze_module
+
+    original_sha256 = bronze_module.sha256
+    calls = 0
+
+    def counted_sha256(payload: bytes) -> str:
+        nonlocal calls
+        calls += 1
+        return original_sha256(payload)
+
+    monkeypatch.setattr(bronze_module, "sha256", counted_sha256)
+    value = event()
+
+    event_id = value.capture_event_id
+    payload_hash = value.payload_hash
+    envelope_json = value.envelope_json
+    envelope_hash = value.envelope_hash
+
+    assert value.capture_event_id == event_id
+    assert value.payload_hash == payload_hash
+    assert value.envelope_json == envelope_json
+    assert value.envelope_hash == envelope_hash
+    assert calls == 3

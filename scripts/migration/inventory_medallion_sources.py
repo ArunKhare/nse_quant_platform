@@ -30,9 +30,6 @@ DEFAULT_REQUIRED = (
     "kite_capture_journal",
     "immutable_market_state_snapshots",
     "captured_rv",
-    "legacy_daily_rv_bronze",
-    "legacy_daily_rv_observations_bronze",
-    "legacy_underlying_iv_observations_bronze",
     "reference_data",
     "reference_data_silver_sidecar",
     "decisions",
@@ -42,13 +39,19 @@ DEFAULT_REQUIRED = (
 LOGICAL_TABLE_FAMILY_SCOPES = {
     # Logical source families inside legacy_market_data; these are not Bronze migrations.
     "option_stream_historical_bronze": ("main.option_stream", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
-    "legacy_daily_rv_bronze": ("main.daily_rv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
-    "legacy_daily_rv_observations_bronze": ("main.daily_rv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
-    "legacy_underlying_iv_observations_bronze": ("main.underlying_iv_observations", "LEGACY_SQL_SOURCE_NOT_BRONZE"),
 }
 TIME_COLUMNS = (
-    "event_ts", "exchange_ts", "received_at", "recorded_at", "created_at",
-    "committed_at", "as_of", "timestamp", "ts", "session_date", "trading_date",
+    "event_ts",
+    "exchange_ts",
+    "received_at",
+    "recorded_at",
+    "created_at",
+    "committed_at",
+    "as_of",
+    "timestamp",
+    "ts",
+    "session_date",
+    "trading_date",
 )
 
 LEGACY_SOURCE_CONTRACTS = (
@@ -63,37 +66,31 @@ LEGACY_SOURCE_CONTRACTS = (
         "bronze_target_status": "EXPLICIT_STAGING_DATABASE_ARGUMENT_REQUIRED",
     },
     {
-        "family": "legacy_spot_candles_sql_source",
-        "source_table": "main.spot_candles",
-        "producer_module": "legacy_spot_candles_bronze",
-        "payload_format": "legacy-spot-candles-snapshot@1",
-        "origin_kind": "legacy_snapshot",
-        "classification": "RETAINED_LEGACY_CANDLE_SNAPSHOT_NOT_NATIVE_MARKET_TRUTH",
-        "bronze_target_status": "EXPLICIT_TARGET_DATABASE_REQUIRED",
-    },
-    {
-        "family": "legacy_daily_rv_bronze",
+        "family": "legacy_daily_rv_excluded",
         "source_table": "main.daily_rv_observations",
-        "producer_module": "legacy_daily_rv_bronze",
         "payload_format": "legacy-daily-rv-snapshot@1",
         "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+        "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
+        "target_migration_required": False,
+        "bronze_target_status": "EXCLUDED_FROM_TARGET_MIGRATION",
     },
     {
-        "family": "legacy_daily_rv_observations_bronze",
+        "family": "legacy_daily_rv_observations_excluded",
         "source_table": "main.daily_rv_observations",
-        "producer_module": "legacy_daily_rv_observations_bronze",
         "payload_format": "legacy-daily-rv-observations-snapshot@1",
         "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+        "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
+        "target_migration_required": False,
+        "bronze_target_status": "EXCLUDED_FROM_TARGET_MIGRATION",
     },
     {
-        "family": "legacy_underlying_iv_observations_bronze",
+        "family": "legacy_underlying_iv_excluded",
         "source_table": "main.underlying_iv_observations",
-        "producer_module": "legacy_underlying_iv_bronze",
         "payload_format": "legacy-underlying-iv-snapshot@1",
         "origin_kind": "legacy_snapshot",
-        "bronze_target_status": "NOT_CONFIGURED_IN_SETTINGS",
+        "migration_disposition": "EXCLUDED_LEGACY_DERIVED_OUTPUT",
+        "target_migration_required": False,
+        "bronze_target_status": "EXCLUDED_FROM_TARGET_MIGRATION",
     },
 )
 
@@ -104,21 +101,12 @@ def configured_database_specs() -> list[tuple[str, Path]]:
     owner_db = Path(settings.medallion.root_path).expanduser() / "medallion.duckdb"
     NativeIV30StorePaths.from_settings(settings)
     native_bronze = (
-        Path(settings.medallion.bronze.root_path).expanduser()
-        / "native_iv30"
-        / "option_chain_bronze.duckdb"
+        Path(settings.medallion.bronze.root_path).expanduser() / "native_iv30" / "option_chain_bronze.duckdb"
     )
-    native_silver = (
-        Path(settings.medallion.silver.root_path).expanduser()
-        / "native_iv30"
-        / "surface_silver.duckdb"
-    )
+    native_silver = Path(settings.medallion.silver.root_path).expanduser() / "native_iv30" / "surface_silver.duckdb"
     return [
         ("legacy_market_data", Path(settings.storage.db_path).expanduser()),
-        *[
-            (family, Path(settings.storage.db_path).expanduser())
-            for family in LOGICAL_TABLE_FAMILY_SCOPES
-        ],
+        *[(family, Path(settings.storage.db_path).expanduser()) for family in LOGICAL_TABLE_FAMILY_SCOPES],
         (
             "operational_market_data",
             operational_store_path(OperationalStore.MARKET_DATA),
@@ -232,10 +220,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         scoped_table = LOGICAL_TABLE_FAMILY_SCOPES.get(family)
         if scoped_table is not None:
             wanted_schema, wanted_table = scoped_table[0].split(".", 1)
-            tables = [
-                row for row in tables
-                if str(row[0]) == wanted_schema and str(row[1]) == wanted_table
-            ]
+            tables = [row for row in tables if str(row[0]) == wanted_schema and str(row[1]) == wanted_table]
         for schema, table, table_type in tables:
             quoted_schema = '"' + str(schema).replace('"', '""') + '"'
             quoted_table = '"' + str(table).replace('"', '""') + '"'
@@ -251,9 +236,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
             if time_column is not None:
                 qcolumn = '"' + time_column.replace('"', '""') + '"'
                 try:
-                    bounds = conn.execute(
-                        f"SELECT min({qcolumn}), max({qcolumn}) FROM {quoted}"
-                    ).fetchone()
+                    bounds = conn.execute(f"SELECT min({qcolumn}), max({qcolumn}) FROM {quoted}").fetchone()
                     if bounds is None:
                         date_range = {"column": time_column, "status": "UNAVAILABLE"}
                     else:
@@ -274,15 +257,9 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                     "columns": [str(row[0]) for row in columns],
                 }
             )
-    table_names = {
-        (str(schema), str(table))
-        for schema, table, _table_type in tables
-    }
+    table_names = {(str(schema), str(table)) for schema, table, _table_type in tables}
     audit_summary: dict[str, Any] = {"status": "NOT_PRESENT"}
-    if (
-        ("medallion_audit", "jobs") in table_names
-        and ("medallion_audit", "job_events") in table_names
-    ):
+    if ("medallion_audit", "jobs") in table_names and ("medallion_audit", "job_events") in table_names:
         with duckdb.connect(str(resolved), read_only=True) as audit_conn:
             command_rows = audit_conn.execute(
                 """
@@ -312,18 +289,17 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                 }
                 for row in command_rows
             ],
-            "event_states": [
-                {"state": row[0], "event_count": row[1]} for row in state_rows
-            ],
+            "event_states": [{"state": row[0], "event_count": row[1]} for row in state_rows],
         }
 
     if family == "legacy_market_data":
-        observed_tables = {
-            f"{item['schema']}.{item['table']}": item for item in result["tables"]
-        }
+        observed_tables = {f"{item['schema']}.{item['table']}": item for item in result["tables"]}
         contracts = []
         for contract in LEGACY_SOURCE_CONTRACTS:
-            source_table_names = contract["source_table"].split("; ")
+            source_table = contract.get("source_table")
+            if not isinstance(source_table, str):
+                continue
+            source_table_names = source_table.split("; ")
             observed = [observed_tables.get(name) for name in source_table_names]
             contracts.append(
                 {
@@ -338,9 +314,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
                         for name, item in zip(source_table_names, observed, strict=True)
                     ],
                     "source_table_status": (
-                        "INSPECTED"
-                        if all(item is not None for item in observed)
-                        else "PARTIALLY_OR_NOT_FOUND"
+                        "INSPECTED" if all(item is not None for item in observed) else "PARTIALLY_OR_NOT_FOUND"
                     ),
                 }
             )
@@ -349,14 +323,11 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
     if scoped_table is not None:
         wanted_schema, wanted_table = scoped_table[0].split(".", 1)
         scope_table_observed = any(
-            str(schema) == wanted_schema and str(table) == wanted_table
-            for schema, table, _table_type in tables
+            str(schema) == wanted_schema and str(table) == wanted_table for schema, table, _table_type in tables
         )
         result["source_role"] = scoped_table[1]
         result["source_table_scope"] = scoped_table[0]
-        result["source_table_status"] = (
-            "INSPECTED" if scope_table_observed else "NOT_FOUND"
-        )
+        result["source_table_status"] = "INSPECTED" if scope_table_observed else "NOT_FOUND"
         if not scope_table_observed:
             result["status"] = "SOURCE_TABLE_NOT_FOUND"
     elif family == "option_stream_live_bronze":
@@ -369,10 +340,7 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
     )
     after_stat = resolved.stat()
     after_sha = _sha(resolved)
-    if (
-        after_stat.st_size != result["file_size_bytes"]
-        or after_sha != result["file_sha256"]
-    ):
+    if after_stat.st_size != result["file_size_bytes"] or after_sha != result["file_sha256"]:
         result["status"] = "UNSTABLE_OBSERVATION"
         result["file_sha256_after"] = after_sha
     return result
@@ -390,10 +358,7 @@ def _inventory_artifact_root(family: str, path: Path, metadata: dict[str, Any]) 
             before = item.stat()
             digest = _sha(item)
             after = item.stat()
-            unstable |= (
-                before.st_size != after.st_size
-                or before.st_mtime_ns != after.st_mtime_ns
-            )
+            unstable |= before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns
             files.append(
                 {
                     "relative_path": item.relative_to(path).as_posix(),
@@ -483,9 +448,7 @@ def build_inventory(
     paths_by_family: dict[str, list[str]] = {}
     for item in entries:
         if item.get("status") == "INSPECTED" and item.get("path"):
-            paths_by_family.setdefault(str(Path(item["path"]).resolve()), []).append(
-                str(item["family"])
-            )
+            paths_by_family.setdefault(str(Path(item["path"]).resolve()), []).append(str(item["family"]))
     for item in entries:
         if item.get("status") == "INSPECTED" and item.get("path"):
             related = sorted(paths_by_family[str(Path(item["path"]).resolve())])
@@ -502,21 +465,15 @@ def build_inventory(
 
     missing = sorted(set(required_families) - set(by_family))
     unresolved = sorted(
-        family for family, item in by_family.items()
-        if item["status"] not in {"INSPECTED", "NO_SOURCE_ROWS_CONFIRMED"}
+        family for family, item in by_family.items() if item["status"] not in {"INSPECTED", "NO_SOURCE_ROWS_CONFIRMED"}
     )
     ownership_fields = ("owner", "writer", "readers", "writer_lock_status")
-    metadata_by_family = {
-        family: metadata for family, _path, metadata in databases + artifact_roots
-    }
+    metadata_by_family = {family: metadata for family, _path, metadata in databases + artifact_roots}
     missing_ownership = sorted(
         family
         for family in required_families
         if family in by_family
-        and any(
-            metadata_by_family[family].get(field) in (None, "", [])
-            for field in ownership_fields
-        )
+        and any(metadata_by_family[family].get(field) in (None, "", []) for field in ownership_fields)
     )
     report = {
         "schema_version": "medallion-source-inventory@1",
@@ -563,8 +520,7 @@ def main(argv: list[str] | None = None) -> int:
     ):
         for family, value in values:
             metadata.setdefault(family, {})[key] = (
-                [part.strip() for part in str(value).split(",") if part.strip()]
-                if key == "readers" else str(value)
+                [part.strip() for part in str(value).split(",") if part.strip()] if key == "readers" else str(value)
             )
     # Logical aliases inherit physical-store ownership unless explicitly
     # overridden. This avoids inventing separate owners for tables in one DB.
@@ -572,24 +528,15 @@ def main(argv: list[str] | None = None) -> int:
         metadata.setdefault(family, dict(metadata.get("legacy_market_data", {})))
     database_paths = list(args.database)
     artifact_paths = list(args.artifact_root)
-    explicit_families = {
-        family for family, _path in database_paths + artifact_paths
-    }
+    explicit_families = {family for family, _path in database_paths + artifact_paths}
     if args.discover_configured:
         database_paths.extend(
-            (family, path)
-            for family, path in configured_database_specs()
-            if family not in explicit_families
+            (family, path) for family, path in configured_database_specs() if family not in explicit_families
         )
         artifact_paths.extend(
-            (family, path)
-            for family, path in configured_artifact_root_specs()
-            if family not in explicit_families
+            (family, path) for family, path in configured_artifact_root_specs() if family not in explicit_families
         )
-    databases = [
-        (family, path, metadata.get(family, {}))
-        for family, path in database_paths
-    ]
+    databases = [(family, path, metadata.get(family, {})) for family, path in database_paths]
     roots = [(family, path, metadata.get(family, {})) for family, path in artifact_paths]
     report = build_inventory(
         databases,
@@ -604,8 +551,7 @@ def main(argv: list[str] | None = None) -> int:
     resolved_database_paths = {path.resolve() for _family, path, _meta in databases}
     artifact_paths = [path.resolve() for _family, path, _meta in roots]
     if resolved_output in resolved_database_paths or any(
-        root == resolved_output or root in resolved_output.parents
-        for root in artifact_paths
+        root == resolved_output or root in resolved_output.parents for root in artifact_paths
     ):
         parser.error("Output must be outside every inventoried database and artifact root")
     output.parent.mkdir(parents=True, exist_ok=True)

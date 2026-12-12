@@ -41,12 +41,25 @@ operational rollback acceptance remain open. Do not change deployment mode or
 retire the transitional writer based on this script reference alone.
 
 The unified `MedallionCaptureConsumer` / store-owner path is the target writer
-for consumed capture sessions. Do not start the standalone
-`scripts/run_option_stream_medallion.py` sidecar worker concurrently with the
-unified owner; its dedicated Silver/Gold stores are transitional rollback
-artifacts. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
+for consumed capture sessions. Enriched compatibility option-stream events
+are migrated into unified Bronze only; they are not promoted to target Silver
+or Gold. Native option-chain Silver and Research Gold Black-76 are the supported
+analytical path. The standalone `scripts/run_option_stream_medallion.py`
+worker and its separate Silver/Gold stores are rollback/diagnostic artifacts
+only: do not launch them as a production worker or concurrently with the
+unified owner. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
 `docs/MD02_COMPLETION_TRANCHE.md` for source-specific migration and acceptance
-gates. No command in this section authorizes a migration, writer cutover,
+gates.
+
+For read-only live quote parity between the enriched option-stream sidecar and
+native option-chain Bronze, use
+`scripts/migration/reconcile_option_stream_native_quotes.py`. It verifies
+source/owner Bronze pins and migration receipts, then compares matching session,
+timestamp, expiry, instrument identity, spot and provider quote marks. A PASS is
+necessary evidence for source parity but does not authorize producer cutover,
+sidecar deletion or live execution. See
+`docs/LEGACY_ANALYTICS_RETIREMENT_AUDIT.md`.
+No command in this section authorizes a migration, writer cutover,
 publication disablement, or sidecar deletion.
 
 ### Isolated replay testing
@@ -79,7 +92,6 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | `eod_maintenance.py` | Runs end-of-day warehouse and feature maintenance. | `python scripts/eod_maintenance.py --symbol NIFTY` |
 | `import_candle.py` | Imports a candle file into the warehouse. | `python scripts/import_candle.py --help` |
 | `manage_candles.py aggregate-daily` | Builds daily candles from persisted 1-minute candles. | `uv run python scripts/manage_candles.py aggregate-daily --symbol NIFTY --start-date 2026-10-20 --end-date 2026-10-30` |
-| `build_daily_rv.py` | Builds daily realized-volatility observations. | `python scripts/build_daily_rv.py --symbol NIFTY` |
 | `build_spot_features.py` | Builds spot features, including ATR and trend indicators. | `python scripts/build_spot_features.py --symbol NIFTY --from 2026-10-13 --to 2026-10-23` |
 | `build_market_regimes.py` | Builds daily market regimes from trend, volatility, and IV data. | `python scripts/build_market_regimes.py --symbol NIFTY --from 2026-08-01 --to 2026-10-23` |
 | `build_single_expiry_iv.py` | Builds IV data for one option expiry. | `python scripts/build_single_expiry_iv.py --help` |
@@ -91,7 +103,6 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | `iv_surface_report.py` | Builds IV-surface reports from an exact, hash-pinned Research Gold artifact. | `uv run python scripts/iv_surface_report.py --gold-db data/gold.duckdb --artifact-id <id> --artifact-sha256 <sha256> --as-of <aware-ISO-timestamp> --underlying NIFTY --from YYYY-MM-DD --to YYYY-MM-DD` |
 | `classify_iv_regimes.py` | Classifies retrospective IV regimes from an exact, hash-pinned Research Gold option-chain artifact; writes a lineage-bearing CSV only. No legacy option-stream access or governed persistence. | `uv run python scripts/classify_iv_regimes.py --gold-db data/gold.duckdb --artifact-id <id> --artifact-sha256 <sha256> --as-of <aware-ISO-timestamp> --underlying NIFTY --from YYYY-MM-DD --to YYYY-MM-DD` |
 | `build_research_panel.py` | Builds the research panel used for regime and strategy analysis. | `python scripts/build_research_panel.py --symbol NIFTY` |
-| `export_daily_rv.py` | Exports daily realized volatility. | `python scripts/export_daily_rv.py --symbol NIFTY` |
 | `export_replay.py` | Exports a chain-snapshot replay file. | `python scripts/export_replay.py --help` |
 | `export_active_policy.py` | Exports the active regime policy. | `python scripts/export_active_policy.py --symbol NIFTY` |
 | `regime_coverage_report.py` | Reports market-regime coverage and data completeness. | `python scripts/regime_coverage_report.py --symbol NIFTY` |
@@ -113,6 +124,17 @@ python scripts/loop_status.py --config config/settings.test.yaml
 | `build_backtest_returns.py` | Builds backtest return series. | `python scripts/build_backtest_returns.py --symbol NIFTY` |
 | `run_replay_backtest.py` | Replays a saved chain snapshot through the decision loop. | `python scripts/run_replay_backtest.py --help` |
 | `sweep_iron_condor.py` | Sweeps iron-condor parameters. | `python scripts/sweep_iron_condor.py --symbol NIFTY` |
+
+## Data migration and reconciliation
+
+| Script | Purpose | How to run |
+|---|---|---|
+| `migration/reconcile_option_stream_native_quotes.py` | Read-only enriched/native option-chain quote parity and exact Bronze lineage reconciliation. Reuses session/segment validation within one run and reports rejected recordings without bypassing verification. | `uv run python scripts/migration/reconcile_option_stream_native_quotes.py --option-stream-bronze-db <option-stream-bronze.duckdb> --owner-db <medallion.duckdb> --output reports/option-stream-native-quote-reconciliation.json` |
+
+Resource limits come from `medallion.reconciliation` in
+`config/settings.yaml`. Optional CLI overrides are `--threads`,
+`--memory-limit` and `--progress-every`. A passing quote-parity report does
+not authorize producer cutover or sidecar retirement.
 
 ## Debugging
 
