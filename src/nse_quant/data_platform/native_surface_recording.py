@@ -14,7 +14,9 @@ from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_option_chain_snapshot_bronze,
-    read_option_chain_snapshot_bronze_owner,
+)
+from nse_quant.data_platform.medallion_native_option_chain_bronze import (
+    read_option_chain_snapshot_bronze_owner as read_medallion_option_chain_snapshot_bronze_owner,
 )
 from nse_quant.data_platform.rbi_91day_tbill_proxy import (
     METHODOLOGY_ID as RBI_PROXY_METHODOLOGY_ID,
@@ -153,7 +155,7 @@ def assemble(
     expiries = set()
     premiums = []
     snapshot_reader = (
-        read_option_chain_snapshot_bronze_owner
+        read_medallion_option_chain_snapshot_bronze_owner
         if owner_connection
         else read_option_chain_snapshot_bronze
     )
