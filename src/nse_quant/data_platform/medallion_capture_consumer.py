@@ -158,7 +158,6 @@ class MedallionCaptureConsumer:
         native_surface_underlyings: tuple[str, ...] = (),
         kite_forward_provider: KiteMatchedFuturesForwardProvider | None = None,
         native_surface_quack_settings: NativeSurfaceQuackSettings | None = None,
-        option_stream_bronze_db: Path | None = None,
         india_vix_history_path: Path | None = None,
         vrp_minimum_by_underlying: dict[str, float] | None = None,
         decision_context_freshness_settings: MedallionDecisionContextFreshnessSettings | None = None,
@@ -235,10 +234,6 @@ class MedallionCaptureConsumer:
         self.native_surface_underlyings = native_surface_underlyings
         self.kite_forward_provider = kite_forward_provider
         self.native_surface_quack_settings = native_surface_quack_settings
-        option_stream_path = option_stream_bronze_db
-        if option_stream_path is not None and option_stream_path.is_symlink():
-            raise ValueError("Option-stream Bronze path must not be a symlink")
-        self.option_stream_bronze_db = option_stream_path.resolve() if option_stream_path is not None else None
         if india_vix_history_path is not None and india_vix_history_path.is_symlink():
             raise ValueError("India VIX history source path must not be a symlink")
         self.india_vix_history_path = india_vix_history_path.resolve() if india_vix_history_path is not None else None
@@ -5055,25 +5050,6 @@ class MedallionCaptureConsumer:
                 run_cycle("spot_features", lambda: self._run_spot_features_gold_cycle(conn))
                 run_cycle("multi_timeframe", lambda: self._run_multi_timeframe_gold_cycle(conn))
                 run_cycle("har_rv", lambda: self._run_har_rv_gold_cycle(conn))
-                option_stream_bronze_db = self.option_stream_bronze_db
-
-                if option_stream_bronze_db is not None:
-
-                    def process_option_stream() -> dict[str, object] | None:
-                        result = self._process_live_option_stream_bronze_on_connection(
-                            conn,
-                            bronze_path=option_stream_bronze_db,
-                        )
-                        if (
-                            result["bronze_migrated"]
-                            or result["bronze_conflicted"]
-                            or result["silver_built"]
-                            or result["gold_built"]
-                        ):
-                            return {"status": "OPTION_STREAM_PROCESSED", **result}
-                        return None
-
-                    run_cycle("option_stream", process_option_stream)
                 run_cycle(
                     "native_surface_inputs",
                     lambda: self._run_native_surface_inputs_once(conn),
@@ -5260,34 +5236,6 @@ class MedallionCaptureConsumer:
                                 "decision_eligibility_asserted": False,
                             }
                         )
-                    option_stream_bronze_db = self.option_stream_bronze_db
-                    if option_stream_bronze_db is not None:
-                        try:
-                            option_stream_outcome = self._run_timed_owner_stage(
-                                "option_stream_bronze",
-                                partial(
-                                    self._process_live_option_stream_bronze_on_connection,
-                                    conn,
-                                    bronze_path=option_stream_bronze_db,
-                                ),
-                                stage_timings,
-                            )
-                            if (
-                                option_stream_outcome["bronze_migrated"]
-                                or option_stream_outcome["bronze_conflicted"]
-                                or option_stream_outcome["silver_built"]
-                                or option_stream_outcome["gold_built"]
-                            ):
-                                outcomes.append({"status": "OPTION_STREAM_PROCESSED", **option_stream_outcome})
-                        except Exception as exc:
-                            outcomes.append(
-                                {
-                                    "status": "OPTION_STREAM_FAILED",
-                                    "error_type": type(exc).__name__,
-                                    "reason": str(exc)[:512],
-                                    "decision_eligibility_asserted": False,
-                                }
-                            )
                     current_day = datetime.now(IST).date()
                     if native_retry_day != current_day:
                         native_retry_day = current_day
@@ -5618,9 +5566,6 @@ def configured_consumer(
         ),
         kite_forward_provider=kite_forward_provider,
         native_surface_quack_settings=native_quack,
-        option_stream_bronze_db=(
-            Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
-        ),
         india_vix_history_path=(
             configured.india_vix_history_csv.expanduser() if configured.india_vix_history_csv is not None else None
         ),
