@@ -1,3 +1,5 @@
+> **ARCHIVED — 2026-12-12:** This guide describes the retired enriched option-stream Silver/Gold builder and commands. The builder modules, scripts, tests and standalone worker are no longer present or supported. Do not run the historical commands below. The operator waived enriched-sidecar historical reconciliation/backfill. Current source and analytical boundaries are documented in `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and `docs/LEGACY_ANALYTICS_RETIREMENT_AUDIT.md`.
+
 # Option Stream Silver Builder
 
 Builds Silver option-stream observations strictly from dedicated Medallion Bronze.
