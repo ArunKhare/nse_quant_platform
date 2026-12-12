@@ -40,27 +40,15 @@ production/lineage, full capture parity, external publication consumers and
 operational rollback acceptance remain open. Do not change deployment mode or
 retire the transitional writer based on this script reference alone.
 
-The unified `MedallionCaptureConsumer` / store-owner path is the target writer
-for consumed capture sessions. Enriched compatibility option-stream events
-are migrated into unified Bronze only; they are not promoted to target Silver
-or Gold. Native option-chain Silver and Research Gold Black-76 are the supported
-analytical path. The standalone `scripts/run_option_stream_medallion.py`
-worker and its separate Silver/Gold stores are rollback/diagnostic artifacts
-only: do not launch them as a production worker or concurrently with the
-unified owner. Follow `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
-`docs/MD02_COMPLETION_TRANCHE.md` for source-specific migration and acceptance
-gates.
-
-For read-only live quote parity between the enriched option-stream sidecar and
-native option-chain Bronze, use
-`scripts/migration/reconcile_option_stream_native_quotes.py`. It verifies
-source/owner Bronze pins and migration receipts, then compares matching session,
-timestamp, expiry, instrument identity, spot and provider quote marks. A PASS is
-necessary evidence for source parity but does not authorize producer cutover,
-sidecar deletion or live execution. See
+The enriched option-stream producer, owner-sidecar importer, historical
+enriched migration helpers and legacy option-stream Silver/Gold projection
+utilities have been retired. Historical enriched-sidecar reconciliation and
+backfill were explicitly waived. Native provider option-chain capture and
+native Medallion Silver/Research Gold remain supported; captured RV and
+provider-only historical source preservation remain separate governed paths.
+Do not use archived sidecar databases or old utility commands as production
+inputs. See `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` and
 `docs/LEGACY_ANALYTICS_RETIREMENT_AUDIT.md`.
-No command in this section authorizes a migration, writer cutover,
-publication disablement, or sidecar deletion.
 
 ### Isolated replay testing
 
@@ -129,19 +117,13 @@ python scripts/loop_status.py --config config/settings.test.yaml
 
 | Script | Purpose | How to run |
 |---|---|---|
-| `migration/reconcile_option_stream_native_quotes.py` | Read-only enriched/native option-chain quote parity and exact Bronze lineage reconciliation. Reuses session/segment validation within one run and reports rejected recordings without bypassing verification. | `uv run python scripts/migration/reconcile_option_stream_native_quotes.py --option-stream-bronze-db <option-stream-bronze.duckdb> --owner-db <medallion.duckdb> --output reports/option-stream-native-quote-reconciliation.json` |
 
-Resource limits come from `medallion.reconciliation` in
-`config/settings.yaml`. Optional CLI overrides are `--threads`,
-`--memory-limit` and `--progress-every`. A passing quote-parity report does
-not authorize producer cutover or sidecar retirement.
 
 ## Debugging
 
 | Script | Purpose | How to run |
 |---|---|---|
 | `debug_iron_condor.py` | Debugs iron-condor proposal generation and gates. | `python scripts/debug_iron_condor.py --symbol NIFTY` |
-| `debug_option_stream.py` | Debugs live option-stream capture. | `python scripts/debug_option_stream.py` |
 | `decision_report.py` | Prints a human-readable decision report. | `python scripts/decision_report.py --help` |
 | `paper_loop_vrp_readiness_report.py` | Builds a read-only HAR-RV, IV30 and VRP readiness report from the latest paper-loop evidence. | `uv run python scripts/paper_loop_vrp_readiness_report.py --input logs/paper_loop_last_decision.json` |
 
