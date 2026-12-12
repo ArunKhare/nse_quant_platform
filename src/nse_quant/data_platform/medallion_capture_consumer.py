@@ -4994,6 +4994,36 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+    def process_nse_quant_option_stream_provider_bronze(
+        self,
+        *,
+        source_db: Path,
+        underlying: str,
+        start_date: date,
+        end_date: date,
+        batch_size: int = 500,
+    ) -> dict[str, int]:
+        """Import provider-only legacy option observations into Bronze; never build Silver/Gold."""
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                from nse_quant.data_platform.nse_quant_option_stream_provider_migration import (
+                    migrate_source,
+                )
+
+                return migrate_source(
+                    conn,
+                    source_db,
+                    underlying=underlying,
+                    start_date=start_date,
+                    end_date=end_date,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    batch_size=batch_size,
+                )
+            finally:
+                conn.close()
+
     def process_live_option_stream_bronze(
         self,
         *,
