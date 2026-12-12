@@ -8,8 +8,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
-
 from nse_quant.core.models import (
     ExitEvaluation,
     ExitReason,
@@ -23,6 +21,8 @@ from nse_quant.core.models import (
     StrategyPosition,
     TradeProposal,
 )
+
+from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
 
 
 def _utcnow() -> datetime:
