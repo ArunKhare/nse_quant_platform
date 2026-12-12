@@ -1,13 +1,13 @@
 # Market-Data and Native Analytics Migration to Medallion
 
-> **Current-state reconciliation — 2026-12-11**  
+> **Current-state reconciliation — 2026-12-12**  
 > Inspected branch: `chore/legacy-analytics-retirement-20261210`  
-> Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
+> Current implementation HEAD is tracked by the branch; earlier dated snapshots below remain historical records, not current-state assertions.  
 > The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup evaluator therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. Separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent and continue; HAR-RV Gold requires a separate realized-volatility policy, which is not configured. No realized-volatility warmup policy is configured.  
 >  
 > Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
 >  
-> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
+> The enriched option-stream producer and automatic sidecar import into the unified owner have been retired. No historical enriched-lineage reconciliation/backfill is required. Native option-chain capture remains the supported provider path; captured RV lineage remains preserved, and derived analytics are rebuilt through Medallion. Older migration/reconciliation sections below document historical decisions and must not be interpreted as authorization to restart the retired producer or legacy analytics worker.  
 >  
 > The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
 
