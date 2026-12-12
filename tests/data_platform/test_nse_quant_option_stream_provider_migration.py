@@ -96,7 +96,7 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
             "SELECT count(*) FROM bronze.option_stream_provider_observations"
         ).fetchone()[0] == 1
         columns = {
-            row[1]
+            row[0]
             for row in target.execute(
                 """
                 SELECT column_name
