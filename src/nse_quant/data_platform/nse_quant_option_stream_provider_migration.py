@@ -301,17 +301,46 @@ def inspect_source(
     path = source_db.expanduser()
     if path.is_symlink() or not path.is_file():
         raise ValueError("OPTION_STREAM_PROVIDER_SOURCE_PATH_INVALID")
-    counts = {"source_rows": 0, "eligible_provider_rows": 0, "invalid_rows": 0}
+    counts = {
+        "source_rows": 0,
+        "excluded_non_provider_rows": 0,
+        "provider_candidate_rows": 0,
+        "eligible_provider_rows": 0,
+        "invalid_rows": 0,
+    }
     with duckdb.connect(str(path.resolve()), read_only=True) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
+        source_count = source.execute(
+            """
+            SELECT count(*),
+                   count(*) FILTER (
+                       WHERE coalesce(quote_status, '') = 'legacy_import'
+                          OR run_id LIKE 'legacy:%'
+                   )
+            FROM main.option_stream
+            WHERE underlying = ? AND ts >= ? AND ts < ?
+            """,
+            [
+                underlying,
+                datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
+                datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
+            ],
+        ).fetchone()
+        if source_count is None:
+            raise RuntimeError("OPTION_STREAM_PROVIDER_SOURCE_COUNT_UNAVAILABLE")
+        counts["source_rows"] = int(source_count[0])
+        counts["excluded_non_provider_rows"] = int(source_count[1])
+        counts["provider_candidate_rows"] = counts["source_rows"] - counts["excluded_non_provider_rows"]
         cursor = source.execute(
             f"""
             SELECT {", ".join(SELECT_COLUMNS)}
             FROM {SOURCE_TABLE}
             WHERE underlying = ?
               AND ts >= ? AND ts < ?
+              AND coalesce(quote_status, '') <> 'legacy_import'
+              AND run_id NOT LIKE 'legacy:%'
             ORDER BY ts, run_id, instrument_token
             """,
             [underlying,
@@ -320,7 +349,6 @@ def inspect_source(
         )
         while rows := cursor.fetchmany(batch_size):
             for row in rows:
-                counts["source_rows"] += 1
                 try:
                     _row_to_event(row)
                 except (TypeError, ValueError):
@@ -354,6 +382,8 @@ def migrate_source(
     ledger = AuditLedger(target)
     result = {
         "source_rows": 0,
+        "excluded_non_provider_rows": 0,
+        "provider_candidate_rows": 0,
         "bronze_migrated": 0,
         "bronze_exact_retries": 0,
         "bronze_conflicted": 0,
@@ -368,17 +398,35 @@ def migrate_source(
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
+        source_count = source.execute(
+            """
+            SELECT count(*),
+                   count(*) FILTER (
+                       WHERE coalesce(quote_status, '') = 'legacy_import'
+                          OR run_id LIKE 'legacy:%'
+                   )
+            FROM main.option_stream
+            WHERE underlying = ? AND ts >= ? AND ts < ?
+            """,
+            [underlying, start_inclusive, end_exclusive],
+        ).fetchone()
+        if source_count is None:
+            raise RuntimeError("OPTION_STREAM_PROVIDER_SOURCE_COUNT_UNAVAILABLE")
+        result["source_rows"] = int(source_count[0])
+        result["excluded_non_provider_rows"] = int(source_count[1])
+        result["provider_candidate_rows"] = result["source_rows"] - result["excluded_non_provider_rows"]
         cursor = source.execute(
             f"""
             SELECT {", ".join(SELECT_COLUMNS)}
             FROM {SOURCE_TABLE}
             WHERE underlying = ? AND ts >= ? AND ts < ?
+              AND coalesce(quote_status, '') <> 'legacy_import'
+              AND run_id NOT LIKE 'legacy:%'
             ORDER BY ts, run_id, instrument_token
             """,
             [underlying, start_inclusive, end_exclusive],
         )
         while rows := cursor.fetchmany(batch_size):
-            result["source_rows"] += len(rows)
             candidates: list[tuple[BronzeEvent, dict[str, Any], str]] = []
             for row in rows:
                 event, projection, source_payload_hash = _row_to_event(row)
