@@ -194,6 +194,25 @@ collapsed into one retirement target.
 | Legacy-compatible `DecisionLoop` mode | The non-replay `scripts/run_paper_loop.py` path uses `context_only_mode=True`, passes no market-data store, and supplies the receipt-confirmed context cache. In that mode the loop does not instantiate `FeatureStore`, `SpotFeatureService`, `FeatureAvailabilityChecker` or legacy evidence plugins. Replay/compatibility entry points still retain the legacy services. | Keep the supported non-replay runner on the context-only contract; validate receipt, exact pins, freshness, position-mark coverage and fail-closed behavior. Quarantine or replace compatibility runners before global legacy retirement |
 | Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are now explicit fail-closed quarantine stubs; they no longer import or instantiate `DuckDBStore` or construct a legacy `DecisionLoop` | Keep both entry points quarantined; inventory remaining direct `DuckDBStore()` callers and dashboard/operational readers before any store retirement |
 
+### 4.0.2 PaperLoop legacy replay quarantine — 2026-12-12
+
+The supported PaperLoop runtime now rejects `--replay-file` before settings,
+store initialization or worker startup. The former isolated replay branch
+reconstructed option chains from legacy `market_data.duckdb` /
+`option_stream` tables, persisted replay snapshots back into a temporary
+legacy store, and invoked the non-context-only `DecisionLoop` analytics path.
+Temporary-copy isolation protected operational databases but did not make
+those derived analytics Medallion-canonical.
+
+This is a runtime quarantine, not deletion of the historical replay utilities
+or source artifacts. Do not re-enable the PaperLoop replay flag as a workaround.
+A replacement replay consumer must reconstruct the exact historical
+receipt-confirmed Medallion Gold decision-context bundle at each replay clock,
+preserve market-as-of and knowledge-cutoff semantics, and remain non-eligible
+unless a separate eligibility contract is approved. Until then, the live
+PaperLoop remains on the receipt-confirmed Medallion context path and replay
+is unavailable through this entry point.
+
 ### 4.0.2 Context-only paper consumer boundary — 2026-12-04
 
 The supported non-replay `scripts/run_paper_loop.py` path now constructs
