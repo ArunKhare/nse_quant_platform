@@ -9,17 +9,20 @@ import os
 import sys
 import threading
 import traceback
+from contextlib import suppress
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TextIO
 
+from nse_quant.core.settings import load_settings
 from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
 from nse_quant.data_platform.medallion_owner_run_report import (
     build_run_summary,
     new_run_id,
     write_run_summary,
 )
+from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeatWorker
 
 
 class _Tee:
@@ -69,9 +72,79 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _heartbeat(stop: threading.Event, interval: float) -> None:
+def _start_optional_redis_heartbeat(
+    *,
+    run_id: str,
+    ttl_seconds: int = 90,
+) -> RedisProcessHeartbeatWorker | None:
+    """Start non-authoritative Redis telemetry when enabled and REDIS_URL is configured."""
+    try:
+        settings = load_settings()
+        if not settings.redis.enabled:
+            return None
+        redis_settings = settings.redis
+        return RedisProcessHeartbeatWorker.from_url(
+            settings.redis_url,
+            role="medallion_store_owner",
+            run_id=run_id,
+            ttl_seconds=ttl_seconds,
+            connect_timeout_seconds=redis_settings.connect_timeout_seconds,
+            socket_timeout_seconds=redis_settings.socket_timeout_seconds,
+            health_check_interval_seconds=redis_settings.health_check_interval_seconds,
+            retry_initial_seconds=redis_settings.retry_initial_seconds,
+            retry_max_seconds=redis_settings.retry_max_seconds,
+            worker_join_timeout_seconds=redis_settings.worker_join_timeout_seconds,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "Optional Redis heartbeat unavailable; ingestion continues:",
+            type(exc).__name__,
+            flush=True,
+        )
+        return None
+
+
+def _publish_optional_redis_heartbeat(
+    heartbeat: RedisProcessHeartbeatWorker | None,
+    status: str,
+) -> RedisProcessHeartbeatWorker | None:
+    """Queue liveness without waiting for Redis network I/O."""
+    if heartbeat is None:
+        return None
+    try:
+        heartbeat.publish(status)
+        return heartbeat
+    except Exception as exc:  # noqa: BLE001
+        print(
+            "Optional Redis heartbeat unavailable; ingestion continues:",
+            type(exc).__name__,
+            flush=True,
+        )
+        with suppress(Exception):
+            heartbeat.close()
+        return None
+
+
+def _close_optional_redis_heartbeat(
+    heartbeat: RedisProcessHeartbeatWorker | None,
+    final_status: str,
+) -> None:
+    if heartbeat is None:
+        return
+    try:
+        heartbeat.close(final_status=final_status)
+    except Exception as exc:  # noqa: BLE001
+        print("Optional Redis heartbeat shutdown failed:", type(exc).__name__, flush=True)
+
+
+def _heartbeat(
+    stop: threading.Event,
+    interval: float,
+    redis_heartbeat: RedisProcessHeartbeatWorker | None,
+) -> None:
     """Emit process-liveness heartbeats; these do not imply a cycle completed."""
     while not stop.wait(interval):
+        redis_heartbeat = _publish_optional_redis_heartbeat(redis_heartbeat, "running")
         print(
             json.dumps(
                 {
@@ -151,6 +224,16 @@ def main(argv: list[str] | None = None) -> int:
 
     heartbeat_stop = threading.Event()
     heartbeat_thread: threading.Thread | None = None
+    heartbeat_interval = max(args.poll_seconds, 5.0)
+    redis_settings = load_settings().redis
+    redis_heartbeat = _start_optional_redis_heartbeat(
+        run_id=run_id,
+        ttl_seconds=max(
+            redis_settings.heartbeat_ttl_seconds,
+            int(heartbeat_interval * redis_settings.heartbeat_ttl_multiplier),
+        ),
+    )
+    owner_final_status = "failed"
     outcomes: list[dict[str, object]] = []
 
     def persist_report(
@@ -196,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
             enable_native_surface=not args.disable_native_surface,
         )
         if args.once:
+            redis_heartbeat = _publish_optional_redis_heartbeat(redis_heartbeat, "running")
             outcomes = consumer.run_once()
             summary = persist_report()
             print(
@@ -205,16 +289,19 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 flush=True,
             )
+            owner_final_status = "stopped"
             return 2 if summary["status"] in {"PARTIAL", "FAILED"} else 0
+        redis_heartbeat = _publish_optional_redis_heartbeat(redis_heartbeat, "running")
         heartbeat_thread = threading.Thread(
             target=_heartbeat,
-            args=(heartbeat_stop, max(args.poll_seconds, 5.0)),
+            args=(heartbeat_stop, heartbeat_interval, redis_heartbeat),
             name="medallion-owner-heartbeat",
             daemon=True,
         )
         heartbeat_thread.start()
         consumer.run_forever()
         summary = persist_report()
+        owner_final_status = "stopped"
         return 2 if summary["status"] in {"PARTIAL", "FAILED"} else 0
     except KeyboardInterrupt:
         print(
@@ -227,9 +314,9 @@ def main(argv: list[str] | None = None) -> int:
             ),
             flush=True,
         )
+        owner_final_status = "stopped"
         try:
             persist_report(
-                "INTERRUPTED",
                 error_type="KeyboardInterrupt",
                 error="Owner process interrupted by operator",
             )
@@ -284,6 +371,7 @@ def main(argv: list[str] | None = None) -> int:
         heartbeat_stop.set()
         if heartbeat_thread is not None:
             heartbeat_thread.join(timeout=2)
+        _close_optional_redis_heartbeat(redis_heartbeat, owner_final_status)
         print(json.dumps({"event": "OWNER_EXITING", "timestamp": _utc_now()}), flush=True)
         sys.stdout = original_stdout
         sys.stderr = original_stderr

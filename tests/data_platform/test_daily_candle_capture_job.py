@@ -54,10 +54,10 @@ def test_daily_capture_splits_large_backfill_into_non_overlapping_inclusive_wind
     assert len(provider.calls) == 2
     assert provider.calls[0] == (
         datetime(2026, 1, 1, tzinfo=IST),
-        datetime(2026, 3, 31, 23, 59, 59, tzinfo=IST),
+        datetime(2026, 3, 1, 23, 59, 59, tzinfo=IST),
     )
     assert provider.calls[1] == (
-        datetime(2026, 4, 1, tzinfo=IST),
+        datetime(2026, 3, 2, tzinfo=IST),
         datetime(2026, 4, 1, 23, 59, 59, tzinfo=IST),
     )
     assert [batch[1] for batch in batches] == [256265, 256265]

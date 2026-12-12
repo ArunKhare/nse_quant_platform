@@ -13,15 +13,17 @@ import math
 import os
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import duckdb
+import orjson
 
 from nse_quant.analytics import constant_maturity_inputs as cm
 from nse_quant.core.constants import IST
@@ -113,10 +115,6 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 from nse_quant.data_platform.native_surface_quack import NativeSurfaceSnapshotPublisher, serve_native_surface_snapshot
 from nse_quant.data_platform.native_surface_recording import initialize as initialize_native_surface
 from nse_quant.data_platform.native_surface_reference_resolver import SilverAssessmentPin
-from nse_quant.data_platform.option_stream_gold import (
-    initialize_option_chain_gold,
-    register_option_chain_gold_contract,
-)
 from nse_quant.data_platform.research_gold_black76_store import (
     initialize_research_gold_black76_store,
     publish_research_gold_black76,
@@ -429,7 +427,7 @@ class MedallionCaptureConsumer:
 
     @staticmethod
     def _preserve_acknowledgements(session_dir: Path, manifests: ManifestStore) -> list[dict[str, object]]:
-        start = json.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
+        start = orjson.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
         if start.get("acknowledgement_version") != 1:
             return []
         preserved: list[dict[str, object]] = []
@@ -437,7 +435,7 @@ class MedallionCaptureConsumer:
             if ack_path.is_symlink():
                 raise CaptureFailure("Symlinked acknowledgement is not accepted")
             raw = ack_path.read_bytes()
-            ack = json.loads(raw)
+            ack = orjson.loads(raw)
             manifest_path = manifests.put(raw)
             preserved.append(
                 {
@@ -572,8 +570,8 @@ class MedallionCaptureConsumer:
         session_dir: Path,
         segments: tuple[VerifiedSegment, ...],
     ) -> dict[str, object]:
-        final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
-        start = json.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
+        final = orjson.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
+        start = orjson.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
         session_id = final["capture_session_id"]
         session_source = start.get("source", "kite_websocket")
         session_origin = start.get("origin_kind", "live_provider")
@@ -644,7 +642,7 @@ class MedallionCaptureConsumer:
                         if committed is not None:
                             pending.append((segment, None, committed))
                         else:
-                            future = executor.submit(
+                            preparation = executor.submit(
                                 self._prepare_segment_events,
                                 segment,
                                 session_id=session_id,
@@ -652,9 +650,9 @@ class MedallionCaptureConsumer:
                                 expected_source=session_source,
                                 expected_origin=session_origin,
                             )
-                            pending.append((segment, future, None))
+                            pending.append((segment, preparation, None))
                         next_segment += 1
-                    segment, future, committed = pending.popleft()
+                    segment, pending_future, committed = pending.popleft()
                     segment_plan = {
                         "session_id": session_id,
                         "segment": segment.path.name,
@@ -665,9 +663,9 @@ class MedallionCaptureConsumer:
                     if committed is not None:
                         child, receipt = committed
                     else:
-                        if future is None:
+                        if pending_future is None:
                             raise RuntimeError("Capture segment preparation future is missing")
-                        raw, events = future.result()
+                        raw, events = pending_future.result()
                         child = ledger.plan_job(
                             command_name="medallion.ingest_kite_segment@1",
                             actor_id=self.actor,
@@ -876,12 +874,14 @@ class MedallionCaptureConsumer:
                     continue
                 segments = verify_sealed_session(
                     session_dir,
-                    trusted_segment_receipt=lambda segment: self._committed_segment_receipt(
-                        conn,
-                        session_id=session_id,
-                        segment=segment,
-                    )
-                    is not None,
+                    trusted_segment_receipt=lambda segment, session_id=session_id: (
+                        self._committed_segment_receipt(
+                            conn,
+                            session_id=session_id,
+                            segment=segment,
+                        )
+                        is not None
+                    ),
                     acknowledgement_manifest_root=manifests.root,
                 )
                 if not segments:
@@ -1277,29 +1277,8 @@ class MedallionCaptureConsumer:
                 )
                 """
             )
-            # Option-stream Silver and feature Gold are now initialized in the
-            # same database owned by this process. Source Bronze remains a
-            # separate append-only input and is read-only during each batch.
-            from nse_quant.data_platform.option_stream_silver import ensure_silver
-
-            ensure_silver(conn)
-            initialize_option_chain_gold(conn)
-            register_option_chain_gold_contract(conn)
-            existing_option_revisions = [
-                str(row[0])
-                for row in conn.execute(
-                    """
-                    SELECT silver_revision_id
-                    FROM gold.option_chain_feature_sets
-                    ORDER BY recorded_at DESC, feature_revision_id DESC
-                    LIMIT 5000
-                    """
-                ).fetchall()
-            ]
-            self._record_option_chain_feature_schedule(
-                conn,
-                silver_revision_ids=existing_option_revisions,
-            )
+            # Enriched compatibility option-stream payloads remain Bronze-only.
+            # Native option-chain Silver/Research Gold is the analytical path.
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS medallion_audit.option_stream_bronze_migrations (
@@ -1655,9 +1634,7 @@ class MedallionCaptureConsumer:
             raise RuntimeError("REFERENCE_SILVER_MUST_USE_UNIFIED_OWNER_DATABASE")
         if owner_connection is None:
             raise RuntimeError("REFERENCE_SILVER_UNIFIED_OWNER_CONNECTION_REQUIRED")
-        rbi_reference_pipeline.initialize_rbi_reference_silver(
-            owner_connection, allow_shared_catalog=True
-        )
+        rbi_reference_pipeline.initialize_rbi_reference_silver(owner_connection, allow_shared_catalog=True)
         return owner_connection
 
     def _run_institutional_regime_gold_cycle(
@@ -1890,16 +1867,16 @@ class MedallionCaptureConsumer:
         """Publish bounded native MTF Gold builds for explicitly configured intervals."""
         if self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
+        # MTF Gold publication is independent of the warmup evaluator switch.
+        # The registered timeframe policies still define the Gold build scope.
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         calendar = self.trading_calendar
         if calendar is None:
             raise RuntimeError("MULTI_TIMEFRAME_GOLD_GOVERNED_CALENDAR_UNAVAILABLE")
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("MULTI_TIMEFRAME_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        policy_settings = list(warmup.policies)
+        policy_settings = list(schedule_settings.policies)
         timeframes = tuple(
             dict.fromkeys(
                 str(item.timeframe) for item in policy_settings if item.analytics_family == "multi_timeframe_trend"
@@ -1907,8 +1884,8 @@ class MedallionCaptureConsumer:
         )
         if not timeframes:
             return []
-        interval_seconds = warmup.evaluation_interval_seconds
-        max_instruments = warmup.max_instruments_per_cycle
+        interval_seconds = schedule_settings.evaluation_interval_seconds
+        max_instruments = schedule_settings.max_instruments_per_cycle
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("MULTI_TIMEFRAME_GOLD_SCHEDULE_BOUNDS_INVALID")
         timeframe_key = ",".join(timeframes)
@@ -1985,12 +1962,11 @@ class MedallionCaptureConsumer:
         """Publish bounded native daily-RV/HAR-RV Gold builds from canonical Silver."""
         if self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
+        # HAR-RV Gold publication is independent of warmup evaluation.
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         policies = [
             item
-            for item in warmup.policies
+            for item in schedule_settings.policies
             if item.analytics_family == "realized_volatility" and item.timeframe == "1d"
         ]
         if not policies:
@@ -2001,8 +1977,8 @@ class MedallionCaptureConsumer:
         captured_at = now or datetime.now(UTC)
         if captured_at.tzinfo is None or captured_at.utcoffset() is None:
             raise ValueError("HAR_RV_GOLD_OWNER_CLOCK_MUST_BE_AWARE")
-        interval_seconds = warmup.evaluation_interval_seconds
-        max_instruments = warmup.max_instruments_per_cycle
+        interval_seconds = schedule_settings.evaluation_interval_seconds
+        max_instruments = schedule_settings.max_instruments_per_cycle
         if interval_seconds <= 0 or max_instruments <= 0:
             raise ValueError("HAR_RV_GOLD_SCHEDULE_BOUNDS_INVALID")
         initialize_har_rv_gold(conn)
@@ -2076,9 +2052,7 @@ class MedallionCaptureConsumer:
         """Publish due VRP Gold from exact persisted S2 and HAR-RV build pins."""
         if not self.native_surface_underlyings or self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
+        # Native VRP publication is not gated by the warmup evaluator.
         if interval_seconds <= 0 or max_underlyings <= 0:
             raise ValueError("VRP_GOLD_SCHEDULE_BOUNDS_INVALID")
         captured_at = now or datetime.now(UTC)
@@ -3090,205 +3064,6 @@ class MedallionCaptureConsumer:
             "decision_eligibility_asserted": False,
         }
 
-    def _record_option_chain_feature_schedule(
-        self,
-        conn: duckdb.DuckDBPyConnection,
-        *,
-        silver_revision_ids: list[str],
-    ) -> list[dict[str, object]]:
-        """Schedule one immutable multi-expiry cohort per underlying/market timestamp."""
-        if not silver_revision_ids:
-            return []
-        conn.execute(
-            "ALTER TABLE medallion_audit.option_chain_gold_schedule "
-            "ADD COLUMN IF NOT EXISTS source_feature_revision_ids VARCHAR DEFAULT '[]'"
-        )
-        placeholders = ",".join("?" for _ in silver_revision_ids)
-        rows = conn.execute(
-            f"""
-            SELECT feature_revision_id, feature_context, recorded_at
-            FROM gold.option_chain_feature_sets
-            WHERE silver_revision_id IN ({placeholders})
-            ORDER BY recorded_at, feature_revision_id
-            """,
-            silver_revision_ids,
-        ).fetchall()
-        by_symbol: dict[str, list[tuple[str, datetime, datetime, str, str]]] = {}
-        for feature_revision_id, raw_context, recorded_at in rows:
-            if not isinstance(feature_revision_id, str) or len(feature_revision_id) != 64:
-                continue
-            try:
-                document = json.loads(bytes(raw_context))
-                feature = document.get("feature")
-                if not isinstance(feature, dict):
-                    continue
-                symbol = feature.get("underlying")
-                event_value = feature.get("ts")
-                expiry_value = feature.get("expiry")
-                if (
-                    not isinstance(symbol, str)
-                    or not symbol
-                    or symbol != symbol.strip()
-                    or symbol != symbol.upper()
-                    or not isinstance(event_value, str)
-                    or not isinstance(expiry_value, str)
-                    or not isinstance(recorded_at, datetime)
-                    or recorded_at.tzinfo is None
-                ):
-                    continue
-                event_at = datetime.fromisoformat(event_value)
-                if event_at.tzinfo is None or event_at.utcoffset() is None:
-                    continue
-                expiry = date.fromisoformat(expiry_value).isoformat()
-            except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
-                continue
-            quality_status = str(feature.get("quality_status", "MISSING"))
-            by_symbol.setdefault(symbol, []).append(
-                (
-                    feature_revision_id,
-                    event_at.astimezone(UTC),
-                    recorded_at.astimezone(UTC),
-                    expiry,
-                    quality_status,
-                )
-            )
-
-        outcomes: list[dict[str, object]] = []
-        for symbol, candidates in sorted(by_symbol.items()):
-            newest_market = max(item[1] for item in candidates)
-            newest = [item for item in candidates if item[1] == newest_market]
-            by_expiry: dict[str, list[tuple[str, datetime, datetime, str, str]]] = {}
-            for item in newest:
-                by_expiry.setdefault(item[3], []).append(item)
-            duplicate_expiries = sorted(
-                expiry for expiry, revisions in by_expiry.items() if len({item[0] for item in revisions}) > 1
-            )
-            recorded_at = max(item[2] for item in newest)
-            cohort_id: str | None = None
-            cohort_source_ids: set[str] = set()
-            if duplicate_expiries:
-                status = "AMBIGUOUS"
-                error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY:" + ",".join(duplicate_expiries)
-            else:
-                invalid = sorted(
-                    (expiry, revisions[0][4]) for expiry, revisions in by_expiry.items() if revisions[0][4] != "VALID"
-                )
-                if invalid:
-                    status = "BLOCKED"
-                    error = "OPTION_CHAIN_FEATURE_QUALITY_NOT_VALID:" + ",".join(
-                        f"{expiry}:{quality}" for expiry, quality in invalid
-                    )
-                else:
-                    try:
-                        cohort = medallion_decision_context.build_option_chain_cohort_member(
-                            conn,
-                            symbol=symbol,
-                            market_as_of=newest_market,
-                            knowledge_cutoff=datetime.now(UTC),
-                        )
-                        cohort_id = str(cohort["build_id"])
-                        source_pins = cohort.get("source_pins")
-                        if isinstance(source_pins, dict):
-                            raw_source_ids = source_pins.get("source_feature_revision_ids")
-                            if isinstance(raw_source_ids, list):
-                                cohort_source_ids = {value for value in raw_source_ids if isinstance(value, str)}
-                        recorded_at = max(recorded_at, cohort["published_at"])
-                        status = "PUBLISHED"
-                        error = None
-                    except Exception as exc:
-                        reason = str(exc)
-                        if "DUPLICATE_EXPIRY" in reason:
-                            status = "AMBIGUOUS"
-                            error = "MULTIPLE_OPTION_CHAIN_REVISIONS_WITHIN_EXPIRY"
-                        else:
-                            status = "BLOCKED"
-                            error = f"OPTION_CHAIN_COHORT_REJECTED:{type(exc).__name__}:{reason[:180]}"
-
-            previous = conn.execute(
-                """
-                SELECT feature_revision_id, market_as_of, source_feature_revision_ids
-                FROM medallion_audit.option_chain_gold_schedule
-                WHERE underlying=?
-                """,
-                [symbol],
-            ).fetchone()
-            previous_source_ids: set[str] = set()
-            if previous is not None:
-                try:
-                    previous_source_ids_raw = json.loads(str(previous[2] or "[]"))
-                except (TypeError, json.JSONDecodeError):
-                    previous_source_ids_raw = []
-                if isinstance(previous_source_ids_raw, list):
-                    previous_source_ids = {value for value in previous_source_ids_raw if isinstance(value, str)}
-            # Failed legacy schedule rows have no cohort identity or source pins.
-            # They are retryable state, not a published head that can conflict
-            # with a newly verified cohort at the same market timestamp.
-            previous_is_unpublished_failure = previous is not None and previous[0] is None and not previous_source_ids
-            if previous is not None and previous[1] is not None:
-                if previous[1] > newest_market:
-                    outcomes.append(
-                        {
-                            "family": "option_chain",
-                            "symbol": symbol,
-                            "status": "OLDER_REVISION_IGNORED",
-                            "cohort_id": previous[0],
-                            "feature_revision_id": previous[0],
-                            "decision_eligibility_asserted": False,
-                        }
-                    )
-                    continue
-                if (
-                    cohort_id is not None
-                    and previous[1] == newest_market
-                    and previous[0] != cohort_id
-                    and not previous_is_unpublished_failure
-                ):
-                    is_legacy_source_pin = previous[0] in cohort_source_ids
-                    is_expiry_cohort_expansion = bool(previous_source_ids) and previous_source_ids < cohort_source_ids
-                    if not is_legacy_source_pin and not is_expiry_cohort_expansion:
-                        status = "AMBIGUOUS"
-                        cohort_id = None
-                        error = "OPTION_CHAIN_SCHEDULE_HEAD_CONFLICT"
-
-            conn.execute(
-                """
-                INSERT INTO medallion_audit.option_chain_gold_schedule
-                    (underlying, feature_revision_id, market_as_of, recorded_at,
-                     last_status, last_error, source_feature_revision_ids)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (underlying) DO UPDATE SET
-                    feature_revision_id=excluded.feature_revision_id,
-                    market_as_of=excluded.market_as_of,
-                    recorded_at=excluded.recorded_at,
-                    last_status=excluded.last_status,
-                    last_error=excluded.last_error,
-                    source_feature_revision_ids=excluded.source_feature_revision_ids
-                """,
-                [
-                    symbol,
-                    cohort_id,
-                    newest_market,
-                    recorded_at,
-                    status,
-                    error,
-                    json.dumps(sorted(cohort_source_ids), separators=(",", ":")),
-                ],
-            )
-            outcomes.append(
-                {
-                    "family": "option_chain",
-                    "symbol": symbol,
-                    "status": status,
-                    "cohort_id": cohort_id,
-                    "feature_revision_id": cohort_id,
-                    "market_as_of": newest_market.isoformat(),
-                    "expiry_count": len(by_expiry),
-                    "reason": error,
-                    "decision_eligibility_asserted": False,
-                }
-            )
-        return outcomes
-
     def _run_decision_context_cycle(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -3304,14 +3079,14 @@ class MedallionCaptureConsumer:
             raise ValueError("DECISION_CONTEXT_SCHEDULE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
+        # Decision-context publication is independent of warmup evaluation.
+        # The retained policy registry supplies the configured MTF member scopes.
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
         }
-        # Analytics warmup scope is wider than the six-family decision-context
+        # Active processing scope may be wider than the six-family decision-context
         # scope. Only enabled strategy underlyings may receive context bundles.
         symbols = sorted(instruments)
         outcomes: list[dict[str, object]] = []
@@ -3357,7 +3132,9 @@ class MedallionCaptureConsumer:
                 reasons.append("SPOT_FEATURES_PIN_UNAVAILABLE")
             configured_timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe) for item in warmup.policies if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe)
+                    for item in schedule_settings.policies
+                    if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(configured_timeframes)
@@ -3680,9 +3457,8 @@ class MedallionCaptureConsumer:
             raise ValueError("GOLD_COVERAGE_INTERVAL_INVALID")
         if self.warmup_settings is None:
             return []
-        warmup = cast(MedallionWarmupSettings, self.warmup_settings)
-        if not warmup.enabled:
-            return []
+        # Gold coverage checks continue while warmup evaluation is disabled.
+        schedule_settings = cast(MedallionWarmupSettings, self.warmup_settings)
         instruments = {
             item.symbol: item.instrument_token
             for item in read_active_instruments(conn, symbols=self.decision_context_underlyings)
@@ -3710,7 +3486,9 @@ class MedallionCaptureConsumer:
             token = instruments[symbol]
             timeframes = tuple(
                 dict.fromkeys(
-                    str(item.timeframe) for item in warmup.policies if item.analytics_family == "multi_timeframe_trend"
+                    str(item.timeframe)
+                    for item in schedule_settings.policies
+                    if item.analytics_family == "multi_timeframe_trend"
                 )
             )
             timeframe_key = ",".join(timeframes)
@@ -3871,7 +3649,7 @@ class MedallionCaptureConsumer:
         bronze_path: Path,
         max_silver_batch: int = 100,
     ) -> dict[str, int]:
-        """Migrate exact sidecar events into unified Bronze, then build Silver/Gold."""
+        """Migrate exact compatibility source events into unified Bronze only."""
         if not 1 <= max_silver_batch <= 500:
             raise ValueError("OPTION_STREAM_OWNER_BATCH_BOUND")
         requested_path = bronze_path.expanduser()
@@ -3883,27 +3661,18 @@ class MedallionCaptureConsumer:
 
         try:
             from migration.build_option_stream_silver import (
-                build_silver_snapshot,
                 live_bronze_snapshot_ids,
                 read_bronze_payload,
-                revision_id_for,
             )
         except ModuleNotFoundError:
             from scripts.migration.build_option_stream_silver import (
-                build_silver_snapshot,
                 live_bronze_snapshot_ids,
                 read_bronze_payload,
-                revision_id_for,
             )
 
         bronze_migrated = 0
         bronze_skipped = 0
         bronze_conflicted = 0
-        silver_built = 0
-        silver_skipped = 0
-        gold_built = 0
-        batch_count = 0
-        processed_revision_ids: list[str] = []
 
         source_candidates: list[tuple[tuple[str, str, str, str, str], bytes, tuple[Any, ...]]] = []
         candidate_count = 0
@@ -3914,12 +3683,6 @@ class MedallionCaptureConsumer:
                 candidate_count = len(pins_list)
                 for pins in pins_list:
                     source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
-                    revision_id = revision_id_for(
-                        snapshot_id=snapshot_id,
-                        capture_event_id=capture_event_id,
-                        envelope_hash=envelope_hash,
-                        recording_fingerprint=source_fingerprint,
-                    )
                     existing_receipt = conn.execute(
                         """
                         SELECT status, target_batch_key, target_batch_fingerprint,
@@ -3956,22 +3719,8 @@ class MedallionCaptureConsumer:
                             or target_pin[0][5] != existing_receipt[2]
                         ):
                             raise ValueError("OPTION_STREAM_UNIFIED_BRONZE_RECEIPT_REPLAY_MISMATCH")
-                        silver_exists = (
-                            conn.execute(
-                                "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                                [revision_id],
-                            ).fetchone()
-                            is not None
-                        )
-                        gold_exists = (
-                            conn.execute(
-                                "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                                [revision_id],
-                            ).fetchone()
-                            is not None
-                        )
-                        if silver_exists and gold_exists:
-                            continue
+                        bronze_skipped += 1
+                        continue
                     payload = read_bronze_payload(
                         source,
                         source_label=source_label,
@@ -4017,7 +3766,7 @@ class MedallionCaptureConsumer:
         target_ledger = AuditLedger(conn)
 
         for pins, payload, metadata in source_candidates:
-            source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
+            _source_label, _snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
             (
                 source_name,
                 capture_session_id,
@@ -4031,13 +3780,13 @@ class MedallionCaptureConsumer:
                 source_first_job_id,
                 source_recorded_at,
                 source_sequence,
-                source_batch_job_id,
+                _source_batch_job_id,
                 source_batch_committed_at,
-                source_input_hash,
-                source_input_events,
-                source_inserted,
-                source_retries,
-                source_conflicts,
+                _source_input_hash,
+                _source_input_events,
+                _source_inserted,
+                _source_retries,
+                _source_conflicts,
             ) = metadata
             existing_migration = conn.execute(
                 """
@@ -4164,8 +3913,7 @@ class MedallionCaptureConsumer:
                     ).fetchone()
                     if target_variant_row is None:
                         raise RuntimeError("OPTION_STREAM_TARGET_VARIANT_COUNT_UNAVAILABLE")
-                    target_variant_count = int(target_variant_row[0])
-                    if target_variant_count > 1:
+                    if int(target_variant_row[0]) > 1:
                         status = "CONFLICTED"
                     conn.execute(
                         """
@@ -4196,85 +3944,17 @@ class MedallionCaptureConsumer:
                     )
                 if status == "CONFLICTED":
                     bronze_conflicted += 1
-                    continue
-
-            target_variant_row = conn.execute(
-                "SELECT count(*) FROM bronze.event_variants WHERE capture_event_id=?",
-                [capture_event_id],
-            ).fetchone()
-            if target_variant_row is None:
-                raise RuntimeError("OPTION_STREAM_TARGET_VARIANT_COUNT_UNAVAILABLE")
-            if int(target_variant_row[0]) != 1:
-                # Preserve conflict variants in Bronze but never normalize an
-                # ambiguous source identity into Silver.
-                continue
-            revision_id = revision_id_for(
-                snapshot_id=snapshot_id,
-                capture_event_id=capture_event_id,
-                envelope_hash=envelope_hash,
-                recording_fingerprint=source_fingerprint,
-            )
-            silver_exists = (
-                conn.execute(
-                    "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                    [revision_id],
-                ).fetchone()
-                is not None
-            )
-            gold_exists = (
-                conn.execute(
-                    "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                    [revision_id],
-                ).fetchone()
-                is not None
-            )
-            if silver_exists and gold_exists:
-                continue
-            result = build_silver_snapshot(
-                None,
-                conn,
-                source_label=source_label,
-                snapshot_id=snapshot_id,
-                capture_event_id=capture_event_id,
-                envelope_hash=envelope_hash,
-                recording_fingerprint=source_fingerprint,
-                actor_id=self.actor,
-                code_revision=self.code_revision,
-                payload=payload,
-            )
-            processed_revision_ids.append(str(result["revision_id"]))
-            if result["status"] == "SKIPPED":
-                silver_skipped += 1
-            else:
-                silver_built += 1
-            batch_count += 1
-            if batch_count >= max_silver_batch:
-                break
-
-        if processed_revision_ids:
-            from nse_quant.data_platform.option_stream_gold import build_option_chain_features
-
-            gold_receipt = build_option_chain_features(
-                conn,
-                conn,
-                actor_id=self.actor,
-                code_revision=self.code_revision,
-                revision_ids=processed_revision_ids,
-            )
-            gold_built = int(gold_receipt["built"])
-            self._record_option_chain_feature_schedule(
-                conn,
-                silver_revision_ids=processed_revision_ids,
-            )
+            # The exact source event is preserved in Bronze. Enriched legacy
+            # fields are never projected to target Silver or Gold.
         return {
             "bronze_candidates": candidate_count,
             "bronze_migrated": bronze_migrated,
             "bronze_skipped": bronze_skipped,
             "bronze_conflicted": bronze_conflicted,
-            "silver_batch": batch_count,
-            "silver_built": silver_built,
-            "silver_skipped": silver_skipped,
-            "gold_built": gold_built,
+            "silver_batch": 0,
+            "silver_built": 0,
+            "silver_skipped": 0,
+            "gold_built": 0,
         }
 
     def _process_historical_option_stream_bronze_on_connection(
@@ -4287,7 +3967,7 @@ class MedallionCaptureConsumer:
         end_date: date,
         max_silver_batch: int = 100,
     ) -> dict[str, int]:
-        """Import exact historical-import Bronze events through the unified owner."""
+        """Import exact historical-import source events into unified Bronze only."""
         if not 1 <= max_silver_batch <= 500 or start_date > end_date:
             raise ValueError("OPTION_STREAM_HISTORICAL_MIGRATION_RANGE_OR_BATCH_INVALID")
         if not underlying or underlying != underlying.strip() or underlying != underlying.upper():
@@ -4303,26 +3983,16 @@ class MedallionCaptureConsumer:
             from migration.build_option_stream_silver import (
                 BRONZE_PAYLOAD_FORMAT,
                 bronze_snapshot_ids,
-                build_silver_snapshot,
-                read_bronze_payload,
-                revision_id_for,
             )
         except ModuleNotFoundError:
             from scripts.migration.build_option_stream_silver import (
                 BRONZE_PAYLOAD_FORMAT,
                 bronze_snapshot_ids,
-                build_silver_snapshot,
-                read_bronze_payload,
-                revision_id_for,
             )
 
         candidate_count = 0
         bronze_migrated = 0
         bronze_skipped = 0
-        silver_built = 0
-        silver_skipped = 0
-        gold_built = 0
-        processed_revision_ids: list[str] = []
         if source_path.is_file():
             with duckdb.connect(str(source_path), read_only=True) as source:
                 BronzeEventStore(source).verify_target()
@@ -4339,38 +4009,125 @@ class MedallionCaptureConsumer:
                     end_date=end_date,
                 )
                 candidate_count = len(pins_list)
+                if candidate_count == 0:
+                    return {
+                        "bronze_candidates": 0,
+                        "bronze_migrated": 0,
+                        "bronze_skipped": 0,
+                        "silver_batch": 0,
+                        "silver_built": 0,
+                        "silver_skipped": 0,
+                        "gold_built": 0,
+                    }
+
+                start_ts = datetime.combine(start_date, datetime.min.time()).isoformat()
+                end_ts = (datetime.combine(end_date, datetime.min.time()) + timedelta(days=1)).isoformat()
+
+                # 1. Bulk-prefetch source event variants & batch metadata in one scan
+                source_rows = source.execute(
+                    """
+                    SELECT e.capture_event_id, e.envelope_hash, e.payload, e.payload_hash,
+                           e.source, e.capture_session_id, e.source_record_id,
+                           e.received_at, e.exchange_ts, e.payload_format,
+                           e.origin_kind, e.envelope_json, e.first_batch_key,
+                           e.first_job_id, e.recorded_at, e.ingest_sequence, b.job_id,
+                           b.batch_fingerprint, b.committed_at, b.input_file_hash,
+                           b.input_events, b.inserted_variants, b.exact_retries,
+                           b.conflict_variants
+                    FROM bronze.event_variants e
+                    JOIN bronze.ingest_batches b ON b.batch_key = e.first_batch_key
+                    WHERE e.origin_kind = 'historical_import'
+                      AND e.payload_format = ?
+                      AND e.source = 'legacy_option_stream_historical_import'
+                      AND e.received_at >= ?
+                      AND e.received_at < ?
+                    """,
+                    [BRONZE_PAYLOAD_FORMAT, start_ts, end_ts],
+                ).fetchall()
+                source_by_pin: dict[tuple[str, str], list[tuple]] = {}
+                for row in source_rows:
+                    source_by_pin.setdefault((row[0], row[1]), []).append(row)
+
+                # 2. Bulk-prefetch source audit jobs, job events, and migration ledger
+                source_jobs = {
+                    row[0]: row[1:]
+                    for row in source.execute(
+                        """
+                        SELECT job_id, command_name, scope_ref, config_hash,
+                               parent_job_id, code_revision, created_at
+                        FROM medallion_audit.jobs
+                        WHERE command_name = 'migrate.legacy_option_stream_to_bronze@1'
+                        """
+                    ).fetchall()
+                }
+                source_job_events: dict[str, list[tuple]] = {}
+                for row in source.execute(
+                    """
+                    SELECT je.job_id, je.event_index, je.state, je.recorded_at
+                    FROM medallion_audit.job_events je
+                    JOIN medallion_audit.jobs j ON j.job_id = je.job_id
+                    WHERE j.command_name = 'migrate.legacy_option_stream_to_bronze@1'
+                    ORDER BY je.job_id, je.event_index
+                    """
+                ).fetchall():
+                    source_job_events.setdefault(row[0], []).append((row[1], row[2], row[3]))
+
+                source_migration_ledger: dict[tuple, list[tuple]] = {}
+                for row in source.execute(
+                    """
+                    SELECT underlying, trading_date, snapshot_ts, source_label,
+                           snapshot_id, bronze_capture_event_id, bronze_envelope_hash,
+                           bronze_recording_fingerprint, status, error_code
+                    FROM medallion_audit.option_stream_migration
+                    WHERE underlying = ?
+                    """,
+                    [underlying],
+                ).fetchall():
+                    source_migration_ledger.setdefault((row[0], row[1], row[2], row[3]), []).append(row[4:])
+
+                # 3. Bulk-prefetch target migration ledger and target bronze variants
+                existing_migrations = {
+                    (row[0], row[1]): row[2:]
+                    for row in conn.execute(
+                        """
+                        SELECT source_capture_event_id, source_envelope_hash,
+                               source_batch_key, source_batch_fingerprint,
+                               source_first_job_id, source_recorded_at,
+                               source_ingest_sequence, source_batch_committed_at,
+                               target_batch_key, target_batch_fingerprint,
+                               target_first_job_id, migration_job_id, status
+                        FROM medallion_audit.option_stream_historical_bronze_migrations
+                        """
+                    ).fetchall()
+                }
+                target_variants_by_pin: dict[tuple[str, str], list[tuple]] = {}
+                for row in conn.execute(
+                    """
+                    SELECT e.capture_event_id, e.envelope_hash, e.payload,
+                           e.envelope_json, e.first_batch_key, e.first_job_id,
+                           b.batch_fingerprint
+                    FROM bronze.event_variants e
+                    JOIN bronze.ingest_batches b ON b.batch_key = e.first_batch_key
+                    WHERE e.origin_kind = 'historical_import'
+                      AND e.payload_format = ?
+                    """,
+                    [BRONZE_PAYLOAD_FORMAT],
+                ).fetchall():
+                    target_variants_by_pin.setdefault((row[0], row[1]), []).append(row[2:])
+
                 target_store = BronzeEventStore(conn)
                 target_ledger = AuditLedger(conn)
+
                 for pins in pins_list:
                     source_label, snapshot_id, capture_event_id, envelope_hash, source_fingerprint = pins
-                    payload = read_bronze_payload(
-                        source,
-                        source_label=source_label,
-                        snapshot_id=snapshot_id,
-                        capture_event_id=capture_event_id,
-                        envelope_hash=envelope_hash,
-                        expected_recording_fingerprint=source_fingerprint,
-                    )
-                    metadata_rows = source.execute(
-                        """
-                        SELECT e.source, e.capture_session_id, e.source_record_id,
-                               e.received_at, e.exchange_ts, e.payload_format,
-                               e.origin_kind, e.envelope_json, e.first_batch_key,
-                               e.first_job_id, e.recorded_at, e.ingest_sequence, b.job_id,
-                               b.batch_fingerprint, b.committed_at, b.input_file_hash,
-                               b.input_events, b.inserted_variants, b.exact_retries,
-                               b.conflict_variants
-                        FROM bronze.event_variants e
-                        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
-                        WHERE e.capture_event_id=? AND e.envelope_hash=?
-                        LIMIT 2
-                        """,
-                        [capture_event_id, envelope_hash],
-                    ).fetchall()
-                    if len(metadata_rows) != 1:
+                    matching_source = source_by_pin.get((capture_event_id, envelope_hash), [])
+                    if len(matching_source) != 1:
                         raise ValueError("OPTION_STREAM_HISTORICAL_SOURCE_EVENT_AMBIGUOUS")
-                    metadata = metadata_rows[0]
                     (
+                        _cap_id,
+                        _env_hash,
+                        raw_payload,
+                        payload_hash,
                         source_name,
                         capture_session_id,
                         source_record_id,
@@ -4391,7 +4148,16 @@ class MedallionCaptureConsumer:
                         inserted_variants,
                         exact_retries,
                         conflict_variants,
-                    ) = metadata
+                    ) = matching_source[0]
+
+                    payload = bytes(raw_payload)
+                    if (
+                        native_snapshot_sha256(payload) != snapshot_id
+                        or payload_hash != snapshot_id
+                        or batch_fingerprint != source_fingerprint
+                    ):
+                        raise ValueError("Bronze payload or recording fingerprint does not match exact pins")
+
                     if (
                         source_name != "legacy_option_stream_historical_import"
                         or source_record_id != snapshot_id
@@ -4400,69 +4166,56 @@ class MedallionCaptureConsumer:
                         or origin_kind != "historical_import"
                         or exchange_ts is not None
                         or source_first_job_id != source_batch_job_id
-                        or batch_fingerprint != source_fingerprint
                         or input_file_hash != snapshot_id
                         or (input_events, inserted_variants, exact_retries, conflict_variants) != (1, 1, 0, 0)
+                        or not source_batch_key
                     ):
                         raise ValueError("OPTION_STREAM_HISTORICAL_SOURCE_LINEAGE_INVALID")
+
+                    try:
+                        event_document = orjson.loads(envelope_json)
+                    except (TypeError, orjson.JSONDecodeError) as exc:
+                        raise ValueError("Bronze event envelope is malformed") from exc
+
+                    decoded_payload = orjson.loads(payload)
+                    if (
+                        decoded_payload.get("source_label") != source_label
+                        or decoded_payload.get("artifact_format") != payload_format
+                    ):
+                        raise ValueError("Bronze payload source label or format does not match pins")
+
                     source_label_hash = source_label.partition(":")[2]
-                    source_audit = source.execute(
-                        """
-                        SELECT command_name, scope_ref, config_hash, parent_job_id, code_revision, created_at
-                        FROM medallion_audit.jobs WHERE job_id=? LIMIT 2
-                        """,
-                        [source_first_job_id],
-                    ).fetchall()
-                    source_history = source.execute(
-                        """
-                        SELECT event_index, state, recorded_at
-                        FROM medallion_audit.job_events WHERE job_id=? ORDER BY event_index
-                        """,
-                        [source_first_job_id],
-                    ).fetchall()
-                    expected_config_hash = native_snapshot_sha256(
-                        json.dumps(
-                            [BRONZE_PAYLOAD_FORMAT, snapshot_id],
-                            separators=(",", ":"),
-                        ).encode()
+                    job_row = source_jobs.get(source_first_job_id)
+                    history_rows = source_job_events.get(source_first_job_id, [])
+                    expected_config_hash = native_snapshot_sha256(orjson.dumps([BRONZE_PAYLOAD_FORMAT, snapshot_id]))
+                    trading_date_val = date.fromisoformat(decoded_payload["snapshot"]["trading_date"])
+                    ledger_rows = source_migration_ledger.get(
+                        (underlying, trading_date_val, received_at, source_label),
+                        [],
                     )
-                    migration_ledger = source.execute(
-                        """
-                        SELECT snapshot_id, bronze_capture_event_id, bronze_envelope_hash,
-                               bronze_recording_fingerprint, status, error_code
-                        FROM medallion_audit.option_stream_migration
-                        WHERE underlying=? AND trading_date=? AND snapshot_ts=? AND source_label=?
-                        LIMIT 2
-                        """,
-                        [
-                            underlying,
-                            date.fromisoformat(json.loads(payload)["snapshot"]["trading_date"]),
-                            received_at,
-                            source_label,
-                        ],
-                    ).fetchall()
+
                     if (
                         not source_label.startswith("legacy_option_stream_historical_import:")
                         or len(source_label_hash) != 64
                         or any(character not in "0123456789abcdef" for character in source_label_hash)
-                        or len(source_audit) != 1
-                        or source_audit[0][0] != "migrate.legacy_option_stream_to_bronze@1"
-                        or source_audit[0][1] != "sha256:" + source_label_hash
-                        or source_audit[0][2] != expected_config_hash
-                        or source_audit[0][3] is not None
-                        or not isinstance(source_audit[0][4], str)
-                        or len(source_audit[0][4]) != 40
-                        or any(character not in "0123456789abcdef" for character in source_audit[0][4])
-                        or [(row[0], row[1]) for row in source_history]
+                        or job_row is None
+                        or job_row[0] != "migrate.legacy_option_stream_to_bronze@1"
+                        or job_row[1] != "sha256:" + source_label_hash
+                        or job_row[2] != expected_config_hash
+                        or job_row[3] is not None
+                        or not isinstance(job_row[4], str)
+                        or len(job_row[4]) != 40
+                        or any(character not in "0123456789abcdef" for character in job_row[4])
+                        or [(row[0], row[1]) for row in history_rows]
                         != [(1, "PLANNED"), (2, "RUNNING"), (3, "SUCCEEDED")]
                         or not (
-                            source_audit[0][5] <= source_history[0][2] <= source_history[1][2] <= source_history[2][2]
-                            and received_at <= source_recorded_at <= source_batch_committed_at <= source_history[2][2]
+                            job_row[5] <= history_rows[0][2] <= history_rows[1][2] <= history_rows[2][2]
+                            and received_at <= source_recorded_at <= source_batch_committed_at <= history_rows[2][2]
                             and source_sequence is not None
                             and source_sequence > 0
                         )
-                        or len(migration_ledger) != 1
-                        or migration_ledger[0]
+                        or len(ledger_rows) != 1
+                        or ledger_rows[0]
                         != (
                             snapshot_id,
                             capture_event_id,
@@ -4474,7 +4227,6 @@ class MedallionCaptureConsumer:
                     ):
                         raise ValueError("OPTION_STREAM_HISTORICAL_SOURCE_AUDIT_INVALID")
 
-                    event_document = json.loads(envelope_json)
                     event = BronzeEvent(
                         source=source_name,
                         capture_session_id=capture_session_id,
@@ -4494,41 +4246,22 @@ class MedallionCaptureConsumer:
                     ):
                         raise ValueError("OPTION_STREAM_HISTORICAL_ENVELOPE_RECONSTRUCTION_FAILED")
 
-                    revision_id = revision_id_for(
-                        snapshot_id=snapshot_id,
-                        capture_event_id=capture_event_id,
-                        envelope_hash=envelope_hash,
-                        recording_fingerprint=source_fingerprint,
-                    )
-                    existing = conn.execute(
-                        """
-                        SELECT source_batch_key, source_batch_fingerprint,
-                               source_first_job_id, source_recorded_at,
-                               source_ingest_sequence, source_batch_committed_at,
-                               target_batch_key, target_batch_fingerprint,
-                               target_first_job_id, migration_job_id, status
-                        FROM medallion_audit.option_stream_historical_bronze_migrations
-                        WHERE source_capture_event_id=? AND source_envelope_hash=?
-                        """,
-                        [capture_event_id, envelope_hash],
-                    ).fetchone()
+                    existing = existing_migrations.get((capture_event_id, envelope_hash))
                     target_batch_key = native_snapshot_sha256(
-                        json.dumps(
+                        orjson.dumps(
                             [
                                 "option-stream-historical-sidecar-to-unified@1",
                                 source_batch_key,
                                 capture_event_id,
                                 envelope_hash,
-                            ],
-                            separators=(",", ":"),
-                        ).encode()
+                            ]
+                        )
                     )
                     if existing is None:
+                        if bronze_migrated >= max_silver_batch:
+                            break
                         migration_scope = native_snapshot_sha256(
-                            json.dumps(
-                                [capture_event_id, envelope_hash, source_batch_key, source_fingerprint],
-                                separators=(",", ":"),
-                            ).encode()
+                            orjson.dumps([capture_event_id, envelope_hash, source_batch_key, source_fingerprint])
                         )
                         migration_job_id = target_ledger.plan_job(
                             command_name="medallion.migrate_historical_option_stream_bronze@1",
@@ -4536,10 +4269,7 @@ class MedallionCaptureConsumer:
                             code_revision=self.code_revision,
                             scope_ref="sha256:" + migration_scope,
                             config_hash=native_snapshot_sha256(
-                                json.dumps(
-                                    [source_batch_key, source_fingerprint, source_first_job_id],
-                                    separators=(",", ":"),
-                                ).encode()
+                                orjson.dumps([source_batch_key, source_fingerprint, source_first_job_id])
                             ),
                         )
                         with target_ledger.execution(migration_job_id):
@@ -4593,7 +4323,29 @@ class MedallionCaptureConsumer:
                                     datetime.now(UTC),
                                 ],
                             )
-                        bronze_migrated += 1
+                            existing_migrations[(capture_event_id, envelope_hash)] = (
+                                source_batch_key,
+                                source_fingerprint,
+                                source_first_job_id,
+                                source_recorded_at,
+                                source_sequence,
+                                source_batch_committed_at,
+                                target_rows[0][1],
+                                target_rows[0][2],
+                                target_rows[0][0],
+                                migration_job_id,
+                                "MIGRATED",
+                            )
+                            target_variants_by_pin[(capture_event_id, envelope_hash)] = [
+                                (
+                                    payload,
+                                    envelope_json,
+                                    target_rows[0][1],
+                                    target_rows[0][0],
+                                    target_rows[0][2],
+                                )
+                            ]
+                            bronze_migrated += 1
                     else:
                         if (
                             existing[0] != source_batch_key
@@ -4607,16 +4359,7 @@ class MedallionCaptureConsumer:
                             or existing[10] != "MIGRATED"
                         ):
                             raise ValueError("OPTION_STREAM_HISTORICAL_MIGRATION_RECEIPT_CONFLICT")
-                        target_rows = conn.execute(
-                            """
-                            SELECT e.payload, e.envelope_json, e.first_batch_key,
-                                   e.first_job_id, b.batch_fingerprint
-                            FROM bronze.event_variants e
-                            JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
-                            WHERE e.capture_event_id=? AND e.envelope_hash=? LIMIT 2
-                            """,
-                            [capture_event_id, envelope_hash],
-                        ).fetchall()
+                        target_rows = target_variants_by_pin.get((capture_event_id, envelope_hash), [])
                         if (
                             len(target_rows) != 1
                             or bytes(target_rows[0][0]) != payload
@@ -4628,63 +4371,17 @@ class MedallionCaptureConsumer:
                             raise ValueError("OPTION_STREAM_HISTORICAL_TARGET_REPLAY_MISMATCH")
                         bronze_skipped += 1
 
-                    silver_exists = (
-                        conn.execute(
-                            "SELECT 1 FROM silver.option_stream_revisions WHERE revision_id=? LIMIT 1",
-                            [revision_id],
-                        ).fetchone()
-                        is not None
-                    )
-                    gold_exists = (
-                        conn.execute(
-                            "SELECT 1 FROM gold.option_chain_feature_sets WHERE silver_revision_id=? LIMIT 1",
-                            [revision_id],
-                        ).fetchone()
-                        is not None
-                    )
-                    if silver_exists and gold_exists:
-                        continue
-                    result = build_silver_snapshot(
-                        None,
-                        conn,
-                        source_label=source_label,
-                        snapshot_id=snapshot_id,
-                        capture_event_id=capture_event_id,
-                        envelope_hash=envelope_hash,
-                        recording_fingerprint=source_fingerprint,
-                        actor_id=self.actor,
-                        code_revision=self.code_revision,
-                        payload=payload,
-                    )
-                    processed_revision_ids.append(str(result["revision_id"]))
-                    if result["status"] == "SKIPPED":
-                        silver_skipped += 1
-                    else:
-                        silver_built += 1
-                    if len(processed_revision_ids) >= max_silver_batch:
-                        break
         else:
             raise FileNotFoundError("OPTION_STREAM_HISTORICAL_BRONZE_SOURCE_NOT_FOUND")
 
-        if processed_revision_ids:
-            from nse_quant.data_platform.option_stream_gold import build_option_chain_features
-
-            gold_receipt = build_option_chain_features(
-                conn,
-                conn,
-                actor_id=self.actor,
-                code_revision=self.code_revision,
-                revision_ids=processed_revision_ids,
-            )
-            gold_built = int(gold_receipt["built"])
         return {
             "bronze_candidates": candidate_count,
             "bronze_migrated": bronze_migrated,
             "bronze_skipped": bronze_skipped,
-            "silver_batch": len(processed_revision_ids),
-            "silver_built": silver_built,
-            "silver_skipped": silver_skipped,
-            "gold_built": gold_built,
+            "silver_batch": 0,
+            "silver_built": 0,
+            "silver_skipped": 0,
+            "gold_built": 0,
         }
 
     def import_captured_rv_market_state_batch(
@@ -4717,17 +4414,13 @@ class MedallionCaptureConsumer:
             raise ValueError("CAPTURED_RV_SNAPSHOT_PAYLOAD_BYTE_BOUND")
         if not batch_key or len(batch_key) > 128:
             raise ValueError("CAPTURED_RV_BATCH_KEY_INVALID")
-        expected_batch_key = (
-            "captured-rv-market-state-v1-"
-            + hashlib.sha256(input_artifact).hexdigest()
-        )
+        expected_batch_key = "captured-rv-market-state-v1-" + hashlib.sha256(input_artifact).hexdigest()
         if batch_key != expected_batch_key:
             raise ValueError("CAPTURED_RV_BATCH_KEY_SOURCE_MANIFEST_MISMATCH")
         source_manifest = json.loads(input_artifact)
         source_rows = source_manifest.get("source_files")
         if (
-            source_manifest.get("schema_version")
-            != "captured-rv-market-state-source-manifest@1"
+            source_manifest.get("schema_version") != "captured-rv-market-state-source-manifest@1"
             or source_manifest.get("snapshot_count") != source_snapshot_count
             or source_manifest.get("measurement_count") != captured_measurement_count
             or source_manifest.get("absent_measurement_count") != absent_measurement_count
@@ -4736,11 +4429,7 @@ class MedallionCaptureConsumer:
             or len(source_rows) != len(events)
         ):
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_CONTRACT_MISMATCH")
-        source_snapshot_ids = [
-            str(item.get("snapshot_id"))
-            for item in source_rows
-            if isinstance(item, dict)
-        ]
+        source_snapshot_ids = [str(item.get("snapshot_id")) for item in source_rows if isinstance(item, dict)]
         if len(source_snapshot_ids) != len(source_rows) or len(set(source_snapshot_ids)) != len(events):
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_IDENTITY_MISMATCH")
         source_statuses = [item.get("measurement_status") for item in source_rows]
@@ -4749,9 +4438,7 @@ class MedallionCaptureConsumer:
             or source_statuses.count("MISSING_CAPTURED_VALUE") != absent_measurement_count
         ):
             raise ValueError("CAPTURED_RV_SOURCE_MANIFEST_MEASUREMENT_COUNTS_MISMATCH")
-        source_rows_by_id = {
-            str(item["snapshot_id"]): item for item in source_rows
-        }
+        source_rows_by_id = {str(item["snapshot_id"]): item for item in source_rows}
         for event in events:
             item = source_rows_by_id.get(event.source_record_id)
             if (
@@ -4774,11 +4461,7 @@ class MedallionCaptureConsumer:
             ):
                 raise ValueError("CAPTURED_RV_EVENT_PAYLOAD_IDENTITY_MISMATCH")
             spot_document = source_document.get("spot") or {}
-            feature_document = (
-                spot_document.get("latest_feature") or {}
-                if isinstance(spot_document, dict)
-                else {}
-            )
+            feature_document = spot_document.get("latest_feature") or {} if isinstance(spot_document, dict) else {}
             if not isinstance(feature_document, dict):
                 raise ValueError("CAPTURED_RV_EVENT_FEATURE_INVALID")
             payload_rv = feature_document.get("rv_1m_30")
@@ -4799,11 +4482,7 @@ class MedallionCaptureConsumer:
                 ):
                     raise ValueError("CAPTURED_RV_MEASUREMENT_VALUE_INVALID")
             elif status == "MISSING_CAPTURED_VALUE":
-                if (
-                    value is not None
-                    or payload_rv is not None
-                    or item.get("methodology_status") != "NO_CAPTURED_VALUE"
-                ):
+                if value is not None or payload_rv is not None or item.get("methodology_status") != "NO_CAPTURED_VALUE":
                     raise ValueError("CAPTURED_RV_ABSENCE_RECORD_INVALID")
             else:
                 raise ValueError("CAPTURED_RV_MEASUREMENT_STATUS_INVALID")
@@ -4852,9 +4531,7 @@ class MedallionCaptureConsumer:
                         f"SELECT envelope_hash FROM {variants} WHERE capture_event_id=?",
                         [event.capture_event_id],
                     ).fetchall()
-                    if len(existing) > 1 or (
-                        existing and existing[0][0] != event.envelope_hash
-                    ):
+                    if len(existing) > 1 or (existing and existing[0][0] != event.envelope_hash):
                         raise ValueError("CAPTURED_RV_EXISTING_SOURCE_EVENT_CONFLICT")
                 job = ledger.plan_job(
                     command_name="migrate.captured_rv_market_state_snapshots@1",
@@ -4881,17 +4558,14 @@ class MedallionCaptureConsumer:
                         raise ValueError("CAPTURED_RV_BRONZE_RECEIPT_COUNT_MISMATCH")
 
                     batch_record = conn.execute(
-                        f"SELECT job_id, committed_at FROM {store.object_name('ingest_batches')} "
-                        "WHERE batch_key=?",
+                        f"SELECT job_id, committed_at FROM {store.object_name('ingest_batches')} WHERE batch_key=?",
                         [batch_key],
                     ).fetchone()
                     if batch_record is None:
                         raise ValueError("CAPTURED_RV_BRONZE_BATCH_RECEIPT_MISSING")
                     first_job_id = str(batch_record[0])
                     imported_at = batch_record[1]
-                    events_by_snapshot = {
-                        event.source_record_id: event for event in events
-                    }
+                    events_by_snapshot = {event.source_record_id: event for event in events}
                     if len(events_by_snapshot) != len(events):
                         raise ValueError("CAPTURED_RV_DUPLICATE_SNAPSHOT_ID")
 
@@ -4937,28 +4611,43 @@ class MedallionCaptureConsumer:
                         """
                     )
                     expected_source_columns = (
-                        "relative_path", "snapshot_id", "file_size_bytes",
-                        "file_mtime_ns", "source_sha256", "capture_event_id",
-                        "envelope_hash", "first_job_id", "imported_at",
+                        "relative_path",
+                        "snapshot_id",
+                        "file_size_bytes",
+                        "file_mtime_ns",
+                        "source_sha256",
+                        "capture_event_id",
+                        "envelope_hash",
+                        "first_job_id",
+                        "imported_at",
                     )
                     expected_measurement_columns = (
-                        "snapshot_id", "capture_event_id", "envelope_hash",
-                        "measurement_name", "measurement_value", "measurement_status",
-                        "measurement_ts", "refreshed_at", "source_ts", "published_at",
-                        "run_id", "method_id", "methodology_status", "source_sha256",
-                        "first_job_id", "decision_eligibility_asserted",
+                        "snapshot_id",
+                        "capture_event_id",
+                        "envelope_hash",
+                        "measurement_name",
+                        "measurement_value",
+                        "measurement_status",
+                        "measurement_ts",
+                        "refreshed_at",
+                        "source_ts",
+                        "published_at",
+                        "run_id",
+                        "method_id",
+                        "methodology_status",
+                        "source_sha256",
+                        "first_job_id",
+                        "decision_eligibility_asserted",
                     )
-                    if tuple(
-                        str(row[0]) for row in conn.execute(
-                            f"DESCRIBE {source_table}"
-                        ).fetchall()
-                    ) != expected_source_columns:
+                    if (
+                        tuple(str(row[0]) for row in conn.execute(f"DESCRIBE {source_table}").fetchall())
+                        != expected_source_columns
+                    ):
                         raise ValueError("CAPTURED_RV_SOURCE_FILES_SCHEMA_MISMATCH")
-                    if tuple(
-                        str(row[0]) for row in conn.execute(
-                            f"DESCRIBE {measurement_table}"
-                        ).fetchall()
-                    ) != expected_measurement_columns:
+                    if (
+                        tuple(str(row[0]) for row in conn.execute(f"DESCRIBE {measurement_table}").fetchall())
+                        != expected_measurement_columns
+                    ):
                         raise ValueError("CAPTURED_RV_MEASUREMENTS_SCHEMA_MISMATCH")
 
                     def optional_clock(value: object) -> datetime | None:
@@ -5037,8 +4726,7 @@ class MedallionCaptureConsumer:
                             if previous is not None and previous != values:
                                 raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_CONFLICT")
                         missing_sources = [
-                            values for values in source_file_values
-                            if str(values[1]) not in existing_sources
+                            values for values in source_file_values if str(values[1]) not in existing_sources
                         ]
                         if missing_sources:
                             conn.executemany(
@@ -5055,9 +4743,7 @@ class MedallionCaptureConsumer:
                             f"AND measurement_name='spot.latest_feature.rv_1m_30'",
                             [source_ids],
                         ).fetchall()
-                        existing_measurements = {
-                            str(row[0]): tuple(row) for row in existing_measurement_rows
-                        }
+                        existing_measurements = {str(row[0]): tuple(row) for row in existing_measurement_rows}
                         if len(existing_measurements) != len(existing_measurement_rows):
                             raise ValueError("CAPTURED_RV_DUPLICATE_MEASUREMENT_RECEIPT")
                         for values in measurement_values:
@@ -5065,8 +4751,7 @@ class MedallionCaptureConsumer:
                             if previous is not None and previous != values:
                                 raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_CONFLICT")
                         missing_measurements = [
-                            values for values in measurement_values
-                            if str(values[0]) not in existing_measurements
+                            values for values in measurement_values if str(values[0]) not in existing_measurements
                         ]
                         if missing_measurements:
                             conn.executemany(
@@ -5075,14 +4760,10 @@ class MedallionCaptureConsumer:
                                 missing_measurements,
                             )
                         source_receipt_count = conn.execute(
-                            f"SELECT count(*) FROM {source_table} "
-                            "WHERE snapshot_id IN (SELECT unnest(?))",
+                            f"SELECT count(*) FROM {source_table} WHERE snapshot_id IN (SELECT unnest(?))",
                             [source_ids],
                         ).fetchone()
-                        if (
-                            source_receipt_count is None
-                            or source_receipt_count[0] != len(source_file_values)
-                        ):
+                        if source_receipt_count is None or source_receipt_count[0] != len(source_file_values):
                             raise ValueError("CAPTURED_RV_SOURCE_FILE_RECEIPT_COUNT_MISMATCH")
                         measurement_receipt_count = conn.execute(
                             f"SELECT count(*) FROM {measurement_table} "
@@ -5090,10 +4771,7 @@ class MedallionCaptureConsumer:
                             "AND measurement_name='spot.latest_feature.rv_1m_30'",
                             [source_ids],
                         ).fetchone()
-                        if (
-                            measurement_receipt_count is None
-                            or measurement_receipt_count[0] != len(measurement_values)
-                        ):
+                        if measurement_receipt_count is None or measurement_receipt_count[0] != len(measurement_values):
                             raise ValueError("CAPTURED_RV_MEASUREMENT_RECEIPT_COUNT_MISMATCH")
                         conn.execute("COMMIT")
                     except BaseException:
@@ -5115,9 +4793,7 @@ class MedallionCaptureConsumer:
                 result["report_sha256"] = hashlib.sha256(
                     json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest()
-                manifests.put(
-                    json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
-                )
+                manifests.put(json.dumps(result, sort_keys=True, separators=(",", ":")).encode())
                 return result
             finally:
                 conn.close()
@@ -5374,6 +5050,29 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+    def _run_timed_owner_stage(
+        self,
+        name: str,
+        operation: Callable[[], Any],
+        timings: dict[str, dict[str, object]],
+    ) -> Any:
+        """Measure an owner stage without changing its result or failure semantics."""
+        started = time.perf_counter()
+        try:
+            result = operation()
+        except Exception as exc:
+            timings[name] = {
+                "elapsed_seconds": round(time.perf_counter() - started, 6),
+                "status": "ERROR",
+                "error_type": type(exc).__name__,
+            }
+            raise
+        timings[name] = {
+            "elapsed_seconds": round(time.perf_counter() - started, 6),
+            "status": "COMPLETED",
+        }
+        return result
+
     def run_forever(self) -> None:
         """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
@@ -5408,8 +5107,14 @@ class MedallionCaptureConsumer:
                 last_reference_outcome: dict[str, object] | None = None
                 completed_native_sessions: set[tuple[str, date]] = set()
                 while True:
+                    cycle_started = time.perf_counter()
+                    stage_timings: dict[str, dict[str, object]] = {}
                     try:
-                        outcomes = self._consume_ready_sessions(conn, store, ledger, manifests)
+                        outcomes = self._run_timed_owner_stage(
+                            "capture_ingestion",
+                            lambda: self._consume_ready_sessions(conn, store, ledger, manifests),
+                            stage_timings,
+                        )
                     except Exception as exc:
                         outcomes = [
                             {
@@ -5439,7 +5144,11 @@ class MedallionCaptureConsumer:
                         )
                     ):
                         try:
-                            registry_outcome = self._refresh_instrument_processing_registry(conn)
+                            registry_outcome = self._run_timed_owner_stage(
+                                "instrument_registry",
+                                lambda: self._refresh_instrument_processing_registry(conn),
+                                stage_timings,
+                            )
                             outcomes.append(registry_outcome)
                             self._instrument_registry_initialized = registry_outcome.get("status") != "BLOCKED"
                         except Exception as exc:
@@ -5453,12 +5162,26 @@ class MedallionCaptureConsumer:
                                     "decision_eligibility_asserted": False,
                                 }
                             )
-                    vix_outcome = self._run_india_vix_history_import_cycle(conn)
+                    vix_outcome = self._run_timed_owner_stage(
+                        "india_vix_history",
+                        lambda: self._run_india_vix_history_import_cycle(conn),
+                        stage_timings,
+                    )
                     if vix_outcome is not None and vix_outcome.get("status") != "EXACT_RETRY":
                         outcomes.append(vix_outcome)
-                    outcomes.extend(self._run_warmup_cycle(conn))
+                    outcomes.extend(
+                        self._run_timed_owner_stage(
+                            "analytics_warmup", lambda: self._run_warmup_cycle(conn), stage_timings
+                        )
+                    )
                     try:
-                        outcomes.extend(self._run_spot_features_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "spot_features_gold",
+                                lambda: self._run_spot_features_gold_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5469,7 +5192,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_multi_timeframe_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "multi_timeframe_gold",
+                                lambda: self._run_multi_timeframe_gold_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5480,7 +5209,11 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_har_rv_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "har_rv_gold", lambda: self._run_har_rv_gold_cycle(conn), stage_timings
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5490,11 +5223,17 @@ class MedallionCaptureConsumer:
                                 "decision_eligibility_asserted": False,
                             }
                         )
-                    if self.option_stream_bronze_db is not None:
+                    option_stream_bronze_db = self.option_stream_bronze_db
+                    if option_stream_bronze_db is not None:
                         try:
-                            option_stream_outcome = self._process_live_option_stream_bronze_on_connection(
-                                conn,
-                                bronze_path=self.option_stream_bronze_db,
+                            option_stream_outcome = self._run_timed_owner_stage(
+                                "option_stream_bronze",
+                                partial(
+                                    self._process_live_option_stream_bronze_on_connection,
+                                    conn,
+                                    bronze_path=option_stream_bronze_db,
+                                ),
+                                stage_timings,
                             )
                             if (
                                 option_stream_outcome["bronze_migrated"]
@@ -5518,7 +5257,11 @@ class MedallionCaptureConsumer:
                         next_native_retry_at = 0.0
                         next_surface_retry_at = 0.0
                     if last_reference_success_day != current_day and time.monotonic() >= next_reference_retry_at:
-                        reference_outcome = self._run_rbi_reference_data_cycle(conn, silver)
+                        reference_outcome = self._run_timed_owner_stage(
+                            "rbi_reference",
+                            lambda: self._run_rbi_reference_data_cycle(conn, silver),
+                            stage_timings,
+                        )
                         outcomes.append(reference_outcome)
                         last_reference_outcome = reference_outcome
                         if reference_outcome.get("status") == "NORMALIZED":
@@ -5542,12 +5285,17 @@ class MedallionCaptureConsumer:
                                 if identity in completed_native_sessions:
                                     continue
                                 try:
-                                    native_outcome = self._run_native_surface_reference_cycle(
-                                        conn,
-                                        silver,
-                                        underlying=underlying,
-                                        session_day=current_day,
-                                        rbi_outcome=last_reference_outcome,
+                                    native_outcome = self._run_timed_owner_stage(
+                                        f"native_surface_reference:{underlying}",
+                                        partial(
+                                            self._run_native_surface_reference_cycle,
+                                            conn,
+                                            silver,
+                                            underlying=underlying,
+                                            session_day=current_day,
+                                            rbi_outcome=last_reference_outcome,
+                                        ),
+                                        stage_timings,
                                     )
                                 except Exception as exc:
                                     native_outcome = {
@@ -5580,14 +5328,19 @@ class MedallionCaptureConsumer:
                         if session is not None and session.contains(now_local):
                             for underlying in self.native_surface_underlyings:
                                 try:
-                                    surface_outcome = self._run_native_surface_recording_cycle(
-                                        conn,
-                                        silver,
-                                        underlying=underlying,
-                                        session_day=current_day,
-                                        rbi_outcome=last_reference_outcome,
-                                        last_snapshot_at=last_surface_snapshot_at.get(underlying),
-                                        quack_publisher=quack_publisher,
+                                    surface_outcome = self._run_timed_owner_stage(
+                                        f"native_surface_recording:{underlying}",
+                                        partial(
+                                            self._run_native_surface_recording_cycle,
+                                            conn,
+                                            silver,
+                                            underlying=underlying,
+                                            session_day=current_day,
+                                            rbi_outcome=last_reference_outcome,
+                                            last_snapshot_at=last_surface_snapshot_at.get(underlying),
+                                            quack_publisher=quack_publisher,
+                                        ),
+                                        stage_timings,
                                     )
                                 except Exception as exc:
                                     surface_outcome = {
@@ -5612,7 +5365,13 @@ class MedallionCaptureConsumer:
                                         last_surface_snapshot_at[underlying] = str(surface_outcome["snapshot_as_of"])
                             next_surface_retry_at = time.monotonic() + 30.0
                     try:
-                        outcomes.extend(self._run_institutional_regime_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "institutional_regime_gold",
+                                lambda: self._run_institutional_regime_gold_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5623,7 +5382,11 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_vrp_gold_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "vrp_gold", lambda: self._run_vrp_gold_cycle(conn), stage_timings
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5634,7 +5397,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_decision_context_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "decision_context",
+                                lambda: self._run_decision_context_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5645,7 +5414,11 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_gold_coverage_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "gold_coverage", lambda: self._run_gold_coverage_cycle(conn), stage_timings
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5656,7 +5429,13 @@ class MedallionCaptureConsumer:
                             }
                         )
                     try:
-                        outcomes.extend(self._run_decision_context_outbox_cycle(conn))
+                        outcomes.extend(
+                            self._run_timed_owner_stage(
+                                "decision_context_outbox",
+                                lambda: self._run_decision_context_outbox_cycle(conn),
+                                stage_timings,
+                            )
+                        )
                     except Exception as exc:
                         outcomes.append(
                             {
@@ -5680,6 +5459,21 @@ class MedallionCaptureConsumer:
                         if reported.get(outcome_identity) != rendered:
                             print(rendered, flush=True)
                             reported[outcome_identity] = rendered
+                    cycle_seconds = time.perf_counter() - cycle_started
+                    if cycle_seconds >= max(2.0, self.poll_seconds * 2.0):
+                        print(
+                            json.dumps(
+                                {
+                                    "event": "OWNER_CYCLE_TIMING",
+                                    "cycle_seconds": round(cycle_seconds, 6),
+                                    "poll_seconds": self.poll_seconds,
+                                    "stage_timings": stage_timings,
+                                    "decision_eligibility_asserted": False,
+                                },
+                                sort_keys=True,
+                            ),
+                            flush=True,
+                        )
                     time.sleep(self.poll_seconds)
             finally:
                 if silver is not None and silver is not conn:
@@ -5781,8 +5575,6 @@ def configured_consumer(
             Path(settings.bronze.root_path).expanduser() / "option_stream" / "option_stream_bronze.duckdb"
         ),
         india_vix_history_path=(
-            configured.india_vix_history_csv.expanduser()
-            if configured.india_vix_history_csv is not None
-            else None
+            configured.india_vix_history_csv.expanduser() if configured.india_vix_history_csv is not None else None
         ),
     )

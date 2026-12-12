@@ -131,6 +131,12 @@ def _start_optional_redis_heartbeat(
     *,
     run_id: str,
     ttl_seconds: int = 90,
+    connect_timeout_seconds: float = 1.0,
+    socket_timeout_seconds: float = 1.0,
+    health_check_interval_seconds: int = 15,
+    retry_initial_seconds: float = 1.0,
+    retry_max_seconds: float = 30.0,
+    worker_join_timeout_seconds: float = 3.0,
 ) -> RedisProcessHeartbeatWorker | None:
     """Start background telemetry without connecting to Redis on the capture thread."""
     try:
@@ -139,6 +145,12 @@ def _start_optional_redis_heartbeat(
             role="kite_stream",
             run_id=run_id,
             ttl_seconds=ttl_seconds,
+            connect_timeout_seconds=connect_timeout_seconds,
+            socket_timeout_seconds=socket_timeout_seconds,
+            health_check_interval_seconds=health_check_interval_seconds,
+            retry_initial_seconds=retry_initial_seconds,
+            retry_max_seconds=retry_max_seconds,
+            worker_join_timeout_seconds=worker_join_timeout_seconds,
         )
     except Exception as exc:  # noqa: BLE001
         print(
@@ -771,11 +783,19 @@ def main() -> int:
     quack_uri: str | None = None
 
     try:
-        heartbeat = _start_optional_redis_heartbeat(
-            settings.redis_url,
-            run_id=run_id,
-            ttl_seconds=90,
-        )
+        if settings.redis.enabled:
+            redis_settings = settings.redis
+            heartbeat = _start_optional_redis_heartbeat(
+                settings.redis_url,
+                run_id=run_id,
+                ttl_seconds=redis_settings.heartbeat_ttl_seconds,
+                connect_timeout_seconds=redis_settings.connect_timeout_seconds,
+                socket_timeout_seconds=redis_settings.socket_timeout_seconds,
+                health_check_interval_seconds=redis_settings.health_check_interval_seconds,
+                retry_initial_seconds=redis_settings.retry_initial_seconds,
+                retry_max_seconds=redis_settings.retry_max_seconds,
+                worker_join_timeout_seconds=redis_settings.worker_join_timeout_seconds,
+            )
         quack_publisher: MarketStateSnapshotPublisher | None = None
         if store is not None and settings.quack.enabled:
             quack_publisher = MarketStateSnapshotPublisher(store.conn)

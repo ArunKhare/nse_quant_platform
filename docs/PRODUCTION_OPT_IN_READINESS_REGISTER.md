@@ -207,6 +207,47 @@ These prerequisites apply across the five opt-ins and must be evidenced once per
 - **Operational evidence:** record target OS/Python/DuckDB versions, exact full commit SHA, test commands/results, process topology, session IDs, resource metrics, restart/recovery outcomes and restore hashes.
 - **Safety:** paper-only operation; no live order execution. No new-entry eligibility or publication authority is implied by these switches.
 
+### Cross-cutting Redis process observability addendum (2026-12-11)
+
+Redis process heartbeats are an optional operational-observability facility,
+not a sixth production opt-in and not a prerequisite for any of the five
+capabilities above. They do not publish market data, transport decision
+events, own a store, coordinate writer locks, establish decision eligibility
+or authorize trading.
+
+**Implementation and integration status:** the shared Redis heartbeat worker
+is wired to the `kite_stream`, `paper_loop` and `medallion_store_owner`
+process roles. The Medallion owner publishes running and terminal lifecycle
+status and refreshes liveness using its configured process-heartbeat cadence.
+Redis connection/telemetry failures are intended to remain non-blocking for
+the owner ingestion path. `scripts/inspect/redis_process_health.py` provides
+read-only role-level health inspection.
+
+**Observed Windows smoke evidence (2026-12-11):** the operator's supplied
+health output reports `redis_available: true` and a fresh
+`medallion_store_owner` heartbeat as `HEALTHY`. A previous owner run was
+reported as `STOPPED` and remained visible while its key TTL was non-zero.
+The combined role check reported `kite_stream` and `paper_loop` as
+`MISSING` because those roles had no heartbeat records at inspection time.
+This is consistent with an owner-only process topology; declare only roles
+expected to be active. This smoke observation is not a sustained-load,
+restart/recovery, failover or operational-acceptance result.
+
+**Acceptance still open:** run the focused Redis heartbeat/health/owner tests
+and the opt-in Redis integration test on the target Windows environment;
+exercise owner restart, Redis outage/recovery and terminal status; capture
+process topology, heartbeat cadence/TTL and logs; and verify that Redis
+unavailability does not block ingestion. Until that evidence is reviewed,
+Redis observability remains implemented but not operationally accepted.
+No enablement authorization is required for the optional telemetry itself;
+the operator controls whether a Redis endpoint is configured. No production
+switch, five-switch disposition, Quack setting, publication authority or
+trading permission is changed by this addendum.
+
+Operational procedures are in `docs/OPERATIONS.md`; owner-specific
+configuration and heartbeat lifecycle details are in
+`docs/MEDALLION_OPERATIONAL_GUIDE.md`.
+
 ## 6. Required evidence package and closure
 
 For each capability, attach or reference a durable evidence package containing:

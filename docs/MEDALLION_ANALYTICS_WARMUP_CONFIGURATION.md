@@ -2,6 +2,18 @@
 
 ## Purpose
 
+> **Current-state reconciliation — 2026-12-11**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup scheduler therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. No realized-volatility warmup policy is configured.  
+>  
+> The warmup switch gates only evaluator/checkpoint scheduling; separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent. HAR-RV Gold also has an independent owner cycle but requires its own realized-volatility policy, which is not configured here. Paper-loop decision-context cache warmup is consumer-side and separate. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
+>  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+
+
 Warmup policies are applied to instruments discovered from active Medallion
 processing inputs. The runtime does not require a manually maintained
 symbol/token list in `config/settings.yaml`.
@@ -126,6 +138,21 @@ configuration compatibility but is ignored by runtime discovery. Policies
 remain explicit, versioned and reviewed; no thresholds or timeframes are
 inferred from the instrument universe.
 
+## Activation boundary
+
+`medallion.warmup.enabled` controls only the owner warmup evaluator and its
+warmup checkpoint cadence. Setting it to `false` does **not** disable the
+separate MTF Gold publication, VRP Gold publication, decision-context
+publication or Gold-coverage verification cycles. Those cycles continue to
+use the retained policy registry and exact Gold/source pins, and remain
+fail-closed when required inputs are missing.
+
+The HAR-RV Gold owner cycle is also independent of the warmup evaluator switch,
+but it requires a configured `realized_volatility` / `1d` policy. The current
+checked-in configuration has no such policy, so HAR-RV Gold is not scheduled
+by this configuration. The paper-loop decision-context cache warmup is a
+separate consumer-side operation and is not controlled by this setting.
+
 ## Configuration
 
 ```yaml
@@ -135,13 +162,47 @@ medallion:
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     instruments: []  # legacy compatibility only; ignored
-    policies: []
+    policies:
+      - policy_id: mtf-1m
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 1m
+        minimum_observations: 60
+        minimum_window_seconds: 3600
+        maximum_age_seconds: 1800
+        maximum_gap_seconds: 0
+      - policy_id: mtf-15m
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 15m
+        minimum_observations: 16
+        minimum_window_seconds: 3600
+        maximum_age_seconds: 7200
+        maximum_gap_seconds: 0
+      - policy_id: mtf-60m
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 60m
+        minimum_observations: 61
+        minimum_window_seconds: 3600
+        maximum_age_seconds: 7200
+        maximum_gap_seconds: 0
+      - policy_id: mtf-4h
+        policy_version: "1.0.0"
+        analytics_family: multi_timeframe_trend
+        timeframe: 4h
+        minimum_observations: 16
+        minimum_window_seconds: 1296000
+        maximum_age_seconds: 259200
+        maximum_gap_seconds: 0
 ```
 
 Enabling warmup requires a non-empty versioned policy registry, not an
-instrument list. The production configuration remains disabled until policy
-definitions and thresholds are explicitly approved. The runtime does not
-invent HAR-RV or MTF policy thresholds.
+instrument list. The checked-in configuration keeps the owner scheduler
+disabled while retaining the four candidate MTF policy records below. Their
+thresholds remain pending the empirical review in
+`docs/MTF_4H_POLICY_REVIEW.md`. No realized-volatility warmup policy is
+configured. The runtime does not invent HAR-RV or MTF policy thresholds.
 
 Configuration file resolution is deterministic:
 - An explicit runner `--config` path takes precedence.
@@ -150,9 +211,12 @@ Configuration file resolution is deterministic:
 - Process environment variables and `.env` values override YAML values; process
   environment values take precedence over `.env`.
 
-The production YAML keeps warmup disabled with an empty policy registry. Do not
-enable it through an environment override until the versioned policy definitions
-and thresholds have been explicitly reviewed and approved.
+The checked-in YAML keeps warmup disabled until empirical Silver coverage and
+explicit threshold approval are complete. Environment and `.env` overrides can
+still change the effective runtime configuration; verify that neither
+`MEDALLION__WARMUP__ENABLED` nor an alternate `NSE_QUANT_SETTINGS` file enables
+warmup before starting the owner. Do not interpret a READY checkpoint as
+policy approval, Gold publication, strategy readiness or decision eligibility.
 
 ## Safety
 

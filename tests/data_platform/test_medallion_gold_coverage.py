@@ -21,7 +21,7 @@ def _owner(tmp_path: Path) -> MedallionCaptureConsumer:
         actor="gold-coverage-test",
         code_revision="a" * 40,
         warmup_settings=SimpleNamespace(
-            enabled=True,
+            enabled=False,
             instruments=[SimpleNamespace(symbol="NIFTY", instrument_token=256265)],
             policies=[SimpleNamespace(analytics_family="multi_timeframe_trend", timeframe="15m")],
         ),
@@ -119,7 +119,7 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def test_gold_coverage_verifies_all_six_exact_members_without_native_surface_and_persists_audit(
+def test_gold_coverage_verifies_all_six_exact_members_with_warmup_disabled_and_persists_audit(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     owner = _owner(tmp_path)

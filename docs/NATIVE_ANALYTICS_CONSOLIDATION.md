@@ -1,8 +1,19 @@
 # Native Analytics Storage Reconciliation
 
-**Status (2026-12-05):** MD-02 implementation and focused local Windows QA remain user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified here. MD-03 includes owner-managed source resolution, scheduled Black-76 Gold publication, spot-feature and multi-timeframe Gold, HAR-RV Gold v2, exact-pinned native VRP Gold and the receipt-confirmed context-only paper consumer. The context-only consumer, relay and cache focused Windows QA was user-confirmed passed on 2026-12-04. New-entry eligibility remains false. The current context-only `DecisionLoop` blocks existing-position monitoring when complete fresh Gold leg coverage is unavailable; it does not fall back to legacy snapshot-history analytics. No sidecar retirement or writer cutover is authorized.  
-**Working branch:** `feat/md03-evidence-calibration`  
-**PR base:** `feat/md02-native-surface-integration`  
+> **Current-state reconciliation — 2026-12-11**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Base inspected HEAD: `252c5929c5b41778b83f9ead6be3750d25601350`  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup evaluator therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. The separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent and continue; they are not gated by the warmup evaluator switch. HAR-RV Gold also has an independent cycle but requires a realized-volatility policy, which is not configured. No realized-volatility warmup policy is configured.  
+>  
+> Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
+>  
+> The legacy enriched option-stream Bronze-to-Silver/Gold path remains present in the owner, and the decision-context option-chain resolver still has a legacy cohort fallback. Native-only resolution and legacy producer retirement are not yet complete.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+
+**Historical status snapshot (2026-12-05; superseded by the 2026-12-11 reconciliation above):** MD-02 implementation and focused local Windows QA remain user-confirmed complete; operator execution of MD2-03..MD2-06 against the actual configured source inventory, parity/lineage reports and backup/restore roots remains separate and is not certified here. MD-03 includes owner-managed source resolution, scheduled Black-76 Gold publication, spot-feature and multi-timeframe Gold, HAR-RV Gold v2, exact-pinned native VRP Gold and the receipt-confirmed context-only paper consumer. The context-only consumer, relay and cache focused Windows QA was user-confirmed passed on 2026-12-04. New-entry eligibility remains false. The current context-only `DecisionLoop` blocks existing-position monitoring when complete fresh Gold leg coverage is unavailable; it does not fall back to legacy snapshot-history analytics. No sidecar retirement or writer cutover is authorized.  
+**Working branch:** `chore/legacy-analytics-retirement-20261210`  
+**Historical PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md`, `docs/MARKET_DATA_MIGRATION_PLAN.md`, and `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`
 
 ## 1. Decision
@@ -25,7 +36,7 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 | Enriched option-stream Bronze | Sidecar path from `option_stream_bronze_path(settings)`; owner validates and copies exact event/envelope/payload into unified Bronze | Bounded, audited live and historical migration receipts implemented; source remains read-only for rollback; user-confirmed focused QA passed | Unified `medallion.duckdb` Bronze, retaining `live-option-stream-snapshot@2` and `live_provider` origin |
 | Option-stream Silver | `MedallionCaptureConsumer` initializes the existing `silver.option_stream_*` schema in `medallion.duckdb` and normalizes exact-pinned live Bronze payloads on the owner connection | Unified owner integration implemented; user-confirmed focused QA passed | Unified `medallion.duckdb` Silver |
 | Option-stream Gold | `MedallionCaptureConsumer` initializes and builds existing `gold.option_chain_feature_*` tables on the same owner connection | Unified owner integration implemented; feature context and audit lineage retained; publication/decision eligibility remain false | Unified `medallion.duckdb` Gold |
-| Research Black-76 surface | `research_gold_black76.py` builds `research-gold-black76-surface@1` documents and has deterministic replay; `research_gold_black76_store.py` persists immutable audited artifacts | The Medallion owner initializes the store and exposes a bounded owner-locked build/publish operation; exact source/reference input resolution and recurring scheduling are not yet wired | Unified Gold artifact writer/reader contract |
+| Research Black-76 surface | `research_gold_black76.py` builds `research-gold-black76-surface@1` documents and has deterministic replay; `research_gold_black76_store.py` persists immutable audited artifacts | Native source/reference resolution and durable per-underlying/source-snapshot scheduling are wired through the Medallion owner and `medallion_audit.research_gold_black76_schedule`. Decision-context still has a separate legacy cohort fallback and shared `option_chain_gold_schedule` coupling; native-only consumer resolution is not yet complete. | Unified Gold artifact writer/reader contract |
 | Black-76 standalone research artifact table | Earlier design discussions referenced `gold.duckdb` / `gold.research_black76_surface_artifacts` | Exact writer, schema, and current branch consumer were not verified in this inspection; do not assume this is active or migrate/delete it without path-level inventory | Reconcile actual file/table before migration; then migrate eligible artifacts to unified Gold |
 | Remaining analytics (surface/skew/term, regimes) | Existing modules and stores require a complete writer/reader inventory before cutover | RV/HAR-RV Gold v2 and exact-pinned VRP Gold implementations are committed; QA pending | Unified Gold, reusing canonical calculation kernels |
 
@@ -40,7 +51,7 @@ No new analytics database is approved. Quack is optional transport; Redis is ope
 - The paper-loop runner consumes the owner-published surface through authenticated Quack when enabled. The exact-pin DuckDB provider remains a read-only factory and must not be used to bypass the active writer lock.
 - `docs/NATIVE_INTERNAL_CM_IV30_DECISION_INTEGRATION.md` retains the exact-pin, causal timestamp, 300-second freshness and fail-closed contract. No live-order authority is introduced.
 
-**MD-02 implementation:** `native_iv30_migration.py` now migrates the dedicated native snapshot Bronze and immutable S2 Silver recordings into the unified Medallion owner. It verifies source audit/recording fingerprints, preserves event/envelope/payload identities and source clocks in durable receipts, imports immutable surface bodies with their original observation IDs/digests, and requires old/new replay result parity. `medallion_native_option_chain_bronze.py` now supports receipt-backed replay of these migrated legacy snapshots without misclassifying them as live capture-journal sessions. The owner-locked CLI is `scripts/migration/migrate_native_iv30_sidecars_to_medallion.py`. `scripts/migration/inventory_medallion_sources.py` inventories explicitly declared DuckDB/artifact source families, including the MD-01 capture journal and retained legacy daily-RV / underlying-IV Bronze stores as separate provenance-limited families. `scripts/migration/reconcile_medallion_source_families.py` combines option-stream Bronze reconciliation, legacy-to-unified option-stream Silver/Gold semantic parity, and native IV30 Bronze/Silver replay reconciliation. See `docs/MD02_COMPLETION_TRANCHE.md`.
+**MD-02 implementation:** `native_iv30_migration.py` now migrates the dedicated native snapshot Bronze and immutable S2 Silver recordings into the unified Medallion owner. It verifies source audit/recording fingerprints, preserves event/envelope/payload identities and source clocks in durable receipts, imports immutable surface bodies with their original observation IDs/digests, and requires old/new replay result parity. `medallion_native_option_chain_bronze.py` now supports receipt-backed replay of these migrated legacy snapshots without misclassifying them as live capture-journal sessions. The owner-locked CLI is `scripts/migration/migrate_native_iv30_sidecars_to_medallion.py`. `scripts/migration/inventory_medallion_sources.py` inventories explicitly declared DuckDB/artifact source families, including the MD-01 capture journal and the separately governed captured-RV market-state snapshot source. Legacy daily-RV and underlying-IV SQL outputs are excluded source-table evidence, not required Bronze families. `scripts/migration/reconcile_medallion_source_families.py` combines option-stream Bronze reconciliation, legacy-to-unified option-stream Silver/Gold semantic parity, and native IV30 Bronze/Silver replay reconciliation. See `docs/MD02_COMPLETION_TRANCHE.md`.
 
 **Remaining MD-02 acceptance:** The migration has not been executed against the operator's actual configured sidecars, the complete source-family inventory has not yet been populated/reviewed, and local Windows QA is pending. Run the migration and combined reconciliation against the exact inventoried files, retain reports, then complete backup/restore and rollback rehearsal. Keep dedicated stores unchanged until these gates pass.
 
@@ -85,12 +96,15 @@ path and have explicit provenance:
 
 No legacy-derived feature, indicator, regime, IV, VRP, or Gold bundle output is
 a migration input or an authoritative target artifact. In particular,
-`legacy_spot_features_gold.py`, `legacy_market_regimes_gold.py`,
-`legacy_spot_candles_gold.py`, `legacy_daily_rv_gold.py`,
-`legacy_underlying_iv_gold.py`, and `legacy_market_gold_bundle.py` are
-reference-only during the transition. Their persisted outputs are not copied
-into target Gold and the research-only legacy bundle is not a target
-decision-context dependency.
+`legacy_daily_rv.py` and its Bronze/Silver/Gold adapters, together with
+`legacy_underlying_iv.py` and its Bronze/Silver/Gold adapters, were removed in
+PR #19. Their source SQL tables remain untouched and are excluded from target
+migration. `legacy_spot_features_gold.py` and `legacy_market_regimes_gold.py` remain
+reference-only during the transition; their persisted outputs are not copied
+into target Gold. The legacy spot-candle SQL snapshot/reconciliation adapter
+has been retired; canonical provider-captured candles continue through the
+provider-neutral Bronze/Silver path. The research-only
+legacy bundle is not a target decision-context dependency.
 
 The target calculation path is exclusively:
 

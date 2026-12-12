@@ -31,6 +31,7 @@ dependencies = [
   "watchdog>=6.0.0",
   "pyarrow>=26.0.0",
   "cryptography>=46.0.0",
+  "orjson>=3.10.0",
 ]
 
 [project.optional-dependencies]
@@ -49,7 +50,6 @@ quack = ["duckdb-extension-quack>=2.0.0,<3.0.0"]
 dev = [
     "harlequin>=2.0.0",
     "mypy>=1.13.0",
-    "orjson>=3.10.0",
     "pre-commit>=4.0.0",
     "pylint>=3.0.0",
     "pylint-pydantic>=0.4.0",
@@ -114,3 +114,6 @@ files = [
 
 [tool.pylint.main]
 load-plugins = ["pylint_pydantic"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

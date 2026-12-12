@@ -115,6 +115,93 @@ unaudited capture sessions are not ingested. This owner currently performs
 Bronze intake only; it does not imply Silver/Gold readiness, publication,
 decision eligibility or production cutover.
 
+### Run option-stream/native quote reconciliation
+
+The reconciliation command takes a consistent, temporary snapshot of the
+unified owner before reading its Bronze, migration receipt and audit lineage.
+It uses DuckDB's logical database export/import path and verifies required
+schemas, table and column catalogs, base-table row counts, source identity and
+the snapshot file hash. It never copies the live database file directly.
+
+If the owner is running, reconciliation fails fast on its OS-level owner lock.
+Stop the owner before starting the command. When stderr reports
+`RECONCILIATION_OWNER_SNAPSHOT_READY`, the owner may be restarted: all later
+owner reads use the immutable, read-only snapshot. A separate reconciliation
+lock prevents another run from deleting or replacing that snapshot. Temporary
+exports and snapshots live under
+`<medallion database directory>/.medallion-reconciliation-snapshots`; the run
+removes its files on completion and cleans managed abandoned runs on the next
+start. If cleanup, integrity, schema, identity or storage checks fail, the
+reconciliation does not produce a passing result.
+
+DuckDB 2.0 export/import does not preserve triggers. The snapshot builder
+checks for persistent triggers and refuses to proceed if any are present.
+
+### Owner cycle performance diagnostics
+
+The continuous owner measures the elapsed time of its major sequential stages:
+capture ingestion, instrument registry refresh, India VIX history, analytics
+warmup, spot and multi-timeframe Gold, HAR/RV Gold, option-stream Bronze,
+reference-data acquisition, native-surface work, institutional regime, VRP,
+decision context, Gold coverage and the decision-context outbox.
+
+When a full owner cycle takes at least the greater of two seconds or twice
+the configured poll interval, the owner emits one `OWNER_CYCLE_TIMING` JSON
+record. It includes per-stage elapsed seconds and whether the stage completed
+or raised an error. Timing is diagnostic: it does not change scheduling,
+writer ownership, data acceptance, decision eligibility or trading
+authorization. Use repeated records to identify the dominant stage before
+changing cadence or adding concurrency.
+
+### Optional Redis process heartbeat
+
+When `redis.enabled: true` (the default) and `REDIS_URL` is supplied, the
+owner publishes a non-authoritative process heartbeat under role
+`medallion_store_owner`. It uses the shared
+`RedisProcessHeartbeatWorker`: Redis I/O runs on its background thread,
+status updates are coalesced, and connection failures retry without blocking
+Bronze ingestion. The owner refreshes liveness at the same cadence as its
+console process heartbeat (at least every five seconds). Its base TTL and refresh-interval multiplier are controlled by
+`redis.heartbeat_ttl_seconds` and `redis.heartbeat_ttl_multiplier`.
+
+Redis is optional telemetry only. It is not a task queue, market-data store,
+decision authority, owner lock, or ingestion dependency. If Redis is absent or
+unavailable, the Medallion owner continues without Redis telemetry.
+
+Enable Redis in `config/settings.yaml` (or the selected settings file), then
+set the endpoint in the owner process environment or root `.env` file:
+
+```powershell
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"
+# In config/settings.yaml:
+# redis:
+#   enabled: true
+```
+
+Inspect only the roles that should currently be running. For the owner alone:
+
+```powershell
+uv run python scripts/inspect/redis_process_health.py --expected-role medallion_store_owner
+```
+
+When the owner, Kite stream and paper loop are all running:
+
+```powershell
+uv run python scripts/inspect/redis_process_health.py `
+  --expected-role medallion_store_owner `
+  --expected-role kite_stream `
+  --expected-role paper_loop
+```
+
+The health inspector's default maximum age is 45 seconds. If the owner is
+configured with a refresh interval longer than 15 seconds, raise that bound
+with `--max-age-seconds` to match the expected cadence.
+
+Without `--expected-role`, an empty Redis registry reports
+`NO_EXPECTATIONS`; that means no role expectations were supplied, not that
+Redis is unavailable. A declared role with no live heartbeat is reported as
+`MISSING` and makes the overall health `DEGRADED`.
+
 
 ## Storage layout and ownership
 
@@ -199,6 +286,52 @@ regimes and RV projections; these are not canonical current Gold inputs.
 - The presence of files or matching row counts is inventory evidence only;
   it does not prove semantic parity, decision eligibility or retirement
   authorization.
+
+### Historical acquisition recovery and migration retirement
+
+Historical candle acquisition is an explicit, opt-in command controlled by
+`market_data.historical.enabled`; it is not started by the Medallion owner or
+the live stream. It writes sealed journals and a JSON completion checkpoint,
+then the ordinary Medallion owner imports those journals into Bronze. The
+checkpoint is advanced only after a partition journal is cleanly sealed. A
+crash before that point leaves the partition eligible for retry; failed
+attempt journals are retained and a retry uses a distinct attempt session ID.
+Review unsealed sessions and preserve their audit files during recovery.
+
+Do not retire legacy migration utilities until this one-time gate is accepted:
+
+1. Inventory every required source lineage and record its source identity,
+   date/token scope and owning migration utility.
+2. Import each required lineage through its authorized writer and retain the
+   source manifest, run/audit IDs, hashes and per-partition reconciliation
+   evidence in durable storage.
+3. Reconcile source and target identities and payloads, and replay applicable
+   Silver/Gold outputs for parity; document explicit exclusions.
+4. Verify backup/restore and a tested rollback path, then record named
+   acceptance of coverage, downstream consumers and retention.
+5. Only after acceptance, inventory runtime references again and propose
+   removal separately. Keep all migration scripts available until then.
+
+The historical acquisition checkpoint is operational resume state, not the
+authoritative migration acceptance evidence. Historical acquisition currently
+has no generic provider Bronze codec, shared live-priority quota arbiter, or
+OS-level CPU/memory quotas; do not claim those guarantees from the worker
+settings.
+
+### HAR-RV Gold scheduler
+
+HAR-RV Gold scheduling requires the registered versioned
+`realized_volatility / 1d` policy (`har-rv-1d`). The setting
+`medallion.warmup.enabled` governs warmup evaluation; it does not gate HAR-RV
+Gold publication scheduling. The scheduler takes its dynamic instrument scope
+from eligible pairs in `medallion_audit.instrument_processing_registry`, so
+an empty HAR-RV schedule can also result when no pairs are active or due. The
+`medallion.warmup.max_instruments_per_cycle` cap limits work per owner cycle;
+remaining due pairs can be selected in later cycles. Each attempted pair is
+recorded, including `INCOMPLETE_SOURCE_COVERAGE`; that status is not a Gold
+build or a successful publication. Inspect owner effective settings, active
+registry rows, owner cycle output, and schedule rows before diagnosing an empty
+schedule. Do not insert schedule rows for ineligible instruments.
 
 ### Related architecture and migration references
 

@@ -53,6 +53,9 @@ class RedisProcessHeartbeat:
         role: str,
         run_id: str,
         ttl_seconds: int = 90,
+        connect_timeout_seconds: float = 1.0,
+        socket_timeout_seconds: float = 1.0,
+        health_check_interval_seconds: int = 15,
     ) -> RedisProcessHeartbeat | None:
         """Connect only when a Redis URL is configured; otherwise remain disabled."""
         url = url.strip() if isinstance(url, str) else ""
@@ -65,9 +68,9 @@ class RedisProcessHeartbeat:
         client = redis.Redis.from_url(
             url,
             decode_responses=True,
-            socket_connect_timeout=1.0,
-            socket_timeout=1.0,
-            health_check_interval=15,
+            socket_connect_timeout=connect_timeout_seconds,
+            socket_timeout=socket_timeout_seconds,
+            health_check_interval=health_check_interval_seconds,
         )
         try:
             client.ping()
@@ -126,6 +129,12 @@ class RedisProcessHeartbeatWorker:
         role: str,
         run_id: str,
         ttl_seconds: int = 90,
+        connect_timeout_seconds: float = 1.0,
+        socket_timeout_seconds: float = 1.0,
+        health_check_interval_seconds: int = 15,
+        retry_initial_seconds: float = 1.0,
+        retry_max_seconds: float = 30.0,
+        worker_join_timeout_seconds: float = 3.0,
     ) -> None:
         if not role or not run_id:
             raise ValueError("heartbeat_role_and_run_id_required")
@@ -135,6 +144,12 @@ class RedisProcessHeartbeatWorker:
         self._role = role
         self._run_id = run_id
         self._ttl_seconds = ttl_seconds
+        self._connect_timeout_seconds = connect_timeout_seconds
+        self._socket_timeout_seconds = socket_timeout_seconds
+        self._health_check_interval_seconds = health_check_interval_seconds
+        self._retry_initial_seconds = retry_initial_seconds
+        self._retry_max_seconds = retry_max_seconds
+        self._worker_join_timeout_seconds = worker_join_timeout_seconds
         self._pid = os.getpid()
         self.key = (
             f"nse_quant:runtime:{role}:{socket.gethostname()}:{self._pid}:{run_id}"
@@ -163,6 +178,12 @@ class RedisProcessHeartbeatWorker:
         role: str,
         run_id: str,
         ttl_seconds: int = 90,
+        connect_timeout_seconds: float = 1.0,
+        socket_timeout_seconds: float = 1.0,
+        health_check_interval_seconds: int = 15,
+        retry_initial_seconds: float = 1.0,
+        retry_max_seconds: float = 30.0,
+        worker_join_timeout_seconds: float = 3.0,
     ) -> RedisProcessHeartbeatWorker | None:
         """Start a worker only when Redis is explicitly configured."""
         normalized_url = url.strip() if isinstance(url, str) else ""
@@ -173,6 +194,12 @@ class RedisProcessHeartbeatWorker:
             role=role,
             run_id=run_id,
             ttl_seconds=ttl_seconds,
+            connect_timeout_seconds=connect_timeout_seconds,
+            socket_timeout_seconds=socket_timeout_seconds,
+            health_check_interval_seconds=health_check_interval_seconds,
+            retry_initial_seconds=retry_initial_seconds,
+            retry_max_seconds=retry_max_seconds,
+            worker_join_timeout_seconds=worker_join_timeout_seconds,
         )
 
     @staticmethod
@@ -242,11 +269,11 @@ class RedisProcessHeartbeatWorker:
                 self._enqueue_latest(final_status)
             self._closed = True
             self._stop.set()
-        self._thread.join(timeout=self._JOIN_TIMEOUT_SECONDS)
+        self._thread.join(timeout=self._worker_join_timeout_seconds)
         if self._thread.is_alive():
             logging.getLogger(__name__).warning(
                 "Redis heartbeat worker did not stop within %.1f seconds",
-                self._JOIN_TIMEOUT_SECONDS,
+                self._worker_join_timeout_seconds,
             )
 
     def _close_client(self, heartbeat: RedisProcessHeartbeat | None) -> None:
@@ -278,7 +305,7 @@ class RedisProcessHeartbeatWorker:
 
     def _retry_delay(self, attempts: int) -> float:
         exponent = min(max(attempts - 1, 0), 5)
-        return min(self._INITIAL_RETRY_SECONDS * (2**exponent), self._MAX_RETRY_SECONDS)
+        return min(self._retry_initial_seconds * (2**exponent), self._retry_max_seconds)
 
     def _run(self) -> None:
         heartbeat: RedisProcessHeartbeat | None = None
@@ -297,6 +324,9 @@ class RedisProcessHeartbeatWorker:
                             role=self._role,
                             run_id=self._run_id,
                             ttl_seconds=self._ttl_seconds,
+                            connect_timeout_seconds=self._connect_timeout_seconds,
+                            socket_timeout_seconds=self._socket_timeout_seconds,
+                            health_check_interval_seconds=self._health_check_interval_seconds,
                         )
                         if heartbeat is None:
                             self._set_state("DISABLED")

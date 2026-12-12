@@ -15,12 +15,13 @@ import json
 import os
 import queue
 import re
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event, Lock, Thread
-from typing import Any, BinaryIO, Callable
+from typing import Any, BinaryIO
 
 
 def file_hash(path: Path) -> str:
@@ -164,9 +165,7 @@ class RawFrameJournal:
 
     def append_batch(
         self,
-        records: tuple[
-            tuple[bytes, datetime, str, datetime | None, str | None, str | None], ...
-        ],
+        records: tuple[tuple[bytes, datetime, str, datetime | None, str | None, str | None], ...],
     ) -> tuple[str, ...]:
         """Append a bounded ordered batch and fsync each touched segment."""
         if not isinstance(records, tuple) or not records or len(records) > 256:
@@ -184,9 +183,7 @@ class RawFrameJournal:
             if received_at.tzinfo is None or received_at.utcoffset() is None:
                 raise ValueError("Receipt timestamp must be timezone-aware")
             if exchange_ts is not None and (
-                not isinstance(exchange_ts, datetime)
-                or exchange_ts.tzinfo is None
-                or exchange_ts.utcoffset() is None
+                not isinstance(exchange_ts, datetime) or exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
             ):
                 raise ValueError("Exchange timestamp must be timezone-aware")
             if provider_event_id is not None and not isinstance(provider_event_id, str):
@@ -225,9 +222,7 @@ class RawFrameJournal:
                                 "payload_format": payload_format,
                                 "origin_kind": self.origin_kind,
                                 "exchange_ts": (
-                                    exchange_ts.astimezone(UTC).isoformat()
-                                    if exchange_ts is not None
-                                    else None
+                                    exchange_ts.astimezone(UTC).isoformat() if exchange_ts is not None else None
                                 ),
                                 "provider_event_id": provider_event_id,
                                 "instrument_ref": instrument_ref,
@@ -401,9 +396,9 @@ class RawFrameJournalWorker:
             raise ValueError("Capture close timeout must be positive")
         self.journal = journal
         self.audit_job_id = audit_job_id
-        self._queue: queue.Queue[
-            tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]
-        ] = queue.Queue(maxsize=queue_capacity)
+        self._queue: queue.Queue[tuple[dict[str, Any] | bytes, datetime, str | None, datetime | None, str | None]] = (
+            queue.Queue(maxsize=queue_capacity)
+        )
         self._stop = Event()
         self._failed = Event()
         self._writer_failed = Event()
@@ -444,16 +439,13 @@ class RawFrameJournalWorker:
         ).encode("utf-8")
         exchange_ts = tick.get("exchange_timestamp")
         if exchange_ts is not None and (
-            not isinstance(exchange_ts, datetime)
-            or exchange_ts.tzinfo is None
-            or exchange_ts.utcoffset() is None
+            not isinstance(exchange_ts, datetime) or exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
         ):
             exchange_ts = None
         instrument_token = tick.get("instrument_token")
         instrument_ref = (
             str(instrument_token)
-            if isinstance(instrument_token, (str, int))
-            and not isinstance(instrument_token, bool)
+            if isinstance(instrument_token, (str, int)) and not isinstance(instrument_token, bool)
             else None
         )
         return (
@@ -512,9 +504,7 @@ class RawFrameJournalWorker:
             raise ValueError("Source observation payload format is required")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("Receipt timestamp must be timezone-aware")
-        if exchange_ts is not None and (
-            exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
-        ):
+        if exchange_ts is not None and (exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None):
             raise ValueError("Exchange timestamp must be timezone-aware")
         if instrument_ref is not None and not isinstance(instrument_ref, str):
             raise ValueError("Instrument reference must be a string")
@@ -721,6 +711,9 @@ def verify_sealed_session(
                     break
                 ack_bytes = ack_path.read_bytes()
                 ack_digest = hashlib.sha256(ack_bytes).hexdigest()
+                if acknowledgement_manifest_root is None:
+                    acknowledgements_preserved = False
+                    break
                 preserved_path = acknowledgement_manifest_root / f"{ack_digest}.json"
                 if (
                     preserved_path.is_symlink()
@@ -825,13 +818,7 @@ def verify_sealed_session(
                 last_record = f"frame-{next_record + record_count - 1:012d}"
             durable_at = ack.get("data_durable_at")
             expected_segments = (
-                list(
-                    dict.fromkeys(
-                        observed_record_segments[
-                            next_record - 1 : next_record - 1 + record_count
-                        ]
-                    )
-                )
+                list(dict.fromkeys(observed_record_segments[next_record - 1 : next_record - 1 + record_count]))
                 if type(record_count) is int and 1 <= record_count <= 256
                 else []
             )
@@ -854,10 +841,7 @@ def verify_sealed_session(
                 or not ack_segments
                 or ack_segments != expected_segments
                 or any(not isinstance(name, str) or name not in declared for name in ack_segments)
-                or any(
-                    not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None
-                    for value in hashes
-                )
+                or any(not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None for value in hashes)
                 or parsed_durable_at.tzinfo is None
                 or parsed_durable_at.utcoffset() is None
             ):

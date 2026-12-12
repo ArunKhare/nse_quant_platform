@@ -239,14 +239,11 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
             "DATE '2026-12-31', 0.14, 24000.0, 'legacy')"
         )
         conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ, instrument_token BIGINT)")
-        conn.execute(
-            "CREATE TABLE main.spot_candles (instrument_token BIGINT, symbol VARCHAR, interval VARCHAR, ts TIMESTAMPTZ)"
-        )
 
     report = build_inventory(
         [("legacy_market_data", database, {})],
         [],
-        ("legacy_market_data", "legacy_underlying_iv_observations_bronze"),
+        ("legacy_market_data",),
     )
 
     legacy = report["databases_and_roots"][0]
@@ -259,30 +256,29 @@ def test_inventory_exposes_legacy_source_tables_without_claiming_bronze_targets(
     assert option_stream["origin_kind"] == "historical_import"
     assert option_stream["calculated_fields_policy"] == ("RETAINED_AUDIT_ONLY_RECOMPUTE_IN_MEDALLION")
 
-    spot_candles = contracts["legacy_spot_candles_sql_source"]
-    assert spot_candles["source_table"] == "main.spot_candles"
-    assert spot_candles["source_table_status"] == "INSPECTED"
-    assert spot_candles["source_tables_observed"][0]["row_count"] == 0
-    assert spot_candles["payload_format"] == "legacy-spot-candles-snapshot@1"
-    assert spot_candles["origin_kind"] == "legacy_snapshot"
-
-    iv = contracts["legacy_underlying_iv_observations_bronze"]
+    iv = contracts["legacy_underlying_iv_excluded"]
     assert iv["source_table"] == "main.underlying_iv_observations"
     assert iv["source_table_status"] == "INSPECTED"
     assert iv["source_tables_observed"][0]["row_count"] == 1
     assert iv["payload_format"] == "legacy-underlying-iv-snapshot@1"
     assert iv["origin_kind"] == "legacy_snapshot"
-    assert iv["bronze_target_status"] == "NOT_CONFIGURED_IN_SETTINGS"
+    assert iv["migration_disposition"] == "EXCLUDED_LEGACY_DERIVED_OUTPUT"
+    assert iv["target_migration_required"] is False
+    assert iv["bronze_target_status"] == "EXCLUDED_FROM_TARGET_MIGRATION"
 
-    rv = contracts["legacy_daily_rv_bronze"]
-    rv_observations = contracts["legacy_daily_rv_observations_bronze"]
+    rv = contracts["legacy_daily_rv_excluded"]
+    rv_observations = contracts["legacy_daily_rv_observations_excluded"]
     assert rv["source_table"] == rv_observations["source_table"]
     assert rv["payload_format"] != rv_observations["payload_format"]
     assert rv["source_tables_observed"][0]["row_count"] == 1
     assert rv_observations["source_tables_observed"][0]["row_count"] == 1
+    for excluded in (rv, rv_observations):
+        assert excluded["migration_disposition"] == "EXCLUDED_LEGACY_DERIVED_OUTPUT"
+        assert excluded["target_migration_required"] is False
+        assert excluded["bronze_target_status"] == "EXCLUDED_FROM_TARGET_MIGRATION"
 
-    assert report["source_scope_complete"] is False
-    assert "legacy_underlying_iv_observations_bronze" in report["missing_required_families"]
+    assert report["source_scope_complete"] is False  # ownership metadata was not supplied
+    assert report["missing_required_families"] == []
     assert report["migration_authorization"] is False
     assert report["sidecar_retirement_authorized"] is False
     assert report["writer_cutover_authorized"] is False
@@ -303,7 +299,7 @@ def test_captured_rv_negative_source_finding_does_not_satisfy_required_family() 
     assert report["decision_eligibility_asserted"] is False
 
 
-def test_inventory_scopes_legacy_logical_families_to_their_source_tables(tmp_path: Path) -> None:
+def test_inventory_reports_legacy_rv_iv_as_excluded_source_tables(tmp_path: Path) -> None:
     database = tmp_path / "legacy.duckdb"
     with duckdb.connect(str(database)) as conn:
         conn.execute("CREATE TABLE main.option_stream (run_id VARCHAR, ts TIMESTAMPTZ)")
@@ -318,30 +314,30 @@ def test_inventory_scopes_legacy_logical_families_to_their_source_tables(tmp_pat
         "readers": ["migration_inventory"],
         "writer_lock_status": "NOT_HELD",
     }
-    families = [
-        "option_stream_historical_bronze",
+    report = build_inventory(
+        [("legacy_market_data", database, metadata)],
+        [],
+        ("legacy_market_data",),
+    )
+    entry = report["databases_and_roots"][0]
+    observed_tables = {item["table"] for item in entry["tables"]}
+    assert {"option_stream", "daily_rv_observations", "underlying_iv_observations"} <= observed_tables
+    contracts = {item["family"]: item for item in entry["legacy_source_contracts"]}
+    excluded = (
+        contracts["legacy_daily_rv_excluded"],
+        contracts["legacy_daily_rv_observations_excluded"],
+        contracts["legacy_underlying_iv_excluded"],
+    )
+    assert all(item["source_table_status"] == "INSPECTED" for item in excluded)
+    assert all(item["migration_disposition"] == "EXCLUDED_LEGACY_DERIVED_OUTPUT" for item in excluded)
+    assert all(item["target_migration_required"] is False for item in excluded)
+    assert all(item["bronze_target_status"] == "EXCLUDED_FROM_TARGET_MIGRATION" for item in excluded)
+    assert report["source_scope_complete"] is True
+    assert report["missing_required_families"] == []
+    assert not {
         "legacy_daily_rv_bronze",
         "legacy_daily_rv_observations_bronze",
         "legacy_underlying_iv_observations_bronze",
-    ]
-    report = build_inventory(
-        [(family, database, metadata) for family in families],
-        [],
-        tuple(families),
-    )
-    entries = {item["family"]: item for item in report["databases_and_roots"]}
-    assert report["source_scope_complete"] is True
-    assert entries["option_stream_historical_bronze"]["source_role"] == "LEGACY_SQL_SOURCE_NOT_BRONZE"
-    assert entries["option_stream_historical_bronze"]["source_table_scope"] == "main.option_stream"
-    assert [item["table"] for item in entries["option_stream_historical_bronze"]["tables"]] == ["option_stream"]
-    assert [item["table"] for item in entries["legacy_daily_rv_bronze"]["tables"]] == ["daily_rv_observations"]
-    assert [item["table"] for item in entries["legacy_daily_rv_observations_bronze"]["tables"]] == [
-        "daily_rv_observations"
-    ]
-    assert [item["table"] for item in entries["legacy_underlying_iv_observations_bronze"]["tables"]] == [
-        "underlying_iv_observations"
-    ]
-    assert all(item["storage_layout"] == "LOGICAL_TABLE_ALIAS" for item in entries.values())
-    assert len({item["file_sha256"] for item in entries.values()}) == 1
+    }.intersection(report["required_families"])
     assert report["writer_cutover_authorized"] is False
     assert report["sidecar_retirement_authorized"] is False

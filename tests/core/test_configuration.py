@@ -142,7 +142,7 @@ def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_
     assert settings.runtime.allow_out_of_hours_testing is True
 
 
-def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
+def test_unaccepted_production_opt_ins_remain_disabled_in_checked_in_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for name in (
@@ -160,13 +160,14 @@ def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
     assert settings.quack.enabled is False
     assert settings.native_surface_quack.enabled is False
     assert settings.medallion.decision_context_relay_retention.enabled is False
-    # Warmup was explicitly accepted and enabled for the Medallion owner.
-    assert settings.medallion.warmup.enabled is True
+    # Candidate MTF thresholds remain registered; warmup evaluation is inactive pending review.
+    assert settings.medallion.warmup.enabled is False
     assert [policy.policy_id for policy in settings.medallion.warmup.policies] == [
         "mtf-1m",
         "mtf-15m",
         "mtf-60m",
         "mtf-4h",
+        "har-rv-1d",
     ]
 
 
@@ -447,7 +448,6 @@ def test_kite_acquisition_settings_load_from_yaml_and_environment(
     assert settings.market_data.kite.candle_poll_seconds == 120
 
 
-
 def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None:
     configured = ReferenceProviderAcquisitionSettings(
         rbi_http_timeout_seconds="15",
@@ -470,9 +470,7 @@ def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None
         ("kite_forward_max_quote_age_seconds", 3601),
     ],
 )
-def test_reference_provider_acquisition_settings_reject_invalid_values(
-    field: str, value: object
-) -> None:
+def test_reference_provider_acquisition_settings_reject_invalid_values(field: str, value: object) -> None:
     with pytest.raises(ValueError):
         ReferenceProviderAcquisitionSettings.model_validate({field: value})
 

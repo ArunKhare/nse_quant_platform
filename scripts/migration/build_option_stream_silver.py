@@ -12,12 +12,12 @@ Safety:
 from __future__ import annotations
 
 import argparse
-import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import duckdb
+import orjson
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEventStore
@@ -162,8 +162,8 @@ def read_bronze_payload(
     ):
         raise ValueError("Bronze payload or recording fingerprint does not match exact pins")
     try:
-        envelope = json.loads(envelope_json)
-    except (TypeError, json.JSONDecodeError) as exc:
+        envelope = orjson.loads(envelope_json)
+    except (TypeError, orjson.JSONDecodeError) as exc:
         raise ValueError("Bronze event envelope is malformed") from exc
     event = BronzeEvent(
         source=source,
@@ -194,7 +194,7 @@ def read_bronze_payload(
         or not batch_key
     ):
         raise ValueError("Bronze event envelope or source contract mismatch")
-    decoded = json.loads(payload)
+    decoded = orjson.loads(payload)
     if decoded.get("source_label") != source_label or decoded.get("artifact_format") != payload_format:
         raise ValueError("Bronze payload source label or format does not match pins")
     if origin_kind == "live_provider":
@@ -414,7 +414,7 @@ def build_silver_snapshot(
         )
     elif sha(payload) != snapshot_id:
         raise ValueError("Preloaded Bronze payload does not match exact snapshot pin")
-    document = json.loads(payload)
+    document = orjson.loads(payload)
     if (
         not isinstance(document, dict)
         or document.get("source_label") != source_label

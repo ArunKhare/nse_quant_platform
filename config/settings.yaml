@@ -21,6 +21,21 @@ runtime:
 # Optional authenticated loopback tick-to-paper-runtime event transport.
 # Keep disabled until the same 43-character URL-safe token is configured in
 # both kite_stream and run_paper_loop via DECISION_EVENT_TRANSPORT__TOKEN.
+redis:
+  # Active only when REDIS_URL is supplied; set false to disable telemetry.
+  enabled: true
+  heartbeat_ttl_seconds: 90
+  heartbeat_ttl_multiplier: 3
+  connect_timeout_seconds: 1.0
+  socket_timeout_seconds: 1.0
+  health_check_interval_seconds: 15
+  retry_initial_seconds: 1.0
+  retry_max_seconds: 30.0
+  worker_join_timeout_seconds: 3.0
+  health_max_age_seconds: 45.0
+  health_scan_count: 100
+  health_max_records: 1000
+
 decision_event_transport:
   enabled: false
   host: 127.0.0.1
@@ -33,7 +48,7 @@ storage:
   parquet_dir: data/parquet
   dashboard_host: 127.0.0.1
   dashboard_port: 8050
-  db_memory_limit: 512MB
+  db_memory_limit: 2048MB
   db_threads: 2
 
 analytics:
@@ -83,6 +98,15 @@ market_data:
   acquisition:
     # Shared admission cap; serial by default until acquisition load QA approves otherwise.
     max_in_flight_requests: 1
+  historical:
+    # Historical backfills are opt-in and run outside the live stream process.
+    enabled: false
+    workers: 2
+    max_in_flight_segments: 2
+    queue_capacity: 8
+    retries: 2
+    partition_days: 30
+    max_candles_per_segment: 100000
   kite:
     historical_request_min_interval_seconds: 0.34
     historical_1m_chunk_days: 60
@@ -273,18 +297,26 @@ medallion:
   root_path: data/medallion
   ingestion:
     segment_prepare_workers: 4
+  reconciliation:
+    # Dedicated limits for offline read-only source reconciliation; independent
+    # of the serialized Medallion writer and ingestion preparation workers.
+    duckdb_threads: 4
+    duckdb_memory_limit: 2GB
+    workers: 1
+    progress_interval: 1000
+    receipt_batch_size: 250
   bronze:
     enabled: true
     root_path: data/medallion/bronze
-    # 4 MiB per event, 256 MiB aggregate event + input-artifact budget.
-    max_payload_bytes: 4194304
-    max_batch_payload_bytes: 268435456
+    # 8 MiB per event, 512 MiB aggregate event + input-artifact budget.
+    max_payload_bytes: 8388608
+    max_batch_payload_bytes: 536870912
     require_original_first_write: true
   silver:
     enabled: true
     root_path: data/medallion/silver
-    # Per-revision serialization ceiling; writer enforcement is a separate gate.
-    max_revision_bytes: 8388608
+    # 16MiB Per-revision serialization ceiling; writer enforcement is a separate gate.
+    max_revision_bytes: 16777216
     require_source_link: true
   gold:
     enabled: true
@@ -381,10 +413,11 @@ medallion:
     max_events_per_cycle: 100
     interval_seconds: 3600
 
-  # Warmup is enabled. Active instruments are discovered from the audited Silver registry.
-  # The legacy instruments list is ignored. Policy thresholds govern Gold build coverage.
+  # Keep the owner warmup scheduler disabled until empirical Silver coverage
+  # review and explicit approval of the versioned MTF policy thresholds.
+  # MTF policies remain available to Gold scheduling; only warmup evaluation is disabled.
   warmup:
-    enabled: true
+    enabled: false
     evaluation_interval_seconds: 60
     max_instruments_per_cycle: 5
     policies:
@@ -423,4 +456,13 @@ medallion:
         minimum_window_seconds: 1296000
         maximum_age_seconds: 259200
         maximum_gap_seconds: 0
+        required_dependencies: []
+      - policy_id: har-rv-1d
+        policy_version: "1.0.0"
+        analytics_family: realized_volatility
+        timeframe: 1d
+        minimum_observations: 274
+        minimum_window_seconds: 20000000
+        maximum_age_seconds: 86400
+        maximum_gap_seconds: 172800
         required_dependencies: []

@@ -1,3 +1,5 @@
+> **Retired (2026-12-10):** This describes a legacy-derived RV/IV preservation adapter that has been removed from the application. It is retained as historical contract documentation only. Do not execute, recreate, or use it as a target Medallion migration input. The original source database remains unchanged for audit/rollback. Option-stream-time captured-RV lineage is separate and remains governed by `docs/CAPTURED_RV_SOURCE_GAP.md`.
+
 # Audited retained daily-RV Bronze preservation
 
 ## Scope and status
