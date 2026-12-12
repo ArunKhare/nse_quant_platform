@@ -870,3 +870,12 @@ No live order execution or positive decision eligibility is authorized.
 The operator reported QA passed on the preceding retirement head. The
 additional deletions recorded after that QA report require local Ruff, mypy,
 full pytest and `git diff --check`; no such execution is claimed here.
+
+
+## Historical market observation acquisition — Tranche 1 architecture assessment (2026-12-12)
+
+The provider-neutral historical acquisition scope is documented separately in [Historical Market Observation Acquisition Architecture](HISTORICAL_MARKET_OBSERVATION_ACQUISITION_ARCHITECTURE.md). It inventories underlying candles, option quotes and chains, provider IV, native IV30 inputs, India VIX, captured RV/state and reference assessments; distinguishes provider-supplied observations from immutable capture-time values and platform-calculated Gold features; and maps each family to the existing Bronze/Silver/Gold owner boundary.
+
+This is an architecture assessment, not an implementation tranche. The existing candle acquisition path remains Kite-specific at the Bronze codec, and checkpoint recovery does not yet discover sealed journals before repeating provider calls. Historical option-chain ingestion has a provider protocol but no current provider capability. Historical VIX CSV ingestion and the RBI/NSE/Kite reference paths are distinct family-specific contracts, not a universal historical provider. Do not infer historical bid/ask, option-chain or provider-IV coverage from OHLCV support.
+
+The proposed next step is review and approval of the Tranche 1 envelope, family contracts, provider capability extension, journal-first recovery and live-capacity reservation policy. Tranche 2 must not begin until that review is complete. No code, configuration, schema, database or operational behavior changes are implied here.
