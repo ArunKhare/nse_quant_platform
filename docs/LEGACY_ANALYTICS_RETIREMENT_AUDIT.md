@@ -829,3 +829,40 @@ failed capture from producing hundreds of thousands of duplicate JSON error
 objects. Resource settings tune this read-only utility only; they do not change the production owner or its writer
 concurrency. Quote parity remains necessary but insufficient for decoded-tick
 completeness and cutover acceptance.
+
+
+## 19. PaperLoop legacy persisted-chain replay quarantine — 2026-12-12
+
+The supported `scripts/run_paper_loop.py` entry point now rejects
+`--replay-file` before settings loading, database initialization or worker
+startup. The rejected path reconstructed option chains from the transitional
+`market_data.duckdb` / `option_stream` tables and invoked the non-context-only
+`DecisionLoop` analytics path. A temporary database copy isolated writes but
+did not make those calculations Medallion-canonical.
+
+This is a runtime quarantine, not deletion of the replay provider, persisted
+snapshot reader, exporter, source data or replay utilities used elsewhere.
+The normal PaperLoop path remains receipt-confirmed Medallion Gold context
+with independent decisions and paper-orders stores. No live order execution
+or positive decision eligibility is introduced.
+
+A future replay replacement must resolve the exact historical published Gold
+decision-context bundle at each replay clock, preserve market-as-of and
+knowledge-cutoff semantics, and remain fail-closed on missing or stale context.
+Until that consumer exists, do not restore the legacy replay branch.
+
+### Next retirement gate: enriched option-stream producer
+
+The next production boundary is not another blind code deletion. Before
+removing the enriched compatibility producer or its source sidecar, run the
+read-only `scripts/migration/reconcile_option_stream_native_quotes.py`
+against the actual option-stream Bronze sidecar and unified Medallion owner.
+Require `status=PASS`, no missing/native-only snapshots, no migration-receipt
+or native-recording errors, and zero quote-field mismatches. Preserve the
+report and its exact source/owner snapshot identities.
+
+That quote parity is necessary but not sufficient: independently reconcile
+the durable `kite_decoded_tick_json@1` journal observations, session seals,
+acknowledgement checkpoints and capture audit coverage before disabling the
+enriched producer. No producer cutover, sidecar deletion, source-database
+deletion or operational writer change is authorized by this audit entry.
