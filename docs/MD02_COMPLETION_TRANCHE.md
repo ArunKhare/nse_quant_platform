@@ -334,3 +334,34 @@ separate native IV30 replay, backup/restore, rollback, operational soak,
 analytical Gold publication, decision-context, PaperLoop or strategy
 acceptance gates. No live-order execution or positive decision eligibility is
 authorized.
+
+
+## 2.4 Superseding reconciliation scope — 2026-12-12
+
+The historical combined reconciliation procedure in section 2.3 is superseded
+for option-stream source families. The operator confirmed that historical
+provider-observation option-stream data and captured-RV lineage have been
+migrated into unified Medallion. The corresponding one-off importers and
+legacy option-stream Silver/Gold reconciliation implementations were retired.
+Do not invoke or restore the removed
+`reconcile_option_stream_medallion` or
+`reconcile_option_stream_analytics` modules.
+
+`scripts/migration/reconcile_medallion_source_families.py` remains as a
+native-IV30-only read-only reconciliation entrypoint. It verifies dedicated
+native IV30 Bronze and S2 Silver source recordings against the unified owner.
+Its current invocation is:
+
+```powershell
+uv run python scripts/migration/reconcile_medallion_source_families.py `
+  --native-iv30-source-bronze-db <native-iv30-bronze.duckdb> `
+  --native-iv30-source-silver-db <native-iv30-silver.duckdb> `
+  --owner-db <medallion.duckdb> `
+  --output reports/native-iv30-reconciliation.json
+```
+
+The report's PASS status means native IV30 reconciliation and owner-file
+stability passed for that run. It does not authorize sidecar deletion, writer
+cutover, decision eligibility, or live execution. Historical option-stream
+migration completion does not imply native option-chain Silver or Research
+Gold readiness; those remain separate validation gates.
