@@ -720,7 +720,7 @@ class DuckDBStore:
                 complete,
                 expiries[0] if expiries else None,
                 expiries[1] if len(expiries) > 1 else None,
-                json_dumps_legacy(completeness, default=str),
+                json_dumps_legacy(completeness),
             ],
         )
         return 1
@@ -811,7 +811,7 @@ class DuckDBStore:
                     quote.vega,
                     quote.theta,
                     "ready" if tick else "missing",
-                    json_dumps_legacy(tick, default=str),
+                    json_dumps_legacy(tick),
                 )
             )
 
@@ -1233,7 +1233,7 @@ class DuckDBStore:
                 "feature_availability",
                 passed,
                 json_dumps_legacy(reasons),
-                json_dumps_legacy(checks, default=str),
+                json_dumps_legacy(checks),
             ],
         )
 
@@ -1262,7 +1262,7 @@ class DuckDBStore:
                 volatility_regime,
                 iv_regime,
                 regime,
-                json_dumps_legacy(features, default=str),
+                json_dumps_legacy(features),
             ],
         )
 
@@ -1337,9 +1337,9 @@ class DuckDBStore:
                 test_start,
                 test_end,
                 json_dumps_legacy(sorted(allowed_labels)),
-                json_dumps_legacy(metrics, default=str),
+                json_dumps_legacy(metrics),
                 policy.selection_status,
-                json_dumps_legacy(risk_limits, default=str),
+                json_dumps_legacy(risk_limits),
                 datetime.now(UTC),
             ],
         )
@@ -1578,7 +1578,7 @@ class DuckDBStore:
                 iv_term_regime,
                 iv_skew_regime,
                 iv_regime,
-                json_dumps_legacy(metrics, default=str),
+                json_dumps_legacy(metrics),
             ],
         )
 
@@ -1835,7 +1835,7 @@ class DuckDBStore:
                 symbol,
                 plugin,
                 bool(evidence.get("available", False)),
-                json_dumps_legacy(evidence, default=str),
+                json_dumps_legacy(evidence),
             ],
         )
         row = self.conn.execute(
