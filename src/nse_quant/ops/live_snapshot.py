@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_str_legacy, loads
 
 DEFAULT_SNAPSHOT_PATH = Path("data/live_snapshot.json")
 
