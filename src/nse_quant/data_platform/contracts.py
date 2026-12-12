@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
 
 
 class Layer(StrEnum):
@@ -66,7 +67,7 @@ class DatasetContract:
             raise ValueError(f"Missing layer metadata: {sorted(required)}")
 
     def canonical_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return canonical_hash_bytes(asdict(self)).decode("utf-8")
 
     @property
     def fingerprint(self) -> str:
