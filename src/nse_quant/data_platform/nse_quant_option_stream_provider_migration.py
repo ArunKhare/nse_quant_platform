@@ -1,0 +1,444 @@
+"""Provider-only migration of legacy nse_quant.option_stream observations into Bronze.
+
+The legacy table mixes provider observations, analytics and quality status. This
+migration selects only the documented provider fields and preserves the earliest
+retained normalized provider payload; it does not build Silver or Gold.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+
+COMMAND = "medallion.migrate_nse_quant_option_stream_provider_bronze@1"
+SOURCE_TABLE = "main.option_stream"
+PAYLOAD_FORMAT = "legacy-option-stream-provider-observation@1"
+SOURCE_NAME = "kite_legacy_option_stream"
+DERIVED_COLUMNS = frozenset({"iv", "delta", "gamma", "vega", "theta", "quote_status"})
+SELECT_COLUMNS = (
+    "run_id", "ts", "underlying", "expiry", "strike", "option_type",
+    "tradingsymbol", "instrument_token", "lot_size", "spot", "ltp",
+    "bid", "ask", "volume", "oi", "CAST(payload_json AS VARCHAR) AS payload_json",
+)
+REQUIRED_SOURCE_COLUMNS = frozenset({
+    "run_id", "ts", "underlying", "expiry", "strike", "option_type",
+    "tradingsymbol", "instrument_token", "lot_size", "spot", "ltp",
+    "bid", "ask", "volume", "oi", "iv", "delta", "gamma", "vega",
+    "theta", "quote_status", "payload_json",
+})
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def _sha(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _aware(value: object, field: str) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"OPTION_STREAM_PROVIDER_{field.upper()}_INVALID") from exc
+    else:
+        raise ValueError(f"OPTION_STREAM_PROVIDER_{field.upper()}_MISSING")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"OPTION_STREAM_PROVIDER_{field.upper()}_MUST_BE_AWARE")
+    return parsed.astimezone(UTC)
+
+
+def _optional_aware(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS bronze.option_stream_provider_observations (
+            source_row_key VARCHAR PRIMARY KEY,
+            capture_event_id VARCHAR NOT NULL,
+            envelope_hash VARCHAR NOT NULL,
+            run_id VARCHAR NOT NULL,
+            snapshot_ts TIMESTAMPTZ NOT NULL,
+            received_at TIMESTAMPTZ NOT NULL,
+            exchange_ts TIMESTAMPTZ,
+            underlying VARCHAR NOT NULL,
+            expiry DATE NOT NULL,
+            strike DOUBLE NOT NULL,
+            option_type VARCHAR NOT NULL,
+            tradingsymbol VARCHAR NOT NULL,
+            instrument_token BIGINT NOT NULL,
+            lot_size INTEGER,
+            spot DOUBLE,
+            ltp DOUBLE,
+            bid DOUBLE,
+            ask DOUBLE,
+            volume BIGINT,
+            oi BIGINT,
+            provider_payload_json VARCHAR NOT NULL,
+            provider_payload_hash VARCHAR NOT NULL,
+            first_batch_key VARCHAR NOT NULL,
+            first_job_id VARCHAR NOT NULL,
+            recorded_at TIMESTAMPTZ NOT NULL,
+            UNIQUE (capture_event_id, envelope_hash)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS medallion_audit.nse_quant_option_stream_provider_migrations (
+            source_row_key VARCHAR PRIMARY KEY,
+            source_payload_hash VARCHAR NOT NULL,
+            source_capture_event_id VARCHAR NOT NULL,
+            source_envelope_hash VARCHAR NOT NULL,
+            source_run_id VARCHAR NOT NULL,
+            source_snapshot_ts TIMESTAMPTZ NOT NULL,
+            source_underlying VARCHAR NOT NULL,
+            source_instrument_token BIGINT NOT NULL,
+            target_batch_key VARCHAR NOT NULL,
+            target_batch_fingerprint VARCHAR NOT NULL,
+            target_first_job_id VARCHAR NOT NULL,
+            migration_job_id VARCHAR NOT NULL,
+            status VARCHAR NOT NULL,
+            migrated_at TIMESTAMPTZ NOT NULL
+        )
+    """)
+
+
+def _source_columns(source: duckdb.DuckDBPyConnection) -> set[str]:
+    rows = source.execute("PRAGMA table_info('main.option_stream')").fetchall()
+    return {str(row[1]) for row in rows}
+
+
+def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], str]:
+    (
+        run_id, snapshot_ts, underlying, expiry, strike, option_type,
+        tradingsymbol, instrument_token, lot_size, spot, ltp, bid, ask,
+        volume, oi, payload_text,
+    ) = row
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("OPTION_STREAM_PROVIDER_RUN_ID_INVALID")
+    if not isinstance(snapshot_ts, datetime) or snapshot_ts.tzinfo is None or snapshot_ts.utcoffset() is None:
+        raise ValueError("OPTION_STREAM_PROVIDER_SNAPSHOT_TS_MUST_BE_AWARE")
+    if not isinstance(underlying, str) or not underlying.strip():
+        raise ValueError("OPTION_STREAM_PROVIDER_UNDERLYING_INVALID")
+    if not isinstance(expiry, date) or isinstance(expiry, datetime):
+        raise ValueError("OPTION_STREAM_PROVIDER_EXPIRY_INVALID")
+    if not isinstance(strike, (int, float)) or isinstance(strike, bool):
+        raise ValueError("OPTION_STREAM_PROVIDER_STRIKE_INVALID")
+    if option_type not in {"CE", "PE"}:
+        raise ValueError("OPTION_STREAM_PROVIDER_OPTION_TYPE_INVALID")
+    if not isinstance(tradingsymbol, str) or not tradingsymbol.strip():
+        raise ValueError("OPTION_STREAM_PROVIDER_TRADINGSYMBOL_INVALID")
+    if not isinstance(instrument_token, int) or isinstance(instrument_token, bool):
+        raise ValueError("OPTION_STREAM_PROVIDER_INSTRUMENT_TOKEN_INVALID")
+    if not isinstance(payload_text, str) or not payload_text.strip():
+        raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_MISSING")
+    try:
+        provider_payload = json.loads(payload_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_JSON_INVALID") from exc
+    if not isinstance(provider_payload, dict):
+        raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_NOT_OBJECT")
+    if DERIVED_COLUMNS.intersection(provider_payload):
+        raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_CONTAINS_DERIVED_FIELDS")
+    if provider_payload.get("instrument_token") != instrument_token:
+        raise ValueError("OPTION_STREAM_PROVIDER_INSTRUMENT_TOKEN_MISMATCH")
+    received_at = _aware(provider_payload.get("received_at"), "received_at")
+    # Exchange timestamps without an explicit offset remain in the preserved payload;
+    # they are not silently assigned a timezone in the Bronze envelope.
+    exchange_ts = _optional_aware(provider_payload.get("exchange_ts"))
+    source_row_key = _sha(_canonical([
+        run_id, snapshot_ts.astimezone(UTC).isoformat(), instrument_token,
+    ]))
+    source_payload_hash = _sha(payload_text.encode("utf-8"))
+    instrument_ref = f"{underlying}:{expiry.isoformat()}:{strike}:{option_type}:{instrument_token}"
+    payload_document = {
+        "artifact_format": PAYLOAD_FORMAT,
+        "source_dataset": "nse_quant.main.option_stream",
+        "source_row_key": source_row_key,
+        "run_id": run_id,
+        "snapshot_ts": snapshot_ts.astimezone(UTC).isoformat(),
+        "instrument": {
+            "underlying": underlying,
+            "expiry": expiry.isoformat(),
+            "strike": float(strike),
+            "option_type": option_type,
+            "tradingsymbol": tradingsymbol,
+            "instrument_token": instrument_token,
+            "lot_size": lot_size,
+        },
+        "provider_observation": {
+            "spot": spot,
+            "ltp": ltp,
+            "bid": bid,
+            "ask": ask,
+            "volume": volume,
+            "oi": oi,
+            # Preserve the exact decoded JSON text retained by the legacy table.
+            "payload_json_text": payload_text,
+        },
+        "source_payload_sha256": source_payload_hash,
+    }
+    payload = _canonical(payload_document)
+    event = BronzeEvent(
+        source=SOURCE_NAME,
+        capture_session_id=run_id,
+        source_record_id=source_row_key,
+        received_at=received_at,
+        payload=payload,
+        payload_format=PAYLOAD_FORMAT,
+        origin_kind="historical_import",
+        exchange_ts=exchange_ts,
+        provider_event_id=None,
+        instrument_ref=instrument_ref,
+    )
+    projection = {
+        "source_row_key": source_row_key,
+        "capture_event_id": event.capture_event_id,
+        "envelope_hash": event.envelope_hash,
+        "run_id": run_id,
+        "snapshot_ts": snapshot_ts,
+        "received_at": received_at,
+        "exchange_ts": exchange_ts,
+        "underlying": underlying,
+        "expiry": expiry,
+        "strike": float(strike),
+        "option_type": option_type,
+        "tradingsymbol": tradingsymbol,
+        "instrument_token": instrument_token,
+        "lot_size": lot_size,
+        "spot": spot,
+        "ltp": ltp,
+        "bid": bid,
+        "ask": ask,
+        "volume": volume,
+        "oi": oi,
+        "provider_payload_json": payload_text,
+        "provider_payload_hash": source_payload_hash,
+    }
+    return event, projection, source_payload_hash
+
+
+def inspect_source(
+    source_db: Path, *, underlying: str, start_date: date, end_date: date,
+    batch_size: int = 500,
+) -> dict[str, int]:
+    if start_date > end_date or not underlying or underlying != underlying.strip():
+        raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
+    if not 1 <= batch_size <= 500:
+        raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_BATCH_INVALID")
+    path = source_db.expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("OPTION_STREAM_PROVIDER_SOURCE_PATH_INVALID")
+    counts = {"source_rows": 0, "eligible_provider_rows": 0, "invalid_rows": 0}
+    with duckdb.connect(str(path.resolve()), read_only=True) as source:
+        missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
+        if missing:
+            raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
+        cursor = source.execute(
+            f"""
+            SELECT {", ".join(SELECT_COLUMNS)}
+            FROM {SOURCE_TABLE}
+            WHERE underlying = ?
+              AND ts >= ? AND ts < ?
+            ORDER BY ts, run_id, instrument_token
+            """,
+            [underlying, datetime.combine(start_date, datetime.min.time()).replace(tzinfo=UTC),
+             datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time()).replace(tzinfo=UTC)],
+        )
+        while rows := cursor.fetchmany(batch_size):
+            for row in rows:
+                counts["source_rows"] += 1
+                try:
+                    _row_to_event(row)
+                except (TypeError, ValueError):
+                    counts["invalid_rows"] += 1
+                else:
+                    counts["eligible_provider_rows"] += 1
+    return counts
+
+
+def migrate_source(
+    target: duckdb.DuckDBPyConnection, source_db: Path, *,
+    underlying: str, start_date: date, end_date: date,
+    actor_id: str, code_revision: str, batch_size: int = 500,
+) -> dict[str, int]:
+    if start_date > end_date or not underlying or underlying != underlying.strip():
+        raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
+    if not actor_id.strip() or len(code_revision) != 40 or any(c not in "0123456789abcdef" for c in code_revision):
+        raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_AUDIT_IDENTITY_INVALID")
+    if not 1 <= batch_size <= 500:
+        raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_BATCH_INVALID")
+    path = source_db.expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("OPTION_STREAM_PROVIDER_SOURCE_PATH_INVALID")
+    BronzeEventStore(target).verify_target()
+    _ensure_schema(target)
+    store = BronzeEventStore(target)
+    ledger = AuditLedger(target)
+    result = {"source_rows": 0, "bronze_migrated": 0, "bronze_exact_retries": 0,
+              "bronze_conflicted": 0, "already_receipted": 0}
+    end_exclusive = datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time()).replace(tzinfo=UTC)
+    start_inclusive = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=UTC)
+    with duckdb.connect(str(path.resolve()), read_only=True) as source:
+        missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
+        if missing:
+            raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
+        cursor = source.execute(
+            f"""
+            SELECT {", ".join(SELECT_COLUMNS)}
+            FROM {SOURCE_TABLE}
+            WHERE underlying = ? AND ts >= ? AND ts < ?
+            ORDER BY ts, run_id, instrument_token
+            """,
+            [underlying, start_inclusive, end_exclusive],
+        )
+        while rows := cursor.fetchmany(batch_size):
+            result["source_rows"] += len(rows)
+            candidates: list[tuple[BronzeEvent, dict[str, Any], str]] = []
+            for row in rows:
+                event, projection, source_payload_hash = _row_to_event(row)
+                receipt = target.execute(
+                    """
+                    SELECT source_payload_hash, source_capture_event_id, source_envelope_hash
+                    FROM medallion_audit.nse_quant_option_stream_provider_migrations
+                    WHERE source_row_key = ?
+                    """,
+                    [projection["source_row_key"]],
+                ).fetchone()
+                if receipt is not None:
+                    if receipt != (source_payload_hash, event.capture_event_id, event.envelope_hash):
+                        raise ValueError("OPTION_STREAM_PROVIDER_EXISTING_RECEIPT_MISMATCH")
+                    target_row = target.execute(
+                        """
+                        SELECT payload, envelope_json FROM bronze.event_variants
+                        WHERE capture_event_id=? AND envelope_hash=? LIMIT 2
+                        """,
+                        [event.capture_event_id, event.envelope_hash],
+                    ).fetchall()
+                    if len(target_row) != 1 or bytes(target_row[0][0]) != event.payload or target_row[0][1] != event.envelope_json:
+                        raise ValueError("OPTION_STREAM_PROVIDER_TARGET_REPLAY_MISMATCH")
+                    result["already_receipted"] += 1
+                    continue
+                candidates.append((event, projection, source_payload_hash))
+            if not candidates:
+                continue
+            events = tuple(item[0] for item in candidates)
+            artifact = _canonical({
+                "source": "nse_quant.main.option_stream",
+                "underlying": underlying,
+                "start_date": start_date.isoformat(),
+                "end_date": end_date.isoformat(),
+                "source_row_keys": [item[1]["source_row_key"] for item in candidates],
+                "source_payload_hashes": [item[2] for item in candidates],
+            })
+            batch_key = _sha(_canonical([
+                COMMAND, underlying, start_date.isoformat(), end_date.isoformat(),
+                [item[1]["source_row_key"] for item in candidates],
+            ]))
+            scope_hash = _sha(_canonical([batch_key, [e.capture_event_id for e in events]]))
+            config_hash = _sha(_canonical([
+                PAYLOAD_FORMAT, sorted(REQUIRED_SOURCE_COLUMNS), underlying,
+                start_date.isoformat(), end_date.isoformat(), batch_size,
+            ]))
+            job_id = ledger.plan_job(
+                command_name=COMMAND,
+                actor_id=actor_id,
+                code_revision=code_revision,
+                scope_ref="sha256:" + scope_hash,
+                config_hash=config_hash,
+            )
+            with ledger.execution(job_id):
+                receipt = store.append_batch(
+                    events, batch_key=batch_key, input_artifact=artifact,
+                    job_id=job_id, max_events=batch_size,
+                )
+                for event, projection, source_payload_hash in candidates:
+                    target_rows = target.execute(
+                        """
+                        SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
+                               b.batch_fingerprint,
+                               (SELECT count(*) FROM bronze.event_variants v
+                                WHERE v.capture_event_id=e.capture_event_id)
+                        FROM bronze.event_variants e
+                        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+                        WHERE e.capture_event_id=? AND e.envelope_hash=? LIMIT 2
+                        """,
+                        [event.capture_event_id, event.envelope_hash],
+                    ).fetchall()
+                    if len(target_rows) != 1 or bytes(target_rows[0][0]) != event.payload or target_rows[0][1] != event.envelope_json:
+                        raise ValueError("OPTION_STREAM_PROVIDER_TARGET_EVENT_MISSING_OR_MISMATCHED")
+                    _, _, first_batch_key, first_job_id, target_fingerprint, variant_count = target_rows[0]
+                    status = "CONFLICTED" if int(variant_count) > 1 else (
+                        "MIGRATED" if first_job_id == job_id else "EXACT_RETRY"
+                    )
+                    if status == "CONFLICTED":
+                        result["bronze_conflicted"] += 1
+                        continue
+                    if status == "MIGRATED":
+                        result["bronze_migrated"] += 1
+                    else:
+                        result["bronze_exact_retries"] += 1
+                    target.execute("BEGIN TRANSACTION")
+                    try:
+                        target.execute(
+                            """
+                            INSERT INTO bronze.option_stream_provider_observations (
+                                source_row_key,capture_event_id,envelope_hash,run_id,snapshot_ts,
+                                received_at,exchange_ts,underlying,expiry,strike,option_type,
+                                tradingsymbol,instrument_token,lot_size,spot,ltp,bid,ask,volume,oi,
+                                provider_payload_json,provider_payload_hash,first_batch_key,
+                                first_job_id,recorded_at
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            ON CONFLICT (source_row_key) DO NOTHING
+                            """,
+                            [
+                                projection["source_row_key"], projection["capture_event_id"],
+                                projection["envelope_hash"], projection["run_id"], projection["snapshot_ts"],
+                                projection["received_at"], projection["exchange_ts"], projection["underlying"],
+                                projection["expiry"], projection["strike"], projection["option_type"],
+                                projection["tradingsymbol"], projection["instrument_token"], projection["lot_size"],
+                                projection["spot"], projection["ltp"], projection["bid"], projection["ask"],
+                                projection["volume"], projection["oi"], projection["provider_payload_json"],
+                                projection["provider_payload_hash"], first_batch_key, first_job_id, datetime.now(UTC),
+                            ],
+                        )
+                        target.execute(
+                            """
+                            INSERT INTO medallion_audit.nse_quant_option_stream_provider_migrations (
+                                source_row_key,source_payload_hash,source_capture_event_id,
+                                source_envelope_hash,source_run_id,source_snapshot_ts,source_underlying,
+                                source_instrument_token,target_batch_key,target_batch_fingerprint,
+                                target_first_job_id,migration_job_id,status,migrated_at
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            """,
+                            [
+                                projection["source_row_key"], source_payload_hash, event.capture_event_id,
+                                event.envelope_hash, projection["run_id"], projection["snapshot_ts"],
+                                projection["underlying"], projection["instrument_token"], first_batch_key,
+                                target_fingerprint, first_job_id, job_id, status, datetime.now(UTC),
+                            ],
+                        )
+                        target.execute("COMMIT")
+                    except BaseException:
+                        target.execute("ROLLBACK")
+                        raise
+    return result
