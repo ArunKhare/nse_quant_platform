@@ -29,9 +29,8 @@ class NativeSurfaceIV30Provider:
         medallion_reader: ConnectionFactory | None = None,
         observation_id: str,
         expected_sha256: str,
+        medallion_reader: ConnectionFactory | None = None,
     ) -> None:
-        if medallion_reader is None and (bronze_reader is None or silver_reader is None):
-            raise ValueError("NATIVE_SURFACE_READER_REQUIRED")
         self._medallion_reader = medallion_reader
         if not isinstance(observation_id, str) or len(observation_id) != 64:
             raise ValueError("EXACT_SURFACE_OBSERVATION_ID_REQUIRED")

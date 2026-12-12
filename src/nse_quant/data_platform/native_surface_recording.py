@@ -12,9 +12,6 @@ from nse_quant.data_platform import india_vix_recording as common
 from nse_quant.data_platform import legacy_silver_common as base
 from nse_quant.data_platform import surface_evidence_bundle as bundle
 from nse_quant.data_platform.audit import AuditLedger
-from nse_quant.data_platform.medallion_native_option_chain_bronze import (
-    read_option_chain_snapshot_bronze_owner,
-)
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_option_chain_snapshot_bronze,
 )

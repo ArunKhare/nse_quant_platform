@@ -166,6 +166,8 @@ class MedallionCaptureConsumer:
         decision_context_evidence_policy: dict[str, object] | None = None,
         decision_context_underlyings: tuple[str, ...] = (),
         segment_prepare_workers: int = 2,
+        duckdb_memory_limit: str = "4GB",
+        historical_source_memory_limit: str = "2GB",
     ) -> None:
         if not actor.strip() or not code_revision.strip():
             raise ValueError("Medallion owner actor and code revision are required")
@@ -198,6 +200,10 @@ class MedallionCaptureConsumer:
         if type(segment_prepare_workers) is not int or not 1 <= segment_prepare_workers <= 8:
             raise ValueError("Segment preparation workers must be between 1 and 8")
         self.segment_prepare_workers = segment_prepare_workers
+        if not duckdb_memory_limit or not historical_source_memory_limit:
+            raise ValueError("Medallion DuckDB memory limits must be configured")
+        self.duckdb_memory_limit = duckdb_memory_limit
+        self.historical_source_memory_limit = historical_source_memory_limit
         self.warmup_settings = warmup_settings
         self.vrp_minimum_by_underlying = dict(vrp_minimum_by_underlying or {})
         if any(
@@ -1104,7 +1110,7 @@ class MedallionCaptureConsumer:
 
     def _open_store(self) -> tuple[duckdb.DuckDBPyConnection, BronzeEventStore, AuditLedger]:
         self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
-        conn = duckdb.connect(str(self.medallion_db))
+        conn = duckdb.connect(str(self.medallion_db), config={"memory_limit": self.duckdb_memory_limit})
         try:
             store = BronzeEventStore(conn)
             store.initialize()
@@ -4822,6 +4828,37 @@ class MedallionCaptureConsumer:
             finally:
                 conn.close()
 
+    def process_nse_quant_option_stream_provider_bronze(
+        self,
+        *,
+        source_db: Path,
+        underlying: str,
+        start_date: date,
+        end_date: date,
+        batch_size: int = 500,
+    ) -> dict[str, int]:
+        """Import provider-only legacy option observations into Bronze; never build Silver/Gold."""
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                from nse_quant.data_platform.nse_quant_option_stream_provider_migration import (
+                    migrate_source,
+                )
+
+                return migrate_source(
+                    conn,
+                    source_db,
+                    underlying=underlying,
+                    start_date=start_date,
+                    end_date=end_date,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                    batch_size=batch_size,
+                    source_memory_limit=self.historical_source_memory_limit,
+                )
+            finally:
+                conn.close()
+
     def process_live_option_stream_bronze(
         self,
         *,
@@ -5487,12 +5524,20 @@ def configured_consumer(
     actor: str,
     poll_seconds: float,
     enable_native_surface: bool = True,
+    resource_profile: str = "live",
 ) -> MedallionCaptureConsumer:
     """Build the owner from canonical settings, optionally without Kite surface dependencies."""
     from nse_quant.core.settings import get_settings
 
     configured = get_settings()
     settings = configured.medallion
+    if resource_profile not in {"live", "historical"}:
+        raise ValueError("MEDALLION_RESOURCE_PROFILE_INVALID")
+    if resource_profile == "historical":
+        duckdb_memory_limit = settings.resources.historical.target_memory_limit
+    else:
+        duckdb_memory_limit = settings.resources.live.medallion_memory_limit
+    historical_source_memory_limit = settings.resources.historical.source_memory_limit
     if not settings.enabled or not settings.bronze.enabled or not settings.silver.enabled:
         raise RuntimeError("Medallion, Bronze, and Silver must be enabled for the store owner")
     trading_calendar = NSETradingCalendar.from_settings(configured.trading_calendar)
@@ -5557,6 +5602,8 @@ def configured_consumer(
         code_revision=code_revision,
         poll_seconds=poll_seconds,
         segment_prepare_workers=settings.ingestion.segment_prepare_workers,
+        duckdb_memory_limit=duckdb_memory_limit,
+        historical_source_memory_limit=historical_source_memory_limit,
         warmup_settings=settings.warmup,
         decision_context_freshness_settings=settings.decision_context_freshness,
         decision_context_relay_retention_settings=settings.decision_context_relay_retention,
