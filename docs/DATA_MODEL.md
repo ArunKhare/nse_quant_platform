@@ -50,9 +50,11 @@ for the event envelope or payload.
 | provider_payload_json / provider_payload_hash | Exact decoded JSON text retained by the legacy source and its SHA-256 |
 | first_batch_key / first_job_id / recorded_at | Unified Bronze ingestion lineage |
 
-The importer deliberately excludes `iv`, `delta`, `gamma`, `vega`, `theta`
-(analytics) and `quote_status` (platform quality classification). It does not
-write Silver or Gold. The payload format identifies this as the earliest retained
+The importer excludes rows explicitly marked `quote_status='legacy_import'` or
+with a `run_id` beginning `legacy:`; the dormant `LegacyOptionsImporter` uses those
+markers for reconstructed historical imports. It deliberately excludes `iv`,
+`delta`, `gamma`, `vega`, `theta` (analytics) and does not persist `quote_status`
+(platform quality classification). It does not write Silver or Gold. The payload format identifies this as the earliest retained
 normalized representation; it is not labelled as original wire bytes.
 
 ### decision_events
