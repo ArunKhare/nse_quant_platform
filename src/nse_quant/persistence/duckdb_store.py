@@ -21,11 +21,7 @@ from nse_quant.core.regime_registry import is_canonical_regime_label, validate_r
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
 from nse_quant.market_data.candle_resampler import resampled_candle_features
-from nse_quant.data_platform.json_codec import (
-    JSONDecodeError,
-    dumps_str_legacy as json_dumps_legacy,
-    loads as json_loads,
-)
+import json
 from nse_quant.persistence.operational_schema import StoreSchemaRole, initialize_role_schema
 
 
@@ -38,8 +34,8 @@ def _as_json_object(value: Any) -> Any:
         return value
 
     try:
-        return json_loads(value)
-    except (TypeError, JSONDecodeError):
+        return json.loads(value)
+    except (TypeError, json.JSONDecodeError):
         return {}
 
 
@@ -720,7 +716,7 @@ class DuckDBStore:
                 complete,
                 expiries[0] if expiries else None,
                 expiries[1] if len(expiries) > 1 else None,
-                json_dumps_legacy(completeness),
+                json.dumps(completeness),
             ],
         )
         return 1
@@ -811,7 +807,7 @@ class DuckDBStore:
                     quote.vega,
                     quote.theta,
                     "ready" if tick else "missing",
-                    json_dumps_legacy(tick),
+                    json.dumps(tick),
                 )
             )
 
@@ -1203,8 +1199,8 @@ class DuckDBStore:
                 "spot_feature_gate",
                 "spot_features",
                 passed,
-                json_dumps_legacy(reasons),
-                json_dumps_legacy(checks),
+                json.dumps(reasons),
+                json.dumps(checks),
             ],
         )
 
@@ -1232,8 +1228,8 @@ class DuckDBStore:
                 "feature_availability",
                 "feature_availability",
                 passed,
-                json_dumps_legacy(reasons),
-                json_dumps_legacy(checks),
+                json.dumps(reasons),
+                json.dumps(checks),
             ],
         )
 
@@ -1262,7 +1258,7 @@ class DuckDBStore:
                 volatility_regime,
                 iv_regime,
                 regime,
-                json_dumps_legacy(features),
+                json.dumps(features),
             ],
         )
 
@@ -1298,7 +1294,7 @@ class DuckDBStore:
             "volatility_regime": row[1],
             "iv_regime": row[2],
             "regime": row[3],
-            "features": json_loads(row[4]) if row[4] else {},
+            "features": json.loads(row[4]) if row[4] else {},
             "regime_vocabulary": row[5],
         }
 
@@ -1336,10 +1332,10 @@ class DuckDBStore:
                 train_end,
                 test_start,
                 test_end,
-                json_dumps_legacy(sorted(allowed_labels)),
-                json_dumps_legacy(metrics),
+                json.dumps(sorted(allowed_labels)),
+                json.dumps(metrics),
                 policy.selection_status,
-                json_dumps_legacy(risk_limits),
+                json.dumps(risk_limits),
                 datetime.now(UTC),
             ],
         )
@@ -1578,7 +1574,7 @@ class DuckDBStore:
                 iv_term_regime,
                 iv_skew_regime,
                 iv_regime,
-                json_dumps_legacy(metrics),
+                json.dumps(metrics),
             ],
         )
 
@@ -1835,7 +1831,7 @@ class DuckDBStore:
                 symbol,
                 plugin,
                 bool(evidence.get("available", False)),
-                json_dumps_legacy(evidence),
+                json.dumps(evidence),
             ],
         )
         row = self.conn.execute(
