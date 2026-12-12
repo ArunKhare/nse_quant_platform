@@ -313,6 +313,7 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
 def inspect_source(
     source_db: Path, *, underlying: str, start_date: date, end_date: date,
     batch_size: int = 500,
+    source_memory_limit: str = "2GB",
 ) -> dict[str, int]:
     if start_date > end_date or not underlying or underlying != underlying.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
@@ -328,7 +329,7 @@ def inspect_source(
         "eligible_provider_rows": 0,
         "invalid_rows": 0,
     }
-    with duckdb.connect(str(path.resolve()), read_only=True) as source:
+    with duckdb.connect(str(path.resolve()), read_only=True, config={"memory_limit": source_memory_limit}) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
@@ -382,6 +383,7 @@ def migrate_source(
     target: duckdb.DuckDBPyConnection, source_db: Path, *,
     underlying: str, start_date: date, end_date: date,
     actor_id: str, code_revision: str, batch_size: int = 500,
+    source_memory_limit: str = "2GB",
 ) -> dict[str, int]:
     if start_date > end_date or not underlying or underlying != underlying.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
@@ -414,7 +416,7 @@ def migrate_source(
         end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ist
     )
     start_inclusive = datetime.combine(start_date, datetime.min.time(), tzinfo=ist)
-    with duckdb.connect(str(path.resolve()), read_only=True) as source:
+    with duckdb.connect(str(path.resolve()), read_only=True, config={"memory_limit": source_memory_limit}) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
