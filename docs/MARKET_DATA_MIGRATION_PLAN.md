@@ -879,3 +879,40 @@ The provider-neutral historical acquisition scope is documented separately in [H
 This is an architecture assessment, not an implementation tranche. The existing candle acquisition path remains Kite-specific at the Bronze codec, and checkpoint recovery does not yet discover sealed journals before repeating provider calls. Historical option-chain ingestion has a provider protocol but no current provider capability. Historical VIX CSV ingestion and the RBI/NSE/Kite reference paths are distinct family-specific contracts, not a universal historical provider. Do not infer historical bid/ask, option-chain or provider-IV coverage from OHLCV support.
 
 The proposed next step is review and approval of the Tranche 1 envelope, family contracts, provider capability extension, journal-first recovery and live-capacity reservation policy. Tranche 2 must not begin until that review is complete. No code, configuration, schema, database or operational behavior changes are implied here.
+
+
+## Historical option-stream provider observations and captured-RV migration completion — 2026-12-12
+
+The operator confirms that the historical provider-observation option-stream
+records and the separately governed captured-RV market-state records have
+been migrated into the unified Medallion database, and the corresponding
+migration documentation has been updated.
+
+For the historical provider-only option-stream import, the recorded NIFTY
+scope is 1,394,014 source rows with matching target provider-observation
+projections, Bronze event variants and migration receipts; the operator
+reported zero missing projection/receipt rows, source-payload hash mismatches,
+capture-event ID mismatches, envelope-hash mismatches or Bronze conflicts.
+This is Bronze source preservation only. It does not promote enriched legacy
+IV/Greeks, features or regimes and does not create legacy Silver/Gold outputs.
+
+The captured-RV market-state migration is separately closed at the Bronze
+source-preservation boundary. Immutable source snapshots, source-file
+lineage, typed capture-time RV measurements and explicit missing-value
+dispositions remain in the unified owner. This captured local measurement
+lineage is not provider-supplied RV and does not replace canonical candle-based
+RV calculation in Gold.
+
+The one-off provider option-stream and captured-RV migration adapters, their
+CLIs and migration-only tests, and their owner-side import entrypoints have
+been retired after migration completion. The target Bronze rows, event
+variants, input-artifact manifests and audit receipts are retained. Read-only
+source/replay audit utilities remain available where useful. Existing source
+stores and archival sidecars are not deleted by this code retirement.
+
+This closes the historical source migration work only. MD2-03..MD2-06 source
+inventory, native IV30 reconciliation, backup/restore, rollback and operational
+acceptance remain distinct gates where not already operator-accepted. Native
+Silver/Gold analytical calculations, decision-context freshness, PaperLoop
+consumption and strategy eligibility must be validated separately. No live
+order execution or positive decision eligibility is authorized.
