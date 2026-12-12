@@ -879,7 +879,7 @@ class MedallionReconciliationSettings(StrictSettingsModel):
     @model_validator(mode="after")
     def validate_worker_budgets(self) -> Self:
         if self.workers > self.duckdb_threads:
-            raise ValueError("medallion.reconciliation.workers cannot exceed duckdb_threads")
+            raise ValueError("medallion.reconciliation.workers must not exceed duckdb_threads")
         amount = int(self.duckdb_memory_limit[:-2])
         megabytes = amount if self.duckdb_memory_limit.endswith("MB") else amount * 1024
         if megabytes // self.workers < 256:

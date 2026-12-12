@@ -39,7 +39,7 @@ def test_reconciliation_progress_interval_must_be_positive() -> None:
         MedallionReconciliationSettings(progress_interval=0)
 
 
-@pytest.mark.parametrize("workers", [0, 9, True, 2.0])
+@pytest.mark.parametrize("workers", [0, 9, True, 3.0])
 def test_reconciliation_workers_are_strictly_bounded(workers: object) -> None:
     with pytest.raises(ValidationError):
         MedallionReconciliationSettings(workers=workers)
