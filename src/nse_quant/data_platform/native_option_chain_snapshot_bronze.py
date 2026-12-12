@@ -321,6 +321,39 @@ def read_option_chain_snapshot_bronze(
     )
 
 
+def read_option_chain_snapshot_bronze_owner(
+    bronze: Any,
+    *,
+    source_label: str,
+    snapshot_id: str,
+    capture_event_id: str,
+    envelope_hash: str,
+    expected_recording_fingerprint: str,
+) -> tuple[bytes, ...]:
+    """Read exact retained snapshot evidence on the unified Medallion owner connection.
+
+    Unlike the sidecar reader, this function does not impose a read-only connection
+    check: the caller is the single authorized owner and supplies its existing
+    connection. The operation itself remains a bounded, transactional read.
+    """
+    if not pin(expected_recording_fingerprint):
+        raise Rejected("EXACT_RECORDING_PIN_REQUIRED")
+    fingerprint, raw = read_recording_bytes(
+        bronze,
+        source_label=source_label,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
+    if fingerprint != expected_recording_fingerprint:
+        raise Rejected("SNAPSHOT_RECORDING_FINGERPRINT_CHANGED")
+    return derive_records(
+        raw,
+        snapshot_id=snapshot_id,
+        capture_event_id=capture_event_id,
+        envelope_hash=envelope_hash,
+    )
+
 def revalidate_option_chain_snapshot_source(payload: bytes, bronze: Any, **pins: Any) -> tuple[bytes, ...]:
     common.separate(None, bronze)
     first = read_option_chain_snapshot_bronze(bronze, **pins)
