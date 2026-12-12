@@ -21,7 +21,6 @@ from nse_quant.core.models import (
     StrategyPosition,
     TradeProposal,
 )
-
 from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
 
 
@@ -185,8 +184,7 @@ class PositionRepository:
         filled_order_counts = {str(row[0]): int(row[1]) for row in orders if row[0] is not None}
 
         parents = self.conn.execute(
-            "SELECT strategy_position_id, proposal_id, strategy, status, metadata "
-            "FROM strategy_positions"
+            "SELECT strategy_position_id, proposal_id, strategy, status, metadata FROM strategy_positions"
         ).fetchall()
         parent_by_id = {str(row[0]): row for row in parents}
         parent_counts: dict[str, int] = {}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,6 @@ from nse_quant.core.regime_registry import is_canonical_regime_label, validate_r
 from nse_quant.core.settings import get_settings
 from nse_quant.market_data import chain
 from nse_quant.market_data.candle_resampler import resampled_candle_features
-import json
 from nse_quant.persistence.operational_schema import StoreSchemaRole, initialize_role_schema
 
 

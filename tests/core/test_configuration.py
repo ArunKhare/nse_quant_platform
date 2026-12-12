@@ -6,7 +6,6 @@ import yaml
 from nse_quant.core.settings import (
     KiteAcquisitionSettings,
     MedallionIngestionSettings,
-    ReferenceProviderAcquisitionSettings,
     Settings,
     get_settings,
     load_settings,

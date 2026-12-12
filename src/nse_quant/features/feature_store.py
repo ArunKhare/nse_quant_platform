@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from nse_quant.core.models import MarketFeatures
@@ -55,9 +54,7 @@ class FeatureStore:
         # Older retained feature_snapshots tables have the legacy "regime"
         # column but no "intraday_shape" column. Do not write intraday shape
         # into that legacy field: the two vocabularies are intentionally distinct.
-        schema_columns = {
-            row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()
-        }
+        schema_columns = {row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()}
         if "intraday_shape" in schema_columns:
             columns.append("intraday_shape")
             values.append(features.intraday_shape.value)
@@ -89,9 +86,7 @@ class FeatureStore:
         return feature_id
 
     def _intraday_shape_projection(self) -> str:
-        schema_columns = {
-            row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()
-        }
+        schema_columns = {row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()}
         if "intraday_shape" in schema_columns:
             return '"intraday_shape"'
         return "'UNKNOWN' AS intraday_shape"
