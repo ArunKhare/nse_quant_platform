@@ -21,7 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end-date", type=date.fromisoformat, required=True)
     parser.add_argument("--batch-size", type=int, default=500)
     parser.add_argument("--actor-id", default="nse-quant-provider-option-stream-migration")
-    parser.add_argument("--code-revision", required=True)
+    parser.add_argument("--code-revision")
     parser.add_argument("--mode", choices=("dry-run", "apply"), default="dry-run")
     args = parser.parse_args(argv)
 
@@ -31,8 +31,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--actor-id cannot be empty")
     if not 1 <= args.batch_size <= 500:
         parser.error("--batch-size must be between 1 and 500")
-    if len(args.code_revision) != 40 or any(c not in "0123456789abcdef" for c in args.code_revision):
-        parser.error("--code-revision must be a lowercase 40-character Git SHA")
+    if args.mode == "apply" and (
+        args.code_revision is None
+        or len(args.code_revision) != 40
+        or any(c not in "0123456789abcdef" for c in args.code_revision)
+    ):
+        parser.error("--code-revision must be supplied as a lowercase 40-character Git SHA for apply")
 
     inventory = inspect_source(
         args.source_db,
