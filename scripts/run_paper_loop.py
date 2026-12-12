@@ -790,7 +790,7 @@ def main() -> int:
             decision_artifact_path = Path("logs/paper_loop_last_decision.json")
             decision_artifact_path.parent.mkdir(parents=True, exist_ok=True)
             decision_artifact_path.write_text(
-                json.dumps(decision_artifact, indent=2, default=str),
+                dumps_str_legacy(decision_artifact, indent=2),
                 encoding="utf-8",
             )
 
@@ -800,8 +800,8 @@ def main() -> int:
             current_status: dict[str, Any] = {}
             if status_path.exists():
                 try:
-                    current_status = json.loads(status_path.read_text(encoding="utf-8"))
-                except (json.JSONDecodeError, OSError):
+                    current_status = loads(status_path.read_text(encoding="utf-8"))
+                except (JSONDecodeError, OSError):
                     current_status = {}
             eligibility = result.get("strategy_eligibility", {})
             features = result.get("features", {})
@@ -828,7 +828,7 @@ def main() -> int:
                 )
 
             status_path.write_text(
-                json.dumps(current_status, indent=2, default=str),
+                dumps_str_legacy(current_status, indent=2),
                 encoding="utf-8",
             )
 
