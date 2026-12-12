@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
 from datetime import UTC, date, datetime
-from zoneinfo import ZoneInfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import duckdb
@@ -299,19 +298,26 @@ def migrate_source(
     path = source_db.expanduser()
     if path.is_symlink() or not path.is_file():
         raise ValueError("OPTION_STREAM_PROVIDER_SOURCE_PATH_INVALID")
-    BronzeEventStore(target).verify_target()
-    _ensure_schema(target)
-    store = BronzeEventStore(target)
-    ledger = AuditLedger(target)
-    result = {"source_rows": 0, "bronze_migrated": 0, "bronze_exact_retries": 0,
-              "bronze_conflicted": 0, "already_receipted": 0}
-    ist = ZoneInfo("Asia/Kolkata")
-    end_exclusive = datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ist)
-    start_inclusive = datetime.combine(start_date, datetime.min.time(), tzinfo=ist)
     target_db_rows = target.execute("PRAGMA database_list").fetchall()
     target_main = next((str(row[2]) for row in target_db_rows if str(row[1]) == "main"), "")
     if target_main and Path(target_main).resolve() == path.resolve():
         raise ValueError("OPTION_STREAM_PROVIDER_SOURCE_EQUALS_TARGET")
+    BronzeEventStore(target).verify_target()
+    _ensure_schema(target)
+    store = BronzeEventStore(target)
+    ledger = AuditLedger(target)
+    result = {
+        "source_rows": 0,
+        "bronze_migrated": 0,
+        "bronze_exact_retries": 0,
+        "bronze_conflicted": 0,
+        "already_receipted": 0,
+    }
+    ist = ZoneInfo("Asia/Kolkata")
+    end_exclusive = datetime.combine(
+        end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ist
+    )
+    start_inclusive = datetime.combine(start_date, datetime.min.time(), tzinfo=ist)
     with duckdb.connect(str(path.resolve()), read_only=True) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
@@ -381,7 +387,7 @@ def migrate_source(
                 config_hash=config_hash,
             )
             with ledger.execution(job_id):
-                receipt = store.append_batch(
+                store.append_batch(
                     events, batch_key=batch_key, input_artifact=artifact,
                     job_id=job_id, max_events=batch_size,
                 )
