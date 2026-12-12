@@ -41,11 +41,6 @@ use the legacy stdlib `default=str` representation; this migration does not alte
 DuckDB table schemas, repository transaction behavior, feature columns, or
 decision/eligibility semantics.
 
-The legacy `DuckDBStore` JSON persistence boundary also routes reads and writes
-through the shared codec. Writes retain stdlib `json.dumps` formatting and
-`default=str` coercion, including datetime/Decimal compatibility; malformed
-stored JSON continues to use the existing empty-object fallback. This is a
-codec-boundary migration only and does not change DuckDB schemas or query behavior.
 
 Do not query DuckDB directly while the scheduled paper loop holds the write lock.
 
