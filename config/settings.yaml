@@ -260,6 +260,15 @@ native_surface_quack:
 medallion:
   enabled: true
   root_path: data/medallion
+  resources:
+    # Aggregate DuckDB budget; historical source + target connections share 12 GB.
+    machine_budget_limit: 16GB
+    historical:
+      memory_limit: 12GB
+      source_memory_limit: 2GB
+    # Reserved independently so historical jobs cannot consume live capacity.
+    live:
+      memory_limit: 4GB
   ingestion:
     segment_prepare_workers: 4
   bronze:
