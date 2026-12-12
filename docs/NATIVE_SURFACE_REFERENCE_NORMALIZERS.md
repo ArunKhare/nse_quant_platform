@@ -230,7 +230,7 @@ The cycle supplies exact resolver output through the connection-scoped owner
 method. Paper-loop inputs and live-order execution remain unchanged.
 
 Reference-data Silver is initialized and maintained in the current
-Unified Medallion database, using the active owner connection. The configured
+single-database Medallion store, using the active owner connection. The configured
 owner sets `reference_silver_db` to the same
 `medallion.duckdb` path as `medallion_db`; the consumer rejects a different
 path and requires the supplied owner connection. Reference assessments,
