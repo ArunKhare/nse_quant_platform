@@ -235,7 +235,7 @@ class PositionRepository:
                 continue
             metadata = parent[4]
             try:
-                metadata = json.loads(metadata) if isinstance(metadata, str) else metadata
+                metadata = loads(metadata) if isinstance(metadata, str) else metadata
             except (TypeError, ValueError):
                 metadata = None
             original = metadata.get("original_proposal") if isinstance(metadata, dict) else None
@@ -472,10 +472,10 @@ class PositionRepository:
             unrealized_pnl=float(row[9]),
             status=row[10],
             exit_reason=ExitReason(row[11]) if row[11] else None,
-            all_triggered_exits=[ExitReason(item) for item in json.loads(row[12])],
+            all_triggered_exits=[ExitReason(item) for item in loads(row[12])],
             closed_at=row[13],
             thesis=row[14] or "",
-            metadata=json.loads(row[15]) if row[15] else {},
+            metadata=loads(row[15]) if row[15] else {},
         )
 
     def _leg_position_from_row(self, row: tuple[Any, ...]) -> LegPosition:
