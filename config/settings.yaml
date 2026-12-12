@@ -319,9 +319,9 @@ medallion:
   bronze:
     enabled: true
     root_path: data/medallion/bronze
-    # 8 MiB per event, 512 MiB aggregate event + input-artifact budget.
-    max_payload_bytes: 8388608
-    max_batch_payload_bytes: 536870912
+    # 16 MiB per event, 1024 MiB aggregate event + input-artifact budget.
+    max_payload_bytes: 16777216
+    max_batch_payload_bytes: 1073741824
     require_original_first_write: true
   silver:
     enabled: true
