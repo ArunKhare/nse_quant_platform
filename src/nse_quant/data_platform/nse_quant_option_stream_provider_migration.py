@@ -17,6 +17,7 @@ import duckdb
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
+from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
 COMMAND = "medallion.migrate_nse_quant_option_stream_provider_bronze@1"
 SOURCE_TABLE = "main.option_stream"
@@ -77,6 +78,10 @@ def _ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
             source_row_key VARCHAR PRIMARY KEY,
             capture_event_id VARCHAR NOT NULL,
             envelope_hash VARCHAR NOT NULL,
+            source VARCHAR NOT NULL,
+            payload_hash VARCHAR NOT NULL,
+            payload_format VARCHAR NOT NULL,
+            schema_version INTEGER NOT NULL,
             run_id VARCHAR NOT NULL,
             snapshot_ts TIMESTAMPTZ NOT NULL,
             received_at TIMESTAMPTZ NOT NULL,
@@ -103,6 +108,25 @@ def _ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
             UNIQUE (capture_event_id, envelope_hash)
         )
     """)
+    AuditLedger(conn).register_contract(
+        DatasetContract(
+            name="bronze.option_stream_provider_observations",
+            version="1",
+            layer=Layer.BRONZE,
+            write_policy=WritePolicy.APPEND_OBSERVATIONS,
+            entity_keys=("source_row_key",),
+            required_columns=(
+                "source_row_key", "capture_event_id", "envelope_hash", "source",
+                "payload_hash", "payload_format", "schema_version", "run_id",
+                "snapshot_ts", "received_at", "received_at_basis", "exchange_ts",
+                "underlying", "expiry", "strike", "option_type", "tradingsymbol",
+                "instrument_token", "lot_size", "spot", "ltp", "bid", "ask",
+                "volume", "oi", "provider_payload_json", "provider_payload_hash",
+                "first_batch_key", "first_job_id", "recorded_at",
+            ),
+            owner="medallion_store_owner",
+        )
+    )
     conn.execute("""
         CREATE TABLE IF NOT EXISTS medallion_audit.nse_quant_option_stream_provider_migrations (
             source_row_key VARCHAR PRIMARY KEY,
@@ -233,6 +257,10 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         "source_row_key": source_row_key,
         "capture_event_id": event.capture_event_id,
         "envelope_hash": event.envelope_hash,
+        "source": SOURCE_NAME,
+        "payload_hash": event.payload_hash,
+        "payload_format": PAYLOAD_FORMAT,
+        "schema_version": 1,
         "run_id": run_id,
         "snapshot_ts": snapshot_ts,
         "received_at": received_at,
@@ -435,18 +463,21 @@ def migrate_source(
                         target.execute(
                             """
                             INSERT INTO bronze.option_stream_provider_observations (
-                                source_row_key,capture_event_id,envelope_hash,run_id,snapshot_ts,
-                                received_at,received_at_basis,exchange_ts,underlying,expiry,strike,option_type,
+                                source_row_key,capture_event_id,envelope_hash,source,payload_hash,
+                                payload_format,schema_version,run_id,snapshot_ts,received_at,
+                                received_at_basis,exchange_ts,underlying,expiry,strike,option_type,
                                 tradingsymbol,instrument_token,lot_size,spot,ltp,bid,ask,volume,oi,
                                 provider_payload_json,provider_payload_hash,first_batch_key,
                                 first_job_id,recorded_at
-                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             ON CONFLICT (source_row_key) DO NOTHING
                             """,
                             [
                                 projection["source_row_key"], projection["capture_event_id"],
-                                projection["envelope_hash"], projection["run_id"], projection["snapshot_ts"],
-                                projection["received_at"], projection["received_at_basis"], projection["exchange_ts"],
+                                projection["envelope_hash"], projection["source"], projection["payload_hash"],
+                                projection["payload_format"], projection["schema_version"], projection["run_id"],
+                                projection["snapshot_ts"], projection["received_at"],
+                                projection["received_at_basis"], projection["exchange_ts"],
                                 projection["underlying"],
                                 projection["expiry"], projection["strike"], projection["option_type"],
                                 projection["tradingsymbol"], projection["instrument_token"], projection["lot_size"],
