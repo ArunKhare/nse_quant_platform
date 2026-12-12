@@ -10,6 +10,7 @@ import hashlib
 import json
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
@@ -157,7 +158,14 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_JSON_INVALID") from exc
     if not isinstance(provider_payload, dict):
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_NOT_OBJECT")
-    if DERIVED_COLUMNS.intersection(provider_payload):
+    def contains_derived(value: object) -> bool:
+        if isinstance(value, dict):
+            return bool(DERIVED_COLUMNS.intersection(value)) or any(contains_derived(item) for item in value.values())
+        if isinstance(value, list):
+            return any(contains_derived(item) for item in value)
+        return False
+
+    if contains_derived(provider_payload):
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_CONTAINS_DERIVED_FIELDS")
     if provider_payload.get("instrument_token") != instrument_token:
         raise ValueError("OPTION_STREAM_PROVIDER_INSTRUMENT_TOKEN_MISMATCH")
@@ -261,8 +269,9 @@ def inspect_source(
               AND ts >= ? AND ts < ?
             ORDER BY ts, run_id, instrument_token
             """,
-            [underlying, datetime.combine(start_date, datetime.min.time()).replace(tzinfo=UTC),
-             datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time()).replace(tzinfo=UTC)],
+            [underlying,
+             datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
+             datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata"))],
         )
         while rows := cursor.fetchmany(batch_size):
             for row in rows:
@@ -296,8 +305,13 @@ def migrate_source(
     ledger = AuditLedger(target)
     result = {"source_rows": 0, "bronze_migrated": 0, "bronze_exact_retries": 0,
               "bronze_conflicted": 0, "already_receipted": 0}
-    end_exclusive = datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time()).replace(tzinfo=UTC)
-    start_inclusive = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=UTC)
+    ist = ZoneInfo("Asia/Kolkata")
+    end_exclusive = datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ist)
+    start_inclusive = datetime.combine(start_date, datetime.min.time(), tzinfo=ist)
+    target_db_rows = target.execute("PRAGMA database_list").fetchall()
+    target_main = next((str(row[2]) for row in target_db_rows if str(row[1]) == "main"), "")
+    if target_main and Path(target_main).resolve() == path.resolve():
+        raise ValueError("OPTION_STREAM_PROVIDER_SOURCE_EQUALS_TARGET")
     with duckdb.connect(str(path.resolve()), read_only=True) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
