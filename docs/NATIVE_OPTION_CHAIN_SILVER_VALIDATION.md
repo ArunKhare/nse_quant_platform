@@ -1,7 +1,9 @@
-# Native option-chain Bronze → Silver validation
+# Unified Medallion native option-chain Bronze → Silver validation
 
 **Working branch:** `chore/legacy-analytics-retirement-20261210`  
-**Scope:** Validate the supported native provider option-chain lineage in the unified Medallion database. This is the next analytical validation after the one-off historical enriched Bronze import; it does not reopen enriched legacy Silver/Gold work.
+**Scope:** Validate the supported native provider option-chain lineage within the unified Medallion database. This is the next analytical validation after the one-off historical enriched Bronze import; it does not reopen enriched legacy Silver/Gold work.
+
+**Database boundary:** In this document, “Unified Medallion Bronze → Silver” means the `bronze` and `silver` schemas owned by the unified Medallion database (`data/medallion/medallion.duckdb`). The separate `data/medallion_bronze.duckdb` file is not part of the unified Medallion database and is not an input, attachment, or alternate location for this workflow. Do not point these validation queries at that separate file.
 
 ## Contract and ownership
 
