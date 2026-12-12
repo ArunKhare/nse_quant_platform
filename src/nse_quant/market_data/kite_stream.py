@@ -629,13 +629,12 @@ def main() -> int:
         try:
             medallion_code_revision = resolve_code_revision()
         except ValueError as exc:
-            medallion_status = {
+            native_medallion_status = {
                 "status": "UNAVAILABLE",
                 "reason": str(exc),
                 "decision_eligibility_asserted": False,
             }
-            native_medallion_status = dict(medallion_status)
-            print(f"Live option-stream Bronze capture unavailable: {exc}")
+            print(f"Native option-chain Bronze capture unavailable: {exc}")
 
     capture_intake_worker: RawFrameJournalWorker | None = None
     capture_audit_conn: duckdb.DuckDBPyConnection | None = None
@@ -648,7 +647,7 @@ def main() -> int:
             if not medallion_capture_enabled
             else ("PENDING" if medallion_code_revision is not None else "UNAVAILABLE")
         ),
-        "reason": medallion_status.get("reason"),
+        "reason": native_medallion_status.get("reason"),
         "decision_eligibility_asserted": False,
     }
     if medallion_capture_enabled and medallion_code_revision is not None:
