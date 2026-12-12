@@ -354,6 +354,7 @@ def read_option_chain_snapshot_bronze_owner(
         envelope_hash=envelope_hash,
     )
 
+
 def revalidate_option_chain_snapshot_source(payload: bytes, bronze: Any, **pins: Any) -> tuple[bytes, ...]:
     common.separate(None, bronze)
     first = read_option_chain_snapshot_bronze(bronze, **pins)
