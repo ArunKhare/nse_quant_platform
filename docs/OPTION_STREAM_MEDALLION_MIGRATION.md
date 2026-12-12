@@ -9,7 +9,7 @@
 >  
 > The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized. The operator reported QA passed on the preceding retirement head. The subsequent deletion tranche is not yet locally validated with Ruff, mypy, full pytest or `git diff --check`.
 
-**Status (2026-12-12):** The enriched producer and automatic sidecar import are retired; operator-confirmed QA passed for the retirement and the native surface envelope-validation correction. No enriched historical reconciliation/backfill is required. Native capture, captured RV, native IV30 and reference-data lineages remain governed separately. Existing sidecar/source files are not deleted or modified. See `docs/MD02_COMPLETION_TRANCHE.md`.  
+**Status (2026-12-12):** The enriched producer and automatic sidecar import are retired; operator-confirmed QA passed for the retirement and the native surface envelope-validation correction. No enriched historical Silver/Gold reconciliation or backfill is required. A separate one-off NIFTY historical Bronze import from `nse_quant.main.option_stream` was subsequently executed and source-to-target identity/hash reconciled; this is compatibility/audit evidence only and does not reinstate the producer or create a Silver/Gold requirement. See `docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md` for exact scope, counts, query outcomes and limitations. Native capture, captured RV, native IV30 and reference-data lineages remain governed separately. Existing source/sidecar files are not deleted or modified. See `docs/MD02_COMPLETION_TRANCHE.md`.  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
 
 ## Purpose
