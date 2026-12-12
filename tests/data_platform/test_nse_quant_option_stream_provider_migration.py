@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -107,6 +107,9 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
         assert target.execute(
             "SELECT count(*) FROM medallion_audit.nse_quant_option_stream_provider_migrations"
         ).fetchone()[0] == 1
+        assert target.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver', 'gold')"
+        ).fetchone()[0] == 0
 
         replay = migrate_source(
             target,
