@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
+
+from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
 
 from nse_quant.core.models import (
     ExitEvaluation,
@@ -29,7 +30,7 @@ def _utcnow() -> datetime:
 
 
 def _json(value: Any) -> str:
-    return json.dumps(value, default=str)
+    return dumps_str_legacy(value)
 
 
 class DecisionRepository:
@@ -195,7 +196,7 @@ class PositionRepository:
             if filled_order_counts.get(proposal_id, 0) != 1:
                 errors.append(f"strategy_position_without_exactly_one_filled_order:{row[0]}")
             try:
-                metadata = json.loads(row[4]) if isinstance(row[4], str) else row[4]
+                metadata = loads(row[4]) if isinstance(row[4], str) else row[4]
             except (TypeError, ValueError):
                 metadata = None
             original = metadata.get("original_proposal") if isinstance(metadata, dict) else None
