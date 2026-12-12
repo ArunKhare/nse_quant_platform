@@ -871,3 +871,15 @@ deletion or operational writer change is authorized by this audit entry.
 ## Enriched option-stream producer retirement — 2026-12-12
 
 Following explicit operator authorization, the live enriched option-stream producer was removed from the Kite runtime and the Medallion owner no longer discovers or imports the enriched option-stream Bronze sidecar. No historical reconciliation/backfill into unified Medallion is required. Existing enriched sidecars and legacy Silver/Gold outputs are archival only and are not deleted by repository changes. Native provider option-chain capture remains the supported path; raw capture journals and captured RV lineage remain preserved. Derived IV/Greeks, features and regimes are recalculated through the native Medallion analytical architecture rather than migrated from legacy enriched outputs.
+ 
+## 20. Native snapshot envelope validation and enriched producer retirement status — 2026-12-12
+
+The enriched `kite_live_option_stream:` producer and automatic enriched-sidecar import into the unified Medallion owner are retired under the explicit operator waiver recorded in section 19. No historical reconciliation or backfill of the enriched lineage is required. Existing enriched sidecars and legacy Silver/Gold databases remain archival files; repository changes do not delete operator-local data.
+
+Native provider option-chain capture, raw capture journals and captured RV lineage remain preserved. Native option-chain Silver and Research Gold are the supported analytical path; derived IV/Greeks, features and regimes are recalculated through Medallion. Historical sections 16–19 record the sequence of prior states and gates; statements in those sections that describe an active producer, pending quote reconciliation, or a future producer-retirement gate are superseded by this section and the explicit retirement decision in `docs/OPTION_STREAM_MEDALLION_MIGRATION.md`.
+
+The native surface recording tests exposed `NATIVE_SNAPSHOT_ENVELOPE_MISMATCH` in the exact-pinned Bronze reader. The reader was corrected to validate the stored canonical envelope and hash directly and compare aware timestamps as instants, avoiding byte-for-byte reserialization of DuckDB-returned timestamps. The user confirmed both focused tests passed:
+- `test_unified_medallion_surface_persist_replay_matches_sidecar_result`
+- `test_native_iv30_sidecar_migration_preserves_exact_surface_replay`
+
+This confirms those focused regressions only; it does not assert a full-suite QA run for commits after the previously reported producer-retirement QA.
