@@ -188,7 +188,7 @@ The normalizers alone do not authorize any provider cutover, Gold publication, p
 ## Immutable RBI session-freeze persistence — implementation on feature branch
 
 The Medallion single-writer owner initializes
-`silver.rbi_session_rate_freezes` in the existing unified Medallion database.
+`silver.rbi_session_rate_freezes` in the existing single-database Medallion store.
 The table stores the session/underlying identity, methodology, freeze clock,
 exact rate artifact bytes and hash, full canonical metadata/provenance,
 record hash, audit job ID and recorded-at clock. A unique constraint on
@@ -332,13 +332,13 @@ silver_receipt["context_sha256"])` with the combined resolver and the exact
 calendar/forward pins. The ingestion window deliberately reaches back ten
 calendar days so a weekly auction result remains discoverable at the next
 session start. The Bronze writer must remain the designated owner; do not run
-this as a competing process against the unified Medallion database.
+this as a competing process against the single-database Medallion store.
 
 **Operational boundary (current status):** the opt-in continuous Medallion
 owner now imports audited native Kite option-chain capture sessions, selects
 the newest exact-pinned snapshot cohort, refreshes matched forwards for each
 surface evaluation, reuses the immutable session-frozen RBI rate, and persists
-an audited S2 result in the existing unified Medallion database. This is
+an audited S2 result in the existing single-database Medallion store. This is
 owner-side surface recording only; it does not wire the result into paper-loop
 decisions. No decision eligibility, live execution, existing daily IV30 path
 or `bootstrap_nse_eod_iv.py` behavior is changed.
