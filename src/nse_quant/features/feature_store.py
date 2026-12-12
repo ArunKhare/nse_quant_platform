@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from nse_quant.core.models import MarketFeatures
+from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
 
 
 class FeatureStore:
@@ -162,9 +163,9 @@ class FeatureStore:
             straddle_price=row[18],
             expected_move_pct=row[19],
             expected_move_points=row[20],
-            diagnostics=json.loads(row[21]) if row[21] else {},
+            diagnostics=loads(row[21]) if row[21] else {},
         )
 
 
 def _json(value: Any) -> str:
-    return json.dumps(value, default=str)
+    return dumps_str_legacy(value)
