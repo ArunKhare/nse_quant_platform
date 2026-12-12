@@ -834,3 +834,8 @@ Passing unit, integration, replay or synthetic multi-process tests alone does no
 - `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` — option-stream-specific live/historical artifact migration; must remain consistent with this plan.
 - `docs/architecture/medallion-conceptual.md` — Bronze/Silver/Gold point-in-time principles.
 - `docs/architecture/medallion-implementation.md` — implementation packages, replay and migration controls.
+
+
+## Enriched option-stream producer retirement — 2026-12-12
+
+The legacy enriched option-stream producer and its automatic sidecar import into the unified Medallion owner have been disconnected. Historical enriched option-stream sidecar contents will not be reconciled or backfilled into unified Medallion; they remain archival and are not a prerequisite for native option-chain operation. The active Kite source path is the native option-chain capture, while raw decoded-tick journal durability and captured RV lineage remain preserved. Legacy derived IV/Greeks, features and regimes are not migration inputs. Operator-local sidecar files are not deleted by repository changes.
