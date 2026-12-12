@@ -48,6 +48,7 @@ class DuckDBStore:
         *,
         read_only: bool = False,
         schema_role: StoreSchemaRole = StoreSchemaRole.LEGACY,
+        memory_limit: str | None = None,
     ) -> None:
         self.settings = get_settings()
         self.path = Path(path or self.settings.storage.db_path)
@@ -58,7 +59,8 @@ class DuckDBStore:
             str(self.path),
             read_only=read_only,
         )
-        self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
+        configured_memory_limit = memory_limit or self.settings.storage.db_memory_limit
+        self.conn.execute(f"SET memory_limit = '{configured_memory_limit}'")
         self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
         if not read_only:
             self._create_schema()
