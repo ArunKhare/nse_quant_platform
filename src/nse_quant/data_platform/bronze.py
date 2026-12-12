@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
@@ -11,6 +10,7 @@ from threading import Lock
 import duckdb
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
 
 
 def configured_bronze_max_payload_bytes() -> int:
@@ -28,7 +28,7 @@ def sha256(payload: bytes) -> str:
 
 
 def _json(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_hash_bytes(value).decode("utf-8")
 
 
 def _instant(value: datetime) -> str:
