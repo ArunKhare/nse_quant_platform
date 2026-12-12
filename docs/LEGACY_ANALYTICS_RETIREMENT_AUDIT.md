@@ -975,3 +975,50 @@ These additional code deletions have not been run through local Ruff, mypy,
 full pytest or `git diff --check` in this environment. The updated checkout
 must pass those gates before merge. No live order execution or positive
 decision eligibility is authorized.
+
+
+## 23. Retire completed historical option-stream and captured-RV importers — 2026-12-12
+
+The operator confirmed that historical provider-observation option-stream
+data and the separately governed captured-RV market-state data have been
+migrated into unified Medallion, with migration documentation updated.
+
+The provider-only `nse_quant.main.option_stream` migration was a one-off
+Bronze import. Its operator audit reports 1,394,014 matching source/target
+provider-observation rows, Bronze event variants and migration receipts, with
+zero reported missing projection/receipt rows, source-payload hash
+mismatches, event-ID mismatches, envelope-hash mismatches or Bronze conflicts.
+The scope and limitations are recorded in
+`docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md`.
+
+The captured-RV market-state source migration is also operator-confirmed
+complete. The immutable source events, typed source-file records, typed
+capture-time RV measurements, explicit absences, input-artifact manifest and
+Medallion audit receipts remain in unified Bronze. This is a captured local
+measurement lineage, not provider-supplied RV; current analytical RV remains
+recomputed from canonical Medallion candles.
+
+The following one-off migration code was removed after completion:
+
+- Provider-only option-stream migration module, CLI, owner method and paired
+  migration tests.
+- Captured-RV market-state Bronze importer, owner method and paired
+  migration-only tests.
+
+The read-only captured-RV lineage inspector and replay/recovery audit tools
+remain. The target Bronze data and receipts are retained; no source database,
+sidecar, source snapshot, input-artifact manifest or audit history was deleted.
+Native live option-chain capture, native IV30, reference-data processing,
+Silver/Gold calculations and operational owner cycles remain intact.
+
+Commits:
+- `e7f735481822b2f4950db7b4457ae6b8d5aa25d2` — remove completed import
+  entrypoints from the Medallion owner.
+- `9e31db442f4b623e5d78558b76fb8a8612ee57a9` through
+  `aad0eefbae6eb93f39a44f07953519e3e5500ccf` — remove completed provider
+  and captured-RV migration modules, CLIs and migration-only tests.
+
+The operator's QA confirmation preceded these deletions. Local Ruff, mypy,
+full pytest and `git diff --check` have not been run on this tranche in this
+environment. No live-order execution or positive decision eligibility is
+authorized.
