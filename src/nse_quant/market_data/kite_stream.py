@@ -29,7 +29,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
-from nse_quant.data_platform.live_option_stream_bronze import resolve_code_revision
+from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
