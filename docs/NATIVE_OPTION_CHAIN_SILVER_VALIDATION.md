@@ -102,32 +102,46 @@ Expected: `bronze_events = silver_snapshots`, zero missing snapshots and zero id
 ### 3. Reconcile quote projection and session receipt
 
 ```sql
+WITH snapshot_counts AS (
+    SELECT
+        capture_session_id,
+        COUNT(DISTINCT capture_event_id) AS stored_snapshots,
+        COUNT(*) FILTER (
+            WHERE publication_asserted OR decision_eligibility_asserted
+        ) AS incorrectly_asserted_snapshots
+    FROM silver.native_option_chain_snapshots
+    WHERE capture_session_id = '<CAPTURE_SESSION_ID>'
+    GROUP BY capture_session_id
+),
+quote_counts AS (
+    SELECT
+        capture_session_id,
+        COUNT(*) AS stored_quotes,
+        COUNT(*) FILTER (WHERE capture_event_id IS NULL) AS quotes_without_event_id,
+        COUNT(*) FILTER (
+            WHERE publication_asserted OR decision_eligibility_asserted
+        ) AS incorrectly_asserted_quotes
+    FROM silver.native_option_quotes
+    WHERE capture_session_id = '<CAPTURE_SESSION_ID>'
+    GROUP BY capture_session_id
+)
 SELECT
     r.capture_session_id,
     r.parent_job_id,
     r.job_id AS silver_job_id,
     r.source_snapshots,
-    COUNT(DISTINCT s.capture_event_id) AS stored_snapshots,
+    COALESCE(s.stored_snapshots, 0) AS stored_snapshots,
+    COALESCE(s.incorrectly_asserted_snapshots, 0) AS incorrectly_asserted_snapshots,
     r.source_observations,
-    COUNT(q.source_observation_id) AS stored_quotes,
-    COUNT(q.source_observation_id)
-      FILTER (WHERE q.capture_event_id IS NULL) AS quotes_without_event_id,
-    COUNT(q.source_observation_id)
-      FILTER (
-        WHERE q.publication_asserted OR q.decision_eligibility_asserted
-      ) AS incorrectly_asserted_quotes,
+    COALESCE(q.stored_quotes, 0) AS stored_quotes,
+    COALESCE(q.quotes_without_event_id, 0) AS quotes_without_event_id,
+    COALESCE(q.incorrectly_asserted_quotes, 0) AS incorrectly_asserted_quotes,
     r.publication_asserted AS receipt_publication_asserted,
     r.decision_eligibility_asserted AS receipt_eligibility_asserted
 FROM silver.native_option_chain_session_receipts AS r
-LEFT JOIN silver.native_option_chain_snapshots AS s
-  ON s.capture_session_id = r.capture_session_id
-LEFT JOIN silver.native_option_quotes AS q
-  ON q.capture_session_id = r.capture_session_id
-WHERE r.capture_session_id = '<CAPTURE_SESSION_ID>'
-GROUP BY
-    r.capture_session_id, r.parent_job_id, r.job_id,
-    r.source_snapshots, r.source_observations,
-    r.publication_asserted, r.decision_eligibility_asserted;
+LEFT JOIN snapshot_counts AS s USING (capture_session_id)
+LEFT JOIN quote_counts AS q USING (capture_session_id)
+WHERE r.capture_session_id = '<CAPTURE_SESSION_ID>';
 ```
 
 Expected snapshot and quote counts equal the session receipt counts; both publication and eligibility flags remain false. For an independent quote-level check, inspect distinct quote IDs, duplicate quote source ordinals per snapshot, null required identity fields and quote source-clock ordering. Do not interpret a zero mismatch count as proof of expected instrument/expiry coverage; establish that scope from the actual capture/session evidence.
