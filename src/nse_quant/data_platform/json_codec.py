@@ -54,3 +54,18 @@ def canonical_hash_bytes(
         ensure_ascii=ensure_ascii,
         allow_nan=False,
     ).encode("utf-8")
+
+
+
+def dumps_str_legacy(
+    obj: Any,
+    *,
+    separators: tuple[str, str] | None = None,
+) -> str:
+    """Encode with stdlib default=str semantics for legacy text boundaries.
+
+    Keep this explicit for persisted interfaces whose datetime/date/Decimal
+    representation or non-string-key coercion is already part of the contract.
+    New interfaces should prefer dumps_str and typed, deliberate encoders.
+    """
+    return json.dumps(obj, default=str, separators=separators)
