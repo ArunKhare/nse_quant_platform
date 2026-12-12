@@ -4,6 +4,7 @@ The legacy table mixes provider observations, analytics and quality status. This
 migration selects only the documented provider fields and preserves the earliest
 retained normalized provider payload; it does not build Silver or Gold.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -25,16 +26,49 @@ PAYLOAD_FORMAT = "legacy-option-stream-provider-observation@1"
 SOURCE_NAME = "kite_legacy_option_stream"
 DERIVED_COLUMNS = frozenset({"iv", "delta", "gamma", "vega", "theta", "quote_status"})
 SELECT_COLUMNS = (
-    "run_id", "ts", "underlying", "expiry", "strike", "option_type",
-    "tradingsymbol", "instrument_token", "lot_size", "spot", "ltp",
-    "bid", "ask", "volume", "oi", "CAST(payload_json AS VARCHAR) AS payload_json",
+    "run_id",
+    "ts",
+    "underlying",
+    "expiry",
+    "strike",
+    "option_type",
+    "tradingsymbol",
+    "instrument_token",
+    "lot_size",
+    "spot",
+    "ltp",
+    "bid",
+    "ask",
+    "volume",
+    "oi",
+    "CAST(payload_json AS VARCHAR) AS payload_json",
 )
-REQUIRED_SOURCE_COLUMNS = frozenset({
-    "run_id", "ts", "underlying", "expiry", "strike", "option_type",
-    "tradingsymbol", "instrument_token", "lot_size", "spot", "ltp",
-    "bid", "ask", "volume", "oi", "iv", "delta", "gamma", "vega",
-    "theta", "quote_status", "payload_json",
-})
+REQUIRED_SOURCE_COLUMNS = frozenset(
+    {
+        "run_id",
+        "ts",
+        "underlying",
+        "expiry",
+        "strike",
+        "option_type",
+        "tradingsymbol",
+        "instrument_token",
+        "lot_size",
+        "spot",
+        "ltp",
+        "bid",
+        "ask",
+        "volume",
+        "oi",
+        "iv",
+        "delta",
+        "gamma",
+        "vega",
+        "theta",
+        "quote_status",
+        "payload_json",
+    }
+)
 
 
 def _canonical(value: object) -> bytes:
@@ -116,13 +150,36 @@ def _ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
             write_policy=WritePolicy.APPEND_OBSERVATIONS,
             entity_keys=("source_row_key",),
             required_columns=(
-                "source_row_key", "capture_event_id", "envelope_hash", "source",
-                "payload_hash", "payload_format", "schema_version", "run_id",
-                "snapshot_ts", "received_at", "received_at_basis", "exchange_ts",
-                "underlying", "expiry", "strike", "option_type", "tradingsymbol",
-                "instrument_token", "lot_size", "spot", "ltp", "bid", "ask",
-                "volume", "oi", "provider_payload_json", "provider_payload_hash",
-                "first_batch_key", "first_job_id", "recorded_at",
+                "source_row_key",
+                "capture_event_id",
+                "envelope_hash",
+                "source",
+                "payload_hash",
+                "payload_format",
+                "schema_version",
+                "run_id",
+                "snapshot_ts",
+                "received_at",
+                "received_at_basis",
+                "exchange_ts",
+                "underlying",
+                "expiry",
+                "strike",
+                "option_type",
+                "tradingsymbol",
+                "instrument_token",
+                "lot_size",
+                "spot",
+                "ltp",
+                "bid",
+                "ask",
+                "volume",
+                "oi",
+                "provider_payload_json",
+                "provider_payload_hash",
+                "first_batch_key",
+                "first_job_id",
+                "recorded_at",
             ),
             owner="medallion_store_owner",
         )
@@ -174,9 +231,22 @@ def _target_event_map(
 
 def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], str]:
     (
-        run_id, snapshot_ts, underlying, expiry, strike, option_type,
-        tradingsymbol, instrument_token, lot_size, spot, ltp, bid, ask,
-        volume, oi, payload_text,
+        run_id,
+        snapshot_ts,
+        underlying,
+        expiry,
+        strike,
+        option_type,
+        tradingsymbol,
+        instrument_token,
+        lot_size,
+        spot,
+        ltp,
+        bid,
+        ask,
+        volume,
+        oi,
+        payload_text,
     ) = row
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_RUN_ID_INVALID")
@@ -202,6 +272,7 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_JSON_INVALID") from exc
     if not isinstance(provider_payload, dict):
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_NOT_OBJECT")
+
     def contains_derived(value: object) -> bool:
         if isinstance(value, dict):
             return bool(DERIVED_COLUMNS.intersection(value)) or any(contains_derived(item) for item in value.values())
@@ -226,9 +297,15 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
     # Exchange timestamps without an explicit offset remain in the preserved payload;
     # they are not silently assigned a timezone in the Bronze envelope.
     exchange_ts = _optional_aware(provider_payload.get("exchange_ts"))
-    source_row_key = _sha(_canonical([
-        run_id, snapshot_ts.astimezone(UTC).isoformat(), instrument_token,
-    ]))
+    source_row_key = _sha(
+        _canonical(
+            [
+                run_id,
+                snapshot_ts.astimezone(UTC).isoformat(),
+                instrument_token,
+            ]
+        )
+    )
     source_payload_hash = _sha(payload_text.encode("utf-8"))
     instrument_ref = f"{underlying}:{expiry.isoformat()}:{strike}:{option_type}:{instrument_token}"
     payload_document = {
@@ -273,9 +350,7 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         payload_format=PAYLOAD_FORMAT,
         origin_kind="historical_import",
         exchange_ts=exchange_ts,
-        provider_event_id=(
-            str(provider_event_id_value) if provider_event_id_value is not None else None
-        ),
+        provider_event_id=(str(provider_event_id_value) if provider_event_id_value is not None else None),
         instrument_ref=instrument_ref,
     )
     projection = {
@@ -311,8 +386,13 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
 
 
 def inspect_source(
-    source_db: Path, *, underlying: str, start_date: date, end_date: date,
+    source_db: Path,
+    *,
+    underlying: str,
+    start_date: date,
+    end_date: date,
     batch_size: int = 500,
+    source_memory_limit: str = "2GB",
 ) -> dict[str, int]:
     if start_date > end_date or not underlying or underlying != underlying.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
@@ -328,7 +408,7 @@ def inspect_source(
         "eligible_provider_rows": 0,
         "invalid_rows": 0,
     }
-    with duckdb.connect(str(path.resolve()), read_only=True) as source:
+    with duckdb.connect(str(path.resolve()), read_only=True, config={"memory_limit": source_memory_limit}) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
@@ -345,7 +425,11 @@ def inspect_source(
             [
                 underlying,
                 datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
-                datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
+                datetime.combine(
+                    end_date.fromordinal(end_date.toordinal() + 1),
+                    datetime.min.time(),
+                    tzinfo=ZoneInfo("Asia/Kolkata"),
+                ),
             ],
         ).fetchone()
         if source_count is None:
@@ -363,9 +447,15 @@ def inspect_source(
               AND run_id NOT LIKE 'legacy:%'
             ORDER BY ts, run_id, instrument_token
             """,
-            [underlying,
-             datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
-             datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata"))],
+            [
+                underlying,
+                datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
+                datetime.combine(
+                    end_date.fromordinal(end_date.toordinal() + 1),
+                    datetime.min.time(),
+                    tzinfo=ZoneInfo("Asia/Kolkata"),
+                ),
+            ],
         )
         while rows := cursor.fetchmany(batch_size):
             for row in rows:
@@ -379,9 +469,16 @@ def inspect_source(
 
 
 def migrate_source(
-    target: duckdb.DuckDBPyConnection, source_db: Path, *,
-    underlying: str, start_date: date, end_date: date,
-    actor_id: str, code_revision: str, batch_size: int = 500,
+    target: duckdb.DuckDBPyConnection,
+    source_db: Path,
+    *,
+    underlying: str,
+    start_date: date,
+    end_date: date,
+    actor_id: str,
+    code_revision: str,
+    batch_size: int = 500,
+    source_memory_limit: str = "2GB",
 ) -> dict[str, int]:
     if start_date > end_date or not underlying or underlying != underlying.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
@@ -410,11 +507,9 @@ def migrate_source(
         "already_receipted": 0,
     }
     ist = ZoneInfo("Asia/Kolkata")
-    end_exclusive = datetime.combine(
-        end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ist
-    )
+    end_exclusive = datetime.combine(end_date.fromordinal(end_date.toordinal() + 1), datetime.min.time(), tzinfo=ist)
     start_inclusive = datetime.combine(start_date, datetime.min.time(), tzinfo=ist)
-    with duckdb.connect(str(path.resolve()), read_only=True) as source:
+    with duckdb.connect(str(path.resolve()), read_only=True, config={"memory_limit": source_memory_limit}) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
@@ -461,10 +556,7 @@ def migrate_source(
                 """,
                 [source_row_keys],
             ).fetchall()
-            receipt_map = {
-                str(row[0]): (str(row[1]), str(row[2]), str(row[3]))
-                for row in existing_receipts
-            }
+            receipt_map = {str(row[0]): (str(row[1]), str(row[2]), str(row[3])) for row in existing_receipts}
             existing_capture_ids = sorted({value[1] for value in receipt_map.values()})
             existing_target_events = _target_event_map(target, existing_capture_ids)
 
@@ -481,11 +573,7 @@ def migrate_source(
                 ):
                     raise ValueError("OPTION_STREAM_PROVIDER_EXISTING_RECEIPT_MISMATCH")
                 target_row = existing_target_events.get((event.capture_event_id, event.envelope_hash))
-                if (
-                    target_row is None
-                    or bytes(target_row[0]) != event.payload
-                    or target_row[1] != event.envelope_json
-                ):
+                if target_row is None or bytes(target_row[0]) != event.payload or target_row[1] != event.envelope_json:
                     raise ValueError("OPTION_STREAM_PROVIDER_TARGET_REPLAY_MISMATCH")
                 result["already_receipted"] += 1
 
@@ -493,30 +581,40 @@ def migrate_source(
                 continue
 
             events = tuple(item[0] for item in pending)
-            artifact = _canonical({
-                "source": "nse_quant.main.option_stream",
-                "underlying": underlying,
-                "start_date": start_date.isoformat(),
-                "end_date": end_date.isoformat(),
-                "source_row_keys": [item[1]["source_row_key"] for item in pending],
-                "source_payload_hashes": [item[2] for item in pending],
-            })
-            batch_key = _sha(_canonical([
-                COMMAND,
-                underlying,
-                start_date.isoformat(),
-                end_date.isoformat(),
-                [item[1]["source_row_key"] for item in pending],
-            ]))
+            artifact = _canonical(
+                {
+                    "source": "nse_quant.main.option_stream",
+                    "underlying": underlying,
+                    "start_date": start_date.isoformat(),
+                    "end_date": end_date.isoformat(),
+                    "source_row_keys": [item[1]["source_row_key"] for item in pending],
+                    "source_payload_hashes": [item[2] for item in pending],
+                }
+            )
+            batch_key = _sha(
+                _canonical(
+                    [
+                        COMMAND,
+                        underlying,
+                        start_date.isoformat(),
+                        end_date.isoformat(),
+                        [item[1]["source_row_key"] for item in pending],
+                    ]
+                )
+            )
             scope_hash = _sha(_canonical([batch_key, [event.capture_event_id for event in events]]))
-            config_hash = _sha(_canonical([
-                PAYLOAD_FORMAT,
-                sorted(REQUIRED_SOURCE_COLUMNS),
-                underlying,
-                start_date.isoformat(),
-                end_date.isoformat(),
-                batch_size,
-            ]))
+            config_hash = _sha(
+                _canonical(
+                    [
+                        PAYLOAD_FORMAT,
+                        sorted(REQUIRED_SOURCE_COLUMNS),
+                        underlying,
+                        start_date.isoformat(),
+                        end_date.isoformat(),
+                        batch_size,
+                    ]
+                )
+            )
             job_id = ledger.plan_job(
                 command_name=COMMAND,
                 actor_id=actor_id,
@@ -556,54 +654,58 @@ def migrate_source(
                         result["bronze_migrated"] += 1
                     else:
                         result["bronze_exact_retries"] += 1
-                    projection_rows.append((
-                        projection["source_row_key"],
-                        projection["capture_event_id"],
-                        projection["envelope_hash"],
-                        projection["source"],
-                        projection["payload_hash"],
-                        projection["payload_format"],
-                        projection["schema_version"],
-                        projection["run_id"],
-                        projection["snapshot_ts"],
-                        projection["received_at"],
-                        projection["received_at_basis"],
-                        projection["exchange_ts"],
-                        projection["underlying"],
-                        projection["expiry"],
-                        projection["strike"],
-                        projection["option_type"],
-                        projection["tradingsymbol"],
-                        projection["instrument_token"],
-                        projection["lot_size"],
-                        projection["spot"],
-                        projection["ltp"],
-                        projection["bid"],
-                        projection["ask"],
-                        projection["volume"],
-                        projection["oi"],
-                        projection["provider_payload_json"],
-                        projection["provider_payload_hash"],
-                        first_batch_key,
-                        first_job_id,
-                        recorded_at,
-                    ))
-                    audit_rows.append((
-                        projection["source_row_key"],
-                        source_payload_hash,
-                        event.capture_event_id,
-                        event.envelope_hash,
-                        projection["run_id"],
-                        projection["snapshot_ts"],
-                        projection["underlying"],
-                        projection["instrument_token"],
-                        first_batch_key,
-                        target_fingerprint,
-                        first_job_id,
-                        job_id,
-                        status,
-                        recorded_at,
-                    ))
+                    projection_rows.append(
+                        (
+                            projection["source_row_key"],
+                            projection["capture_event_id"],
+                            projection["envelope_hash"],
+                            projection["source"],
+                            projection["payload_hash"],
+                            projection["payload_format"],
+                            projection["schema_version"],
+                            projection["run_id"],
+                            projection["snapshot_ts"],
+                            projection["received_at"],
+                            projection["received_at_basis"],
+                            projection["exchange_ts"],
+                            projection["underlying"],
+                            projection["expiry"],
+                            projection["strike"],
+                            projection["option_type"],
+                            projection["tradingsymbol"],
+                            projection["instrument_token"],
+                            projection["lot_size"],
+                            projection["spot"],
+                            projection["ltp"],
+                            projection["bid"],
+                            projection["ask"],
+                            projection["volume"],
+                            projection["oi"],
+                            projection["provider_payload_json"],
+                            projection["provider_payload_hash"],
+                            first_batch_key,
+                            first_job_id,
+                            recorded_at,
+                        )
+                    )
+                    audit_rows.append(
+                        (
+                            projection["source_row_key"],
+                            source_payload_hash,
+                            event.capture_event_id,
+                            event.envelope_hash,
+                            projection["run_id"],
+                            projection["snapshot_ts"],
+                            projection["underlying"],
+                            projection["instrument_token"],
+                            first_batch_key,
+                            target_fingerprint,
+                            first_job_id,
+                            job_id,
+                            status,
+                            recorded_at,
+                        )
+                    )
 
                 if projection_rows:
                     target.execute("BEGIN TRANSACTION")

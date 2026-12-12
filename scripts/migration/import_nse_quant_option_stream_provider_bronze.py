@@ -38,12 +38,16 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("--code-revision must be supplied as a lowercase 40-character Git SHA for apply")
 
+    from nse_quant.core.settings import get_settings
+
+    historical_resources = get_settings().medallion.resources.historical
     inventory = inspect_source(
         args.source_db,
         underlying=args.underlying,
         start_date=args.start_date,
         end_date=args.end_date,
         batch_size=args.batch_size,
+        source_memory_limit=historical_resources.source_memory_limit,
     )
     if inventory["invalid_rows"]:
         print(json.dumps({"status": "BLOCKED", **inventory}, sort_keys=True), flush=True)
@@ -65,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         actor=args.actor_id,
         poll_seconds=1.0,
         enable_native_surface=False,
+        resource_profile="historical",
     )
     result = consumer.process_nse_quant_option_stream_provider_bronze(
         source_db=args.source_db,
