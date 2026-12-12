@@ -74,6 +74,7 @@ def _assert_provider_pipeline(monkeypatch, bronze, silver, *, provider, dataset,
     )
     assert len(ingest_calls) == 1
     assert len(normalize_calls) == 1
+    assert normalize_calls[0]["allow_shared_catalog"] is (bronze is silver)
     registry, request = ingest_calls[0]
     assert registry.get(provider.provider_id) is provider
     assert request["dataset"] == dataset
@@ -131,6 +132,30 @@ def test_kite_matched_forward_provider_uses_governed_bronze_silver_pipeline(tmp_
     finally:
         silver.close()
         bronze.close()
+
+
+def test_nse_calendar_provider_uses_shared_medallion_owner_connection(tmp_path, monkeypatch):
+    conn = duckdb.connect(str(tmp_path / "medallion.duckdb"))
+    try:
+        BronzeEventStore(conn).initialize()
+        AuditLedger(conn).initialize()
+        conn.execute("CREATE SCHEMA IF NOT EXISTS silver")
+        first_seen = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
+        provider = NSEExpiryCalendarProvider(
+            lambda: (b"raw-contract-master", "NSE_FO_contract_30112026.csv.gz", first_seen),
+            clock=lambda: first_seen + timedelta(minutes=1),
+        )
+        _assert_provider_pipeline(
+            monkeypatch,
+            conn,
+            conn,
+            provider=provider,
+            dataset="expiry_calendar",
+            subject="NIFTY",
+            operation=pipeline.acquire_and_normalize_nse_expiry_calendar,
+        )
+    finally:
+        conn.close()
 
 
 def test_native_reference_batch_key_is_session_scoped_when_requested():
