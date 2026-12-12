@@ -1216,3 +1216,35 @@ obligation. See `docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md`.
 For the next supported analytical validation, use
 `docs/NATIVE_OPTION_CHAIN_SILVER_VALIDATION.md`; do not normalize the
 enriched compatibility projection.
+
+
+## Historical provider-observation migration completion — 2026-12-12
+
+The one-off historical provider-only import from
+`nse_quant.main.option_stream` into unified `medallion.duckdb` was completed
+and source/target identity and hash reconciliation was reported complete.
+The operator's audit record documents 1,394,014 source rows and matching
+Bronze provider-observation projections, event variants and migration
+receipts, with zero reported missing projections/receipts, source payload
+hash mismatches, event-ID mismatches, envelope-hash mismatches or Bronze
+conflicts. This is a provider-observation Bronze import only; it did not
+restore the retired enriched producer or legacy Silver/Gold calculations.
+See `docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md` for scope,
+command and operator-reported reconciliation detail.
+
+Following completion, the provider-only migration adapter, CLI, dedicated
+tests and owner import method have been retired. The unified Bronze provider
+observations and their immutable event/envelope and migration audit receipts
+remain preserved. No source database or target data was deleted. The
+one-off migration is not a runtime dependency; future live observations use
+the native Kite capture and Medallion owner path. Do not recreate or rerun the
+retired historical importer as part of normal operation.
+
+Captured-RV migration completion is recorded separately in
+`docs/CAPTURED_RV_SOURCE_GAP.md`. Its immutable snapshot Bronze events,
+typed source-file receipts and typed measurement/absence records remain
+preserved in unified Medallion. Current features, regimes and analytical RV
+remain calculated through the native Medallion architecture. This closes the
+historical source migration tasks, not Gold publication or strategy/decision
+readiness. No live order execution or positive decision eligibility is
+introduced.
