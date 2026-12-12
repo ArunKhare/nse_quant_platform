@@ -15,7 +15,8 @@ from nse_quant.data_platform.nse_quant_option_stream_provider_migration import (
 
 
 def _source_db(
-    path: Path, *, include_derived_in_payload: bool = False, empty_payload: bool = False
+    path: Path, *, include_derived_in_payload: bool = False, empty_payload: bool = False,
+    include_legacy_import: bool = False,
 ) -> None:
     conn = duckdb.connect(str(path))
     try:
@@ -56,6 +57,17 @@ def _source_db(
             """,
             [json.dumps(payload, separators=(",", ":"))],
         )
+        if include_legacy_import:
+            conn.execute(
+                """
+                INSERT INTO option_stream VALUES (
+                    'legacy:import', TIMESTAMPTZ '2026-11-18 09:20:01+05:30',
+                    'NIFTY', DATE '2026-11-26', 24000, 'CE', 'NIFTY26NOV24000CE',
+                    12345, 65, 24012.5, 101.5, 101.0, 102.0, 1000, 5000,
+                    0.21, 0.5, 0.001, 12.0, -8.0, 'legacy_import', '{}'::JSON
+                )
+                """
+            )
     finally:
         conn.close()
 
@@ -69,7 +81,7 @@ def _target() -> duckdb.DuckDBPyConnection:
 
 def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path: Path) -> None:
     source_path = tmp_path / "nse_quant.duckdb"
-    _source_db(source_path)
+    _source_db(source_path, include_legacy_import=True)
     target = _target()
     try:
         inventory = inspect_source(
@@ -78,7 +90,13 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
             start_date=date(2026, 11, 18),
             end_date=date(2026, 11, 18),
         )
-        assert inventory == {"source_rows": 1, "eligible_provider_rows": 1, "invalid_rows": 0}
+        assert inventory == {
+            "source_rows": 2,
+            "excluded_non_provider_rows": 1,
+            "provider_candidate_rows": 1,
+            "eligible_provider_rows": 1,
+            "invalid_rows": 0,
+        }
 
         result = migrate_source(
             target,
@@ -90,6 +108,9 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
             code_revision="a" * 40,
             batch_size=10,
         )
+        assert result["source_rows"] == 2
+        assert result["excluded_non_provider_rows"] == 1
+        assert result["provider_candidate_rows"] == 1
         assert result["bronze_migrated"] == 1
         assert result["bronze_conflicted"] == 0
         assert target.execute(
@@ -153,7 +174,13 @@ def test_provider_migration_rejects_derived_fields_embedded_in_payload(tmp_path:
         start_date=date(2026, 11, 18),
         end_date=date(2026, 11, 18),
     )
-    assert inventory == {"source_rows": 1, "eligible_provider_rows": 0, "invalid_rows": 1}
+    assert inventory == {
+        "source_rows": 1,
+        "excluded_non_provider_rows": 0,
+        "provider_candidate_rows": 1,
+        "eligible_provider_rows": 0,
+        "invalid_rows": 1,
+    }
 
 
 def test_provider_migration_retains_rows_with_empty_tick_payload(tmp_path: Path) -> None:
@@ -165,7 +192,13 @@ def test_provider_migration_retains_rows_with_empty_tick_payload(tmp_path: Path)
         start_date=date(2026, 11, 18),
         end_date=date(2026, 11, 18),
     )
-    assert inventory == {"source_rows": 1, "eligible_provider_rows": 1, "invalid_rows": 0}
+    assert inventory == {
+        "source_rows": 1,
+        "excluded_non_provider_rows": 0,
+        "provider_candidate_rows": 1,
+        "eligible_provider_rows": 1,
+        "invalid_rows": 0,
+    }
 
     target = _target()
     try:
