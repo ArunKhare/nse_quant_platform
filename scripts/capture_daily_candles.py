@@ -14,7 +14,7 @@ from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     iter_historical_candle_ranges,
 )
-from nse_quant.data_platform.live_option_stream_bronze import resolve_code_revision
+from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 
