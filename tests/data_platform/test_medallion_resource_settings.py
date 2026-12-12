@@ -14,6 +14,8 @@ def test_default_medallion_resource_budgets_match_platform_policy() -> None:
     assert settings.historical.source_memory_limit == "2GB"
     assert settings.historical.target_memory_limit == "10GB"
     assert settings.live.memory_limit == "4GB"
+    assert settings.live.market_data_memory_limit == "2GB"
+    assert settings.live.medallion_memory_limit == "2GB"
 
 
 def test_medallion_resource_budgets_cannot_exceed_machine_budget() -> None:
@@ -40,4 +42,17 @@ def test_memory_limits_require_explicit_positive_units() -> None:
     with pytest.raises(ValidationError, match="positive integer MB or GB"):
         MedallionResourceSettings.model_validate(
             {"live": {"memory_limit": "4096"}}
+        )
+
+
+def test_live_store_allocations_cannot_exceed_live_budget() -> None:
+    with pytest.raises(ValidationError, match="exceed the aggregate live budget"):
+        MedallionResourceSettings.model_validate(
+            {
+                "live": {
+                    "memory_limit": "4GB",
+                    "market_data_memory_limit": "3GB",
+                    "medallion_memory_limit": "2GB",
+                }
+            }
         )
