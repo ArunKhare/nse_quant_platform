@@ -35,6 +35,12 @@ retain stdlib `default=str` formatting (including datetime string representation
 and their current compact/pretty layouts for compatibility. Their payload schemas
 and decision-eligibility semantics are unchanged.
 
+Typed decision/position repositories and the intraday `FeatureStore` also use the
+shared codec at their JSON persistence boundary. Their stored JSON continues to
+use the legacy stdlib `default=str` representation; this migration does not alter
+DuckDB table schemas, repository transaction behavior, feature columns, or
+decision/eligibility semantics.
+
 Do not query DuckDB directly while the scheduled paper loop holds the write lock.
 
 ### Redis process health (optional)
