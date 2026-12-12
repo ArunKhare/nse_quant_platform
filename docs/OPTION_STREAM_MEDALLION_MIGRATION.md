@@ -1158,3 +1158,12 @@ historical-import Bronze replay, and absence of new legacy Silver/Gold
 projection tables. QA must be run on the operator's Windows checkout before
 this tranche is accepted. No producer cutover, sidecar deletion, source
 artifact deletion, decision eligibility or live execution is authorized.
+
+
+## Retirement decision — enriched option-stream path (2026-12-12)
+
+The legacy enriched live option-stream producer is retired. Kite capture no longer builds or writes `live-option-stream-snapshot@2` events, and the unified Medallion owner no longer imports the enriched option-stream Bronze sidecar. No historical reconciliation or backfill of this enriched lineage into unified Medallion is required or authorized by this retirement decision.
+
+The standalone enriched option-stream Silver/Gold worker is not part of the supported runtime. Historical enriched sidecar files and existing Silver/Gold databases are archival artifacts only; they are not read by the active owner or native option-chain analytics path. This code change does not delete operator-local database files.
+
+The supported option-chain source path is the native `kite_live_option_chain` capture, with provider quote marks and source clocks preserved in native Bronze and downstream native Silver/Research Gold calculations. Captured RV source lineage and the raw Kite capture journal remain separate preserved inputs. Do not migrate legacy calculated IV/Greeks or derived features/regimes as source data. No live-order execution or positive decision eligibility is introduced.
