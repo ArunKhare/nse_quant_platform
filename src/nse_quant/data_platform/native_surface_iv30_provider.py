@@ -29,7 +29,7 @@ class NativeSurfaceIV30Provider:
         observation_id: str,
         expected_sha256: str,
     ) -> None:
-        self._medallion_reader: ConnectionFactory | None = medallion_reader
+        self._medallion_reader: ConnectionFactory | None = None
         if not isinstance(observation_id, str) or len(observation_id) != 64:
             raise ValueError("EXACT_SURFACE_OBSERVATION_ID_REQUIRED")
         if not isinstance(expected_sha256, str) or len(expected_sha256) != 64:
