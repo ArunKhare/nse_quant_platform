@@ -866,3 +866,8 @@ the durable `kite_decoded_tick_json@1` journal observations, session seals,
 acknowledgement checkpoints and capture audit coverage before disabling the
 enriched producer. No producer cutover, sidecar deletion, source-database
 deletion or operational writer change is authorized by this audit entry.
+
+
+## Enriched option-stream producer retirement — 2026-12-12
+
+Following explicit operator authorization, the live enriched option-stream producer was removed from the Kite runtime and the Medallion owner no longer discovers or imports the enriched option-stream Bronze sidecar. No historical reconciliation/backfill into unified Medallion is required. Existing enriched sidecars and legacy Silver/Gold outputs are archival only and are not deleted by repository changes. Native provider option-chain capture remains the supported path; raw capture journals and captured RV lineage remain preserved. Derived IV/Greeks, features and regimes are recalculated through the native Medallion analytical architecture rather than migrated from legacy enriched outputs.
