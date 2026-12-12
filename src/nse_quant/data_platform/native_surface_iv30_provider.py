@@ -29,7 +29,6 @@ class NativeSurfaceIV30Provider:
         medallion_reader: ConnectionFactory | None = None,
         observation_id: str,
         expected_sha256: str,
-        medallion_reader: ConnectionFactory | None = None,
     ) -> None:
         self._medallion_reader = medallion_reader
         if not isinstance(observation_id, str) or len(observation_id) != 64:
