@@ -42,7 +42,7 @@ for the event envelope or payload.
 | source_row_key | Stable hash of legacy run_id, snapshot ts and instrument_token |
 | capture_event_id / envelope_hash | Generic Bronze event identity |
 | run_id / snapshot_ts | Original capture run and snapshot boundary |
-| received_at / exchange_ts | Provider receipt time and exchange time when timezone-aware; an unzoned exchange time remains in the preserved payload only |
+| received_at / received_at_basis / exchange_ts | Provider receipt time when present; otherwise the legacy snapshot timestamp is retained with an explicit fallback basis. An unzoned exchange time remains in the preserved payload only |
 | underlying / expiry / strike / option_type | Contract identity |
 | tradingsymbol / instrument_token / lot_size | Provider/instrument-master identity |
 | spot / ltp / bid / ask / volume / oi | Retained market observations |
