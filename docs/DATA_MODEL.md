@@ -32,7 +32,7 @@ the legacy mixed row. The provider-only importer selects the provider observatio
 and contract-context columns, preserves the retained `payload_json` text, and
 excludes the analytics/status columns below.
 
-The unified Bronze typed projection is
+The unified Bronze typed projection is registered as dataset contract version 1 and is
 `bronze.option_stream_provider_observations`. It is a queryable projection of
 the corresponding immutable `bronze.event_variants` event, not a replacement
 for the event envelope or payload.
@@ -40,6 +40,7 @@ for the event envelope or payload.
 | Included column | Meaning |
 |---|---|
 | source_row_key | Stable hash of legacy run_id, snapshot ts and instrument_token |
+| source / payload_hash / payload_format / schema_version | Bronze source identity, event payload hash, representation format and projection schema version |
 | capture_event_id / envelope_hash | Generic Bronze event identity |
 | run_id / snapshot_ts | Original capture run and snapshot boundary |
 | received_at / received_at_basis / exchange_ts | Provider receipt time when present; otherwise the legacy snapshot timestamp is retained with an explicit fallback basis. An unzoned exchange time remains in the preserved payload only |
