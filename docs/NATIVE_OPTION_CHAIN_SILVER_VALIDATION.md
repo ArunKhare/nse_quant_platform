@@ -144,7 +144,50 @@ LEFT JOIN quote_counts AS q USING (capture_session_id)
 WHERE r.capture_session_id = '<CAPTURE_SESSION_ID>';
 ```
 
-Expected snapshot and quote counts equal the session receipt counts; both publication and eligibility flags remain false. For an independent quote-level check, inspect distinct quote IDs, duplicate quote source ordinals per snapshot, null required identity fields and quote source-clock ordering. Do not interpret a zero mismatch count as proof of expected instrument/expiry coverage; establish that scope from the actual capture/session evidence.
+Expected snapshot and quote counts equal the session receipt counts; both publication and eligibility flags remain false. The aggregates are computed independently before joining, so multiple snapshots cannot multiply the quote count.
+
+Run this additional quote-integrity check:
+
+```sql
+SELECT
+    COUNT(*) AS quote_rows,
+    COUNT(DISTINCT source_observation_id) AS distinct_quote_ids,
+    COUNT(*) FILTER (
+        WHERE source_observation_id IS NULL
+           OR revision_id IS NULL
+           OR capture_event_id IS NULL
+           OR envelope_hash IS NULL
+           OR payload_hash IS NULL
+           OR recording_fingerprint IS NULL
+           OR snapshot_id IS NULL
+           OR source_label IS NULL
+           OR tradingsymbol IS NULL
+           OR instrument_token IS NULL
+           OR underlying IS NULL
+           OR expiry IS NULL
+           OR quote_received_at IS NULL
+           OR capture_received_at IS NULL
+           OR recorded_at IS NULL
+           OR job_id IS NULL
+    ) AS rows_missing_required_identity,
+    COUNT(*) FILTER (
+        WHERE publication_asserted OR decision_eligibility_asserted
+    ) AS rows_with_forbidden_assertions,
+    (
+        SELECT COUNT(*)
+        FROM (
+            SELECT capture_event_id, source_ordinal
+            FROM silver.native_option_quotes
+            WHERE capture_session_id = '<CAPTURE_SESSION_ID>'
+            GROUP BY capture_event_id, source_ordinal
+            HAVING COUNT(*) <> 1
+        ) AS duplicate_ordinals
+    ) AS duplicate_snapshot_ordinals
+FROM silver.native_option_quotes
+WHERE capture_session_id = '<CAPTURE_SESSION_ID>';
+```
+
+Expected: quote row count equals distinct quote IDs and the receipt's `source_observations`; all three exception counts are zero. Review `quote_received_at`, `capture_received_at`, `exchange_ts` and `trade_ts` as distinct source clocks; do not substitute one for another or impose an ordering not guaranteed by the provider contract. Do not interpret a zero mismatch count as proof of expected instrument/expiry coverage; establish that scope from the actual capture/session evidence.
 
 ### 4. Verify audit job lineage
 
