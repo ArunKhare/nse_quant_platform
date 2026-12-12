@@ -18,7 +18,7 @@ def write_live_snapshot(payload: dict[str, Any], *, snapshot_path: Path | None =
     temporary_path = target.with_suffix(".json.tmp")
 
     temporary_path.write_text(
-        json.dumps(payload, default=str, separators=(",", ":")),
+        dumps_str_legacy(payload, separators=(",", ":")),
         encoding="utf-8",
     )
 
@@ -36,8 +36,8 @@ def read_live_snapshot(
         return {}
 
     try:
-        return json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return loads(target.read_text(encoding="utf-8"))
+    except (OSError, JSONDecodeError):
         return {}
 
 
