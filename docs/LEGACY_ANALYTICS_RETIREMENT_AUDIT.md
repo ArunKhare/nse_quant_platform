@@ -924,3 +924,54 @@ The operator reported QA passed before this tranche. These deletion commits
 have not been executed through local Ruff, mypy, full pytest or
 `git diff --check` in this environment; rerun those gates on the updated
 checkout before merge.
+
+
+## 22. Retire legacy enriched option-stream migration and analytics path — 2026-12-12
+
+The branch-local tree was rechecked after the enriched writer retirement. The
+following dormant enriched import and legacy analytics components were removed:
+
+- Owner methods for importing live and historical enriched option-stream
+  Bronze sidecars, including their private exact-copy helpers. The distinct
+  provider-only `process_nse_quant_option_stream_provider_bronze` owner method
+  remains; captured-RV import methods remain.
+- The legacy `option_stream_history_migration.py` adapter and
+  `migrate_option_stream_to_medallion.py` full-row historical importer.
+- The legacy option-stream Silver schema and Gold feature builder, their
+  Silver/Gold build scripts, Bronze/Silver/Gold completeness checks, schema
+  inspector, Gold retrieval utility, and debug script.
+- The historical enriched Bronze-to-owner importer and Silver/Gold analytics
+  and Medallion reconciliation utilities.
+- Dedicated tests for the retired history migration, Silver/Gold builders,
+  completeness/schema inspection and enriched analytics/reconciliation paths.
+
+The provider-only migration adapter
+`nse_quant_option_stream_provider_migration.py` and its CLI/test remain. Its
+contract selects provider-candidate rows from `nse_quant.main.option_stream`,
+excludes legacy-import rows, validates provider observation fields, rejects
+payloads containing derived IV/Greeks, and retains exact source payload bytes
+and source identity in historical-import Bronze events. This is distinct from
+migrating the enriched sidecar or carrying forward legacy analytics. It must
+remain independently governed and must not be treated as evidence that all
+historical provider coverage has been migrated.
+
+A recursive branch-tree check after the deletion showed the only remaining
+option-stream-named code/test paths are the provider-only migration module,
+its CLI and its dedicated test. The remaining option-stream documentation
+includes the current migration boundary and an explicitly archived Silver
+builder guide; old procedures in the main migration document are historical
+and superseded by sections 20–22. Native Kite capture, native option-chain
+Bronze/Silver/Research Gold, native IV30, reference-data processing and
+captured-RV lineage remain preserved. No local database, sidecar, audit row,
+journal, manifest or source file was deleted.
+
+Code commits include owner-importer removal
+`8deb4215ad487583c048b063989906971d659803`, the legacy module/script/test
+retirement commits through `ae890e7055ed04af2859a681f6707913bcefb2b4`, and
+documentation supersession commits through `bacc5ecfe8b792411ebaaad41dca1f4abbaf755b`.
+
+The user reported QA passed on the preceding head before these deletions.
+These additional code deletions have not been run through local Ruff, mypy,
+full pytest or `git diff --check` in this environment. The updated checkout
+must pass those gates before merge. No live order execution or positive
+decision eligibility is authorized.
