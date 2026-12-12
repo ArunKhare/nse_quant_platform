@@ -80,6 +80,7 @@ def _ensure_schema(conn: duckdb.DuckDBPyConnection) -> None:
             run_id VARCHAR NOT NULL,
             snapshot_ts TIMESTAMPTZ NOT NULL,
             received_at TIMESTAMPTZ NOT NULL,
+            received_at_basis VARCHAR NOT NULL,
             exchange_ts TIMESTAMPTZ,
             underlying VARCHAR NOT NULL,
             expiry DATE NOT NULL,
@@ -166,9 +167,18 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
 
     if contains_derived(provider_payload):
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_CONTAINS_DERIVED_FIELDS")
-    if provider_payload.get("instrument_token") != instrument_token:
+    payload_instrument_token = provider_payload.get("instrument_token")
+    if payload_instrument_token is not None and payload_instrument_token != instrument_token:
         raise ValueError("OPTION_STREAM_PROVIDER_INSTRUMENT_TOKEN_MISMATCH")
-    received_at = _aware(provider_payload.get("received_at"), "received_at")
+    if all(value is None for value in (spot, ltp, bid, ask, volume, oi)):
+        raise ValueError("OPTION_STREAM_PROVIDER_OBSERVATION_EMPTY")
+    received_at_value = provider_payload.get("received_at")
+    if received_at_value is None:
+        received_at = snapshot_ts.astimezone(UTC)
+        received_at_basis = "legacy_snapshot_ts_fallback"
+    else:
+        received_at = _aware(received_at_value, "received_at")
+        received_at_basis = "provider_payload_received_at"
     # Exchange timestamps without an explicit offset remain in the preserved payload;
     # they are not silently assigned a timezone in the Bronze envelope.
     exchange_ts = _optional_aware(provider_payload.get("exchange_ts"))
@@ -183,6 +193,8 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         "source_row_key": source_row_key,
         "run_id": run_id,
         "snapshot_ts": snapshot_ts.astimezone(UTC).isoformat(),
+        "received_at": received_at.isoformat(),
+        "received_at_basis": received_at_basis,
         "instrument": {
             "underlying": underlying,
             "expiry": expiry.isoformat(),
@@ -224,6 +236,7 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         "run_id": run_id,
         "snapshot_ts": snapshot_ts,
         "received_at": received_at,
+        "received_at_basis": received_at_basis,
         "exchange_ts": exchange_ts,
         "underlying": underlying,
         "expiry": expiry,
@@ -423,17 +436,18 @@ def migrate_source(
                             """
                             INSERT INTO bronze.option_stream_provider_observations (
                                 source_row_key,capture_event_id,envelope_hash,run_id,snapshot_ts,
-                                received_at,exchange_ts,underlying,expiry,strike,option_type,
+                                received_at,received_at_basis,exchange_ts,underlying,expiry,strike,option_type,
                                 tradingsymbol,instrument_token,lot_size,spot,ltp,bid,ask,volume,oi,
                                 provider_payload_json,provider_payload_hash,first_batch_key,
                                 first_job_id,recorded_at
-                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             ON CONFLICT (source_row_key) DO NOTHING
                             """,
                             [
                                 projection["source_row_key"], projection["capture_event_id"],
                                 projection["envelope_hash"], projection["run_id"], projection["snapshot_ts"],
-                                projection["received_at"], projection["exchange_ts"], projection["underlying"],
+                                projection["received_at"], projection["received_at_basis"], projection["exchange_ts"],
+                                projection["underlying"],
                                 projection["expiry"], projection["strike"], projection["option_type"],
                                 projection["tradingsymbol"], projection["instrument_token"], projection["lot_size"],
                                 projection["spot"], projection["ltp"], projection["bid"], projection["ask"],
