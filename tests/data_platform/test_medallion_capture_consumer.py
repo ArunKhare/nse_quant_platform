@@ -601,6 +601,7 @@ def test_consumer_ingests_native_option_chain_observation_end_to_end(tmp_path):
             "segment_cache_hits": 1,
             "segment_cache_misses": 1,
         }
+        assert list(validation_cache["segments"]) == [(session_id, batch_key)]
         cohort = latest_snapshot_cohort_pins_owner(
             owner_conn,
             underlying="NIFTY",
@@ -1748,7 +1749,6 @@ def test_consumer_normalizes_kite_daily_candles_into_separate_silver_dataset(tmp
         )
     finally:
         conn.close()
-
 
 
 def test_owner_stage_timing_records_success_and_failure_without_swallowing_errors(tmp_path: Path) -> None:

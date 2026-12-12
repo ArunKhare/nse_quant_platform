@@ -4260,6 +4260,9 @@ class MedallionCaptureConsumer:
                                 ],
                             )
                         bronze_migrated += 1
+                        processed_bronze_events += 1
+                        if processed_bronze_events >= max_silver_batch:
+                            break
                     else:
                         if (
                             existing[0] != source_batch_key
@@ -4294,9 +4297,6 @@ class MedallionCaptureConsumer:
                             raise ValueError("OPTION_STREAM_HISTORICAL_TARGET_REPLAY_MISMATCH")
                         bronze_skipped += 1
 
-                    processed_bronze_events += 1
-                    if processed_bronze_events >= max_silver_batch:
-                        break
         else:
             raise FileNotFoundError("OPTION_STREAM_HISTORICAL_BRONZE_SOURCE_NOT_FOUND")
 

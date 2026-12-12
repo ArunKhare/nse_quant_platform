@@ -98,6 +98,15 @@ market_data:
   acquisition:
     # Shared admission cap; serial by default until acquisition load QA approves otherwise.
     max_in_flight_requests: 1
+  historical:
+    # Historical backfills are opt-in and run outside the live stream process.
+    enabled: false
+    workers: 2
+    max_in_flight_segments: 2
+    queue_capacity: 8
+    retries: 2
+    partition_days: 30
+    max_candles_per_segment: 100000
   kite:
     historical_request_min_interval_seconds: 0.34
     historical_1m_chunk_days: 60
@@ -293,6 +302,7 @@ medallion:
     # of the serialized Medallion writer and ingestion preparation workers.
     duckdb_threads: 4
     duckdb_memory_limit: 2GB
+    workers: 1
     progress_interval: 1000
     receipt_batch_size: 250
   bronze:

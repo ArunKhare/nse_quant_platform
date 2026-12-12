@@ -1,14 +1,60 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 import duckdb
+import pytest
 
 from nse_quant.data_platform import medallion_native_option_chain_bronze as native_bronze
+from nse_quant.data_platform import medallion_reconciliation_snapshot as snapshots
+from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.medallion_native_option_chain_bronze import NativeBronzeRejected
 from scripts.migration import reconcile_option_stream_native_quotes as reconciliation
 from scripts.migration.reconcile_option_stream_native_quotes import compare_snapshot_documents
+
+
+def _native_event_row(
+    event_id: str,
+    *,
+    session_id: str,
+    segment_key: str,
+    sequence: int,
+) -> tuple[Any, ...]:
+    return (
+        event_id,
+        f"envelope-{event_id}",
+        sequence,
+        reconciliation.NATIVE_SOURCE,
+        session_id,
+        f"record-{event_id}",
+        None,
+        None,
+        None,
+        b"{}",
+        f"payload-{event_id}",
+        reconciliation.NATIVE_FORMAT,
+        "live_provider",
+        "{}",
+        segment_key,
+        f"job-{event_id}",
+    )
+
+
+def _empty_medallion_database(path: Path, *, include_audit: bool) -> None:
+    with duckdb.connect(str(path)) as conn:
+        BronzeEventStore(conn).initialize()
+        if include_audit:
+            conn.execute("CREATE SCHEMA medallion_audit")
+            for table in (
+                "jobs",
+                "job_events",
+                "capture_session_receipts",
+                "option_stream_bronze_migrations",
+                "native_iv30_bronze_migrations",
+            ):
+                conn.execute(f'CREATE TABLE medallion_audit."{table}" (id INTEGER)')
 
 
 def _documents() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -98,6 +144,227 @@ def test_native_quote_reconciliation_accepts_shared_provider_fields() -> None:
     assert compare_snapshot_documents(legacy, native) == []
 
 
+def test_native_recording_shards_are_stable_for_shuffled_input() -> None:
+    rows = [
+        _native_event_row("event-3", session_id="session-b", segment_key="batch-b", sequence=3),
+        _native_event_row("event-1", session_id="session-a", segment_key="batch-a", sequence=1),
+        _native_event_row("event-2", session_id="session-a", segment_key="batch-a", sequence=2),
+        _native_event_row("event-4", session_id="session-a", segment_key="batch-c", sequence=4),
+    ]
+
+    first = reconciliation.partition_native_recordings(rows, worker_count=3)
+    shuffled = reconciliation.partition_native_recordings(list(reversed(rows)), worker_count=3)
+
+    def projection(shards: list[reconciliation.NativeRecordingShard]) -> list[tuple[Any, ...]]:
+        return [
+            (item.shard_id, item.session_id, item.segment_key, item.worker_index, [row[0] for _, row in item.rows])
+            for item in shards
+        ]
+
+    assert projection(first) == projection(shuffled)
+    assert sum(len(item.rows) for item in first) == len(rows)
+    assert len({row[0] for item in first for _, row in item.rows}) == len(rows)
+    assert all(item.worker_index == int(item.shard_id[:16], 16) % 3 for item in first)
+
+
+def test_native_recording_shards_keep_cross_session_segment_references_separate() -> None:
+    rows = [
+        _native_event_row("event-a", session_id="session-a", segment_key="shared-batch", sequence=1),
+        _native_event_row("event-b", session_id="session-b", segment_key="shared-batch", sequence=2),
+    ]
+
+    shards = reconciliation.partition_native_recordings(rows, worker_count=1)
+
+    assert [(item.session_id, item.segment_key) for item in shards] == [
+        ("session-a", "shared-batch"),
+        ("session-b", "shared-batch"),
+    ]
+    assert len({item.shard_id for item in shards}) == 2
+    assert native_bronze._segment_cache_key("session-a", "shared-batch") != native_bronze._segment_cache_key(
+        "session-b", "shared-batch"
+    )
+
+
+def test_native_recording_shard_merge_rejects_duplicate_missing_and_conflicting_outputs() -> None:
+    shards = reconciliation.partition_native_recordings(
+        [
+            _native_event_row("event-a", session_id="session-a", segment_key="batch-a", sequence=1),
+            _native_event_row("event-b", session_id="session-b", segment_key="batch-b", sequence=2),
+        ],
+        worker_count=2,
+    )
+    outputs = [
+        reconciliation.NativeRecordingShardOutput(shard_id=item.shard_id, worker_index=item.worker_index)
+        for item in shards
+    ]
+
+    with pytest.raises(ValueError, match="SHARD_OUTPUT_DUPLICATE"):
+        reconciliation.merge_native_recording_shards(shards, [outputs[0], outputs[0], outputs[1]])
+    with pytest.raises(ValueError, match="SHARD_OUTPUT_MISSING"):
+        reconciliation.merge_native_recording_shards(shards, outputs[:1])
+    conflicting = reconciliation.NativeRecordingShardOutput(
+        shard_id=shards[0].shard_id,
+        worker_index=(shards[0].worker_index + 1) % 2,
+    )
+    with pytest.raises(ValueError, match="SHARD_ASSIGNMENT_CONFLICT"):
+        reconciliation.merge_native_recording_shards(shards, [conflicting, outputs[1]])
+
+
+def test_native_recording_shard_merge_is_order_independent_for_errors() -> None:
+    shards = reconciliation.partition_native_recordings(
+        [
+            _native_event_row("event-a", session_id="session-a", segment_key="batch-a", sequence=1),
+            _native_event_row("event-b", session_id="session-a", segment_key="batch-b", sequence=2),
+        ],
+        worker_count=2,
+    )
+    outputs = [
+        reconciliation.NativeRecordingShardOutput(shard_id=item.shard_id, worker_index=item.worker_index)
+        for item in shards
+    ]
+    for index, output in enumerate(outputs, start=1):
+        output.recording_errors[("session-a", "REJECTED")] = {
+            "session": "session-a",
+            "reason": "REJECTED",
+            "rejected_count": 1,
+            "first_ordinal": index,
+            "samples": [(index, {"capture_event_id": f"event-{index}", "envelope_hash": f"hash-{index}"})],
+        }
+
+    merged = reconciliation.merge_native_recording_shards(shards, outputs)
+    reordered = reconciliation.merge_native_recording_shards(shards, list(reversed(outputs)))
+
+    assert merged == reordered
+    assert merged[1] == [
+        {
+            "session": "session-a",
+            "reason": "REJECTED",
+            "rejected_count": 2,
+            "sample_events": [
+                {"capture_event_id": "event-1", "envelope_hash": "hash-1"},
+                {"capture_event_id": "event-2", "envelope_hash": "hash-2"},
+            ],
+        }
+    ]
+
+
+def test_reconcile_uses_verified_owner_snapshot_and_preserves_source(tmp_path: Path) -> None:
+    source_path = tmp_path / "option-stream.duckdb"
+    owner_path = tmp_path / "medallion.duckdb"
+    _empty_medallion_database(source_path, include_audit=False)
+    _empty_medallion_database(owner_path, include_audit=True)
+    source_before = source_path.read_bytes()
+    owner_before = owner_path.read_bytes()
+
+    report = reconciliation.reconcile(source_path, owner_path)
+
+    assert report["schema_version"] == "option-stream-native-quote-reconciliation@7"
+    assert report["status"] == "FAIL"  # empty source inventory remains non-passing
+    assert len(report["owner_snapshot"]["snapshot_sha256"]) == 64
+    assert source_path.read_bytes() == source_before
+    assert owner_path.read_bytes() == owner_before
+    assert list((tmp_path / snapshots._SNAPSHOT_DIR).iterdir()) == []
+
+
+def test_worker_parity_reuses_one_verified_snapshot(tmp_path: Path) -> None:
+    source_path = tmp_path / "option-stream.duckdb"
+    owner_path = tmp_path / "medallion.duckdb"
+    _empty_medallion_database(source_path, include_audit=False)
+    _empty_medallion_database(owner_path, include_audit=True)
+
+    result = reconciliation.verify_worker_parity(source_path, owner_path, multi_workers=2)
+
+    assert result["parity"] == "PASS"
+    assert result["reconciliation_status"] == "FAIL"  # matching empty scans do not become a passing reconciliation
+    assert result["single_worker_report_sha256"] == result["multi_worker_report_sha256"]
+    assert result["runs"]["1"]["workers"] == 1
+    assert result["runs"]["2"]["workers"] == 2
+    assert result["runs"]["2"]["duckdb_threads"] == 2
+    assert result["runs"]["2"]["duckdb_memory_limit"] == "1024MB"
+    assert result["runs"]["2"]["python_peak_memory_bytes"] > 0
+    assert list((tmp_path / snapshots._SNAPSHOT_DIR).iterdir()) == []
+
+
+def test_native_workers_use_separate_read_only_snapshot_connections(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    rows: list[tuple[Any, ...]] = []
+    worker_ids: set[int] = set()
+    index = 0
+    while len(rows) < 2:
+        row = _native_event_row(
+            f"event-{index}",
+            session_id=f"session-{index}",
+            segment_key=f"batch-{index}",
+            sequence=index,
+        )
+        shard = reconciliation.partition_native_recordings([row], worker_count=2)[0]
+        if not rows or shard.worker_index not in worker_ids:
+            rows.append(row)
+            worker_ids.add(shard.worker_index)
+        index += 1
+
+    class Cursor:
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return rows
+
+    class Connection:
+        def __init__(self) -> None:
+            self.statements: list[str] = []
+            self.closed = False
+
+        def execute(self, statement: str, _parameters: object = None) -> Cursor:
+            self.statements.append(statement)
+            return Cursor()
+
+        def close(self) -> None:
+            self.closed = True
+
+        def interrupt(self) -> None:
+            pass
+
+    coordinator = Connection()
+    worker_connections: list[tuple[str, bool, Connection]] = []
+
+    def connect(path: str, *, read_only: bool) -> Connection:
+        worker = Connection()
+        worker_connections.append((path, read_only, worker))
+        return worker
+
+    monkeypatch.setattr(reconciliation.duckdb, "connect", connect)
+
+    def validate(
+        connection: Connection,
+        shard: reconciliation.NativeRecordingShard,
+        *,
+        event_id_counts: dict[str, int],
+        validation_cache: dict[str, Any],
+    ) -> reconciliation.NativeRecordingShardOutput:
+        assert connection is not coordinator
+        assert event_id_counts[shard.rows[0][1][0]] == 1
+        validation_cache["sessions"][shard.session_id] = {}
+        return reconciliation.NativeRecordingShardOutput(shard.shard_id, shard.worker_index)
+
+    monkeypatch.setattr(reconciliation, "_validate_native_shard", validate)
+
+    _inventory, _errors, stats = reconciliation._read_native(
+        cast(duckdb.DuckDBPyConnection, coordinator),
+        worker_count=2,
+        snapshot_path=tmp_path / "verified-snapshot.duckdb",
+        worker_threads=2,
+        worker_memory_limit="1024MB",
+    )
+
+    assert len(worker_connections) == 2
+    assert all(item[0] == str(tmp_path / "verified-snapshot.duckdb") and item[1] for item in worker_connections)
+    assert all(item[2].closed for item in worker_connections)
+    assert all("SET threads = 2" in item[2].statements for item in worker_connections)
+    assert all("SET memory_limit = '1024MB'" in item[2].statements for item in worker_connections)
+    assert stats["worker_count"] == 2
+    assert stats["sessions_checked"] == 2
+
+
 def test_native_quote_reconciliation_reports_quote_mark_and_identity_drift() -> None:
     legacy, native = _documents()
     native["snapshot"]["quotes"][0]["bid"] = 100.5
@@ -113,9 +380,7 @@ def test_native_quote_reconciliation_reports_quote_mark_and_identity_drift() -> 
 
 def test_native_quote_reconciliation_ignores_legacy_derived_analytics() -> None:
     legacy, native = _documents()
-    legacy["snapshot"]["rows"][0].update(
-        {"iv": 0.99, "delta": -0.9, "gamma": 9.0, "vega": 8.0, "theta": 7.0}
-    )
+    legacy["snapshot"]["rows"][0].update({"iv": 0.99, "delta": -0.9, "gamma": 9.0, "vega": 8.0, "theta": 7.0})
 
     assert compare_snapshot_documents(legacy, native) == []
 
@@ -232,7 +497,6 @@ def test_native_quote_reconciliation_reports_rejected_recording_lineage(
     ]
 
 
-
 def test_migration_receipt_verification_batches_queries_and_preserves_exact_checks() -> None:
     conn = duckdb.connect(":memory:")
     conn.execute("CREATE SCHEMA medallion_audit")
@@ -297,8 +561,17 @@ def test_migration_receipt_verification_batches_queries_and_preserves_exact_chec
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MIGRATED')
             """,
             [
-                event_id, envelope_hash, source_batch_key, fingerprint, source_job,
-                recorded_at, index, committed_at, target_batch_key, fingerprint, target_job,
+                event_id,
+                envelope_hash,
+                source_batch_key,
+                fingerprint,
+                source_job,
+                recorded_at,
+                index,
+                committed_at,
+                target_batch_key,
+                fingerprint,
+                target_job,
             ],
         )
         conn.execute(
@@ -312,8 +585,13 @@ def test_migration_receipt_verification_batches_queries_and_preserves_exact_chec
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live_provider')
             """,
             [
-                event_id, envelope_hash, target_payload, f'{{"event":"{event_id}"}}',
-                target_batch_key, target_job, reconciliation.LEGACY_SOURCE,
+                event_id,
+                envelope_hash,
+                target_payload,
+                f'{{"event":"{event_id}"}}',
+                target_batch_key,
+                target_job,
+                reconciliation.LEGACY_SOURCE,
                 reconciliation.LEGACY_FORMAT,
             ],
         )
@@ -354,7 +632,6 @@ def test_migration_receipt_verification_batches_queries_and_preserves_exact_chec
             "reason": "OPTION_STREAM_OWNER_MIGRATION_TARGET_MISMATCH",
         }
     ]
-
 
 
 def test_native_recording_verifier_uses_preloaded_event_row_without_query() -> None:
@@ -399,7 +676,6 @@ def test_native_recording_verifier_uses_preloaded_event_row_without_query() -> N
         raise AssertionError("invalid preloaded envelope must be rejected")
 
 
-
 def test_native_quote_reconciliation_rejects_ambiguous_event_ids() -> None:
     class ScanConnection:
         def __init__(self, rows: list[tuple[Any, ...]]) -> None:
@@ -411,9 +687,7 @@ def test_native_quote_reconciliation_rejects_ambiguous_event_ids() -> None:
         def fetchall(self) -> list[tuple[Any, ...]]:
             return self.rows
 
-    payload = json.dumps(
-        {"source_label": "kite_live_option_chain:session-001"}
-    ).encode()
+    payload = json.dumps({"source_label": "kite_live_option_chain:session-001"}).encode()
     common: tuple[Any, ...] = (
         "event-duplicate",
         "envelope-one",

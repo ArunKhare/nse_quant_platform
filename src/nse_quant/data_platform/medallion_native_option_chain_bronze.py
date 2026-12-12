@@ -54,6 +54,11 @@ def _job_history(conn: Any, job_id: str) -> list[tuple[Any, ...]]:
     ).fetchall()
 
 
+def _segment_cache_key(session_id: str, batch_key: str) -> tuple[str, str]:
+    """Scope cached segment validation to its session as well as batch key."""
+    return session_id, batch_key
+
+
 def _verify_job(conn: Any, job_id: str, *, command: str, parent_job_id: str | None) -> tuple[Any, ...]:
     rows = conn.execute(
         """
@@ -93,9 +98,22 @@ def _read_migrated_sidecar_recording(
 ) -> tuple[str, bytes]:
     """Verify a legacy sidecar import using its immutable migration receipt."""
     (
-        event_id, stored_envelope_hash, ingest_sequence, source, session_id,
-        source_record_id, received_at, recorded_at, exchange_ts, payload_value,
-        payload_hash, payload_format, origin_kind, envelope_json, batch_key, job_id,
+        event_id,
+        stored_envelope_hash,
+        ingest_sequence,
+        source,
+        session_id,
+        source_record_id,
+        received_at,
+        recorded_at,
+        exchange_ts,
+        payload_value,
+        payload_hash,
+        payload_format,
+        origin_kind,
+        envelope_json,
+        batch_key,
+        job_id,
     ) = row
     if (
         source != "native_option_chain_snapshot_artifact"
@@ -129,8 +147,7 @@ def _read_migrated_sidecar_recording(
         or _aware(received_at) != _aware(datetime.fromisoformat(str(envelope["received_at"])))
         or (
             exchange_ts is not None
-            and _aware(exchange_ts)
-            != _aware(datetime.fromisoformat(str(envelope["exchange_ts"])))
+            and _aware(exchange_ts) != _aware(datetime.fromisoformat(str(envelope["exchange_ts"])))
         )
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_ENVELOPE_CLOCK_MISMATCH")
@@ -143,7 +160,8 @@ def _read_migrated_sidecar_recording(
         or envelope.get("payload_hash") != payload_hash
         or envelope.get("payload_format") != payload_format
         or envelope.get("origin_kind") != origin_kind
-        or envelope.get("instrument_ref") not in (
+        or envelope.get("instrument_ref")
+        not in (
             None,
             f"{snapshot['underlying']}:{snapshot['expiry']}",
         )
@@ -186,9 +204,7 @@ def _read_migrated_sidecar_recording(
         command="migration.native_iv30_bronze@1",
         parent_job_id=None,
     )
-    expected_migration_config = _sha(
-        _canonical([source_database_sha256, fingerprint, source_batch_fingerprint])
-    )
+    expected_migration_config = _sha(_canonical([source_database_sha256, fingerprint, source_batch_fingerprint]))
     if (
         status != "MIGRATED"
         or receipt_batch_key != batch_key
@@ -413,7 +429,10 @@ def _read_recording_bytes_unchecked(
     if parent[4] != "sha256:" + plan_hash:
         raise NativeBronzeRejected("NATIVE_BRONZE_SESSION_PLAN_PIN_MISMATCH")
 
-    segment_entry = segments.get(batch_key)
+    # Cache keys include both session and batch. A malformed row that points
+    # across sessions must never reuse another session's verified segment.
+    segment_cache_key = _segment_cache_key(session_id, batch_key)
+    segment_entry = segments.get(segment_cache_key)
     if segment_entry is None:
         cache_stats["segment_cache_misses"] += 1
     else:
@@ -513,9 +532,9 @@ def _read_recording_bytes_unchecked(
                 "child_running_at": _aware(child_history[1][2]),
                 "child_succeeded_at": _aware(child_history[2][2]),
             }
-            segments[batch_key] = segment_entry
+            segments[segment_cache_key] = segment_entry
         except NativeBronzeRejected as exc:
-            segments[batch_key] = {"error": str(exc)}
+            segments[segment_cache_key] = {"error": str(exc)}
             raise
 
     child = segment_entry["child"]
@@ -672,9 +691,7 @@ def read_option_chain_snapshot_bronze_owner(
     )
 
 
-def latest_snapshot_cohort_pins_owner(
-    conn: Any, *, underlying: str, session_day: date
-) -> dict[str, Any] | None:
+def latest_snapshot_cohort_pins_owner(conn: Any, *, underlying: str, session_day: date) -> dict[str, Any] | None:
     """Return exact owner-verified pins for the newest complete timestamp cohort.
 
     Only snapshots already committed through a closed, audited capture session
@@ -741,11 +758,7 @@ def latest_snapshot_cohort_pins_owner(
         expiry = snapshot.get("expiry")
         source_label = document.get("source_label")
         market_open = snapshot.get("is_market_open")
-        if (
-            not isinstance(expiry, str)
-            or not isinstance(source_label, str)
-            or type(market_open) is not bool
-        ):
+        if not isinstance(expiry, str) or not isinstance(source_label, str) or type(market_open) is not bool:
             raise NativeBronzeRejected("NATIVE_BRONZE_COHORT_SOURCE_IDENTITY_INVALID")
         fingerprint, retained = _read_recording_bytes_unchecked(
             conn,

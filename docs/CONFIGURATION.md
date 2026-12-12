@@ -33,6 +33,14 @@ resource controls are nested under `MEDALLION__RECONCILIATION__*`, including
 `DUCKDB_THREADS`, `DUCKDB_MEMORY_LIMIT`, `PROGRESS_INTERVAL` and
 `RECEIPT_BATCH_SIZE`. The receipt batch size bounds the set-based receipt and
 target-event verification query fan-out; it does not change parity semantics.
+- Native quote reconciliation builds a temporary, verified snapshot of the
+  unified owner database before scanning. Snapshot files are run-scoped under
+  `.medallion-reconciliation-snapshots` beside the owner database, one
+  reconciliation may run at a time, and managed abandoned runs are cleaned
+  before starting. The snapshot preflights free space at four times the source
+  database plus WAL size and fails closed when that space is unavailable.
+  Snapshot retention and storage behavior are lifecycle invariants, not extra
+  tuning settings.
 - Secrets must be excluded from logs, effective-configuration fingerprints and durable evidence payloads.
 - Critical missing or invalid settings fail at startup. Optional capabilities remain disabled unless explicitly enabled; the native-surface Quack endpoint requires an explicit deployment opt-in and its local authentication token.
 - Configuration identity must be attached to durable evidence when settings affect ingestion, analytics, publication or decisions.
@@ -133,6 +141,26 @@ read/checksum/parse/validation workers. It defaults to 2 and accepts integers
 from 1 through 8. Workers prepare immutable segment payloads only; ordered
 Bronze persistence remains serialized through the single Medallion owner/writer.
 
+## Historical candle acquisition
+
+`market_data.historical.enabled` gates the explicit backfill command and defaults
+to `false`. When enabled, `scripts/acquire_historical_candles.py` uses a
+historical-only thread pool. `workers` (1–8), `max_in_flight_segments` (1–16),
+and `queue_capacity` (1–64) bound concurrent work; validation requires the
+in-flight limit to fit both queue capacity and twice the worker count. `retries`
+(0–10) controls per-partition retry attempts, `partition_days` (1–2000) defines
+deterministic non-overlapping date windows, and `max_candles_per_segment`
+(1–500000) limits returned record count per worker task. A completed partition
+is atomically recorded in the JSON checkpoint after its sealed capture journal
+is durable. Re-running with the same checkpoint skips completed partitions.
+
+These are thread and returned-record bounds, not OS-enforced CPU or memory
+quotas. Historical API calls use the provider's existing limiter/pacer. The
+current Kite limiter is process-local and has no live-priority scheduling, so
+this command does not establish shared provider-quota isolation from
+`kite_stream`. The current Bronze/Silver candle codec supports Kite only; other
+registry adapters cannot yet be persisted by this coordinator.
+
 ## Removed stale configuration
 
 The following YAML entries were not connected to typed runtime settings and
@@ -207,3 +235,17 @@ tracked in [PRODUCTION_OPT_IN_READINESS_REGISTER.md](PRODUCTION_OPT_IN_READINESS
 Do not infer readiness from a YAML value or a passing unit test. The register
 is an evidence index; this configuration document remains authoritative for
 the settings wiring contract.
+
+## Offline Medallion reconciliation workers
+
+`medallion.reconciliation.workers` defaults to `1`; increase it only for an
+explicit parity and benchmark run. The CLI `--workers` flag overrides the
+setting, and `MEDALLION__RECONCILIATION__WORKERS` is the environment override.
+The configured `duckdb_threads` and `duckdb_memory_limit` are total budgets:
+threads are divided evenly (floor, with at least one per worker), and memory is
+divided evenly in MB. Validation rejects workers that exceed the total thread
+budget or leave less than 256 MB per worker. Each worker opens a separate
+read-only connection to the same verified snapshot. `--verify-worker-parity`
+runs one-worker and configured-worker scans against that exact snapshot and
+compares evidence hashes. Its peak-memory diagnostic covers Python allocations;
+it does not measure native DuckDB allocations or establish a performance gain.

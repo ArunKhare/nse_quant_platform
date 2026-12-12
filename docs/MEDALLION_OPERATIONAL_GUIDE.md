@@ -115,6 +115,28 @@ unaudited capture sessions are not ingested. This owner currently performs
 Bronze intake only; it does not imply Silver/Gold readiness, publication,
 decision eligibility or production cutover.
 
+### Run option-stream/native quote reconciliation
+
+The reconciliation command takes a consistent, temporary snapshot of the
+unified owner before reading its Bronze, migration receipt and audit lineage.
+It uses DuckDB's logical database export/import path and verifies required
+schemas, table and column catalogs, base-table row counts, source identity and
+the snapshot file hash. It never copies the live database file directly.
+
+If the owner is running, reconciliation fails fast on its OS-level owner lock.
+Stop the owner before starting the command. When stderr reports
+`RECONCILIATION_OWNER_SNAPSHOT_READY`, the owner may be restarted: all later
+owner reads use the immutable, read-only snapshot. A separate reconciliation
+lock prevents another run from deleting or replacing that snapshot. Temporary
+exports and snapshots live under
+`<medallion database directory>/.medallion-reconciliation-snapshots`; the run
+removes its files on completion and cleans managed abandoned runs on the next
+start. If cleanup, integrity, schema, identity or storage checks fail, the
+reconciliation does not produce a passing result.
+
+DuckDB 2.0 export/import does not preserve triggers. The snapshot builder
+checks for persistent triggers and refuses to proceed if any are present.
+
 ### Owner cycle performance diagnostics
 
 The continuous owner measures the elapsed time of its major sequential stages:
@@ -264,6 +286,37 @@ regimes and RV projections; these are not canonical current Gold inputs.
 - The presence of files or matching row counts is inventory evidence only;
   it does not prove semantic parity, decision eligibility or retirement
   authorization.
+
+### Historical acquisition recovery and migration retirement
+
+Historical candle acquisition is an explicit, opt-in command controlled by
+`market_data.historical.enabled`; it is not started by the Medallion owner or
+the live stream. It writes sealed journals and a JSON completion checkpoint,
+then the ordinary Medallion owner imports those journals into Bronze. The
+checkpoint is advanced only after a partition journal is cleanly sealed. A
+crash before that point leaves the partition eligible for retry; failed
+attempt journals are retained and a retry uses a distinct attempt session ID.
+Review unsealed sessions and preserve their audit files during recovery.
+
+Do not retire legacy migration utilities until this one-time gate is accepted:
+
+1. Inventory every required source lineage and record its source identity,
+   date/token scope and owning migration utility.
+2. Import each required lineage through its authorized writer and retain the
+   source manifest, run/audit IDs, hashes and per-partition reconciliation
+   evidence in durable storage.
+3. Reconcile source and target identities and payloads, and replay applicable
+   Silver/Gold outputs for parity; document explicit exclusions.
+4. Verify backup/restore and a tested rollback path, then record named
+   acceptance of coverage, downstream consumers and retention.
+5. Only after acceptance, inventory runtime references again and propose
+   removal separately. Keep all migration scripts available until then.
+
+The historical acquisition checkpoint is operational resume state, not the
+authoritative migration acceptance evidence. Historical acquisition currently
+has no generic provider Bronze codec, shared live-priority quota arbiter, or
+OS-level CPU/memory quotas; do not claim those guarantees from the worker
+settings.
 
 ### Related architecture and migration references
 
