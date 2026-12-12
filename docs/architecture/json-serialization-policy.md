@@ -39,3 +39,58 @@ tests.
    fixtures before changing the implementation.
 4. Use orjson serialization for new hot paths only when datetime, numeric,
    Unicode and key semantics are explicitly part of the format contract.
+
+
+## Platform standard and incremental adoption
+
+For new production Python code, `nse_quant.data_platform.json_codec` is the
+platform JSON interface. Do not introduce direct stdlib JSON calls in new
+production boundaries unless the boundary explicitly requires stdlib-specific
+semantics and records that exception. Tests may use the stdlib encoder as an
+independent compatibility oracle.
+
+Existing code is migrated one boundary at a time. A migration must classify
+the payload before selecting an API:
+
+| Payload boundary | Standard API | Migration constraint |
+| --- | --- | --- |
+| UTF-8 JSON text/bytes input | `loads` | Preserve accepted input types and decode-error handling. |
+| New UTF-8 text output | `dumps_str` | Confirm string-key, datetime, float and Unicode behavior. |
+| New byte-oriented IPC/stream/BLOB output | `dumps_bytes` | Define the byte format before persisting or hashing it. |
+| Existing SHA-256 identity/canonical payload | `canonical_hash_bytes` | Preserve the exact historical options and bytes; do not substitute orjson. |
+| Existing serializer with `default=str`, custom separators, indentation, or non-string keys | No automatic substitution | Add an explicit codec capability only after compatibility requirements are specified and tested. |
+
+### Migration sequence
+
+1. **Shared contract:** keep codec behavior and exact canonical-hash tests as
+   the compatibility foundation.
+2. **Operational control-file boundary:** migrate small state files whose
+   schema is JSON objects and whose readers tolerate compact JSON. The kill
+   switch is the first migrated boundary; malformed and non-object documents
+   continue to fail closed.
+3. **Operational snapshot and status files:** migrate only after explicitly
+   specifying datetime conversion, fallback handling and reader compatibility.
+4. **Persistence repositories and feature stores:** classify each VARCHAR/BLOB
+   column and historical row contract; add round-trip fixtures before changing
+   writers or readers.
+5. **Capture journals, Bronze envelopes, manifests and migration receipts:**
+   preserve exact payload bytes, digest inputs, format versions and lineage
+   identifiers. These are not eligible for mechanical replacement.
+6. **Research, reporting and scripts:** migrate lower-risk transient/reporting
+   boundaries after production contracts are covered.
+
+Each boundary change should include focused tests for semantic round-trip,
+legacy-read compatibility, malformed input behavior and (where persisted)
+byte/digest parity. Record the boundary and any deferred compatibility issue
+in this policy. Keep the stdlib import in a module only when a remaining call
+in that module still needs its exact semantics; do not remove it merely to
+make imports look uniform.
+
+### Current adoption status
+
+- Shared codec and hash-compatibility tests: established.
+- Kill-switch state file: migrated to `loads`/`dumps_str`; malformed and
+  non-object documents retain fail-closed behavior.
+- Live snapshot, PaperLoop status, capture journal, persistence repositories,
+  feature store, replay files, provider migration and report/script boundaries:
+  not yet migrated; each requires its own compatibility review.
