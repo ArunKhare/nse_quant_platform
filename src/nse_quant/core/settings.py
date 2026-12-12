@@ -8,7 +8,7 @@ from datetime import date as Date
 from datetime import time
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import yaml
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -349,7 +349,7 @@ class KiteAcquisitionSettings(StrictSettingsModel):
                 raise ValueError("kite historical request interval must be numeric") from exc
         if type(value) not in (int, float):
             raise ValueError("kite historical request interval must be numeric")
-        return float(value)
+        return float(cast(str | int | float, value))
 
     @field_validator(
         "historical_1m_chunk_days",
