@@ -29,11 +29,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
-from nse_quant.data_platform.live_option_stream_bronze import (
-    build_live_option_stream_capture_rows,
-    preserve_live_option_stream_snapshots,
-    resolve_code_revision,
-)
+from nse_quant.data_platform.live_option_stream_bronze import resolve_code_revision
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
@@ -625,10 +621,6 @@ def main() -> int:
     market_state_root = data_root / "market_state"
     medallion_capture_enabled = settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
     medallion_code_revision: str | None = None
-    medallion_status: dict[str, Any] = {
-        "status": "PENDING" if medallion_capture_enabled else "DISABLED",
-        "decision_eligibility_asserted": False,
-    }
     native_medallion_status: dict[str, Any] = {
         "status": "PENDING" if medallion_capture_enabled else "DISABLED",
         "decision_eligibility_asserted": False,
@@ -773,11 +765,8 @@ def main() -> int:
             }
             print("Provider daily candle capture unavailable:", type(exc).__name__)
 
-    pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
     native_journaled_count = 0
-    next_bronze_capture = 0.0
-    next_bronze_retry = 0.0
     next_native_capture = 0.0
     next_native_retry = 0.0
     quack_uri: str | None = None
@@ -1269,25 +1258,6 @@ def main() -> int:
             if (
                 medallion_capture_enabled
                 and medallion_code_revision is not None
-                and pending_bronze_capture is None
-                and monotonic_now >= next_bronze_capture
-            ):
-                bronze_groups = build_live_option_stream_capture_rows(
-                    snapshots=snapshots,
-                    ticks=current,
-                )
-                if bronze_groups:
-                    pending_bronze_capture = (capture_ts, bronze_groups)
-                else:
-                    medallion_status = {
-                        "status": "NO_OPTION_STREAM_ROWS",
-                        "source_ts": capture_ts.isoformat(),
-                        "decision_eligibility_asserted": False,
-                    }
-                    next_bronze_capture = monotonic_now + 30
-            if (
-                medallion_capture_enabled
-                and medallion_code_revision is not None
                 and pending_native_capture is None
                 and monotonic_now >= next_native_capture
             ):
@@ -1362,53 +1332,6 @@ def main() -> int:
                         f"{type(exc).__name__}: {exc}"
                     )
 
-            if pending_bronze_capture is not None and monotonic_now >= next_bronze_retry:
-                pending_ts, pending_groups = pending_bronze_capture
-                try:
-                    bronze_receipts = preserve_live_option_stream_snapshots(
-                        settings,
-                        underlying=provider.underlying,
-                        snapshot_ts=pending_ts,
-                        run_id=run_id,
-                        snapshots=pending_groups,
-                        actor_id="kite_stream",
-                        code_revision=medallion_code_revision or "",
-                    )
-                    medallion_status = {
-                        "status": "RECORDED",
-                        "source_ts": pending_ts.isoformat(),
-                        "recordings": bronze_receipts,
-                        "decision_eligibility_asserted": False,
-                    }
-                    pending_bronze_capture = None
-                    next_bronze_capture = monotonic_now + 30
-                    next_bronze_retry = 0.0
-                except (duckdb.IOException, OSError) as exc:
-                    medallion_status = {
-                        "status": "RETRY_PENDING",
-                        "source_ts": pending_ts.isoformat(),
-                        "reason": f"{type(exc).__name__}: {exc}",
-                        "decision_eligibility_asserted": False,
-                    }
-                    next_bronze_retry = monotonic_now + 1.0
-                    print(
-                        "Live option-stream Bronze is temporarily unavailable; retaining this capture: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-                except Exception as exc:
-                    pending_bronze_capture = None
-                    next_bronze_capture = monotonic_now + 30
-                    medallion_status = {
-                        "status": "REJECTED",
-                        "source_ts": pending_ts.isoformat(),
-                        "reason": f"{type(exc).__name__}: {exc}",
-                        "decision_eligibility_asserted": False,
-                    }
-                    print(
-                        "Live option-stream Bronze rejected this capture; the operational stream continues: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-
             atomic_write(
                 status_path,
                 {
@@ -1418,7 +1341,6 @@ def main() -> int:
                     "ticks": len(current),
                     "expiries": len(snapshots),
                     "completed_spot_candles": len(completed),
-                    "medallion_option_stream": medallion_status,
                     "medallion_native_option_chain": native_medallion_status,
                     "provider_candles_1m": historical_candle_capture_status,
                     "provider_candles_1d": historical_daily_candle_capture_status,
@@ -1464,7 +1386,6 @@ def main() -> int:
                     )
                     payload["history_manifest"] = history_manifest
                     payload["medallion"] = {
-                        "option_stream": medallion_status,
                         "native_option_chain": native_medallion_status,
                         "provider_candles_1m": historical_candle_capture_status,
                         "provider_candles_1d": historical_daily_candle_capture_status,
