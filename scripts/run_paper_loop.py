@@ -189,6 +189,17 @@ def capture_chain_snapshots(
     return len(snapshots)
 
 
+def _reject_legacy_replay_mode(replay_file: str | None) -> None:
+    """Keep legacy persisted-chain replay out of the supported PaperLoop runtime."""
+    if replay_file:
+        raise RuntimeError(
+            "legacy_persisted_chain_replay_quarantined: replay currently reads "
+            "legacy option_stream/market_data tables and invokes legacy analytics; "
+            "use only receipt-confirmed Medallion Gold context until a "
+            "Medallion-native replay consumer is implemented"
+        )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the NSE Quant paper loop")
     parser.add_argument(
@@ -268,6 +279,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    _reject_legacy_replay_mode(args.replay_file)
     settings = get_settings(args.config)
 
     if args.allow_out_of_hours:
