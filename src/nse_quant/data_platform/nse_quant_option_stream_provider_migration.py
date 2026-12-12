@@ -152,6 +152,26 @@ def _source_columns(source: duckdb.DuckDBPyConnection) -> set[str]:
     return {str(row[1]) for row in rows}
 
 
+def _target_event_map(
+    target: duckdb.DuckDBPyConnection,
+    capture_event_ids: list[str],
+) -> dict[tuple[str, str], tuple[Any, ...]]:
+    if not capture_event_ids:
+        return {}
+    rows = target.execute(
+        """
+        SELECT e.capture_event_id, e.envelope_hash, e.payload, e.envelope_json,
+               e.first_batch_key, e.first_job_id, b.batch_fingerprint,
+               count(*) OVER (PARTITION BY e.capture_event_id) AS variant_count
+        FROM bronze.event_variants e
+        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
+        WHERE e.capture_event_id IN (SELECT unnest(?))
+        """,
+        [capture_event_ids],
+    ).fetchall()
+    return {(str(row[0]), str(row[1])): tuple(row[2:]) for row in rows}
+
+
 def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], str]:
     (
         run_id, snapshot_ts, underlying, expiry, strike, option_type,
@@ -429,49 +449,73 @@ def migrate_source(
         while rows := cursor.fetchmany(batch_size):
             candidates: list[tuple[BronzeEvent, dict[str, Any], str]] = []
             for row in rows:
-                event, projection, source_payload_hash = _row_to_event(row)
-                receipt = target.execute(
-                    """
-                    SELECT source_payload_hash, source_capture_event_id, source_envelope_hash
-                    FROM medallion_audit.nse_quant_option_stream_provider_migrations
-                    WHERE source_row_key = ?
-                    """,
-                    [projection["source_row_key"]],
-                ).fetchone()
-                if receipt is not None:
-                    if receipt != (source_payload_hash, event.capture_event_id, event.envelope_hash):
-                        raise ValueError("OPTION_STREAM_PROVIDER_EXISTING_RECEIPT_MISMATCH")
-                    target_row = target.execute(
-                        """
-                        SELECT payload, envelope_json FROM bronze.event_variants
-                        WHERE capture_event_id=? AND envelope_hash=? LIMIT 2
-                        """,
-                        [event.capture_event_id, event.envelope_hash],
-                    ).fetchall()
-                    if len(target_row) != 1 or bytes(target_row[0][0]) != event.payload or target_row[0][1] != event.envelope_json:
-                        raise ValueError("OPTION_STREAM_PROVIDER_TARGET_REPLAY_MISMATCH")
-                    result["already_receipted"] += 1
+                candidates.append(_row_to_event(row))
+
+            source_row_keys = [item[1]["source_row_key"] for item in candidates]
+            existing_receipts = target.execute(
+                """
+                SELECT source_row_key, source_payload_hash, source_capture_event_id,
+                       source_envelope_hash
+                FROM medallion_audit.nse_quant_option_stream_provider_migrations
+                WHERE source_row_key IN (SELECT unnest(?))
+                """,
+                [source_row_keys],
+            ).fetchall()
+            receipt_map = {
+                str(row[0]): (str(row[1]), str(row[2]), str(row[3]))
+                for row in existing_receipts
+            }
+            existing_capture_ids = sorted({value[1] for value in receipt_map.values()})
+            existing_target_events = _target_event_map(target, existing_capture_ids)
+
+            pending: list[tuple[BronzeEvent, dict[str, Any], str]] = []
+            for event, projection, source_payload_hash in candidates:
+                existing_receipt = receipt_map.get(projection["source_row_key"])
+                if existing_receipt is None:
+                    pending.append((event, projection, source_payload_hash))
                     continue
-                candidates.append((event, projection, source_payload_hash))
-            if not candidates:
+                if existing_receipt != (
+                    source_payload_hash,
+                    event.capture_event_id,
+                    event.envelope_hash,
+                ):
+                    raise ValueError("OPTION_STREAM_PROVIDER_EXISTING_RECEIPT_MISMATCH")
+                target_row = existing_target_events.get((event.capture_event_id, event.envelope_hash))
+                if (
+                    target_row is None
+                    or bytes(target_row[0]) != event.payload
+                    or target_row[1] != event.envelope_json
+                ):
+                    raise ValueError("OPTION_STREAM_PROVIDER_TARGET_REPLAY_MISMATCH")
+                result["already_receipted"] += 1
+
+            if not pending:
                 continue
-            events = tuple(item[0] for item in candidates)
+
+            events = tuple(item[0] for item in pending)
             artifact = _canonical({
                 "source": "nse_quant.main.option_stream",
                 "underlying": underlying,
                 "start_date": start_date.isoformat(),
                 "end_date": end_date.isoformat(),
-                "source_row_keys": [item[1]["source_row_key"] for item in candidates],
-                "source_payload_hashes": [item[2] for item in candidates],
+                "source_row_keys": [item[1]["source_row_key"] for item in pending],
+                "source_payload_hashes": [item[2] for item in pending],
             })
             batch_key = _sha(_canonical([
-                COMMAND, underlying, start_date.isoformat(), end_date.isoformat(),
-                [item[1]["source_row_key"] for item in candidates],
+                COMMAND,
+                underlying,
+                start_date.isoformat(),
+                end_date.isoformat(),
+                [item[1]["source_row_key"] for item in pending],
             ]))
-            scope_hash = _sha(_canonical([batch_key, [e.capture_event_id for e in events]]))
+            scope_hash = _sha(_canonical([batch_key, [event.capture_event_id for event in events]]))
             config_hash = _sha(_canonical([
-                PAYLOAD_FORMAT, sorted(REQUIRED_SOURCE_COLUMNS), underlying,
-                start_date.isoformat(), end_date.isoformat(), batch_size,
+                PAYLOAD_FORMAT,
+                sorted(REQUIRED_SOURCE_COLUMNS),
+                underlying,
+                start_date.isoformat(),
+                end_date.isoformat(),
+                batch_size,
             ]))
             job_id = ledger.plan_job(
                 command_name=COMMAND,
@@ -482,38 +526,89 @@ def migrate_source(
             )
             with ledger.execution(job_id):
                 store.append_batch(
-                    events, batch_key=batch_key, input_artifact=artifact,
-                    job_id=job_id, max_events=batch_size,
+                    events,
+                    batch_key=batch_key,
+                    input_artifact=artifact,
+                    job_id=job_id,
+                    max_events=batch_size,
                 )
-                for event, projection, source_payload_hash in candidates:
-                    target_rows = target.execute(
-                        """
-                        SELECT e.payload, e.envelope_json, e.first_batch_key, e.first_job_id,
-                               b.batch_fingerprint,
-                               (SELECT count(*) FROM bronze.event_variants v
-                                WHERE v.capture_event_id=e.capture_event_id)
-                        FROM bronze.event_variants e
-                        JOIN bronze.ingest_batches b ON b.batch_key=e.first_batch_key
-                        WHERE e.capture_event_id=? AND e.envelope_hash=? LIMIT 2
-                        """,
-                        [event.capture_event_id, event.envelope_hash],
-                    ).fetchall()
-                    if len(target_rows) != 1 or bytes(target_rows[0][0]) != event.payload or target_rows[0][1] != event.envelope_json:
+                target_events = _target_event_map(
+                    target,
+                    [event.capture_event_id for event in events],
+                )
+                recorded_at = datetime.now(UTC)
+                projection_rows: list[tuple[Any, ...]] = []
+                audit_rows: list[tuple[Any, ...]] = []
+                for event, projection, source_payload_hash in pending:
+                    target_row = target_events.get((event.capture_event_id, event.envelope_hash))
+                    if (
+                        target_row is None
+                        or bytes(target_row[0]) != event.payload
+                        or target_row[1] != event.envelope_json
+                    ):
                         raise ValueError("OPTION_STREAM_PROVIDER_TARGET_EVENT_MISSING_OR_MISMATCHED")
-                    _, _, first_batch_key, first_job_id, target_fingerprint, variant_count = target_rows[0]
-                    status = "CONFLICTED" if int(variant_count) > 1 else (
-                        "MIGRATED" if first_job_id == job_id else "EXACT_RETRY"
-                    )
-                    if status == "CONFLICTED":
+                    first_batch_key, first_job_id, target_fingerprint, variant_count = target_row[2:]
+                    if int(variant_count) > 1:
                         result["bronze_conflicted"] += 1
                         continue
+                    status = "MIGRATED" if first_job_id == job_id else "EXACT_RETRY"
                     if status == "MIGRATED":
                         result["bronze_migrated"] += 1
                     else:
                         result["bronze_exact_retries"] += 1
+                    projection_rows.append((
+                        projection["source_row_key"],
+                        projection["capture_event_id"],
+                        projection["envelope_hash"],
+                        projection["source"],
+                        projection["payload_hash"],
+                        projection["payload_format"],
+                        projection["schema_version"],
+                        projection["run_id"],
+                        projection["snapshot_ts"],
+                        projection["received_at"],
+                        projection["received_at_basis"],
+                        projection["exchange_ts"],
+                        projection["underlying"],
+                        projection["expiry"],
+                        projection["strike"],
+                        projection["option_type"],
+                        projection["tradingsymbol"],
+                        projection["instrument_token"],
+                        projection["lot_size"],
+                        projection["spot"],
+                        projection["ltp"],
+                        projection["bid"],
+                        projection["ask"],
+                        projection["volume"],
+                        projection["oi"],
+                        projection["provider_payload_json"],
+                        projection["provider_payload_hash"],
+                        first_batch_key,
+                        first_job_id,
+                        recorded_at,
+                    ))
+                    audit_rows.append((
+                        projection["source_row_key"],
+                        source_payload_hash,
+                        event.capture_event_id,
+                        event.envelope_hash,
+                        projection["run_id"],
+                        projection["snapshot_ts"],
+                        projection["underlying"],
+                        projection["instrument_token"],
+                        first_batch_key,
+                        target_fingerprint,
+                        first_job_id,
+                        job_id,
+                        status,
+                        recorded_at,
+                    ))
+
+                if projection_rows:
                     target.execute("BEGIN TRANSACTION")
                     try:
-                        target.execute(
+                        target.executemany(
                             """
                             INSERT INTO bronze.option_stream_provider_observations (
                                 source_row_key,capture_event_id,envelope_hash,source,payload_hash,
@@ -525,21 +620,9 @@ def migrate_source(
                             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             ON CONFLICT (source_row_key) DO NOTHING
                             """,
-                            [
-                                projection["source_row_key"], projection["capture_event_id"],
-                                projection["envelope_hash"], projection["source"], projection["payload_hash"],
-                                projection["payload_format"], projection["schema_version"], projection["run_id"],
-                                projection["snapshot_ts"], projection["received_at"],
-                                projection["received_at_basis"], projection["exchange_ts"],
-                                projection["underlying"],
-                                projection["expiry"], projection["strike"], projection["option_type"],
-                                projection["tradingsymbol"], projection["instrument_token"], projection["lot_size"],
-                                projection["spot"], projection["ltp"], projection["bid"], projection["ask"],
-                                projection["volume"], projection["oi"], projection["provider_payload_json"],
-                                projection["provider_payload_hash"], first_batch_key, first_job_id, datetime.now(UTC),
-                            ],
+                            projection_rows,
                         )
-                        target.execute(
+                        target.executemany(
                             """
                             INSERT INTO medallion_audit.nse_quant_option_stream_provider_migrations (
                                 source_row_key,source_payload_hash,source_capture_event_id,
@@ -548,12 +631,7 @@ def migrate_source(
                                 target_first_job_id,migration_job_id,status,migrated_at
                             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             """,
-                            [
-                                projection["source_row_key"], source_payload_hash, event.capture_event_id,
-                                event.envelope_hash, projection["run_id"], projection["snapshot_ts"],
-                                projection["underlying"], projection["instrument_token"], first_batch_key,
-                                target_fingerprint, first_job_id, job_id, status, datetime.now(UTC),
-                            ],
+                            audit_rows,
                         )
                         target.execute("COMMIT")
                     except BaseException:
