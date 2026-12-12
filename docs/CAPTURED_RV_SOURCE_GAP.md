@@ -233,3 +233,38 @@ producer must be inventoried and reconciled independently before the
 - `src/nse_quant/data_platform/medallion_har_rv_gold.py`
 - `scripts/migration/inventory_medallion_sources.py`
 - `tests/data_platform/test_medallion_source_inventory.py`
+
+
+## Migration completion — 2026-12-12
+
+**Current status:** the operator confirms that the replay-verified captured-RV
+market-state source records and their explicit absence dispositions have been
+migrated into the unified Medallion database, and that the source/target
+migration documentation has been updated. The earlier statements in this
+document that the Bronze import had not yet executed, that source-file and
+measurement receipts were still pending, or that the `captured_rv` family was
+still outstanding are historical pre-import status and are superseded by this
+completion record.
+
+The target contract remains unchanged: immutable market-state source JSON is
+preserved in Bronze, with typed source-file and capture-time measurement
+lineage in `bronze.captured_rv_source_files` and
+`bronze.captured_rv_measurements`. Explicit missing values remain absence
+records, never synthetic zeroes. The captured measurement is the local
+capture-time `spot.latest_feature.rv_1m_30` value with its original method,
+clocks and source-file identity; it is not a provider-supplied RV observation
+and is not a replacement for canonical RV recalculation in Medallion Gold.
+
+The one-off importer `scripts/migration/migrate_captured_rv_market_state_to_bronze.py`
+and its migration-only test were retired after the operator-confirmed
+migration. The owner-side one-off import method was removed as well. The
+resulting Bronze tables, event variants, input-artifact manifest and audit
+receipts remain in the unified database; no target data was deleted. The
+read-only `inspect_captured_rv_lineage.py` audit utility and source replay /
+recovery audit scripts remain available for evidence review.
+
+This closes the historical captured-RV Bronze migration task only. It does
+not assert that HAR-RV Gold policy, current candle-derived RV, feature
+publication, decision eligibility, PaperLoop consumption or operational
+acceptance are complete. `decision_eligibility_asserted=false` remains
+invariant. No live order execution is authorized.
