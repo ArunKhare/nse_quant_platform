@@ -198,14 +198,51 @@ def read_recording_bytes(
         row = rows[0][2:]
         raw = bytes(row[6])
         document = replay_snapshot(raw, expected_snapshot_id=snapshot_id)
-        event = BronzeEvent(SOURCE, scope, SOURCE, row[3], raw, CODEC_VERSION, row[9])
+        try:
+            envelope = json.loads(row[10])
+            envelope_received_at = datetime.fromisoformat(envelope["received_at"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise Rejected("NATIVE_SNAPSHOT_ENVELOPE_MISMATCH") from exc
+        expected_event_id = sha(canonical([SOURCE, scope, SOURCE]))
         if (
             document["source_label"] != source_label
             or row[:3] != (SOURCE, scope, SOURCE)
             or row[5] is not None
-            or row[7:12] != (snapshot_id, CODEC_VERSION, row[9], event.envelope_json, scope)
-            or event.capture_event_id != capture_event_id
-            or event.envelope_hash != envelope_hash
+            or row[7:10] != (snapshot_id, CODEC_VERSION, row[9])
+            or row[11] != scope
+            or not isinstance(envelope, dict)
+            or set(envelope) != {
+                "envelope_version",
+                "source",
+                "capture_session_id",
+                "source_record_id",
+                "received_at",
+                "payload_hash",
+                "payload_format",
+                "origin_kind",
+                "exchange_ts",
+                "provider_event_id",
+                "instrument_ref",
+            }
+            or envelope != {
+                "envelope_version": 1,
+                "source": SOURCE,
+                "capture_session_id": scope,
+                "source_record_id": SOURCE,
+                "received_at": envelope.get("received_at"),
+                "payload_hash": snapshot_id,
+                "payload_format": CODEC_VERSION,
+                "origin_kind": row[9],
+                "exchange_ts": None,
+                "provider_event_id": None,
+                "instrument_ref": None,
+            }
+            or envelope_received_at.tzinfo is None
+            or envelope_received_at.utcoffset() is None
+            or envelope_received_at.astimezone(UTC) != row[3].astimezone(UTC)
+            or canonical(envelope).decode("utf-8") != row[10]
+            or sha(row[10].encode("utf-8")) != envelope_hash
+            or expected_event_id != capture_event_id
         ):
             raise Rejected("NATIVE_SNAPSHOT_ENVELOPE_MISMATCH")
         scoped = common.metadata(
