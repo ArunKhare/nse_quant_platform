@@ -29,6 +29,12 @@ Use these files for operational monitoring while the paper loop is running:
 - `logs/live_status.json`: latest candle-capture and loop-status heartbeat.
 - `market_data/latest_stream.json`: WebSocket connection, tick count, and expiry coverage.
 
+The `live_snapshot.json`, `live_status.json`, and `paper_loop_last_decision.json`
+text interfaces use the shared JSON codec. These existing operational artifacts
+retain stdlib `default=str` formatting (including datetime string representation)
+and their current compact/pretty layouts for compatibility. Their payload schemas
+and decision-eligibility semantics are unchanged.
+
 Do not query DuckDB directly while the scheduled paper loop holds the write lock.
 
 ### Redis process health (optional)
