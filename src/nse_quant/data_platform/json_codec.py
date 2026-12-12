@@ -61,6 +61,7 @@ def dumps_str_legacy(
     obj: Any,
     *,
     separators: tuple[str, str] | None = None,
+    indent: int | None = None,
 ) -> str:
     """Encode with stdlib default=str semantics for legacy text boundaries.
 
@@ -68,4 +69,4 @@ def dumps_str_legacy(
     representation or non-string-key coercion is already part of the contract.
     New interfaces should prefer dumps_str and typed, deliberate encoders.
     """
-    return json.dumps(obj, default=str, separators=separators)
+    return json.dumps(obj, default=str, separators=separators, indent=indent)
