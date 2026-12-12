@@ -1205,3 +1205,14 @@ eligibility or live order execution.
 The operator reported QA passed on the preceding head before this deletion
 tranche. The deletion tranche itself still requires local Ruff, mypy, full
 pytest and `git diff --check`; no test execution is claimed here.
+
+A separate one-off NIFTY provider-only historical Bronze import was executed
+on 2026-12-12 from `nse_quant.main.option_stream` into unified
+`medallion.duckdb` and its source/target identity and hash reconciliation
+was reported complete. This was not part of, and does not reverse, the
+enriched-producer retirement decision: it is compatibility/audit Bronze
+evidence only, not an active runtime path and not a Silver/Gold migration
+obligation. See `docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md`.
+For the next supported analytical validation, use
+`docs/NATIVE_OPTION_CHAIN_SILVER_VALIDATION.md`; do not normalize the
+enriched compatibility projection.
