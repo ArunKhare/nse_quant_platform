@@ -194,7 +194,7 @@ collapsed into one retirement target.
 | Legacy-compatible `DecisionLoop` mode | The non-replay `scripts/run_paper_loop.py` path uses `context_only_mode=True`, passes no market-data store, and supplies the receipt-confirmed context cache. In that mode the loop does not instantiate `FeatureStore`, `SpotFeatureService`, `FeatureAvailabilityChecker` or legacy evidence plugins. Replay/compatibility entry points still retain the legacy services. | Keep the supported non-replay runner on the context-only contract; validate receipt, exact pins, freshness, position-mark coverage and fail-closed behavior. Quarantine or replace compatibility runners before global legacy retirement |
 | Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are now explicit fail-closed quarantine stubs; they no longer import or instantiate `DuckDBStore` or construct a legacy `DecisionLoop` | Keep both entry points quarantined; inventory remaining direct `DuckDBStore()` callers and dashboard/operational readers before any store retirement |
 
-### 4.0.2 PaperLoop legacy replay quarantine — 2026-12-12
+### 4.0.3 PaperLoop legacy replay quarantine — 2026-12-12
 
 The supported PaperLoop runtime now rejects `--replay-file` before settings,
 store initialization or worker startup. The former isolated replay branch
