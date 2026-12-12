@@ -113,9 +113,11 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
         assert result["provider_candidate_rows"] == 1
         assert result["bronze_migrated"] == 1
         assert result["bronze_conflicted"] == 0
-        assert target.execute(
+        observation_count = target.execute(
             "SELECT count(*) FROM bronze.option_stream_provider_observations"
-        ).fetchone()[0] == 1
+        ).fetchone()
+        assert observation_count is not None
+        assert observation_count[0] == 1
         columns = {
             row[0]
             for row in target.execute(
@@ -128,24 +130,32 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
             ).fetchall()
         }
         assert not {"iv", "delta", "gamma", "vega", "theta", "quote_status"}.intersection(columns)
-        stored_payload = target.execute(
+        stored_payload_row = target.execute(
             "SELECT payload FROM bronze.event_variants"
-        ).fetchone()[0]
+        ).fetchone()
+        assert stored_payload_row is not None
+        stored_payload = stored_payload_row[0]
         decoded = json.loads(bytes(stored_payload))
         assert decoded["artifact_format"] == "legacy-option-stream-provider-observation@1"
         assert "iv" not in decoded["provider_observation"]
-        assert target.execute(
+        migration_count = target.execute(
             "SELECT count(*) FROM medallion_audit.nse_quant_option_stream_provider_migrations"
-        ).fetchone()[0] == 1
-        assert target.execute(
+        ).fetchone()
+        assert migration_count is not None
+        assert migration_count[0] == 1
+        contract_version = target.execute(
             """
             SELECT contract_version FROM medallion_audit.dataset_contracts
             WHERE dataset_name='bronze.option_stream_provider_observations'
             """
-        ).fetchone() == ("1",)
-        assert target.execute(
+        ).fetchone()
+        assert contract_version is not None
+        assert contract_version == ("1",)
+        analytical_table_count = target.execute(
             "SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('silver', 'gold')"
-        ).fetchone()[0] == 0
+        ).fetchone()
+        assert analytical_table_count is not None
+        assert analytical_table_count[0] == 0
 
         replay = migrate_source(
             target,
@@ -158,9 +168,11 @@ def test_provider_migration_excludes_derived_columns_and_is_replay_safe(tmp_path
             batch_size=10,
         )
         assert replay["already_receipted"] == 1
-        assert target.execute(
+        replay_observation_count = target.execute(
             "SELECT count(*) FROM bronze.option_stream_provider_observations"
-        ).fetchone()[0] == 1
+        ).fetchone()
+        assert replay_observation_count is not None
+        assert replay_observation_count[0] == 1
     finally:
         target.close()
 
