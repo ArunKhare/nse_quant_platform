@@ -7,7 +7,7 @@
 >  
 > The checked-in `config/settings.yaml` sets `medallion.warmup.enabled: false`. The MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent of warmup evaluation. HAR-RV Gold requires its separate realized-volatility policy, which is not configured. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
 >  
-> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized. Local Windows focused tests, Ruff, mypy, full pytest and `git diff --check` for the latest Bronze-only tranche remain pending.
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized. The operator reported QA passed on the preceding retirement head. The subsequent deletion tranche is not yet locally validated with Ruff, mypy, full pytest or `git diff --check`.
 
 **Status (2026-12-12):** The enriched producer and automatic sidecar import are retired; operator-confirmed QA passed for the retirement and the native surface envelope-validation correction. No enriched historical reconciliation/backfill is required. Native capture, captured RV, native IV30 and reference-data lineages remain governed separately. Existing sidecar/source files are not deleted or modified. See `docs/MD02_COMPLETION_TRANCHE.md`.  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0 and `docs/MARKET_DATA_MIGRATION_PLAN.md`
@@ -1166,3 +1166,42 @@ The legacy enriched live option-stream producer is retired. Kite capture no long
 The standalone enriched option-stream Silver/Gold worker is not part of the supported runtime. Historical enriched sidecar files and existing Silver/Gold databases are archival artifacts only; they are not read by the active owner or native option-chain analytics path. This code change does not delete operator-local database files.
 
 The supported option-chain source path is the native `kite_live_option_chain` capture, with provider quote marks and source clocks preserved in native Bronze and downstream native Silver/Research Gold calculations. Captured RV source lineage and the raw Kite capture journal remain separate preserved inputs. Do not migrate legacy calculated IV/Greeks or derived features/regimes as source data. No live-order execution or positive decision eligibility is introduced.
+
+
+## 21. Current retirement disposition — 2026-12-12
+
+The earlier sections describing an active enriched producer, live/historical
+enriched Bronze import, option-stream Silver/Gold construction, sidecar
+reconciliation commands and their acceptance gates are historical design and
+implementation records. They are superseded by the operator-authorized
+retirement and this current disposition:
+
+- The Kite enriched `kite_live_option_stream:` producer and its dedicated
+  application Bronze writer module are removed from the active code path.
+- The unified owner no longer imports enriched live or historical option-stream
+  sidecars. Its dormant live/historical enriched import methods are removed.
+- The legacy option-stream history migration adapter, separate Silver/Gold
+  builders and schemas, completeness/retrieval/inspection utilities, and
+  enriched quote/analytics/Medallion reconciliation tools are retired.
+- No historical enriched-sidecar reconciliation or backfill is required.
+  Old sidecar and legacy Silver/Gold files remain archival operator data; code
+  changes do not delete or rewrite them.
+- The distinct provider-only migration adapter
+  `nse_quant_option_stream_provider_migration.py` remains because it validates
+  provider observation fields, rejects derived IV/Greeks in provider payloads,
+  and preserves exact source payload identity. Its dedicated tests and CLI
+  remain in scope pending independent source inventory and migration acceptance.
+- Native Kite option-chain capture, raw capture journals, captured RV lineage,
+  native IV30 and reference-data paths remain separate governed inputs.
+  Features, regimes and option analytics are calculated by the native
+  Medallion pipeline; legacy derived outputs are not migrated as truth.
+
+The current code does not provide an active legacy option-stream Silver/Gold
+path. Do not run the retired commands in earlier historical sections. This
+retirement does not delete source databases, operator-local sidecars, audit
+history or captured-RV evidence; it does not authorize positive decision
+eligibility or live order execution.
+
+The operator reported QA passed on the preceding head before this deletion
+tranche. The deletion tranche itself still requires local Ruff, mypy, full
+pytest and `git diff --check`; no test execution is claimed here.
