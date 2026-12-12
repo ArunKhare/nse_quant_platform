@@ -7,6 +7,7 @@ retained normalized provider payload; it does not build Silver or Gold.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import duckdb
+import pyarrow as pa
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
@@ -24,6 +26,7 @@ COMMAND = "medallion.migrate_nse_quant_option_stream_provider_bronze@1"
 SOURCE_TABLE = "main.option_stream"
 PAYLOAD_FORMAT = "legacy-option-stream-provider-observation@1"
 SOURCE_NAME = "kite_legacy_option_stream"
+MAX_BATCH_SIZE = 50000
 DERIVED_COLUMNS = frozenset({"iv", "delta", "gamma", "vega", "theta", "quote_status"})
 SELECT_COLUMNS = (
     "run_id",
@@ -68,6 +71,60 @@ REQUIRED_SOURCE_COLUMNS = frozenset(
         "quote_status",
         "payload_json",
     }
+)
+
+_PROJECTION_SCHEMA = pa.schema(
+    [
+        ("source_row_key", pa.string()),
+        ("capture_event_id", pa.string()),
+        ("envelope_hash", pa.string()),
+        ("source", pa.string()),
+        ("payload_hash", pa.string()),
+        ("payload_format", pa.string()),
+        ("schema_version", pa.int32()),
+        ("run_id", pa.string()),
+        ("snapshot_ts", pa.timestamp("us", tz="UTC")),
+        ("received_at", pa.timestamp("us", tz="UTC")),
+        ("received_at_basis", pa.string()),
+        ("exchange_ts", pa.timestamp("us", tz="UTC")),
+        ("underlying", pa.string()),
+        ("expiry", pa.date32()),
+        ("strike", pa.float64()),
+        ("option_type", pa.string()),
+        ("tradingsymbol", pa.string()),
+        ("instrument_token", pa.int64()),
+        ("lot_size", pa.int32()),
+        ("spot", pa.float64()),
+        ("ltp", pa.float64()),
+        ("bid", pa.float64()),
+        ("ask", pa.float64()),
+        ("volume", pa.int64()),
+        ("oi", pa.int64()),
+        ("provider_payload_json", pa.string()),
+        ("provider_payload_hash", pa.string()),
+        ("first_batch_key", pa.string()),
+        ("first_job_id", pa.string()),
+        ("recorded_at", pa.timestamp("us", tz="UTC")),
+    ]
+)
+
+_AUDIT_SCHEMA = pa.schema(
+    [
+        ("source_row_key", pa.string()),
+        ("source_payload_hash", pa.string()),
+        ("source_capture_event_id", pa.string()),
+        ("source_envelope_hash", pa.string()),
+        ("source_run_id", pa.string()),
+        ("source_snapshot_ts", pa.timestamp("us", tz="UTC")),
+        ("source_underlying", pa.string()),
+        ("source_instrument_token", pa.int64()),
+        ("target_batch_key", pa.string()),
+        ("target_batch_fingerprint", pa.string()),
+        ("target_first_job_id", pa.string()),
+        ("migration_job_id", pa.string()),
+        ("status", pa.string()),
+        ("migrated_at", pa.timestamp("us", tz="UTC")),
+    ]
 )
 
 
@@ -297,11 +354,12 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
     # Exchange timestamps without an explicit offset remain in the preserved payload;
     # they are not silently assigned a timezone in the Bronze envelope.
     exchange_ts = _optional_aware(provider_payload.get("exchange_ts"))
+    snapshot_utc = snapshot_ts.astimezone(UTC)
     source_row_key = _sha(
         _canonical(
             [
                 run_id,
-                snapshot_ts.astimezone(UTC).isoformat(),
+                snapshot_utc.isoformat(),
                 instrument_token,
             ]
         )
@@ -313,7 +371,7 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         "source_dataset": "nse_quant.main.option_stream",
         "source_row_key": source_row_key,
         "run_id": run_id,
-        "snapshot_ts": snapshot_ts.astimezone(UTC).isoformat(),
+        "snapshot_ts": snapshot_utc.isoformat(),
         "received_at": received_at.isoformat(),
         "received_at_basis": received_at_basis,
         "instrument": {
@@ -362,7 +420,7 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
         "payload_format": PAYLOAD_FORMAT,
         "schema_version": 1,
         "run_id": run_id,
-        "snapshot_ts": snapshot_ts,
+        "snapshot_ts": snapshot_utc,
         "received_at": received_at,
         "received_at_basis": received_at_basis,
         "exchange_ts": exchange_ts,
@@ -391,12 +449,12 @@ def inspect_source(
     underlying: str,
     start_date: date,
     end_date: date,
-    batch_size: int = 500,
-    source_memory_limit: str = "2GB",
+    batch_size: int = 10000,
+    source_memory_limit: str = "8GB",
 ) -> dict[str, int]:
     if start_date > end_date or not underlying or underlying != underlying.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
-    if not 1 <= batch_size <= 500:
+    if not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_BATCH_INVALID")
     path = source_db.expanduser()
     if path.is_symlink() or not path.is_file():
@@ -408,59 +466,39 @@ def inspect_source(
         "eligible_provider_rows": 0,
         "invalid_rows": 0,
     }
+    ist = ZoneInfo("Asia/Kolkata")
+    start_inclusive = datetime.combine(start_date, datetime.min.time(), tzinfo=ist)
+    end_exclusive = datetime.combine(
+        end_date.fromordinal(end_date.toordinal() + 1),
+        datetime.min.time(),
+        tzinfo=ist,
+    )
     with duckdb.connect(str(path.resolve()), read_only=True, config={"memory_limit": source_memory_limit}) as source:
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
-        source_count = source.execute(
-            """
-            SELECT count(*),
-                   count(*) FILTER (
-                       WHERE coalesce(quote_status, '') = 'legacy_import'
-                          OR run_id LIKE 'legacy:%'
-                   )
-            FROM main.option_stream
-            WHERE underlying = ? AND ts >= ? AND ts < ?
-            """,
-            [
-                underlying,
-                datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
-                datetime.combine(
-                    end_date.fromordinal(end_date.toordinal() + 1),
-                    datetime.min.time(),
-                    tzinfo=ZoneInfo("Asia/Kolkata"),
-                ),
-            ],
-        ).fetchone()
-        if source_count is None:
-            raise RuntimeError("OPTION_STREAM_PROVIDER_SOURCE_COUNT_UNAVAILABLE")
-        counts["source_rows"] = int(source_count[0])
-        counts["excluded_non_provider_rows"] = int(source_count[1])
-        counts["provider_candidate_rows"] = counts["source_rows"] - counts["excluded_non_provider_rows"]
         cursor = source.execute(
             f"""
-            SELECT {", ".join(SELECT_COLUMNS)}
+            SELECT (
+                       coalesce(quote_status, '') = 'legacy_import'
+                       OR run_id LIKE 'legacy:%'
+                   ) AS is_excluded,
+                   {", ".join(SELECT_COLUMNS)}
             FROM {SOURCE_TABLE}
             WHERE underlying = ?
               AND ts >= ? AND ts < ?
-              AND coalesce(quote_status, '') <> 'legacy_import'
-              AND run_id NOT LIKE 'legacy:%'
-            ORDER BY ts, run_id, instrument_token
             """,
-            [
-                underlying,
-                datetime.combine(start_date, datetime.min.time(), tzinfo=ZoneInfo("Asia/Kolkata")),
-                datetime.combine(
-                    end_date.fromordinal(end_date.toordinal() + 1),
-                    datetime.min.time(),
-                    tzinfo=ZoneInfo("Asia/Kolkata"),
-                ),
-            ],
+            [underlying, start_inclusive, end_exclusive],
         )
         while rows := cursor.fetchmany(batch_size):
             for row in rows:
+                counts["source_rows"] += 1
+                if row[0]:
+                    counts["excluded_non_provider_rows"] += 1
+                    continue
+                counts["provider_candidate_rows"] += 1
                 try:
-                    _row_to_event(row)
+                    _row_to_event(row[1:])
                 except (TypeError, ValueError):
                     counts["invalid_rows"] += 1
                 else:
@@ -477,14 +515,14 @@ def migrate_source(
     end_date: date,
     actor_id: str,
     code_revision: str,
-    batch_size: int = 500,
-    source_memory_limit: str = "2GB",
+    batch_size: int = 10000,
+    source_memory_limit: str = "8GB",
 ) -> dict[str, int]:
     if start_date > end_date or not underlying or underlying != underlying.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_SCOPE_INVALID")
     if not actor_id.strip() or len(code_revision) != 40 or any(c not in "0123456789abcdef" for c in code_revision):
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_AUDIT_IDENTITY_INVALID")
-    if not 1 <= batch_size <= 500:
+    if not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError("OPTION_STREAM_PROVIDER_MIGRATION_BATCH_INVALID")
     path = source_db.expanduser()
     if path.is_symlink() or not path.is_file():
@@ -513,39 +551,23 @@ def migrate_source(
         missing = REQUIRED_SOURCE_COLUMNS - _source_columns(source)
         if missing:
             raise ValueError(f"OPTION_STREAM_PROVIDER_SOURCE_SCHEMA_MISMATCH:{','.join(sorted(missing))}")
-        source_count = source.execute(
-            """
-            SELECT count(*),
-                   count(*) FILTER (
-                       WHERE coalesce(quote_status, '') = 'legacy_import'
-                          OR run_id LIKE 'legacy:%'
-                   )
-            FROM main.option_stream
-            WHERE underlying = ? AND ts >= ? AND ts < ?
-            """,
-            [underlying, start_inclusive, end_exclusive],
-        ).fetchone()
-        if source_count is None:
-            raise RuntimeError("OPTION_STREAM_PROVIDER_SOURCE_COUNT_UNAVAILABLE")
-        result["source_rows"] = int(source_count[0])
-        result["excluded_non_provider_rows"] = int(source_count[1])
-        result["provider_candidate_rows"] = result["source_rows"] - result["excluded_non_provider_rows"]
         cursor = source.execute(
             f"""
-            SELECT {", ".join(SELECT_COLUMNS)}
+            SELECT (
+                       coalesce(quote_status, '') = 'legacy_import'
+                       OR run_id LIKE 'legacy:%'
+                   ) AS is_excluded,
+                   {", ".join(SELECT_COLUMNS)}
             FROM {SOURCE_TABLE}
             WHERE underlying = ? AND ts >= ? AND ts < ?
-              AND coalesce(quote_status, '') <> 'legacy_import'
-              AND run_id NOT LIKE 'legacy:%'
-            ORDER BY ts, run_id, instrument_token
             """,
             [underlying, start_inclusive, end_exclusive],
         )
-        while rows := cursor.fetchmany(batch_size):
-            candidates: list[tuple[BronzeEvent, dict[str, Any], str]] = []
-            for row in rows:
-                candidates.append(_row_to_event(row))
+        candidate_buffer: list[tuple[BronzeEvent, dict[str, Any], str]] = []
 
+        def _flush_candidates(candidates: list[tuple[BronzeEvent, dict[str, Any], str]]) -> None:
+            if not candidates:
+                return
             source_row_keys = [item[1]["source_row_key"] for item in candidates]
             existing_receipts = target.execute(
                 """
@@ -578,7 +600,7 @@ def migrate_source(
                 result["already_receipted"] += 1
 
             if not pending:
-                continue
+                return
 
             events = tuple(item[0] for item in pending)
             artifact = _canonical(
@@ -635,8 +657,9 @@ def migrate_source(
                     [event.capture_event_id for event in events],
                 )
                 recorded_at = datetime.now(UTC)
-                projection_rows: list[tuple[Any, ...]] = []
-                audit_rows: list[tuple[Any, ...]] = []
+                proj_cols: dict[str, list[Any]] = {field.name: [] for field in _PROJECTION_SCHEMA}
+                audit_cols: dict[str, list[Any]] = {field.name: [] for field in _AUDIT_SCHEMA}
+
                 for event, projection, source_payload_hash in pending:
                     target_row = target_events.get((event.capture_event_id, event.envelope_hash))
                     if (
@@ -654,89 +677,95 @@ def migrate_source(
                         result["bronze_migrated"] += 1
                     else:
                         result["bronze_exact_retries"] += 1
-                    projection_rows.append(
-                        (
-                            projection["source_row_key"],
-                            projection["capture_event_id"],
-                            projection["envelope_hash"],
-                            projection["source"],
-                            projection["payload_hash"],
-                            projection["payload_format"],
-                            projection["schema_version"],
-                            projection["run_id"],
-                            projection["snapshot_ts"],
-                            projection["received_at"],
-                            projection["received_at_basis"],
-                            projection["exchange_ts"],
-                            projection["underlying"],
-                            projection["expiry"],
-                            projection["strike"],
-                            projection["option_type"],
-                            projection["tradingsymbol"],
-                            projection["instrument_token"],
-                            projection["lot_size"],
-                            projection["spot"],
-                            projection["ltp"],
-                            projection["bid"],
-                            projection["ask"],
-                            projection["volume"],
-                            projection["oi"],
-                            projection["provider_payload_json"],
-                            projection["provider_payload_hash"],
-                            first_batch_key,
-                            first_job_id,
-                            recorded_at,
-                        )
-                    )
-                    audit_rows.append(
-                        (
-                            projection["source_row_key"],
-                            source_payload_hash,
-                            event.capture_event_id,
-                            event.envelope_hash,
-                            projection["run_id"],
-                            projection["snapshot_ts"],
-                            projection["underlying"],
-                            projection["instrument_token"],
-                            first_batch_key,
-                            target_fingerprint,
-                            first_job_id,
-                            job_id,
-                            status,
-                            recorded_at,
-                        )
-                    )
 
-                if projection_rows:
+                    proj_cols["source_row_key"].append(projection["source_row_key"])
+                    proj_cols["capture_event_id"].append(projection["capture_event_id"])
+                    proj_cols["envelope_hash"].append(projection["envelope_hash"])
+                    proj_cols["source"].append(projection["source"])
+                    proj_cols["payload_hash"].append(projection["payload_hash"])
+                    proj_cols["payload_format"].append(projection["payload_format"])
+                    proj_cols["schema_version"].append(projection["schema_version"])
+                    proj_cols["run_id"].append(projection["run_id"])
+                    proj_cols["snapshot_ts"].append(projection["snapshot_ts"])
+                    proj_cols["received_at"].append(projection["received_at"])
+                    proj_cols["received_at_basis"].append(projection["received_at_basis"])
+                    proj_cols["exchange_ts"].append(projection["exchange_ts"])
+                    proj_cols["underlying"].append(projection["underlying"])
+                    proj_cols["expiry"].append(projection["expiry"])
+                    proj_cols["strike"].append(projection["strike"])
+                    proj_cols["option_type"].append(projection["option_type"])
+                    proj_cols["tradingsymbol"].append(projection["tradingsymbol"])
+                    proj_cols["instrument_token"].append(projection["instrument_token"])
+                    proj_cols["lot_size"].append(projection["lot_size"])
+                    proj_cols["spot"].append(projection["spot"])
+                    proj_cols["ltp"].append(projection["ltp"])
+                    proj_cols["bid"].append(projection["bid"])
+                    proj_cols["ask"].append(projection["ask"])
+                    proj_cols["volume"].append(projection["volume"])
+                    proj_cols["oi"].append(projection["oi"])
+                    proj_cols["provider_payload_json"].append(projection["provider_payload_json"])
+                    proj_cols["provider_payload_hash"].append(projection["provider_payload_hash"])
+                    proj_cols["first_batch_key"].append(first_batch_key)
+                    proj_cols["first_job_id"].append(first_job_id)
+                    proj_cols["recorded_at"].append(recorded_at)
+
+                    audit_cols["source_row_key"].append(projection["source_row_key"])
+                    audit_cols["source_payload_hash"].append(source_payload_hash)
+                    audit_cols["source_capture_event_id"].append(event.capture_event_id)
+                    audit_cols["source_envelope_hash"].append(event.envelope_hash)
+                    audit_cols["source_run_id"].append(projection["run_id"])
+                    audit_cols["source_snapshot_ts"].append(projection["snapshot_ts"])
+                    audit_cols["source_underlying"].append(projection["underlying"])
+                    audit_cols["source_instrument_token"].append(projection["instrument_token"])
+                    audit_cols["target_batch_key"].append(first_batch_key)
+                    audit_cols["target_batch_fingerprint"].append(target_fingerprint)
+                    audit_cols["target_first_job_id"].append(first_job_id)
+                    audit_cols["migration_job_id"].append(job_id)
+                    audit_cols["status"].append(status)
+                    audit_cols["migrated_at"].append(recorded_at)
+
+                if proj_cols["source_row_key"]:
+                    proj_table = pa.table(proj_cols, schema=_PROJECTION_SCHEMA)
+                    audit_table = pa.table(audit_cols, schema=_AUDIT_SCHEMA)
                     target.execute("BEGIN TRANSACTION")
                     try:
-                        target.executemany(
-                            """
-                            INSERT INTO bronze.option_stream_provider_observations (
-                                source_row_key,capture_event_id,envelope_hash,source,payload_hash,
-                                payload_format,schema_version,run_id,snapshot_ts,received_at,
-                                received_at_basis,exchange_ts,underlying,expiry,strike,option_type,
-                                tradingsymbol,instrument_token,lot_size,spot,ltp,bid,ask,volume,oi,
-                                provider_payload_json,provider_payload_hash,first_batch_key,
-                                first_job_id,recorded_at
-                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        target.register("_tmp_option_stream_proj", proj_table)
+                        target.execute("""
+                            INSERT INTO bronze.option_stream_provider_observations
+                            SELECT * FROM _tmp_option_stream_proj
                             ON CONFLICT (source_row_key) DO NOTHING
-                            """,
-                            projection_rows,
-                        )
-                        target.executemany(
-                            """
-                            INSERT INTO medallion_audit.nse_quant_option_stream_provider_migrations (
-                                source_row_key,source_payload_hash,source_capture_event_id,
-                                source_envelope_hash,source_run_id,source_snapshot_ts,source_underlying,
-                                source_instrument_token,target_batch_key,target_batch_fingerprint,
-                                target_first_job_id,migration_job_id,status,migrated_at
-                            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                            """,
-                            audit_rows,
-                        )
+                        """)
+                        target.unregister("_tmp_option_stream_proj")
+
+                        target.register("_tmp_option_stream_audit", audit_table)
+                        target.execute("""
+                            INSERT INTO medallion_audit.nse_quant_option_stream_provider_migrations
+                            SELECT * FROM _tmp_option_stream_audit
+                        """)
+                        target.unregister("_tmp_option_stream_audit")
                         target.execute("COMMIT")
                     except BaseException:
+                        with contextlib.suppress(Exception):
+                            target.unregister("_tmp_option_stream_proj")
+                        with contextlib.suppress(Exception):
+                            target.unregister("_tmp_option_stream_audit")
                         target.execute("ROLLBACK")
                         raise
+
+        while rows := cursor.fetchmany(batch_size):
+            for row in rows:
+                result["source_rows"] += 1
+                if row[0]:
+                    result["excluded_non_provider_rows"] += 1
+                    continue
+                result["provider_candidate_rows"] += 1
+                candidate_buffer.append(_row_to_event(row[1:]))
+                if len(candidate_buffer) >= batch_size:
+                    _flush_candidates(candidate_buffer)
+                    candidate_buffer.clear()
+
+        if candidate_buffer:
+            _flush_candidates(candidate_buffer)
+            candidate_buffer.clear()
+
     return result
