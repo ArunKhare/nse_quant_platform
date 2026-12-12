@@ -839,3 +839,34 @@ Passing unit, integration, replay or synthetic multi-process tests alone does no
 ## Enriched option-stream producer retirement — 2026-12-12
 
 The legacy enriched option-stream producer and its automatic sidecar import into the unified Medallion owner have been disconnected. Historical enriched option-stream sidecar contents will not be reconciled or backfilled into unified Medallion; they remain archival and are not a prerequisite for native option-chain operation. The active Kite source path is the native option-chain capture, while raw decoded-tick journal durability and captured RV lineage remain preserved. Legacy derived IV/Greeks, features and regimes are not migration inputs. Operator-local sidecar files are not deleted by repository changes.
+
+
+## Option-stream enriched lineage retirement — 2026-12-12
+
+The enriched `kite_live_option_stream:` producer and its dedicated Bronze
+writer have been removed from the active Kite runtime. The unified owner no
+longer imports enriched live/historical sidecars, and its dormant enriched
+import methods are removed. Legacy option-stream history migration, Silver/Gold
+builders, derived-feature completeness/retrieval utilities and enriched
+reconciliation scripts/tests are retired. Historical enriched-sidecar
+reconciliation/backfill was explicitly waived; no old enriched data is
+required to enter unified Medallion.
+
+The historical sections above that describe `live_option_stream_bronze.py`,
+legacy option-stream Bronze-to-Silver/Gold projection, or enriched quote
+reconciliation remain as dated implementation history, not current migration
+instructions. Existing sidecar databases and legacy Silver/Gold files remain
+archival operator data and are not deleted by repository changes.
+
+The separate provider-only migration adapter from
+`nse_quant.main.option_stream` remains under its own source-preservation
+contract: it selects provider-candidate rows, rejects derived IV/Greeks in the
+provider payload, and preserves exact source payload identity. Native Kite
+option-chain capture, raw capture journals, captured RV, native IV30 and
+reference-data lineages remain governed independently. All features, regimes
+and option analytics are calculated through the native Medallion architecture.
+No live order execution or positive decision eligibility is authorized.
+
+The operator reported QA passed on the preceding retirement head. The
+additional deletions recorded after that QA report require local Ruff, mypy,
+full pytest and `git diff --check`; no such execution is claimed here.
