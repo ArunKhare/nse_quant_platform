@@ -295,3 +295,42 @@ recomputation and unified-owner Silver path resolution. These tests and the
 full Windows QA suite must be executed in the operator environment before
 the code changes are considered verified. These changes do not authorize
 sidecar retirement, writer cutover or decision eligibility.
+
+
+## 5. Historical option-stream and captured-RV source migration completion — 2026-12-12
+
+This section supersedes earlier statements in this document and in
+`docs/CAPTURED_RV_SOURCE_GAP.md` that the provider-only historical option-stream
+Bronze import or captured-RV market-state Bronze import had not yet executed,
+that their source/target receipts remained pending, or that the captured-RV
+family was still outstanding.
+
+The operator confirms both historical source families have been migrated into
+the unified Medallion database and their documentation updated:
+
+- Historical provider-only option-stream observations: the operator audit
+  reports 1,394,014 source rows with matching provider-observation projection,
+  Bronze event variant and migration receipt rows, with zero reported
+  identity/hash mismatches or conflicts. This was a Bronze-only import; it
+  does not revive enriched legacy analytics or legacy Silver/Gold parity.
+- Captured RV: immutable market-state snapshots and their source-file,
+  measurement and explicit-absence lineage are present in unified Bronze.
+  These are capture-time local RV measurements, not provider-supplied RV and
+  not a substitute for recomputed HAR-RV/Gold features.
+
+The one-off migration modules, CLIs, owner entrypoints and migration-only
+tests for these two completed imports have been retired. Target Bronze rows,
+event variants, manifests and audit receipts remain. Read-only RV lineage and
+replay/recovery audit tools remain available. No source database or archival
+sidecar was deleted.
+
+The older acceptance runner instructions that require the retired
+`test_option_stream_medallion_reconciliation.py`,
+`test_live_option_stream_medallion_pipeline.py`,
+`test_option_stream_analytics_reconciliation.py`, or the retired historical
+import tests are historical command snapshots and should not be copied as a
+current test invocation. The source-migration completion does not close
+separate native IV30 replay, backup/restore, rollback, operational soak,
+analytical Gold publication, decision-context, PaperLoop or strategy
+acceptance gates. No live-order execution or positive decision eligibility is
+authorized.
