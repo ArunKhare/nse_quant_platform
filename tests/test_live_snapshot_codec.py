@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 import json
 
+from nse_quant.data_platform.json_codec import dumps_str_legacy
 from nse_quant.ops.live_snapshot import read_live_snapshot, write_live_snapshot
 
 
@@ -42,3 +43,8 @@ def test_live_snapshot_returns_empty_object_for_malformed_json(tmp_path):
 
 def test_live_snapshot_returns_empty_object_when_missing(tmp_path):
     assert read_live_snapshot(snapshot_path=tmp_path / "missing.json") == {}
+
+
+def test_legacy_codec_preserves_pretty_default_str_datetime_format():
+    payload = {"at": datetime(2026, 12, 12, 14, 0, tzinfo=UTC), "day": date(2026, 12, 12)}
+    assert dumps_str_legacy(payload, indent=2) == json.dumps(payload, default=str, indent=2)
