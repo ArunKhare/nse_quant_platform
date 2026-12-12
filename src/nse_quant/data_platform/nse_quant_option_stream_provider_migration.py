@@ -7,7 +7,6 @@ retained normalized provider payload; it does not build Silver or Gold.
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -18,6 +17,7 @@ import duckdb
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import JSONDecodeError, canonical_hash_bytes, loads
 
 COMMAND = "medallion.migrate_nse_quant_option_stream_provider_bronze@1"
 SOURCE_TABLE = "main.option_stream"
@@ -38,7 +38,7 @@ REQUIRED_SOURCE_COLUMNS = frozenset({
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return canonical_hash_bytes(value, ensure_ascii=False)
 
 
 def _sha(payload: bytes) -> str:
@@ -197,8 +197,8 @@ def _row_to_event(row: tuple[Any, ...]) -> tuple[BronzeEvent, dict[str, Any], st
     if not isinstance(payload_text, str) or not payload_text.strip():
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_MISSING")
     try:
-        provider_payload = json.loads(payload_text)
-    except json.JSONDecodeError as exc:
+        provider_payload = loads(payload_text)
+    except JSONDecodeError as exc:
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_JSON_INVALID") from exc
     if not isinstance(provider_payload, dict):
         raise ValueError("OPTION_STREAM_PROVIDER_PAYLOAD_NOT_OBJECT")
