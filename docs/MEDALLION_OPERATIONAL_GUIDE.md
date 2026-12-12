@@ -318,6 +318,21 @@ has no generic provider Bronze codec, shared live-priority quota arbiter, or
 OS-level CPU/memory quotas; do not claim those guarantees from the worker
 settings.
 
+### HAR-RV Gold scheduler
+
+HAR-RV Gold scheduling requires the registered versioned
+`realized_volatility / 1d` policy (`har-rv-1d`). The setting
+`medallion.warmup.enabled` governs warmup evaluation; it does not gate HAR-RV
+Gold publication scheduling. The scheduler takes its dynamic instrument scope
+from eligible pairs in `medallion_audit.instrument_processing_registry`, so
+an empty HAR-RV schedule can also result when no pairs are active or due. The
+`medallion.warmup.max_instruments_per_cycle` cap limits work per owner cycle;
+remaining due pairs can be selected in later cycles. Each attempted pair is
+recorded, including `INCOMPLETE_SOURCE_COVERAGE`; that status is not a Gold
+build or a successful publication. Inspect owner effective settings, active
+registry rows, owner cycle output, and schedule rows before diagnosing an empty
+schedule. Do not insert schedule rows for ineligible instruments.
+
 ### Related architecture and migration references
 
 - `docs/architecture/medallion-implementation.md` — layer and native IV30 store implementation details.

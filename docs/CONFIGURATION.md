@@ -161,6 +161,17 @@ this command does not establish shared provider-quota isolation from
 `kite_stream`. The current Bronze/Silver candle codec supports Kite only; other
 registry adapters cannot yet be persisted by this coordinator.
 
+## HAR-RV Gold scheduling and warmup
+
+The versioned `realized_volatility / 1d` policy (`har-rv-1d`) is required for
+the owner to enter the HAR-RV Gold scheduling path. `medallion.warmup.enabled`
+controls analytics warmup evaluation only; leaving it `false` does not disable
+HAR-RV Gold publication scheduling. The scheduler selects instruments from the
+active instrument-processing registry, rather than a manually configured
+symbol list, and `medallion.warmup.max_instruments_per_cycle` bounds the number
+attempted in each owner cycle. Incomplete source coverage is persisted as an
+incomplete attempt and does not imply a successful Gold build.
+
 ## Removed stale configuration
 
 The following YAML entries were not connected to typed runtime settings and

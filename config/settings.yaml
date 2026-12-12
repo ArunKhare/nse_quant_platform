@@ -457,3 +457,12 @@ medallion:
         maximum_age_seconds: 259200
         maximum_gap_seconds: 0
         required_dependencies: []
+      - policy_id: har-rv-1d
+        policy_version: "1.0.0"
+        analytics_family: realized_volatility
+        timeframe: 1d
+        minimum_observations: 274
+        minimum_window_seconds: 20000000
+        maximum_age_seconds: 86400
+        maximum_gap_seconds: 172800
+        required_dependencies: []

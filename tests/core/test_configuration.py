@@ -167,6 +167,7 @@ def test_unaccepted_production_opt_ins_remain_disabled_in_checked_in_config(
         "mtf-15m",
         "mtf-60m",
         "mtf-4h",
+        "har-rv-1d",
     ]
 
 
@@ -447,7 +448,6 @@ def test_kite_acquisition_settings_load_from_yaml_and_environment(
     assert settings.market_data.kite.candle_poll_seconds == 120
 
 
-
 def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None:
     configured = ReferenceProviderAcquisitionSettings(
         rbi_http_timeout_seconds="15",
@@ -470,9 +470,7 @@ def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None
         ("kite_forward_max_quote_age_seconds", 3601),
     ],
 )
-def test_reference_provider_acquisition_settings_reject_invalid_values(
-    field: str, value: object
-) -> None:
+def test_reference_provider_acquisition_settings_reject_invalid_values(field: str, value: object) -> None:
     with pytest.raises(ValueError):
         ReferenceProviderAcquisitionSettings.model_validate({field: value})
 
