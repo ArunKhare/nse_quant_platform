@@ -116,6 +116,10 @@ outcome and Bronze event identity counts.
 Run this after the owner has completed ingestion and released its DuckDB writer lock;
 do not open the database read-only while the owner is actively writing. The command
 defaults to the configured unified Medallion DB and capture-ingestion manifest root.
+The reconciler validates Bronze `source` and `origin_kind` against the immutable
+`session_start.json` contract: `kite_websocket` / `live_provider` or
+`kite_rest_historical` / `historical_import`. It does not relabel historical rows as
+live WebSocket observations. Unsupported source/origin pairs fail closed.
 It never opens a writer connection. PASS means the inspected journal
 and committed Bronze receipts reconcile; it does not prove that the provider emitted
 every expected market event or that Silver/Gold/decision readiness is satisfied.
