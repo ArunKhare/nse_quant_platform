@@ -7,11 +7,12 @@ import hashlib
 import math
 import re
 
-import orjson
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from itertools import islice
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads
 
 
 @dataclass(frozen=True)
@@ -109,7 +110,7 @@ def _metadata(path: Path) -> tuple[dict[str, object] | None, str | None, str | N
     if len(raw) > 1_048_576:
         return None, None, "UNSAFE_OR_OVERSIZE"
     try:
-        value = orjson.loads(raw)
+        value = loads(raw)
     except ValueError:
         return None, hashlib.sha256(raw).hexdigest(), "INVALID_JSON"
     if not isinstance(value, dict):
@@ -155,7 +156,7 @@ def _valid_envelope(
     expected_source: str = "kite_websocket",
     expected_origin_kind: str = "live_provider",
 ) -> None:
-    value = orjson.loads(raw)
+    value = loads(raw)
     if not isinstance(value, dict) or type(value.get("envelope_version")) is not int:
         raise ValueError("Envelope type/version")
     if (
@@ -191,7 +192,7 @@ def _valid_envelope(
         }:
             pass
         elif payload_format == "kite_decoded_tick_json@1":
-            decoded = orjson.loads(payload)
+            decoded = loads(payload)
             if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
                 raise ValueError("Decoded tick identity")
         elif payload_format == "native-option-chain-snapshot@1":
@@ -240,7 +241,7 @@ def _valid_envelope(
     elif expected_source == "kite_rest_historical":
         if expected_origin_kind != "historical_import" or payload_format != "kite_historical_candle_json@1":
             raise ValueError("Unknown historical candle payload representation")
-        decoded = orjson.loads(payload)
+        decoded = loads(payload)
         if not isinstance(decoded, dict):
             raise ValueError("Historical candle payload type")
         symbol = decoded.get("symbol")
@@ -480,7 +481,7 @@ def inspect_capture(
     fingerprints["audit_state"] = audit_state
     fingerprints["audit_job_id"] = audit_job
     fingerprint = hashlib.sha256(
-        orjson.dumps(fingerprints, option=orjson.OPT_SORT_KEYS)
+        canonical_hash_bytes(fingerprints)
     ).hexdigest()
     return CaptureHealth(
         1,
