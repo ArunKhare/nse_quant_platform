@@ -36,13 +36,13 @@ def test_owner_once_writes_console_output_to_rotating_log(
 
     captured = capsys.readouterr()
     assert result == 0
-    assert '"event": "OWNER_STARTING"' in captured.out
+    assert '"event":"OWNER_STARTING"' in captured.out
     assert '"status": "SUCCESS"' in captured.out
-    assert '"event": "OWNER_EXITING"' in captured.out
+    assert '"event":"OWNER_EXITING"' in captured.out
     log_text = log_path.read_text(encoding="utf-8")
-    assert '"event": "OWNER_STARTING"' in log_text
+    assert '"event":"OWNER_STARTING"' in log_text
     assert '"status": "NOOP"' in log_text
-    assert '"event": "OWNER_EXITING"' in log_text
+    assert '"event":"OWNER_EXITING"' in log_text
     report_files = list((tmp_path / "reports" / "medallion" / "owner-runs").glob("*/summary.*"))
     assert {path.name for path in report_files} == {"summary.json", "summary.md"}
     summary = json.loads((report_files[0].parent / "summary.json").read_text(encoding="utf-8"))
@@ -146,6 +146,7 @@ def test_owner_returns_partial_exit_code_and_persists_warning_summary(
     assert summary["status"] == "PARTIAL"
     assert summary["warnings"][0]["reason"] == "governed calendar unavailable"
 
+
 def test_owner_once_publishes_optional_redis_lifecycle(
     tmp_path: Path,
     monkeypatch,
@@ -195,7 +196,7 @@ def test_owner_once_publishes_optional_redis_lifecycle(
     assert heartbeat.final_status == "stopped"
 
 
-def test_owner_heartbeat_thread_refreshes_redis_liveness() -> None:
+def test_owner_heartbeat_thread_refreshes_redis_liveness(monkeypatch) -> None:
     class _StopAfterTwoWaits:
         def __init__(self) -> None:
             self.calls = 0
@@ -212,9 +213,25 @@ def test_owner_heartbeat_thread_refreshes_redis_liveness() -> None:
             self.statuses.append(status)
 
     heartbeat = _FakeHeartbeat()
-    owner._heartbeat(_StopAfterTwoWaits(), 5.0, heartbeat)  # type: ignore[arg-type]
+    emitted: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        owner,
+        "_emit",
+        lambda event, **fields: emitted.append((event, fields)),
+    )
+    owner._heartbeat(
+        _StopAfterTwoWaits(),
+        5.0,
+        "test-run",
+        0.0,
+        ["run_once"],
+        heartbeat,
+    )
 
     assert heartbeat.statuses == ["running", "running"]
+    assert [event for event, _fields in emitted] == ["OWNER_PROCESS_ALIVE", "OWNER_PROCESS_ALIVE"]
+    assert all(fields["current_stage"] == "run_once" for _event, fields in emitted)
+
 
 def test_owner_failure_publishes_failed_redis_terminal_status(
     tmp_path: Path,
@@ -264,4 +281,3 @@ def test_owner_failure_publishes_failed_redis_terminal_status(
         )
 
     assert heartbeat.final_status == "failed"
-
