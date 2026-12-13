@@ -36,12 +36,22 @@ Checks include:
 capture.kite_source_observations@1, not an unrelated successful job;
 - segment filename order and local receipt sequence;
 - bounded UTF-8 JSON envelope parsing, base64 and aware receipt timestamps;
-- payload representation and native origin contract;
+- payload representation and native origin contract, including canonical
+  native option-chain snapshot replay validation for the live WebSocket contract;
 - checksums, bytes, record counts and listed/orphan seals;
 
 The inspector supports two distinct source contracts and does not conflate them:
-- `kite_websocket` / `live_provider`: WebSocket frame bytes, text payloads or
-  decoded tick JSON.
+- `kite_websocket` / `live_provider`: WebSocket frame bytes, text payloads,
+  decoded tick JSON, or `native-option-chain-snapshot@1` artifacts. The native
+  snapshot representation is accepted only under this exact source/origin pair.
+  Its decoded bytes are checked by the canonical
+  `native_option_chain_snapshot.replay_snapshot()` codec using the computed
+  SHA-256 payload digest. The codec validates the snapshot structure and the
+  inspector additionally requires a `kite_live_option_chain:` source label whose
+  run ID, aware timestamp and expiry agree with the snapshot body and envelope
+  instrument reference. Invalid source labels, malformed bodies and checksum
+  mismatches deny automatic ingestion. Existing raw WebSocket and decoded-tick
+  validation remains unchanged.
 - `kite_rest_historical` / `historical_import`: provider-returned
   `kite_historical_candle_json@1` records with symbol, instrument token, interval,
   timestamp, OHLCV and matching NSE instrument reference.
