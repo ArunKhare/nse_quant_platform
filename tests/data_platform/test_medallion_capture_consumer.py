@@ -1776,8 +1776,9 @@ def test_owner_stage_timing_records_success_and_failure_without_swallowing_error
     assert isinstance(timings["failure_probe"]["elapsed_seconds"], float)
 
 
-
-def test_native_option_chain_attempt_validator_accepts_cancelled_recovery_attempt(tmp_path: Path) -> None:
+def test_native_option_chain_attempt_validator_accepts_cancelled_recovery_attempt(
+    tmp_path: Path,
+) -> None:
     db_path = tmp_path / "attempt-audit.duckdb"
     conn = duckdb.connect(str(db_path))
     try:
