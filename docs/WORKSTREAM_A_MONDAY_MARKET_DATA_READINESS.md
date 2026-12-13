@@ -55,7 +55,8 @@ uv run python scripts/validate_provider_universe.py
 ```
 
 Acceptance:
-- status is PASS;
+- status is PASS only when every preflight assertion passes;
+- failures return a non-zero process exit and identify the failed assertions;
 - every configured index and equity resolves exactly once;
 - every resolved provider token is positive and unique;
 - the nearest unexpired future for the configured default underlying resolves exactly once;
