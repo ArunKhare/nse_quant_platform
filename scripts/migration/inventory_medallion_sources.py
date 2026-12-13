@@ -12,14 +12,12 @@ from typing import Any
 import duckdb
 
 from nse_quant.core.settings import get_settings
-from nse_quant.data_platform.live_option_stream_bronze import option_stream_bronze_path
 from nse_quant.data_platform.native_iv30_store import NativeIV30StorePaths
 from nse_quant.persistence.store_paths import OperationalStore, operational_store_path
 
 DEFAULT_REQUIRED = (
     "legacy_market_data",
     "operational_market_data",
-    "option_stream_live_bronze",
     "option_stream_historical_bronze",
     "option_stream_silver",
     "option_stream_gold",
@@ -111,7 +109,6 @@ def configured_database_specs() -> list[tuple[str, Path]]:
             "operational_market_data",
             operational_store_path(OperationalStore.MARKET_DATA),
         ),
-        ("option_stream_live_bronze", option_stream_bronze_path(settings)),
         # Option-stream Silver is already owned by the unified Medallion
         # database. The old standalone path is a transitional sidecar and must
         # not be treated as the configured target merely because it is absent.
@@ -330,8 +327,6 @@ def _inventory_database(family: str, path: Path, metadata: dict[str, Any]) -> di
         result["source_table_status"] = "INSPECTED" if scope_table_observed else "NOT_FOUND"
         if not scope_table_observed:
             result["status"] = "SOURCE_TABLE_NOT_FOUND"
-    elif family == "option_stream_live_bronze":
-        result["source_role"] = "NATIVE_BRONZE_DATABASE"
     result["audit_summary"] = audit_summary
     result["contract_or_registry_tables"] = sorted(
         f"{schema}.{table}"
