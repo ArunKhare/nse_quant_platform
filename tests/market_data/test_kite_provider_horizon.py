@@ -148,6 +148,7 @@ def _make_futures_provider(monkeypatch, rows):
         equity=("RELIANCE",),
         kite=SimpleNamespace(
             candle_intervals={},
+            historical_request_min_interval_seconds=0.34,
             instruments=SimpleNamespace(equity_instrument_symbols={"RELIANCE": "RELIANCE"}),
         ),
         acquisition=SimpleNamespace(max_in_flight_requests=1),
