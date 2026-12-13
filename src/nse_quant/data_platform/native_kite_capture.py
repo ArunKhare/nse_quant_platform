@@ -125,6 +125,8 @@ class RawFrameJournal:
             ):
                 raise ValueError("Subscription manifest instrument identity is invalid")
             normalized[str(token)] = instrument_ref
+        if len(set(normalized.values())) != len(normalized):
+            raise ValueError("Subscription manifest contains duplicate canonical identities")
         with self._lock:
             if self._closed or self._failed or self._total_records or self._instrument_manifest_sha256 is not None:
                 raise CaptureFailure("Instrument manifest must be pinned once before capture begins")
@@ -748,6 +750,8 @@ def verify_sealed_session(
         ):
             raise CaptureFailure("Instrument subscription manifest hash mismatch")
         manifest_document = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest_document, dict):
+            raise CaptureFailure("Instrument subscription manifest document invalid")
         instruments = manifest_document.get("instruments")
         if (
             manifest_document.get("manifest_version") != 1
@@ -767,6 +771,8 @@ def verify_sealed_session(
             ):
                 raise CaptureFailure("Instrument subscription manifest mapping invalid")
             instrument_manifest[token_text] = instrument_ref
+        if len(set(instrument_manifest.values())) != len(instrument_manifest):
+            raise CaptureFailure("Instrument subscription manifest has duplicate canonical identities")
     if (
         session_source not in {"kite_websocket", "kite_rest_historical"}
         or session_origin not in {"live_provider", "historical_import"}
