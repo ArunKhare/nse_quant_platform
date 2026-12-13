@@ -20,9 +20,12 @@ class _Provider:
     def resolve_configured_universe(self) -> dict[str, int]:
         return self._resolved
 
-    def resolve_nearest_future_token(self, symbol: str) -> int:
-        assert symbol == "NIFTY"
-        return self._future_token
+    def resolve_configured_futures(self) -> tuple[dict[str, int], dict[str, str], dict[str, str]]:
+        return (
+            {"NIFTY": self._future_token},
+            {"BANKNIFTY": "NO_LISTED_UNEXPIRED_FUTURE", "RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"},
+            {},
+        )
 
 
 @pytest.fixture
@@ -66,7 +69,10 @@ def test_provider_universe_preflight_passes_only_for_exact_complete_coverage(
     assert result["canonical_instrument_count"] == 3
     assert result["resolved_instrument_count"] == 3
     assert result["instrument_tokens_unique"] is True
-    assert result["nearest_future_resolved"] is True
+    assert result["futures_resolved_count"] == 1
+    assert result["futures_unsupported_count"] == 2
+    assert result["futures_resolution_failures"] == {}
+    assert result["checks"]["futures_capability_classified_for_every_symbol"] is True
     assert result["decision_eligible"] is False
     assert result["trading_authority"] is False
 
@@ -77,7 +83,7 @@ def test_provider_universe_preflight_passes_only_for_exact_complete_coverage(
         ({"NIFTY": 1, "RELIANCE": 3}, 101, {"configured_symbols_exactly_resolved", "all_indices_resolved"}),
         ({"NIFTY": 1, "BANKNIFTY": 1, "RELIANCE": 3}, 101, {"spot_tokens_unique"}),
         ({"NIFTY": 1, "BANKNIFTY": 2, "RELIANCE": 3, "EXTRA": 4}, 101, {"configured_symbols_exactly_resolved"}),
-        ({"NIFTY": 1, "BANKNIFTY": 2, "RELIANCE": 3}, 0, {"nearest_future_resolved"}),
+        ({"NIFTY": 1, "BANKNIFTY": 2, "RELIANCE": 3}, 0, {"future_tokens_positive", "future_tokens_unique"}),
         ({"NIFTY": 1, "BANKNIFTY": 2, "RELIANCE": True}, 101, {"spot_tokens_positive", "spot_tokens_unique"}),
     ],
 )
