@@ -197,10 +197,9 @@ def normalize_kite_session(
             parts = canonical_ref.split(":")
             valid_spot_or_future = (
                 len(parts) == 4
-                and parts[0] in {"NSE", "NFO"}
+                and ((parts[0] == "NSE" and parts[2] == "SPOT") or (parts[0] == "NFO" and parts[2] == "FUT"))
                 and parts[1] == parts[1].upper()
                 and bool(parts[1])
-                and parts[2] in {"SPOT", "FUT"}
             )
             valid_option = (
                 len(parts) == 7
