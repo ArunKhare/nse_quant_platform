@@ -72,7 +72,9 @@ def test_provider_universe_preflight_passes_only_for_exact_complete_coverage(
     assert result["futures_resolved_count"] == 1
     assert result["futures_unsupported_count"] == 2
     assert result["futures_resolution_failures"] == {}
-    assert result["checks"]["futures_capability_classified_for_every_symbol"] is True
+    checks = result["checks"]
+    assert isinstance(checks, dict)
+    assert checks["futures_capability_classified_for_every_symbol"] is True
     assert result["decision_eligible"] is False
     assert result["trading_authority"] is False
 
