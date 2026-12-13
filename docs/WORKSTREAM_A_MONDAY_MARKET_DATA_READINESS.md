@@ -172,9 +172,9 @@ option chain continue to be published there. The broader journal/Bronze/Silver c
 does not change strategy eligibility, Gold publication authority or live-order
 permissions.
 
-### Expected-versus-observed instrument coverage — implementation target
+### Expected-versus-observed instrument coverage — implemented boundary
 
-The next reconciliation increment extends the existing read-only
+The read-only
 `reconcile_capture_bronze.py` boundary; it does not create a parallel ingestion or
 normalization path. For a session carrying the immutable
 `instrument_manifest.json`, the report will reconcile the pinned token inventory
@@ -205,17 +205,17 @@ permissions.
 
 ### Remaining reconciliation limits
 
-The manifest proves the expected subscription inventory and the identity of each
-observed decoded tick. It does not prove that every subscribed instrument emitted a
-tick during the session: illiquid or inactive instruments may have no observation.
-Therefore, a clean journal and exact Bronze receipt still do not establish complete
-provider event delivery or quote freshness. A distinct expected-versus-observed
-coverage report, including explicit zero-observation outcomes, remains required
-before expanded futures coverage can be accepted as complete.
+The report proves equality of observed decoded-tick identities and per-instrument
+counts across the sealed journal, Bronze and Silver. It does not prove that every
+subscribed instrument emitted a tick during the session: a zero-observation outcome
+remains ambiguous between inactivity and a provider delivery gap. It also does not
+prove quote freshness or provider event completeness. A separate activity/coverage
+policy and live-session evidence are still required before expanded futures coverage
+can be accepted as operationally complete.
 
-The Silver schema migration and focused tests have been added, but local test/lint
-execution and live-session reconciliation have not yet been confirmed for this
-revision. Do not treat this implementation increment as Workstream A GO evidence.
+Focused local test/lint execution and live-session reconciliation have not yet been
+confirmed for this revision. Do not treat this implementation increment as Workstream
+A GO evidence.
 
 ## GO/NO-GO rules
 
