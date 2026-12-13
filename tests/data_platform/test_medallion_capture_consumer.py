@@ -1828,9 +1828,7 @@ def test_native_option_chain_replay_accepts_segments_from_successful_recovery_at
         worker = RawFrameJournalWorker(journal, audit_job_id=audit_job_id)
         for index in range(2):
             observed_at = received_at + timedelta(minutes=index)
-            source_label = (
-                f"kite_live_option_chain:{session_id}:{observed_at.isoformat()}:2026-12-03"
-            )
+            source_label = f"kite_live_option_chain:{session_id}:{observed_at.isoformat()}:2026-12-03"
             payload = make_snapshot(
                 source_label,
                 {
@@ -1898,11 +1896,12 @@ def test_native_option_chain_replay_accepts_segments_from_successful_recovery_at
 
     db_path = tmp_path / "medallion" / "medallion.duckdb"
     with duckdb.connect(str(db_path), read_only=True) as conn:
-        receipt_parent = conn.execute(
-            "SELECT ingestion_job_id FROM medallion_audit.capture_session_receipts "
-            "WHERE capture_session_id=?",
+        receipt_row = conn.execute(
+            "SELECT ingestion_job_id FROM medallion_audit.capture_session_receipts WHERE capture_session_id=?",
             [session_id],
-        ).fetchone()[0]
+        ).fetchone()
+        assert receipt_row is not None
+        receipt_parent = receipt_row[0]
         segment_jobs = conn.execute(
             """
             SELECT b.batch_key, b.job_id, j.parent_job_id
@@ -1936,9 +1935,7 @@ def test_native_option_chain_replay_accepts_segments_from_successful_recovery_at
     with duckdb.connect(str(db_path), read_only=True) as reader:
         for index, (event_id, envelope_hash) in enumerate(event_rows):
             observed_at = received_at + timedelta(minutes=index)
-            source_label = (
-                f"kite_live_option_chain:{session_id}:{observed_at.isoformat()}:2026-12-03"
-            )
+            source_label = f"kite_live_option_chain:{session_id}:{observed_at.isoformat()}:2026-12-03"
             fingerprint, retained = read_medallion_native_recording_bytes(
                 reader,
                 source_label=source_label,
