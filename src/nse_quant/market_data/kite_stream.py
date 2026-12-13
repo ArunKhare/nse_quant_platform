@@ -821,8 +821,12 @@ def main() -> int:
         spot_tokens = set(spot_tokens_by_symbol.values())
         if spot_tokens_by_symbol.get(provider.underlying) != spot_token:
             raise RuntimeError("KITE_PRIMARY_SPOT_TOKEN_NOT_IN_CONFIGURED_UNIVERSE")
-        future_token = candidate.resolve_nearest_future_token(provider.underlying)
-        future_tokens = {future_token}
+        futures_by_symbol, futures_unsupported, futures_failures = candidate.resolve_configured_futures()
+        if futures_failures:
+            raise RuntimeError(f"KITE_CONFIGURED_FUTURES_RESOLUTION_FAILED:{futures_failures}")
+        future_tokens = set(futures_by_symbol.values())
+        if not future_tokens:
+            raise RuntimeError("KITE_CONFIGURED_FUTURES_UNAVAILABLE_FOR_CANONICAL_UNIVERSE")
         option_token_rows = [quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes]
         option_tokens = set(option_token_rows)
         if not option_tokens or len(option_tokens) != len(option_token_rows):
@@ -839,6 +843,8 @@ def main() -> int:
             {
                 "canonical_spot_instruments": len(spot_tokens),
                 "future_instruments": len(future_tokens),
+                "future_symbols": sorted(futures_by_symbol),
+                "future_capability_unsupported": futures_unsupported,
                 "option_quote_instruments": len(option_tokens),
                 "total_unique_tokens": len(tokens),
             },
