@@ -112,6 +112,8 @@ class RawFrameJournal:
 
     def set_instrument_manifest(self, instrument_refs_by_token: dict[int, str]) -> str:
         """Persist the immutable token-to-canonical-instrument subscription inventory."""
+        if self.source != "kite_websocket":
+            raise CaptureFailure("Instrument manifests are supported only for live Kite WebSocket sessions")
         if not isinstance(instrument_refs_by_token, dict) or not instrument_refs_by_token:
             raise ValueError("A nonempty instrument subscription manifest is required")
         normalized: dict[str, str] = {}
@@ -738,7 +740,7 @@ def verify_sealed_session(
     instrument_manifest: dict[str, str] | None = None
     manifest_path = session_dir / "instrument_manifest.json"
     if manifest_hash is None:
-        if manifest_path.exists():
+        if manifest_path.is_symlink() or manifest_path.exists():
             raise CaptureFailure("Unpinned instrument manifest is not accepted")
     else:
         if (
@@ -777,6 +779,7 @@ def verify_sealed_session(
         session_source not in {"kite_websocket", "kite_rest_historical"}
         or session_origin not in {"live_provider", "historical_import"}
         or (session_source == "kite_websocket") != (session_origin == "live_provider")
+        or (instrument_manifest is not None and session_source != "kite_websocket")
     ):
         raise CaptureFailure("Unsupported capture session source/origin")
     paths = []
