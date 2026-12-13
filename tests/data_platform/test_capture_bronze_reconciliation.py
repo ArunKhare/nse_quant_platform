@@ -1,0 +1,185 @@
+"""Read-only journal-to-Bronze reconciliation integration tests."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import duckdb
+
+from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.bronze import BronzeEventStore
+from nse_quant.data_platform.bronze_import import parse_events
+from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
+from nse_quant.data_platform.manifests import ManifestStore
+from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
+
+
+def _capture_session(root: Path) -> tuple[Path, str, Path]:
+    session_id = "session-reconcile-1"
+    source = root / "journals" / session_id
+    journal = RawFrameJournal(source, session_id)
+    audit_conn = duckdb.connect(str(source / "audit.duckdb"))
+    try:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        capture_job = ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id="kite_stream",
+            scope_ref="capture-session:" + session_id,
+            code_revision="test-revision",
+            config_hash="a" * 64,
+        )
+        ledger.transition(capture_job, JobState.RUNNING)
+        journal.append(
+            json.dumps({"instrument_token": 256265, "last_price": 25000.0}).encode(),
+            received_at=datetime(2026, 12, 14, 3, 45, tzinfo=UTC),
+            payload_format="kite_decoded_tick_json@1",
+            instrument_ref="256265",
+        )
+        journal.close(clean=True, audit_job_id=capture_job)
+        ledger.transition(capture_job, JobState.SUCCEEDED)
+    finally:
+        audit_conn.close()
+    return source, session_id, root / "manifests" / "capture_ingestion"
+
+
+def _bronze_db(
+    root: Path,
+    *,
+    source: Path,
+    session_id: str,
+    manifest_root: Path,
+) -> Path:
+    db_path = root / "medallion.duckdb"
+    conn = duckdb.connect(str(db_path))
+    try:
+        store = BronzeEventStore(conn)
+        store.initialize()
+        ledger = AuditLedger(conn)
+        ledger.initialize()
+        segments = verify_sealed_session(source)
+        segment = segments[0]
+        raw = segment.path.read_bytes()
+        events = parse_events(raw)
+        segment_plan = {
+            "session_id": session_id,
+            "segment": segment.path.name,
+            "sha256": segment.sha256,
+        }
+        scope_bytes = json.dumps(segment_plan, sort_keys=True, separators=(",", ":")).encode()
+        segment_job = ledger.plan_job(
+            command_name="medallion.ingest_kite_segment@1",
+            actor_id="medallion_store_owner",
+            scope_ref="sha256:" + hashlib.sha256(scope_bytes).hexdigest(),
+            code_revision="test-revision",
+            config_hash="b" * 64,
+        )
+        with ledger.execution(segment_job):
+            store.append_batch(
+                events,
+                batch_key=f"kite:{session_id}:{segment.path.name}:{segment.sha256}",
+                input_artifact=raw,
+                job_id=segment_job,
+            )
+
+        session_job = ledger.plan_job(
+            command_name="medallion.ingest_kite_session@1",
+            actor_id="medallion_store_owner",
+            scope_ref="sha256:" + ("c" * 64),
+            code_revision="test-revision",
+            config_hash="d" * 64,
+        )
+        with ledger.execution(session_job):
+            pass
+        conn.execute(
+            """
+            CREATE TABLE medallion_audit.capture_session_receipts (
+                capture_session_id VARCHAR PRIMARY KEY,
+                ingestion_job_id VARCHAR NOT NULL,
+                manifest_sha256 VARCHAR NOT NULL,
+                segment_count BIGINT NOT NULL,
+                record_count BIGINT NOT NULL,
+                ingested_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, ?, ?, ?)",
+            [session_id, session_job, "e" * 64, 1, 1, datetime.now(UTC)],
+        )
+    finally:
+        conn.close()
+    manifest_root.mkdir(parents=True, exist_ok=True)
+    for ack in sorted(source.glob("ack-*.json")):
+        raw = ack.read_bytes()
+        (manifest_root / (hashlib.sha256(raw).hexdigest() + ".json")).write_bytes(raw)
+    return db_path
+
+
+def test_reconciles_clean_journal_to_exact_bronze_segment_receipt(tmp_path):
+    source, session_id, manifest_root = _capture_session(tmp_path)
+    db_path = _bronze_db(
+        tmp_path,
+        source=source,
+        session_id=session_id,
+        manifest_root=manifest_root,
+    )
+    before_source = {
+        item.name: hashlib.sha256(item.read_bytes()).hexdigest()
+        for item in source.iterdir()
+        if item.is_file()
+    }
+    before_db = db_path.stat().st_size
+
+    result = reconcile_capture_session(
+        session_dir=source,
+        medallion_db=db_path,
+        acknowledgement_manifest_root=manifest_root,
+    )
+
+    after_source = {
+        item.name: hashlib.sha256(item.read_bytes()).hexdigest()
+        for item in source.iterdir()
+        if item.is_file()
+    }
+    assert result["status"] == "PASS"
+    assert result["sealed_record_count"] == 1
+    assert result["bronze_row_count"] == 1
+    assert result["segments"][0]["exact_retries"] == 0
+    assert after_source == before_source
+    assert db_path.stat().st_size == before_db
+
+
+def test_reconciliation_reports_missing_session_receipt(tmp_path):
+    source, session_id, manifest_root = _capture_session(tmp_path)
+    db_path = tmp_path / "empty-medallion.duckdb"
+    conn = duckdb.connect(str(db_path))
+    try:
+        BronzeEventStore(conn).initialize()
+        ledger = AuditLedger(conn)
+        ledger.initialize()
+        conn.execute(
+            """
+            CREATE TABLE medallion_audit.capture_session_receipts (
+                capture_session_id VARCHAR PRIMARY KEY,
+                ingestion_job_id VARCHAR NOT NULL,
+                manifest_sha256 VARCHAR NOT NULL,
+                segment_count BIGINT NOT NULL,
+                record_count BIGINT NOT NULL,
+                ingested_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
+    finally:
+        conn.close()
+
+    result = reconcile_capture_session(
+        session_dir=source,
+        medallion_db=db_path,
+        acknowledgement_manifest_root=manifest_root,
+    )
+
+    assert result["status"] == "SESSION_RECEIPT_MISSING_OR_DUPLICATE"
