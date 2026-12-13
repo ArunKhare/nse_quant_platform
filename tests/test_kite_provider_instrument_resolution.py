@@ -239,3 +239,12 @@ def test_resolves_entire_configured_universe_without_token_collisions(settings) 
     assert set(resolved) == set(settings.market_data.index_symbols) | set(settings.market_data.equity)
     assert len(resolved) == len(settings.market_data.index_symbols) + len(settings.market_data.equity)
     assert len(set(resolved.values())) == len(resolved)
+
+
+def test_configured_universe_rejects_incomplete_kite_mapping(settings) -> None:
+    kite = FakeKite(instruments=[])
+    provider = KiteMarketDataProvider(kite)
+    provider.settings.market_data.kite.instruments.equity_instrument_symbols.pop("ETERNAL")
+
+    with pytest.raises(InstrumentResolutionError, match="Kite equity instrument mappings"):
+        provider.validate_configured_universe_mappings()

@@ -16,12 +16,18 @@ def test_configured_market_universe_has_complete_provider_mappings() -> None:
     assert settings.default_symbol in settings.index_symbols
 
 
-def test_equity_universe_requires_one_provider_symbol_mapping_per_equity() -> None:
-    with pytest.raises(ValidationError, match="equity_instrument_symbols"):
-        MarketDataSettings(
-            equity=["RELIANCE"],
-            kite={"instruments": {"equity_instrument_symbols": {}}},
-        )
+def test_canonical_universe_does_not_require_a_kite_mapping() -> None:
+    settings = MarketDataSettings(
+        index_symbols=["NIFTY"],
+        equity=["RELIANCE"],
+        default_symbol="NIFTY",
+        kite={"instruments": {"index_instrument_symbols": {}, "equity_instrument_symbols": {}}},
+    )
+
+    assert settings.index_symbols == ["NIFTY"]
+    assert settings.equity == ["RELIANCE"]
+    assert settings.kite.instruments.index_instrument_symbols == {}
+    assert settings.kite.instruments.equity_instrument_symbols == {}
 
 
 def test_market_universe_rejects_duplicate_or_noncanonical_symbols() -> None:

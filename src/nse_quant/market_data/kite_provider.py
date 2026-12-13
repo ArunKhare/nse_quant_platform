@@ -126,8 +126,24 @@ class KiteMarketDataProvider:
             )
         return int(matches[0]["instrument_token"])
 
+    def validate_configured_universe_mappings(self) -> None:
+        """Validate Kite mapping coverage without imposing Kite requirements on canonical settings."""
+        market_data = self.settings.market_data
+        mappings = market_data.kite.instruments
+        if set(mappings.index_instrument_symbols) != set(market_data.index_symbols):
+            raise InstrumentResolutionError(
+                "Kite index instrument mappings must cover the configured canonical index universe exactly"
+            )
+        if set(mappings.equity_instrument_symbols) != set(market_data.equity):
+            raise InstrumentResolutionError(
+                "Kite equity instrument mappings must cover the configured canonical equity universe exactly"
+            )
+        if not set(mappings.spot_quote_keys).issubset(market_data.index_symbols):
+            raise InstrumentResolutionError("Kite spot quote-key mappings contain symbols outside the canonical index universe")
+
     def resolve_configured_universe(self) -> dict[str, int]:
         """Resolve every configured canonical instrument and reject token collisions."""
+        self.validate_configured_universe_mappings()
         market_data = self.settings.market_data
         resolved: dict[str, int] = {}
         token_owners: dict[int, str] = {}

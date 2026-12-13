@@ -486,6 +486,21 @@ class KiteAcquisitionSettings(StrictSettingsModel):
             raise ValueError("kite acquisition integer settings must be integers")
         return value
 
+    @model_validator(mode="after")
+    def validate_canonical_candle_inputs(self) -> Self:
+        required = {"1m", "day"}
+        configured = set(self.candle_intervals)
+        if configured != required:
+            missing = sorted(required - configured)
+            unsupported = sorted(configured - required)
+            details = []
+            if missing:
+                details.append(f"missing canonical inputs: {', '.join(missing)}")
+            if unsupported:
+                details.append(f"provider intervals must not include derived intervals: {', '.join(unsupported)}")
+            raise ValueError("market_data.kite.candle_intervals must contain exactly 1m and day (" + "; ".join(details) + ")")
+        return self
+
 
 class HistoricalAcquisitionSettings(StrictSettingsModel):
     """Bounded execution policy for explicit historical backfills."""
@@ -558,34 +573,12 @@ class MarketDataSettings(StrictSettingsModel):
         return values
 
     @model_validator(mode="after")
-    def validate_provider_mappings_cover_universe(self) -> Self:
-        mappings = self.kite.instruments
-        if set(mappings.index_instrument_symbols) != set(self.index_symbols):
-            raise ValueError("market_data.kite.instruments.index_instrument_symbols must map every configured index exactly once")
-        if set(mappings.equity_instrument_symbols) != set(self.equity):
-            raise ValueError("market_data.kite.instruments.equity_instrument_symbols must map every configured equity exactly once")
+    def validate_canonical_universe(self) -> Self:
         overlap = set(self.index_symbols) & set(self.equity)
         if overlap:
             raise ValueError(f"market_data index and equity universes must not overlap: {sorted(overlap)}")
         if self.default_symbol not in set(self.index_symbols) | set(self.equity):
             raise ValueError("market_data.default_symbol must belong to the configured index or equity universe")
-        if not set(mappings.spot_quote_keys).issubset(self.index_symbols):
-            raise ValueError("market_data.kite.instruments.spot_quote_keys contains symbols outside index_symbols")
-        return self
-
-    @model_validator(mode="after")
-    def validate_kite_canonical_candle_inputs(self) -> Self:
-        required = {"1m", "day"}
-        configured = set(self.kite.candle_intervals)
-        if configured != required:
-            missing = sorted(required - configured)
-            unsupported = sorted(configured - required)
-            details = []
-            if missing:
-                details.append(f"missing canonical inputs: {', '.join(missing)}")
-            if unsupported:
-                details.append(f"provider intervals must not include derived intervals: {', '.join(unsupported)}")
-            raise ValueError("market_data.kite.candle_intervals must contain exactly 1m and day (" + "; ".join(details) + ")")
         return self
 
 
