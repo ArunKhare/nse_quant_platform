@@ -20,6 +20,7 @@ from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.constants import IST
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     encode_historical_candle,
@@ -29,7 +30,6 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
-from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 
