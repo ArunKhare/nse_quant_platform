@@ -174,12 +174,11 @@ permissions.
 
 ### Expected-versus-observed instrument coverage — implemented boundary
 
-The read-only
-`reconcile_capture_bronze.py` boundary; it does not create a parallel ingestion or
-normalization path. For a session carrying the immutable
-`instrument_manifest.json`, the report will reconcile the pinned token inventory
-against decoded tick observations in the sealed journal, unified Bronze and
-`silver.market_observations`.
+The existing read-only `reconcile_capture_bronze.py` command now reconciles the
+pinned token inventory in `instrument_manifest.json` against decoded tick
+observations in the sealed journal, unified Bronze and
+`silver.market_observations`. It does not create a parallel ingestion or
+normalization path.
 
 The report is instrument-grained and includes every manifest token, including
 instruments with zero observations. For each token it records journal, Bronze and
