@@ -21,12 +21,20 @@ def _capture_session(
     *,
     capture_source: str = "kite_websocket",
     origin_kind: str = "live_provider",
+    with_instrument_manifest: bool = False,
 ) -> tuple[Path, str, Path]:
     session_id = f"session-reconcile-{capture_source}"
     source = root / "journals" / session_id
     journal = RawFrameJournal(
         source, session_id, source=capture_source, origin_kind=origin_kind
     )
+    if with_instrument_manifest:
+        journal.set_instrument_manifest(
+            {
+                256265: "NSE:NIFTY:SPOT:256265",
+                999999: "NSE:RELIANCE:SPOT:999999",
+            }
+        )
     audit_conn = duckdb.connect(str(source / "audit.duckdb"))
     try:
         ledger = AuditLedger(audit_conn)
@@ -64,7 +72,9 @@ def _capture_session(
                 json.dumps({"instrument_token": 256265, "last_price": 25000.0}).encode(),
                 received_at=received_at,
                 payload_format="kite_decoded_tick_json@1",
-                instrument_ref="256265",
+                instrument_ref=(
+                    "NSE:NIFTY:SPOT:256265" if with_instrument_manifest else "256265"
+                ),
             )
         journal.close(clean=True, audit_job_id=capture_job)
         ledger.transition(capture_job, JobState.SUCCEEDED)
@@ -121,6 +131,16 @@ def _bronze_db(
         )
         with ledger.execution(session_job):
             pass
+        if (source / "instrument_manifest.json").is_file():
+            from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
+
+            normalize_kite_session(
+                conn,
+                capture_session_id=session_id,
+                parent_job_id=session_job,
+                actor_id="medallion_store_owner",
+                code_revision="test-revision",
+            )
         conn.execute(
             """
             CREATE TABLE medallion_audit.capture_session_receipts (
@@ -249,3 +269,42 @@ def test_reconciles_historical_candle_journal_to_exact_bronze_receipt(tmp_path):
     assert result["bronze_row_count"] == 1
     assert result["decision_eligibility_asserted"] is False
     assert result["trading_authority"] is False
+
+
+
+def test_reconciles_manifest_inventory_through_silver_and_reports_quiet_instruments(tmp_path):
+    source, session_id, manifest_root = _capture_session(
+        tmp_path,
+        with_instrument_manifest=True,
+    )
+    db_path = _bronze_db(
+        tmp_path,
+        source=source,
+        session_id=session_id,
+        manifest_root=manifest_root,
+    )
+
+    result = reconcile_capture_session(
+        session_dir=source,
+        medallion_db=db_path,
+        acknowledgement_manifest_root=manifest_root,
+    )
+
+    assert result["status"] == "PASS"
+    coverage = result["instrument_coverage"]
+    assert coverage["status"] == "PASS"
+    assert coverage["subscribed_instrument_count"] == 2
+    assert coverage["journal_tick_count"] == 1
+    assert coverage["bronze_tick_count"] == 1
+    assert coverage["silver_tick_count"] == 1
+    assert coverage["zero_observation_count"] == 1
+    assert coverage["instruments"]["256265"]["observation_status"] == "OBSERVED"
+    quiet = coverage["instruments"]["999999"]
+    assert quiet["observation_status"] == "ZERO_OBSERVATIONS"
+    assert quiet["journal_observations"] == 0
+    assert quiet["bronze_observations"] == 0
+    assert quiet["silver_observations"] == 0
+    assert quiet["interpretation"] == (
+        "NO_OBSERVATION_IN_SESSION_INACTIVITY_OR_DELIVERY_GAP_UNRESOLVED"
+    )
+    assert coverage["delivery_completeness_asserted"] is False
