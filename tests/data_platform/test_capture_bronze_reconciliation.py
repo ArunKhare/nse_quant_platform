@@ -13,6 +13,7 @@ from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
+from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 
 
@@ -132,8 +133,6 @@ def _bronze_db(
         with ledger.execution(session_job):
             pass
         if (source / "instrument_manifest.json").is_file():
-            from nse_quant.data_platform.medallion_market_silver import normalize_kite_session
-
             normalize_kite_session(
                 conn,
                 capture_session_id=session_id,
