@@ -468,9 +468,13 @@ def test_native_snapshot_codec_hash_mismatch_is_rejected():
 
 
 def test_native_snapshot_is_rejected_under_historical_source_contract():
+    value = json.loads(native_snapshot_line())
+    value["source"] = "kite_rest_historical"
+    value["origin_kind"] = "historical_import"
+
     with pytest.raises(ValueError, match="historical candle payload"):
         module._valid_envelope(
-            native_snapshot_line(),
+            json.dumps(value).encode(),
             "session-1",
             1,
             expected_source="kite_rest_historical",
