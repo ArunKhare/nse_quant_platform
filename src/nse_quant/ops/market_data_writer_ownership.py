@@ -17,7 +17,7 @@ def _try_lock(handle: Any) -> None:
 
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
     else:
-        import fcntl
+        fcntl = __import__("fcntl")
 
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -29,7 +29,7 @@ def _unlock(handle: Any) -> None:
 
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
     else:
-        import fcntl
+        fcntl = __import__("fcntl")
 
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
