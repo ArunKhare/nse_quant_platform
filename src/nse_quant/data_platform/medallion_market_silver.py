@@ -112,7 +112,7 @@ def normalize_kite_session(
     ledger.register_contract(
         DatasetContract(
             name="silver.market_observations",
-            version="1",
+            version="2",
             layer=Layer.SILVER,
             write_policy=WritePolicy.APPEND_REVISIONS,
             entity_keys=("capture_event_id",),
@@ -120,6 +120,7 @@ def normalize_kite_session(
                 "capture_event_id",
                 "envelope_hash",
                 "payload_hash",
+                "instrument_ref",
                 "source_observation_id",
                 "revision_id",
                 "recorded_at",
