@@ -38,6 +38,19 @@ capture.kite_source_observations@1, not an unrelated successful job;
 - bounded UTF-8 JSON envelope parsing, base64 and aware receipt timestamps;
 - payload representation and native origin contract;
 - checksums, bytes, record counts and listed/orphan seals;
+
+The inspector supports two distinct source contracts and does not conflate them:
+- `kite_websocket` / `live_provider`: WebSocket frame bytes, text payloads or
+  decoded tick JSON.
+- `kite_rest_historical` / `historical_import`: provider-returned
+  `kite_historical_candle_json@1` records with symbol, instrument token, interval,
+  timestamp, OHLCV and matching NSE instrument reference.
+
+Historical candle journals use the same durable envelope, sequence, acknowledgement
+and seal format, but their source/origin/payload semantics differ. A WebSocket-only
+validator must not be used to diagnose historical candle sessions. A clean historical
+capture inspection proves journal integrity and candle-record shape; it does not prove
+historical coverage, gap-free exchange publication, or Bronze/Silver parity.
 - partial/unterminated tails and first invalid offsets;
 - source size/mtime and metadata changes during inspection;
 - explicit per-line, segment-count, segment-size and total-byte budgets.
