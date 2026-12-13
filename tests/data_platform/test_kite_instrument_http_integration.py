@@ -140,6 +140,12 @@ def test_second_insert_failure_rolls_back_batch(database):
                     raise RuntimeError("INJECTED_SECOND_EVENT_INSERT")
             return self.conn.execute(sql, *args, **kwargs)
 
+        def register(self, *args, **kwargs):
+            return self.conn.register(*args, **kwargs)
+
+        def unregister(self, *args, **kwargs):
+            return self.conn.unregister(*args, **kwargs)
+
     wrapper = FaultConnection(database)
     with pytest.raises(RuntimeError, match="INJECTED_SECOND_EVENT_INSERT"):
         acquire(wrapper, lambda *args, **kwargs: receipt())
