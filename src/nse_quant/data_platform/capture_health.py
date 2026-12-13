@@ -8,7 +8,7 @@ import json
 import math
 import re
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import islice
 from pathlib import Path
 
@@ -207,13 +207,19 @@ def _valid_envelope(
             identity = source_label[len(prefix):]
             run_id, separator, timestamp_and_expiry = identity.partition(":")
             timestamp_text, expiry_separator, expiry_text = timestamp_and_expiry.rpartition(":")
-            if not run_id or not separator or not expiry_separator:
+            if (
+                not run_id
+                or run_id != run_id.strip()
+                or any(character.isspace() for character in run_id)
+                or not separator
+                or not expiry_separator
+            ):
                 raise ValueError("Invalid native option-chain source label")
             try:
                 source_timestamp = datetime.fromisoformat(timestamp_text)
-                source_expiry = datetime.fromisoformat(expiry_text).date()
+                source_expiry = date.fromisoformat(expiry_text)
                 snapshot_timestamp = datetime.fromisoformat(snapshot_document["snapshot"]["ts"])
-                snapshot_expiry = datetime.fromisoformat(snapshot_document["snapshot"]["expiry"]).date()
+                snapshot_expiry = date.fromisoformat(snapshot_document["snapshot"]["expiry"])
             except (TypeError, ValueError, KeyError) as exc:
                 raise ValueError("Invalid native option-chain source label") from exc
             if (
