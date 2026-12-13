@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -150,14 +151,16 @@ def _valid_envelope(
     expected_record: int,
     *,
     require_payload_hash: bool = False,
+    expected_source: str = "kite_websocket",
+    expected_origin_kind: str = "live_provider",
 ) -> None:
     value = json.loads(raw)
     if not isinstance(value, dict) or type(value.get("envelope_version")) is not int:
         raise ValueError("Envelope type/version")
     if (
         value["envelope_version"] != 1
-        or value.get("source") != "kite_websocket"
-        or value.get("origin_kind") != "live_provider"
+        or value.get("source") != expected_source
+        or value.get("origin_kind") != expected_origin_kind
     ):
         raise ValueError("Envelope contract")
     if session_id is not None and value.get("capture_session_id") != session_id:
@@ -168,13 +171,6 @@ def _valid_envelope(
     if received.tzinfo is None or received.utcoffset() is None:
         raise ValueError("Naive receipt time")
     payload_format = value.get("payload_format")
-    if payload_format not in {
-        "kite_ws_binary_payload",
-        "kite_ws_text_bytes",
-        "kite_ws_text_reencoded_utf8",
-        "kite_decoded_tick_json@1",
-    }:
-        raise ValueError("Unknown payload representation")
     payload = base64.b64decode(value["payload_base64"], validate=True)
     if len(payload) > 1_048_576:
         raise ValueError("Payload limit")
@@ -184,10 +180,51 @@ def _valid_envelope(
         raise ValueError("Payload checksum missing")
     if declared_payload_hash not in (None, payload_hash):
         raise ValueError("Payload checksum")
-    if payload_format == "kite_decoded_tick_json@1":
+    if expected_source == "kite_websocket":
+        if expected_origin_kind != "live_provider" or payload_format not in {
+            "kite_ws_binary_payload",
+            "kite_ws_text_bytes",
+            "kite_ws_text_reencoded_utf8",
+            "kite_decoded_tick_json@1",
+        }:
+            raise ValueError("Unknown WebSocket payload representation")
+        if payload_format == "kite_decoded_tick_json@1":
+            decoded = json.loads(payload)
+            if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
+                raise ValueError("Decoded tick identity")
+    elif expected_source == "kite_rest_historical":
+        if expected_origin_kind != "historical_import" or payload_format != "kite_historical_candle_json@1":
+            raise ValueError("Unknown historical candle payload representation")
         decoded = json.loads(payload)
-        if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
-            raise ValueError("Decoded tick identity")
+        if not isinstance(decoded, dict):
+            raise ValueError("Historical candle payload type")
+        symbol = decoded.get("symbol")
+        token = decoded.get("instrument_token")
+        interval = decoded.get("interval")
+        stamp = decoded.get("date")
+        if (
+            not isinstance(symbol, str)
+            or not symbol
+            or symbol != symbol.strip()
+            or symbol != symbol.upper()
+            or type(token) is not int
+            or token <= 0
+            or interval not in {"1m", "day"}
+            or not isinstance(stamp, str)
+            or value.get("instrument_ref") != f"NSE:{symbol}:{token}:{interval}"
+            or value.get("exchange_ts") is None
+        ):
+            raise ValueError("Historical candle identity")
+        datetime.fromisoformat(stamp)
+        for field in ("open", "high", "low", "close"):
+            number = decoded.get(field)
+            if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
+                raise ValueError("Historical candle OHLC")
+        volume = decoded.get("volume")
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not math.isfinite(volume) or volume < 0:
+            raise ValueError("Historical candle volume")
+    else:
+        raise ValueError("Unsupported capture source")
     for field in ("provider_event_id", "instrument_ref"):
         if value.get(field) is not None and not isinstance(value[field], str):
             raise ValueError("Invalid provider identity field")
@@ -234,7 +271,13 @@ def inspect_capture(
     session_id = session if isinstance(session, str) and session.strip() else None
     if session_id is None:
         issues.append("SESSION_ID_UNAVAILABLE")
-    if start and start.get("source") != "kite_websocket":
+    session_source = start.get("source", "kite_websocket") if start else None
+    session_origin = start.get("origin_kind", "live_provider") if start else None
+    supported_source = (
+        (session_source == "kite_websocket" and session_origin == "live_provider")
+        or (session_source == "kite_rest_historical" and session_origin == "historical_import")
+    )
+    if start and not supported_source:
         issues.append("UNEXPECTED_CAPTURE_SOURCE")
     if start and (
         type(start.get("journal_version")) is not int or start.get("journal_version") != 1
@@ -315,6 +358,10 @@ def inspect_capture(
                         session_id,
                         expected_record,
                         require_payload_hash=(start is not None and start.get("acknowledgement_version") == 1),
+                        expected_source=session_source if isinstance(session_source, str) else "unsupported",
+                        expected_origin_kind=(
+                            session_origin if isinstance(session_origin, str) else "unsupported"
+                        ),
                     )
                 except (ValueError, TypeError, KeyError):
                     invalid = prefix
