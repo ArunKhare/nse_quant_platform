@@ -222,7 +222,7 @@ def test_resolves_entire_configured_universe_without_token_collisions(settings) 
             "tradingsymbol": provider_symbol,
             "instrument_token": 100_000 + index,
         }
-        for index, provider_symbol in enumerate(settings.market_data.index_instrument_symbols.values())
+        for index, provider_symbol in enumerate(settings.market_data.kite.instruments.index_instrument_symbols.values())
     ]
     rows.extend(
         {
@@ -232,7 +232,7 @@ def test_resolves_entire_configured_universe_without_token_collisions(settings) 
             "tradingsymbol": provider_symbol,
             "instrument_token": 200_000 + index,
         }
-        for index, provider_symbol in enumerate(settings.market_data.equity_instrument_symbols.values())
+        for index, provider_symbol in enumerate(settings.market_data.kite.instruments.equity_instrument_symbols.values())
     )
     provider = KiteMarketDataProvider(FakeKite(instruments=rows))
     resolved = provider.resolve_configured_universe()

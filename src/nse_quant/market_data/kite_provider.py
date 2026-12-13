@@ -33,7 +33,7 @@ class KiteMarketDataProvider:
         self.settings = get_settings()
         self._provider_id = "kite"
         market_data_settings = getattr(self.settings, "market_data", None)
-        configured_intervals = getattr(market_data_settings, "candle_intervals", {})
+        configured_intervals = getattr(getattr(market_data_settings, "kite", None), "candle_intervals", {})
         acquisition_settings = getattr(market_data_settings, "acquisition", None)
         kite_acquisition_settings = getattr(market_data_settings, "kite", None)
         # Production Settings always supplies these governed sections. Keep the
@@ -86,10 +86,10 @@ class KiteMarketDataProvider:
 
     def _resolve_index_token(self, symbol: str) -> int:
         market_data = self.settings.market_data
-        override = market_data.index_instrument_tokens.get(symbol)
+        override = market_data.kite.instruments.index_instrument_tokens.get(symbol)
         if override:
             return int(override)
-        index_tradingsymbol = market_data.index_instrument_symbols.get(symbol)
+        index_tradingsymbol = market_data.kite.instruments.index_instrument_symbols.get(symbol)
         if not index_tradingsymbol:
             raise InstrumentResolutionError(f"No Kite index tradingsymbol configured for underlying {symbol!r}")
         matches = [
@@ -109,7 +109,7 @@ class KiteMarketDataProvider:
         market_data = self.settings.market_data
         if symbol not in set(market_data.equity):
             raise InstrumentResolutionError(f"Equity {symbol!r} is not in the configured canonical market universe")
-        provider_symbol = market_data.equity_instrument_symbols.get(symbol)
+        provider_symbol = market_data.kite.instruments.equity_instrument_symbols.get(symbol)
         if not provider_symbol:
             raise InstrumentResolutionError(f"No Kite equity trading-symbol mapping configured for {symbol!r}")
         matches = [
@@ -163,7 +163,7 @@ class KiteMarketDataProvider:
         if self._index_instruments is None:
             self.refresh_index_instruments()
         assert self._index_instruments is not None
-        index_symbol = self.settings.market_data.index_instrument_symbols.get(symbol)
+        index_symbol = self.settings.market_data.kite.instruments.index_instrument_symbols.get(symbol)
         if index_symbol is None:
             raise ValueError(f"No index instrument mapping for {symbol}")
         matches = [
@@ -185,14 +185,14 @@ class KiteMarketDataProvider:
 
     def get_spot_key(self, symbol: str) -> str:
         market_data = self.settings.market_data
-        configured = market_data.spot_quote_keys.get(symbol)
+        configured = market_data.kite.instruments.spot_quote_keys.get(symbol)
         if configured:
             return configured
         if self._is_index(symbol):
             raise InstrumentResolutionError(f"No Kite spot quote-key mapping configured for index {symbol!r}")
         if symbol not in set(market_data.equity):
             raise InstrumentResolutionError(f"Equity {symbol!r} is not in the configured canonical market universe")
-        provider_symbol = market_data.equity_instrument_symbols.get(symbol)
+        provider_symbol = market_data.kite.instruments.equity_instrument_symbols.get(symbol)
         if not provider_symbol:
             raise InstrumentResolutionError(f"No Kite equity trading-symbol mapping configured for {symbol!r}")
         return f"NSE:{provider_symbol}"
@@ -358,7 +358,7 @@ class KiteMarketDataProvider:
 
     def _resolve_kite_interval(self, interval: str) -> str:
         try:
-            return self.settings.market_data.candle_intervals[interval].kite_interval
+            return self.settings.market_data.kite.candle_intervals[interval].kite_interval
         except KeyError as exc:
             raise ValueError(f"Unsupported candle interval: {interval!r}") from exc
 

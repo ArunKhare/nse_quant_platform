@@ -80,22 +80,24 @@ market_data:
     tradingsymbol: "INDIA VIX"
     max_age_seconds: 300
   default_symbol: NIFTY
+  kite:
+    instruments:
+      index_instrument_symbols:
+        NIFTY: "NIFTY 50"
+        BANKNIFTY: "NIFTY BANK"
+        FINNIFTY: "NIFTY FIN SERVICE"
+        MIDCPNIFTY: "NIFTY MID SELECT"
+    candle_intervals:
+      1m:
+        kite_interval: minute
+      day:
+        kite_interval: day
   index_symbols:
     - NIFTY
     - BANKNIFTY
     - FINNIFTY
     - MIDCPNIFTY
-  index_instrument_symbols:
-    NIFTY: "NIFTY 50"
-    BANKNIFTY: "NIFTY BANK"
-    FINNIFTY: "NIFTY FIN SERVICE"
-    MIDCPNIFTY: "NIFTY MID SELECT"
   # Only canonical provider inputs; higher intraday intervals are derived from 1m.
-  candle_intervals:
-    1m:
-      kite_interval: minute
-    day:
-      kite_interval: day
 
 research:
   event_outcomes:

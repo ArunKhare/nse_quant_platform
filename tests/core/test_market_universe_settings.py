@@ -11,8 +11,8 @@ def test_configured_market_universe_has_complete_provider_mappings() -> None:
 
     assert len(settings.index_symbols) == 15
     assert len(settings.equity) == 33
-    assert set(settings.index_instrument_symbols) == set(settings.index_symbols)
-    assert set(settings.equity_instrument_symbols) == set(settings.equity)
+    assert set(settings.kite.instruments.index_instrument_symbols) == set(settings.index_symbols)
+    assert set(settings.kite.instruments.equity_instrument_symbols) == set(settings.equity)
     assert settings.default_symbol in settings.index_symbols
 
 
@@ -20,7 +20,7 @@ def test_equity_universe_requires_one_provider_symbol_mapping_per_equity() -> No
     with pytest.raises(ValidationError, match="equity_instrument_symbols"):
         MarketDataSettings(
             equity=["RELIANCE"],
-            equity_instrument_symbols={},
+            kite={"instruments": {"equity_instrument_symbols": {}}},
         )
 
 

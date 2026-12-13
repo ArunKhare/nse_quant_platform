@@ -116,6 +116,63 @@ market_data:
     websocket_connect_timeout_seconds: 30
     websocket_reconnect_max_tries: 50
     websocket_reconnect_max_delay_seconds: 60
+    instruments:
+      index_instrument_symbols:
+        NIFTY: "NIFTY 50"
+        BANKNIFTY: "NIFTY BANK"
+        NIFTY100: "NIFTY 100"
+        FINNIFTY: "NIFTY FIN SERVICE"
+        MIDCPNIFTY: "NIFTY MID SELECT"
+        NIFTYMIDCAP: "NIFTY MIDCAP 100"
+        NIFTYSMLCAP: "NIFTY SMLCAP 100"
+        NIFTYAUTO: "NIFTY AUTO"
+        NIFTYMETAL: "NIFTY METAL"
+        NIFTYGSEC10YRCLN: "NIFTY GS 10YR CLN"
+        NIFTYGSEC4TO8YR: "NIFTY GS 4 8YR"
+        NIFTYGSEC15YR: "NIFTY GS 15YRPLUS"
+        NIFTYGSCOMPOSITE: "NIFTY GS COMPOSITE"
+        NIFTYOILANDGAS: "NIFTY OIL AND GAS"
+        NIFTYREALTY: "NIFTY REALTY"
+      equity_instrument_symbols:
+        # Provider tradingsymbols; keep keys aligned with market_data.equity.
+        ETERNAL: "ETERNAL"
+        BDL: "BDL"
+        BEL: "BEL"
+        ICICIBANK: "ICICIBANK"
+        HDFCBANK: "HDFCBANK"
+        SBIN: "SBIN"
+        BAJFINANCE: "BAJFINANCE"
+        LT: "LT"
+        TITAN: "TITAN"
+        SWIGGY: "SWIGGY"
+        SUNPHARMA: "SUNPHARMA"
+        DRREDDY: "DRREDDY"
+        DIVISLAB: "DIVISLAB"
+        ALKEM: "ALKEM"
+        GRSE: "GRSE"
+        ENGINERSIN: "ENGINERSIN"
+        ENRIN: "ENRIN"
+        ACMESOLAR: "ACMESOLAR"
+        SUDARSCHEM: "SUDARSCHEM"
+        CEATLTD: "CEATLTD"
+        ITCHOTELS: "ITCHOTELS"
+        ADANIENT: "ADANIENT"
+        ADANIPORTS: "ADANIPORTS"
+        BSE: "BSE"
+        ANGELONE: "ANGELONE"
+        RECLTD: "RECLTD"
+        PFC: "PFC"
+        VEDL: "VEDL"
+        HINDCOPPER: "HINDCOPPER"
+        MAZDOCK: "MAZDOCK"
+        RVNL: "RVNL"
+        DIXON: "DIXON"
+        PAYTM: "PAYTM"
+    candle_intervals:
+      1m:
+        kite_interval: minute
+      day:
+        kite_interval: day
   reference:
     rbi_http_timeout_seconds: 20
     nse_http_timeout_seconds: 20
@@ -144,22 +201,6 @@ market_data:
     - NIFTYOILANDGAS
     - NIFTYREALTY
 
-  index_instrument_symbols:
-    NIFTY: "NIFTY 50"
-    BANKNIFTY: "NIFTY BANK"
-    NIFTY100: "NIFTY 100"
-    FINNIFTY: "NIFTY FIN SERVICE"
-    MIDCPNIFTY: "NIFTY MID SELECT"
-    NIFTYMIDCAP: "NIFTY MIDCAP 100"
-    NIFTYSMLCAP: "NIFTY SMLCAP 100"
-    NIFTYAUTO: "NIFTY AUTO"
-    NIFTYMETAL: "NIFTY METAL"
-    NIFTYGSEC10YRCLN: "NIFTY GS 10YR CLN"
-    NIFTYGSEC4TO8YR: "NIFTY GS 4 8YR"
-    NIFTYGSEC15YR: "NIFTY GS 15YRPLUS"
-    NIFTYGSCOMPOSITE: "NIFTY GS COMPOSITE"
-    NIFTYOILANDGAS: "NIFTY OIL AND GAS"
-    NIFTYREALTY: "NIFTY REALTY"
   # Only canonical provider inputs. Intraday higher intervals are derived from 1m.
   equity:
     # Core requested equities and liquid large caps.
@@ -198,47 +239,6 @@ market_data:
     - DIXON
     - PAYTM
 
-  equity_instrument_symbols:
-    # Provider tradingsymbols; keep keys aligned with market_data.equity.
-    ETERNAL: "ETERNAL"
-    BDL: "BDL"
-    BEL: "BEL"
-    ICICIBANK: "ICICIBANK"
-    HDFCBANK: "HDFCBANK"
-    SBIN: "SBIN"
-    BAJFINANCE: "BAJFINANCE"
-    LT: "LT"
-    TITAN: "TITAN"
-    SWIGGY: "SWIGGY"
-    SUNPHARMA: "SUNPHARMA"
-    DRREDDY: "DRREDDY"
-    DIVISLAB: "DIVISLAB"
-    ALKEM: "ALKEM"
-    GRSE: "GRSE"
-    ENGINERSIN: "ENGINERSIN"
-    ENRIN: "ENRIN"
-    ACMESOLAR: "ACMESOLAR"
-    SUDARSCHEM: "SUDARSCHEM"
-    CEATLTD: "CEATLTD"
-    ITCHOTELS: "ITCHOTELS"
-    ADANIENT: "ADANIENT"
-    ADANIPORTS: "ADANIPORTS"
-    BSE: "BSE"
-    ANGELONE: "ANGELONE"
-    RECLTD: "RECLTD"
-    PFC: "PFC"
-    VEDL: "VEDL"
-    HINDCOPPER: "HINDCOPPER"
-    MAZDOCK: "MAZDOCK"
-    RVNL: "RVNL"
-    DIXON: "DIXON"
-    PAYTM: "PAYTM"
-
-  candle_intervals:
-    1m:
-      kite_interval: minute
-    day:
-      kite_interval: day
 
 research:
   event_outcomes:
