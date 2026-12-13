@@ -172,6 +172,37 @@ option chain continue to be published there. The broader journal/Bronze/Silver c
 does not change strategy eligibility, Gold publication authority or live-order
 permissions.
 
+### Expected-versus-observed instrument coverage — implementation target
+
+The next reconciliation increment extends the existing read-only
+`reconcile_capture_bronze.py` boundary; it does not create a parallel ingestion or
+normalization path. For a session carrying the immutable
+`instrument_manifest.json`, the report will reconcile the pinned token inventory
+against decoded tick observations in the sealed journal, unified Bronze and
+`silver.market_observations`.
+
+The report is instrument-grained and includes every manifest token, including
+instruments with zero observations. For each token it records journal, Bronze and
+Silver counts and the canonical instrument reference. Zero observations are reported
+as `ZERO_OBSERVATIONS` with the interpretation
+`NO_OBSERVATION_IN_SESSION_INACTIVITY_OR_DELIVERY_GAP_UNRESOLVED`; they are not
+silently omitted and are not, by themselves, classified as provider delivery failure.
+A separate session policy is required to decide whether a quiet instrument is
+expected to trade or must be considered a coverage failure.
+
+The reconciliation is source-pinned by the session ID, journal subscription-manifest
+hash, sealed segment hashes and unified Bronze ingestion-manifest hash. It compares
+the same decoded tick event identities across Bronze and Silver, and reports count
+or identity mismatches without repairing or mutating either store. Historical
+sessions without a live subscription manifest retain the legacy journal-to-Bronze
+reconciliation behavior and explicitly report instrument coverage as unavailable.
+
+This report establishes observed-data lineage only. It cannot prove that a provider
+delivered every event, that a zero-observation instrument was inactive rather than
+missed, or that a quote was fresh or executable. It does not change decision
+eligibility, PaperLoop consumption, Gold publication authority or live-order
+permissions.
+
 ### Remaining reconciliation limits
 
 The manifest proves the expected subscription inventory and the identity of each
