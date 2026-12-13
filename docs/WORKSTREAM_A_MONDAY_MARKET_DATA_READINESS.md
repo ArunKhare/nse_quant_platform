@@ -59,7 +59,9 @@ Acceptance:
 - failures return a non-zero process exit and identify the failed assertions;
 - every configured index and equity resolves exactly once;
 - every resolved provider token is positive and unique;
-- every canonical symbol is explicitly classified as having one nearest unexpired future or no listed unexpired future;\n- unexpected future mapping, token, or collision errors fail the preflight;\n- all resolved futures tokens are positive and unique;
+- every canonical symbol is explicitly classified as having one nearest unexpired future or no listed unexpired future;
+- unexpected future mapping, token, or collision errors fail the preflight;
+- all resolved futures tokens are positive and unique;
 - no configured symbol is silently substituted or omitted.
 
 The command is read-only. It does not start subscriptions or write capture data.
