@@ -818,13 +818,21 @@ def main() -> int:
             raise RuntimeError("Kite provider returned no option-chain snapshots")
         spot_token = provider.resolve_spot_instrument_token(provider.underlying)
         spot_tokens_by_symbol = candidate.resolve_configured_universe()
-        spot_symbol_by_token = {token: symbol for symbol, token in spot_tokens_by_symbol.items()}
-        spot_tokens = set(spot_symbol_by_token)
+        spot_tokens = set(spot_tokens_by_symbol.values())
         if spot_tokens_by_symbol.get(provider.underlying) != spot_token:
             raise RuntimeError("KITE_PRIMARY_SPOT_TOKEN_NOT_IN_CONFIGURED_UNIVERSE")
         future_token = candidate.resolve_nearest_future_token(provider.underlying)
         future_tokens = {future_token}
-        option_tokens = {quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes}
+        option_token_rows = [quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes]
+        option_tokens = set(option_token_rows)
+        if not option_tokens or len(option_tokens) != len(option_token_rows):
+            raise RuntimeError("KITE_OPTION_SUBSCRIPTION_TOKENS_EMPTY_OR_DUPLICATED")
+        if (
+            spot_tokens & future_tokens
+            or spot_tokens & option_tokens
+            or future_tokens & option_tokens
+        ):
+            raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_TOKEN_COLLISION")
         tokens = sorted(option_tokens | spot_tokens | future_tokens)
         print(
             "Kite live subscription coverage:",
