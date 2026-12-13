@@ -1,0 +1,123 @@
+# Workstream A — Monday 14 December 2026 market-data readiness
+
+Status: implementation and pre-session validation in progress. This document is an
+operational acceptance contract; a checked-in configuration or successful provider
+login is not evidence that the live capture path is ready.
+
+## Objective
+
+Establish a controlled, provider-selected market-observation path for the configured
+index and equity universe, required derivatives and canonical candle inputs, with
+durable Bronze receipts and verified recovery. The Medallion store owner remains the
+sole writer to the unified Medallion database. Capture workers write only sealed,
+audited journals.
+
+This workstream does not authorize live order execution, PaperLoop eligibility
+changes, legacy retirement, or cutover of operational market-state publication.
+
+## In scope
+
+1. Provider selection, authentication and capability validation.
+2. Canonical instrument universe, provider-native symbol/token resolution and
+   subscription coverage.
+3. Bounded worker count, in-flight requests, queue capacity, polling, retry,
+   reconnect and resource ceilings.
+4. Live spot, futures, options and provider-native 1m/daily candle acquisition.
+5. Source observation, receipt, journal seal, audit job and Bronze ingestion receipts.
+6. Source-to-Bronze count/hash reconciliation, duplicate and idempotency behavior,
+   ordering, timestamp semantics and gap detection.
+7. Disconnect, process restart, replay and checkpoint recovery.
+8. Sole-writer verification and exclusion of legacy writers, sidecar stores and
+   ungoverned publication paths.
+
+## Architectural constraints
+
+- Canonical symbols and asset classes identify platform instruments; provider-native
+  trading symbols, quote keys, tokens, transport and rate limits belong to adapters.
+- A provider must be selected explicitly for each required capability. No silent
+  fallback, source mixing or provider substitution is permitted.
+- Provider observations retain provider identity, native instrument identity,
+  source/availability time, receipt time and immutable payload/provenance.
+- Capture workers append to durable journals. They do not open the unified
+  Medallion DuckDB for writes.
+- The Medallion owner imports only clean, sealed, audited sessions and remains the
+  sole unified-store writer.
+- Bronze durability is not equivalent to Silver normalization, Gold publication,
+  decision eligibility or trading readiness.
+- No live order execution is enabled by this workstream.
+
+## Pre-session universe check
+
+Run after provider credentials are configured and before starting any subscription:
+
+```powershell
+uv run python scripts/validate_provider_universe.py
+```
+
+Acceptance:
+- status is PASS;
+- every configured index and equity resolves exactly once;
+- every resolved provider token is positive and unique;
+- no configured symbol is silently substituted or omitted.
+
+The command is read-only. It does not start subscriptions or write capture data.
+
+## Operational validation sequence
+
+1. Confirm branch revision, settings parse, provider credentials and explicit
+   capability selection.
+2. Run the pre-session universe check and retain its JSON output.
+3. Verify actual spot, futures and options subscription sets against the configured
+   coverage matrix. Record unsupported capabilities as blockers; do not infer them
+   from REST quote availability.
+4. Verify canonical 1m and daily candle capture independently. Do not synthesize
+   daily candles from ticks or minute bars.
+5. Start the Medallion owner before capture ingestion is expected. Confirm owner
+   process identity, unified database path and exclusive writer ownership.
+6. Start only the approved capture process. Confirm live observations, monotonic
+   acknowledgement sequence, durable count, sealed segment hashes and audit state.
+7. Reconcile every sealed segment to Bronze receipts by session, segment, source,
+   instrument, payload hash and record count. Verify retries are idempotent and
+   conflicts fail closed.
+8. Simulate or inspect disconnect/restart recovery. Confirm unacknowledged work is
+   replayed or explicitly failed, and no journal is marked clean without durable
+   acknowledgement.
+9. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
+   Any unexpected writer is a NO-GO.
+
+## Required evidence package
+
+- Configured universe and provider-capability coverage matrix.
+- Authentication and provider-resolution receipts.
+- Spot/futures/options/candle subscription inventory.
+- Capture session manifests, sealed-segment hashes and acknowledgement receipts.
+- Audit job outcomes and source-to-Bronze reconciliation report.
+- Duplicate/idempotency, ordering, gap and timestamp validation.
+- Disconnect/restart recovery report.
+- Unified Medallion writer-ownership and sidecar/legacy-writer exclusion report.
+- Unresolved defects and explicit GO/NO-GO decision.
+
+## Known implementation boundary at this revision
+
+The current live Kite stream subscribes to the selected spot instrument and option
+chain quote instruments. The historical candle path has a Kite-specific Bronze
+codec and explicitly rejects non-Kite providers. Futures are not currently part
+of the live WebSocket subscription set. These are capability gaps to resolve or
+formally mark NO-GO before claiming full Workstream A coverage.
+
+The new universe validator verifies configured index/equity token resolution only;
+it does not establish live futures/options subscription coverage or Bronze parity.
+
+## GO/NO-GO rules
+
+GO for controlled market-data observation requires all required configured
+capabilities to have explicit coverage, durable capture receipts, successful
+source-to-Bronze reconciliation, restart recovery evidence, and confirmed sole
+writer ownership.
+
+Any missing required capability, unresolved duplicate/conflict, gap outside the
+approved tolerance, failed durability acknowledgement, unexpected writer, or
+unreconciled sidecar is NO-GO.
+
+Workstreams D (PaperLoop consumer), E (plugin/evidence lifecycle) and F (full
+Monday rehearsal) remain deferred and are not accepted by this document.

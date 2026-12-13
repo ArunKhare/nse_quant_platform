@@ -58,14 +58,14 @@ def test_resolves_stock_equity_token(settings) -> None:
                 "exchange": "NSE",
                 "segment": "NSE",
                 "instrument_type": "EQ",
-                "tradingsymbol": "RELIANCE",
+                "tradingsymbol": "ETERNAL",
                 "instrument_token": 738561,
             }
         ],
     )
     provider = KiteMarketDataProvider(kite)
 
-    assert provider.resolve_spot_instrument_token("RELIANCE") == 738561
+    assert provider.resolve_spot_instrument_token("ETERNAL") == 738561
 
 
 def test_rejects_ambiguous_equity(settings) -> None:
@@ -75,14 +75,14 @@ def test_rejects_ambiguous_equity(settings) -> None:
                 "exchange": "NSE",
                 "segment": "NSE",
                 "instrument_type": "EQ",
-                "tradingsymbol": "RELIANCE",
+                "tradingsymbol": "ETERNAL",
                 "instrument_token": 1,
             },
             {
                 "exchange": "NSE",
                 "segment": "NSE",
                 "instrument_type": "EQ",
-                "tradingsymbol": "RELIANCE",
+                "tradingsymbol": "ETERNAL",
                 "instrument_token": 2,
             },
         ],
@@ -90,7 +90,7 @@ def test_rejects_ambiguous_equity(settings) -> None:
     provider = KiteMarketDataProvider(kite)
 
     with pytest.raises(InstrumentResolutionError):
-        provider.resolve_spot_instrument_token("RELIANCE")
+        provider.resolve_spot_instrument_token("ETERNAL")
 
 
 def test_get_historical_candles_uses_index_token(settings) -> None:
@@ -188,3 +188,54 @@ def test_get_historical_daily_candles_uses_configured_day_chunk_limit(
     assert kite.calls[0]["to_date"] == first_chunk_end.date().isoformat()
     assert kite.calls[1]["from_date"] == (start + timedelta(days=2000)).date().isoformat()
     assert kite.calls[1]["to_date"] == end.date().isoformat()
+
+
+def test_equity_spot_key_uses_provider_mapping(settings) -> None:
+    provider = KiteMarketDataProvider(FakeKite(instruments=[]))
+    assert provider.get_spot_key("ETERNAL") == "NSE:ETERNAL"
+
+
+def test_rejects_equity_outside_configured_universe(settings) -> None:
+    provider = KiteMarketDataProvider(
+        FakeKite(
+            instruments=[
+                {
+                    "exchange": "NSE",
+                    "segment": "NSE",
+                    "instrument_type": "EQ",
+                    "tradingsymbol": "RELIANCE",
+                    "instrument_token": 738561,
+                }
+            ]
+        )
+    )
+    with pytest.raises(InstrumentResolutionError, match="not in the configured canonical market universe"):
+        provider.resolve_spot_instrument_token("RELIANCE")
+
+
+def test_resolves_entire_configured_universe_without_token_collisions(settings) -> None:
+    rows = [
+        {
+            "exchange": "NSE",
+            "segment": "INDICES",
+            "instrument_type": "EQ",
+            "tradingsymbol": provider_symbol,
+            "instrument_token": 100_000 + index,
+        }
+        for index, provider_symbol in enumerate(settings.market_data.index_instrument_symbols.values())
+    ]
+    rows.extend(
+        {
+            "exchange": "NSE",
+            "segment": "NSE",
+            "instrument_type": "EQ",
+            "tradingsymbol": provider_symbol,
+            "instrument_token": 200_000 + index,
+        }
+        for index, provider_symbol in enumerate(settings.market_data.equity_instrument_symbols.values())
+    )
+    provider = KiteMarketDataProvider(FakeKite(instruments=rows))
+    resolved = provider.resolve_configured_universe()
+    assert set(resolved) == set(settings.market_data.index_symbols) | set(settings.market_data.equity)
+    assert len(resolved) == len(settings.market_data.index_symbols) + len(settings.market_data.equity)
+    assert len(set(resolved.values())) == len(resolved)

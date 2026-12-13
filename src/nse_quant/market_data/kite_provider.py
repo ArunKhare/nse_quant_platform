@@ -106,17 +106,43 @@ class KiteMarketDataProvider:
         return int(matches[0]["instrument_token"])
 
     def _resolve_equity_token(self, symbol: str) -> int:
+        market_data = self.settings.market_data
+        if symbol not in set(market_data.equity):
+            raise InstrumentResolutionError(f"Equity {symbol!r} is not in the configured canonical market universe")
+        provider_symbol = market_data.equity_instrument_symbols.get(symbol)
+        if not provider_symbol:
+            raise InstrumentResolutionError(f"No Kite equity trading-symbol mapping configured for {symbol!r}")
         matches = [
             row
             for row in self._load_nse_instruments()
             if row.get("exchange") == "NSE"
             and row.get("instrument_type") == "EQ"
             and row.get("segment") != "INDICES"
-            and row.get("tradingsymbol") == symbol
+            and row.get("tradingsymbol") == provider_symbol
         ]
         if len(matches) != 1:
-            raise InstrumentResolutionError(f"Expected one NSE EQ instrument for {symbol!r}, found {len(matches)}")
+            raise InstrumentResolutionError(
+                f"Expected one NSE EQ instrument for {symbol!r} ({provider_symbol!r}), found {len(matches)}"
+            )
         return int(matches[0]["instrument_token"])
+
+    def resolve_configured_universe(self) -> dict[str, int]:
+        """Resolve every configured canonical instrument and reject token collisions."""
+        market_data = self.settings.market_data
+        resolved: dict[str, int] = {}
+        token_owners: dict[int, str] = {}
+        for symbol in (*market_data.index_symbols, *market_data.equity):
+            token = self.resolve_spot_instrument_token(symbol)
+            if token <= 0:
+                raise InstrumentResolutionError(f"Invalid Kite instrument token for {symbol!r}")
+            previous = token_owners.get(token)
+            if previous is not None and previous != symbol:
+                raise InstrumentResolutionError(
+                    f"Kite instrument token collision: {previous!r} and {symbol!r} both resolve to {token}"
+                )
+            token_owners[token] = symbol
+            resolved[symbol] = token
+        return resolved
 
     def resolve_spot_instrument_token(self, symbol: str) -> int:
         """Resolve an underlying to its NSE spot instrument token."""
@@ -158,12 +184,18 @@ class KiteMarketDataProvider:
         return float(quote["last_price"])
 
     def get_spot_key(self, symbol: str) -> str:
-        configured = self.settings.market_data.spot_quote_keys.get(symbol)
+        market_data = self.settings.market_data
+        configured = market_data.spot_quote_keys.get(symbol)
         if configured:
             return configured
         if self._is_index(symbol):
-            raise ValueError(f"No spot_quote_keys mapping configured for index {symbol!r}")
-        return f"NSE:{symbol}"
+            raise InstrumentResolutionError(f"No Kite spot quote-key mapping configured for index {symbol!r}")
+        if symbol not in set(market_data.equity):
+            raise InstrumentResolutionError(f"Equity {symbol!r} is not in the configured canonical market universe")
+        provider_symbol = market_data.equity_instrument_symbols.get(symbol)
+        if not provider_symbol:
+            raise InstrumentResolutionError(f"No Kite equity trading-symbol mapping configured for {symbol!r}")
+        return f"NSE:{provider_symbol}"
 
     def get_chain_snapshot(self, expiry: date | None = None):
         raw_instruments = self._load_nfo_instruments()
