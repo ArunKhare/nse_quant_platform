@@ -535,10 +535,11 @@ def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path,
         cls: type[module.RawFrameJournalWorker],
         tick: dict[str, Any],
         received_at: datetime,
+        instrument_ref: str | None = None,
     ) -> tuple[bytes, datetime, str, datetime | None, str | None, str | None]:
         encoding_started.set()
         assert release_encoding.wait(timeout=2)
-        return original_encode(tick, received_at)
+        return original_encode(tick, received_at, instrument_ref)
 
     monkeypatch.setattr(
         module.RawFrameJournalWorker,
