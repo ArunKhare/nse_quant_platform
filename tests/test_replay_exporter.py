@@ -1,4 +1,7 @@
 import json
+from types import SimpleNamespace
+
+import nse_quant.market_data.replay_exporter as replay_exporter_module
 
 from nse_quant.market_data.replay_exporter import ReplayExporter
 
