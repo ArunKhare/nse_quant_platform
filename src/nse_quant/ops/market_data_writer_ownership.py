@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -45,7 +46,19 @@ def probe_process_lock(path: Path) -> dict[str, object]:
         with path.open("r+b") as handle:
             try:
                 _try_lock(handle)
-            except OSError:
+            except OSError as exc:
+                conflict_errnos = {
+                    errno.EACCES,
+                    errno.EAGAIN,
+                    errno.EDEADLK,
+                    getattr(errno, "EDEADLOCK", errno.EDEADLK),
+                }
+                if exc.errno not in conflict_errnos:
+                    return {
+                        "status": "UNPROBEABLE",
+                        "path": str(path),
+                        "reason": type(exc).__name__,
+                    }
                 metadata: dict[str, object] = {}
                 try:
                     handle.seek(1)

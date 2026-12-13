@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from nse_quant.ops import market_data_writer_ownership as ownership
 from nse_quant.ops.market_data_writer_ownership import (
     inspect_market_data_writer_ownership,
     probe_process_lock,
@@ -56,6 +57,18 @@ def test_unheld_persistent_lock_file_is_not_mistaken_for_an_active_owner(tmp_pat
 
     assert result["status"] == "NOT_HELD"
     assert path.read_bytes() == b"0"
+
+
+def test_unsupported_os_lock_error_is_not_reported_as_held(tmp_path, monkeypatch):
+    path = tmp_path / "unsupported.lock"
+    path.write_bytes(b"0")
+
+    def unsupported(_handle):
+        raise OSError(95, "locking is unsupported")
+
+    monkeypatch.setattr(ownership, "_try_lock", unsupported)
+
+    assert probe_process_lock(path)["status"] == "UNPROBEABLE"
 
 
 def test_ownership_report_finds_sidecar_database_without_calling_it_an_active_writer(tmp_path):
