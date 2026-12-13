@@ -240,6 +240,12 @@ def test_transaction_rolls_back_all_events_artifact_and_batch(store):
 
             return self.real.execute(sql)
 
+        def register(self, *args, **kwargs):
+            return self.real.register(*args, **kwargs)
+
+        def unregister(self, *args, **kwargs):
+            return self.real.unregister(*args, **kwargs)
+
     connection = FailingConnection(store.conn)
     faulty = BronzeEventStore(cast(duckdb.DuckDBPyConnection, connection))
 
