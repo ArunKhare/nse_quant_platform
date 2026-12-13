@@ -258,7 +258,11 @@ def normalize_kite_session(
             raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
         if oi is not None and (type(oi) is not int or oi < 0):
             raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
-        revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]).encode())
+        revision = (
+            _sha(_canonical(["medallion-market-silver@2", event_id, envelope_hash, payload_hash]).encode())
+            if canonical_ref is None
+            else _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]).encode())
+        )
         lineage.append((event_id, envelope_hash, payload_hash))
         rows.append(
             (
