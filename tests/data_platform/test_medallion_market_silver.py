@@ -61,6 +61,7 @@ def _event(*, token: int = 738561, price: float = 125.5) -> BronzeEvent:
         payload=payload,
         payload_format="kite_decoded_tick_json@1",
         origin_kind="live_provider",
+        instrument_ref=f"NSE:RELIANCE:SPOT:{token}",
     )
 
 
@@ -114,7 +115,7 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
     assert result["source_observations"] == 1
     row = connection.execute(
         """
-        SELECT capture_event_id, payload_hash, instrument_token, last_price,
+        SELECT capture_event_id, payload_hash, instrument_token, instrument_ref, last_price,
                open_price, high_price, low_price, close_price, volume, oi,
                source_payload, publication_asserted, decision_eligibility_asserted
         FROM silver.market_observations
@@ -125,6 +126,7 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
         event.capture_event_id,
         event.payload_hash,
         738561,
+        "NSE:RELIANCE:SPOT:738561",
         125.5,
         124.0,
         126.0,
@@ -133,8 +135,8 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
         1200,
         400,
     )
-    assert bytes(row[0][10]) == event.payload
-    assert row[0][11:] == (False, False)
+    assert bytes(row[0][11]) == event.payload
+    assert row[0][12:] == (False, False)
 
 
 def test_rejects_invalid_tick_without_partial_silver_write(connection) -> None:
