@@ -449,7 +449,38 @@ def _read_recording_bytes_unchecked(
             segment_name, segment_hash = segment_identity.rsplit(":", 1)
             if len(segment_hash) != 64 or any(char not in "0123456789abcdef" for char in segment_hash):
                 raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_IDENTITY_INVALID")
-            child = _verify_job(conn, child_job_id, command=SEGMENT_COMMAND, parent_job_id=parent_job_id)
+            # A session can require multiple ingestion attempts after a partial
+            # segment commit. Each immutable segment remains owned by the
+            # successful session-attempt job that first wrote it; the durable
+            # session receipt may point at a later recovery attempt. Validate
+            # that original parent against the same sealed manifest instead
+            # of requiring every segment to have been written by the final
+            # receipt's parent job.
+            segment_parent_rows = conn.execute(
+                "SELECT parent_job_id FROM medallion_audit.jobs WHERE job_id = ?",
+                [child_job_id],
+            ).fetchall()
+            if len(segment_parent_rows) != 1 or not isinstance(segment_parent_rows[0][0], str):
+                raise NativeBronzeRejected("NATIVE_BRONZE_SEGMENT_PARENT_JOB_MISSING_OR_AMBIGUOUS")
+            segment_parent_job_id = segment_parent_rows[0][0]
+            segment_parent = _verify_job(
+                conn,
+                segment_parent_job_id,
+                command=SESSION_COMMAND,
+                parent_job_id=None,
+            )
+            if segment_parent[4] != "sha256:" + plan_hash:
+                raise NativeBronzeRejected("NATIVE_BRONZE_SEGMENT_PARENT_PLAN_PIN_MISMATCH")
+            segment_parent_history = _job_history(conn, segment_parent_job_id)
+            if len(segment_parent_history) != 3:
+                raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
+            segment_parent_succeeded_at = _aware(segment_parent_history[2][2])
+            child = _verify_job(
+                conn,
+                child_job_id,
+                command=SEGMENT_COMMAND,
+                parent_job_id=segment_parent_job_id,
+            )
             expected_child_scope = "sha256:" + _sha(
                 _canonical(
                     {
@@ -494,7 +525,7 @@ def _read_recording_bytes_unchecked(
             if (
                 batch[1] != segment_hash
                 or batch[7] != child_job_id
-                or child[1] != parent_job_id
+                or child[1] != segment_parent_job_id
                 or type(batch[2]) is not int
                 or batch[2] != len(batch_events)
                 or batch[3] != len(batch_events)
@@ -521,6 +552,8 @@ def _read_recording_bytes_unchecked(
             if len(child_history) != 3:
                 raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
             segment_entry = {
+                "segment_parent": segment_parent,
+                "segment_parent_succeeded_at": segment_parent_succeeded_at,
                 "child": child,
                 "batch": batch,
                 "batch_events": batch_events,
@@ -542,7 +575,9 @@ def _read_recording_bytes_unchecked(
     batch_events = segment_entry["batch_events"]
     if event_id not in segment_entry["event_ids"]:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
-    if batch[7] != child_job_id or child[1] != parent_job_id:
+    segment_parent = segment_entry["segment_parent"]
+    segment_parent_succeeded_at = segment_entry["segment_parent_succeeded_at"]
+    if batch[7] != child_job_id or child[1] != segment_parent[0]:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_LINEAGE_INVALID")
 
     event_recorded_at = _aware(recorded_at)
@@ -552,7 +587,8 @@ def _read_recording_bytes_unchecked(
     child_succeeded_at = segment_entry["child_succeeded_at"]
     session_ingested_at = ingested_at
     if not (
-        child_running_at <= event_recorded_at <= batch_committed_at <= child_succeeded_at
+        segment_parent_succeeded_at <= child_running_at
+        and child_running_at <= event_recorded_at <= batch_committed_at <= child_succeeded_at
         and artifact_recorded_at <= batch_committed_at
         and parent_succeeded_at <= session_ingested_at
     ):
@@ -580,6 +616,9 @@ def _read_recording_bytes_unchecked(
         "snapshot_id": snapshot_id,
         "session_receipt": [parent_job_id, plan_hash, segment_count, record_count, _aware(ingested_at).isoformat()],
         "parent_job": [parent[0], parent[2], parent[4], parent[5], parent[6]],
+        "segment_parent_job": [
+            segment_parent[0], segment_parent[2], segment_parent[4], segment_parent[5], segment_parent[6]
+        ],
         "child_job": [child[0], child[1], child[2], child[4], child[5], child[6]],
         "batch": [*batch[:8], _aware(batch[8]).isoformat()],
         "batch_events": [(item[0], item[1], item[2]) for item in batch_events],
