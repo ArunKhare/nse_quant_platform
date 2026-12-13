@@ -16,10 +16,17 @@ from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capt
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 
 
-def _capture_session(root: Path) -> tuple[Path, str, Path]:
-    session_id = "session-reconcile-1"
+def _capture_session(
+    root: Path,
+    *,
+    capture_source: str = "kite_websocket",
+    origin_kind: str = "live_provider",
+) -> tuple[Path, str, Path]:
+    session_id = f"session-reconcile-{capture_source}"
     source = root / "journals" / session_id
-    journal = RawFrameJournal(source, session_id)
+    journal = RawFrameJournal(
+        source, session_id, source=capture_source, origin_kind=origin_kind
+    )
     audit_conn = duckdb.connect(str(source / "audit.duckdb"))
     try:
         ledger = AuditLedger(audit_conn)
@@ -32,12 +39,33 @@ def _capture_session(root: Path) -> tuple[Path, str, Path]:
             config_hash="a" * 64,
         )
         ledger.transition(capture_job, JobState.RUNNING)
-        journal.append(
-            json.dumps({"instrument_token": 256265, "last_price": 25000.0}).encode(),
-            received_at=datetime(2026, 12, 14, 3, 45, tzinfo=UTC),
-            payload_format="kite_decoded_tick_json@1",
-            instrument_ref="256265",
-        )
+        received_at = datetime(2026, 12, 14, 3, 45, tzinfo=UTC)
+        if capture_source == "kite_rest_historical":
+            candle = {
+                "symbol": "NIFTY",
+                "instrument_token": 256265,
+                "interval": "1m",
+                "date": received_at.isoformat(),
+                "open": 25000.0,
+                "high": 25010.0,
+                "low": 24990.0,
+                "close": 25005.0,
+                "volume": 1000,
+            }
+            journal.append(
+                json.dumps(candle, sort_keys=True, separators=(",", ":")).encode(),
+                received_at=received_at,
+                payload_format="kite_historical_candle_json@1",
+                exchange_ts=received_at,
+                instrument_ref="NSE:NIFTY:256265:1m",
+            )
+        else:
+            journal.append(
+                json.dumps({"instrument_token": 256265, "last_price": 25000.0}).encode(),
+                received_at=received_at,
+                payload_format="kite_decoded_tick_json@1",
+                instrument_ref="256265",
+            )
         journal.close(clean=True, audit_job_id=capture_job)
         ledger.transition(capture_job, JobState.SUCCEEDED)
     finally:
@@ -195,3 +223,29 @@ def test_reconciliation_reports_missing_session_receipt(tmp_path):
     )
 
     assert result["status"] == "SESSION_RECEIPT_MISSING_OR_DUPLICATE"
+
+
+def test_reconciles_historical_candle_journal_to_exact_bronze_receipt(tmp_path):
+    source, session_id, manifest_root = _capture_session(
+        tmp_path,
+        capture_source="kite_rest_historical",
+        origin_kind="historical_import",
+    )
+    db_path = _bronze_db(
+        tmp_path,
+        source=source,
+        session_id=session_id,
+        manifest_root=manifest_root,
+    )
+
+    result = reconcile_capture_session(
+        session_dir=source,
+        medallion_db=db_path,
+        acknowledgement_manifest_root=manifest_root,
+    )
+
+    assert result["status"] == "PASS"
+    assert result["sealed_record_count"] == 1
+    assert result["bronze_row_count"] == 1
+    assert result["decision_eligibility_asserted"] is False
+    assert result["trading_authority"] is False
