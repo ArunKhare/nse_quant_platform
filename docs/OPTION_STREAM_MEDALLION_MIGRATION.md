@@ -1248,3 +1248,27 @@ remain calculated through the native Medallion architecture. This closes the
 historical source migration tasks, not Gold publication or strategy/decision
 readiness. No live order execution or positive decision eligibility is
 introduced.
+
+## Native option-chain replay across ingestion recovery attempts
+
+A sealed capture session can be ingested over more than one successful
+`medallion.ingest_kite_session@1` attempt when an earlier owner cycle
+committed some segment batches before interruption. The durable
+`capture_session_receipts` row identifies the final successful session
+attempt; it is not required to be the first-writer parent of every segment.
+
+Native Bronze replay validates each segment against its own first-writer
+lineage: the segment job must be successful, its parent must be a successful
+session-ingestion job, and that parent must carry the same sealed manifest
+SHA-256 as the durable session receipt. The segment job scope must still bind
+the exact session ID, segment filename and sealed SHA-256. Batch fingerprint,
+input artifact hash/first-writer identity, event first-writer identity, counts,
+conflict counters and audit clock ordering remain mandatory. The receipt's
+final parent job is independently validated and remains the parent of the
+Silver normalization job.
+
+This accepts deterministic recovery of already committed immutable segments;
+it does not accept failed or incomplete attempts, cross-session reuse, a
+different manifest, altered segment identity, missing audit jobs, or
+conflicting Bronze data. It does not rewrite Bronze, re-ingest committed
+segments, or relax publication/decision-eligibility controls.
