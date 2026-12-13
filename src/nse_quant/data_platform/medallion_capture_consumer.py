@@ -382,6 +382,19 @@ class MedallionCaptureConsumer:
                 or event.origin_kind != expected_origin
             ):
                 raise CaptureFailure("Capture segment identity/session mismatch")
+            if event.payload_format == "kite_decoded_tick_json@1":
+                try:
+                    tick = orjson.loads(event.payload)
+                except orjson.JSONDecodeError as exc:
+                    raise CaptureFailure("Invalid decoded Kite tick source observation") from exc
+                if (
+                    not isinstance(tick, dict)
+                    or type(tick.get("instrument_token")) is not int
+                    or not isinstance(event.instrument_ref, str)
+                    or not event.instrument_ref
+                    or event.instrument_ref.split(":")[-1] != str(tick["instrument_token"])
+                ):
+                    raise CaptureFailure("Decoded Kite tick instrument identity mismatch")
             if event.payload_format == NATIVE_OPTION_CHAIN_CODEC_VERSION:
                 try:
                     document = replay_snapshot(
