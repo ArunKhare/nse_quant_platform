@@ -73,11 +73,6 @@ notifier:
     enabled: true
 
 market_data:
-  candle_intervals:
-    1m:
-      kite_interval: minute
-    day:
-      kite_interval: day
   india_vix:
     # Explicit read-only acquisition API; not yet launcher/publication wiring.
     enabled: false
@@ -86,6 +81,11 @@ market_data:
     max_age_seconds: 300
   default_symbol: NIFTY
   kite:
+    candle_intervals:
+      1m:
+        kite_interval: minute
+      day:
+        kite_interval: day
     instruments:
       index_instrument_symbols:
         NIFTY: "NIFTY 50"
