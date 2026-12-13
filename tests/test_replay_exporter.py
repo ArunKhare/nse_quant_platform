@@ -29,3 +29,16 @@ def test_replay_exporter_writes_snapshots(
     payload = json.loads(result.read_text(encoding="utf-8"))
     assert "snapshots" in payload
     assert payload["snapshots"][0]["spot"] == snapshot.spot
+
+
+def test_replay_exporter_resolves_spot_token_from_kite_mapping(monkeypatch):
+    settings = SimpleNamespace(
+        market_data=SimpleNamespace(
+            kite=SimpleNamespace(
+                instruments=SimpleNamespace(index_instrument_tokens={"NIFTY": 256265})
+            )
+        )
+    )
+    monkeypatch.setattr(replay_exporter_module, "get_settings", lambda: settings)
+
+    assert ReplayExporter(store=None)._resolve_spot_token("NIFTY") == 256265
