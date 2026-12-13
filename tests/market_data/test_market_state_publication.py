@@ -152,9 +152,12 @@ def test_reader_retries_transient_pointer_read_contention(tmp_path, monkeypatch)
 
     def transient_pointer_lock(path: Path, *args, **kwargs):
         nonlocal failures_remaining
-        if path.name == "latest.json" and failures_remaining:
+        if path.name == "latest.json" and failures_remaining == 2:
             failures_remaining -= 1
             raise PermissionError("temporary pointer read contention")
+        if path.name == "latest.json" and failures_remaining == 1:
+            failures_remaining -= 1
+            return "{"
         return original_read_text(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", transient_pointer_lock)
