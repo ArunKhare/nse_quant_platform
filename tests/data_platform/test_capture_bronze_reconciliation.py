@@ -106,13 +106,26 @@ def _bronze_db(
             )
             """
         )
+        manifest_bytes = json.dumps(
+            {
+                "command": "medallion.ingest_kite_session@1",
+                "session_id": session_id,
+                "segments": [
+                    {"file": segment.path.name, "sha256": segment.sha256, "records": segment.records}
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
         conn.execute(
             "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, ?, ?, ?)",
-            [session_id, session_job, "e" * 64, 1, 1, datetime.now(UTC)],
+            [session_id, session_job, manifest_sha256, 1, 1, datetime.now(UTC)],
         )
     finally:
         conn.close()
     manifest_root.mkdir(parents=True, exist_ok=True)
+    (manifest_root / f"{manifest_sha256}.json").write_bytes(manifest_bytes)
     for ack in sorted(source.glob("ack-*.json")):
         raw = ack.read_bytes()
         (manifest_root / (hashlib.sha256(raw).hexdigest() + ".json")).write_bytes(raw)

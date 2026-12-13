@@ -95,7 +95,8 @@ capture state changes because a review job succeeds.
 one closed session. It verifies capture-health/audit state, exact sealed segment
 hashes, each deterministic `kite:<session>:<segment>:<sha256>` batch receipt,
 the stored input artifact hash, first-write/retry/conflict counts, the session-level
-ingestion receipt, the parent ingestion audit outcome and Bronze event identity counts.
+ingestion receipt and its content-addressed manifest, the parent ingestion audit
+outcome and Bronze event identity counts.
 
     uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID
 

@@ -76,6 +76,7 @@ def test_ownership_report_finds_sidecar_database_without_calling_it_an_active_wr
     assert report["status"] == "REVIEW_REQUIRED"
     assert report["unified_medallion_db_present"] is True
     assert report["unexpected_sidecar_databases"] == [str(sidecar)]
+    assert report["unsafe_sidecar_database_symlinks"] == []
     assert "audit.duckdb" not in str(report["unexpected_sidecar_databases"])
 
 

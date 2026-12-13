@@ -86,6 +86,7 @@ def inspect_market_data_writer_ownership(
     owner_lock = probe_process_lock(root / ".locks" / "medallion-store-owner.lock")
 
     sidecars: list[str] = []
+    unsafe_sidecar_symlinks: list[str] = []
     if root.is_dir():
         for directory, dirnames, filenames in os.walk(root, followlinks=False):
             current = Path(directory)
@@ -95,16 +96,20 @@ def inspect_market_data_writer_ownership(
             ]
             for filename in filenames:
                 candidate = current / filename
-                if (
-                    filename.lower().endswith(".duckdb")
-                    and candidate != owner_db
-                    and not candidate.is_symlink()
-                ):
-                    sidecars.append(str(candidate))
+                if filename.lower().endswith(".duckdb") and candidate != owner_db:
+                    if candidate.is_symlink():
+                        unsafe_sidecar_symlinks.append(str(candidate))
+                    else:
+                        sidecars.append(str(candidate))
     sidecars.sort()
+    unsafe_sidecar_symlinks.sort()
     locks_held = kite_lock["status"] == "HELD" and owner_lock["status"] == "HELD"
     database_present = owner_db.is_file() and not owner_db.is_symlink()
-    status = "PASS" if locks_held and database_present and not sidecars else "REVIEW_REQUIRED"
+    status = (
+        "PASS"
+        if locks_held and database_present and not sidecars and not unsafe_sidecar_symlinks
+        else "REVIEW_REQUIRED"
+    )
     return {
         "status": status,
         "observed_host": socket.gethostname(),
@@ -115,6 +120,7 @@ def inspect_market_data_writer_ownership(
             "medallion_store_owner": owner_lock,
         },
         "unexpected_sidecar_databases": sidecars,
+        "unsafe_sidecar_database_symlinks": unsafe_sidecar_symlinks,
         "scope_limitations": [
             "OS lock probes verify only the two governed process-role locks.",
             "A PASS does not enumerate arbitrary processes or prove absence of every possible DuckDB reader.",

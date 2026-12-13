@@ -77,7 +77,7 @@ def reconcile_capture_session(
             not isinstance(ingestion_job_id, str)
             or not ingestion_job_id
             or not isinstance(manifest_sha256, str)
-            or len(manifest_sha256) != 64
+            or re.fullmatch(r"[a-f0-9]{64}", manifest_sha256) is None
             or receipt_segments != len(segments)
             or receipt_records != expected_records
         ):
@@ -89,6 +89,43 @@ def reconcile_capture_session(
                 "sealed_segment_count": len(segments),
                 "receipt_record_count": receipt_records,
                 "sealed_record_count": expected_records,
+                "decision_eligibility_asserted": False,
+            }
+
+        manifest_path = manifest_root / f"{manifest_sha256}.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            return {
+                "status": "SESSION_MANIFEST_MISSING_OR_UNSAFE",
+                "session_id": session_id,
+                "manifest_sha256": manifest_sha256,
+                "decision_eligibility_asserted": False,
+            }
+        manifest_bytes = manifest_path.read_bytes()
+        if hashlib.sha256(manifest_bytes).hexdigest() != manifest_sha256:
+            return {
+                "status": "SESSION_MANIFEST_HASH_MISMATCH",
+                "session_id": session_id,
+                "manifest_sha256": manifest_sha256,
+                "decision_eligibility_asserted": False,
+            }
+        try:
+            manifest = json.loads(manifest_bytes)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            manifest = None
+        expected_manifest_segments = [
+            {"file": segment.path.name, "sha256": segment.sha256, "records": segment.records}
+            for segment in segments
+        ]
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("command") != "medallion.ingest_kite_session@1"
+            or manifest.get("session_id") != session_id
+            or manifest.get("segments") != expected_manifest_segments
+        ):
+            return {
+                "status": "SESSION_MANIFEST_CONTENT_MISMATCH",
+                "session_id": session_id,
+                "manifest_sha256": manifest_sha256,
                 "decision_eligibility_asserted": False,
             }
 
