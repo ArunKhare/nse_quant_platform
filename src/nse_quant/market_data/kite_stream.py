@@ -794,7 +794,7 @@ def main() -> int:
         if not snapshots:
             raise RuntimeError("Kite provider returned no option-chain snapshots")
         spot_token = provider.resolve_spot_instrument_token(provider.underlying)
-        spot_tokens_by_symbol = provider.resolve_configured_universe()
+        spot_tokens_by_symbol = candidate.resolve_configured_universe()
         spot_symbol_by_token = {token: symbol for symbol, token in spot_tokens_by_symbol.items()}
         spot_tokens = set(spot_symbol_by_token)
         if spot_tokens_by_symbol.get(provider.underlying) != spot_token:
