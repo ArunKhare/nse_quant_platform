@@ -127,7 +127,7 @@ def test_rejected_evidence_and_failed_audit(database, captured, expected):
     )
 
 
-def test_second_insert_failure_rolls_back_batch(database):
+def test_event_variants_insert_failure_rolls_back_batch(database):
     class FaultConnection:
         def __init__(self, conn):
             self.conn = conn
@@ -136,8 +136,8 @@ def test_second_insert_failure_rolls_back_batch(database):
         def execute(self, sql, *args, **kwargs):
             if sql.lstrip().startswith("INSERT INTO") and '"event_variants"' in sql:
                 self.inserts += 1
-                if self.inserts == 2:
-                    raise RuntimeError("INJECTED_SECOND_EVENT_INSERT")
+                if self.inserts == 1:
+                    raise RuntimeError("INJECTED_EVENT_VARIANTS_INSERT")
             return self.conn.execute(sql, *args, **kwargs)
 
         def register(self, *args, **kwargs):
@@ -147,9 +147,9 @@ def test_second_insert_failure_rolls_back_batch(database):
             return self.conn.unregister(*args, **kwargs)
 
     wrapper = FaultConnection(database)
-    with pytest.raises(RuntimeError, match="INJECTED_SECOND_EVENT_INSERT"):
+    with pytest.raises(RuntimeError, match="INJECTED_EVENT_VARIANTS_INSERT"):
         acquire(wrapper, lambda *args, **kwargs: receipt())
-    assert wrapper.inserts == 2
+    assert wrapper.inserts == 1
     store = BronzeEventStore(database)
     for name in ("event_variants", "input_artifacts", "ingest_batches"):
         count = database.execute(f"SELECT count(*) FROM {store.object_name(name)}").fetchone()
