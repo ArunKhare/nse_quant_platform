@@ -99,14 +99,18 @@ The command is read-only. It does not start subscriptions or write capture data.
 
 ## Known implementation boundary at this revision
 
-The current live Kite stream subscribes to the selected spot instrument and option
-chain quote instruments. The historical candle path has a Kite-specific Bronze
-codec and explicitly rejects non-Kite providers. Futures are not currently part
-of the live WebSocket subscription set. These are capability gaps to resolve or
-formally mark NO-GO before claiming full Workstream A coverage.
+The current live Kite stream resolves and subscribes every configured canonical
+index/equity spot instrument, the nearest unexpired NFO future for the selected
+default underlying, and the selected option-chain quote instruments. Futures
+subscription is currently limited to that selected underlying; it does not claim
+futures coverage for every configured index/equity. Spot and futures ticks enter
+the raw provider-observation journal, while dedicated normalized futures Bronze
+reconciliation remains unverified.
 
-The new universe validator verifies configured index/equity token resolution only;
-it does not establish live futures/options subscription coverage or Bronze parity.
+The historical candle path has a Kite-specific Bronze codec and explicitly rejects
+non-Kite providers. The universe validator verifies configured index/equity token
+resolution; it does not establish futures coverage for the full universe or Bronze
+parity for the expanded live subscription set.
 
 ## GO/NO-GO rules
 
