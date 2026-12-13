@@ -17,7 +17,6 @@ from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureC
 from nse_quant.data_platform.native_kite_capture import verify_sealed_session
 
 
-
 def _instrument_coverage_report(
     *,
     source: Path,
@@ -30,7 +29,13 @@ def _instrument_coverage_report(
 ) -> dict[str, Any]:
     """Reconcile pinned live subscription tokens across journal, Bronze and Silver."""
     manifest_path = source / "instrument_manifest.json"
-    if expected_source != "kite_websocket" or not manifest_path.exists():
+    if expected_source != "kite_websocket":
+        return {
+            "status": "UNAVAILABLE_LEGACY_SESSION",
+            "reason": "NOT_A_LIVE_WEBSOCKET_SESSION",
+            "decision_eligibility_asserted": False,
+        }
+    if not manifest_path.exists() and final.get("instrument_manifest_sha256") is None:
         return {
             "status": "UNAVAILABLE_LEGACY_SESSION",
             "reason": "NO_PINNED_LIVE_INSTRUMENT_MANIFEST",
@@ -157,7 +162,7 @@ def _instrument_coverage_report(
             "silver_tick_count": len(silver_by_record),
         }
 
-    counts = {
+    counts: dict[str, dict[str, Any]] = {
         token: {
             "instrument_ref": instrument_ref,
             "journal_observations": 0,
