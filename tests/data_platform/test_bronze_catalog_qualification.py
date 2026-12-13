@@ -96,6 +96,12 @@ def test_atomic_rollback_in_catalog_named_bronze(tmp_path):
                     return self.real.execute(sql)
                 return self.real.execute(sql, parameters)
 
+            def register(self, *args, **kwargs):
+                return self.real.register(*args, **kwargs)
+
+            def unregister(self, *args, **kwargs):
+                return self.real.unregister(*args, **kwargs)
+
         faulty = BronzeEventStore(cast(duckdb.DuckDBPyConnection, FailingConnection(conn)))
         with pytest.raises(RuntimeError, match="injected"):
             faulty.append_batch(
