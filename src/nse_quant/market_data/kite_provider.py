@@ -28,6 +28,10 @@ class InstrumentResolutionError(ValueError):
     """Raised when an underlying cannot be resolved to a Kite instrument."""
 
 
+class NoListedFutureError(InstrumentResolutionError):
+    """Raised when a canonical underlying has no unexpired listed future."""
+
+
 class KiteMarketDataProvider:
     def __init__(self, kite: Any, underlying: str | None = None):
         self.settings = get_settings()
@@ -162,7 +166,7 @@ class KiteMarketDataProvider:
                 raise InstrumentResolutionError(f"Invalid Kite futures token for {symbol!r}")
             candidates.append((expiry, token))
         if not candidates:
-            raise InstrumentResolutionError(f"No unexpired Kite future listed for {symbol!r}")
+            raise NoListedFutureError(f"No unexpired Kite future listed for {symbol!r}")
         nearest_expiry = min(expiry for expiry, _ in candidates)
         nearest = [token for expiry, token in candidates if expiry == nearest_expiry]
         if len(nearest) != 1:
@@ -192,12 +196,10 @@ class KiteMarketDataProvider:
         for symbol in symbols:
             try:
                 token = self.resolve_nearest_future_token(symbol, as_of=as_of)
+            except NoListedFutureError:
+                unsupported[symbol] = "NO_LISTED_UNEXPIRED_FUTURE"
             except InstrumentResolutionError as exc:
-                reason = str(exc)
-                if reason.startswith("No unexpired Kite future listed for "):
-                    unsupported[symbol] = "NO_LISTED_UNEXPIRED_FUTURE"
-                else:
-                    failures[symbol] = reason
+                failures[symbol] = str(exc)
                 continue
             previous = token_owners.get(token)
             if previous is not None and previous != symbol:
