@@ -122,7 +122,7 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
         """
     ).fetchall()
     assert len(row) == 1
-    assert row[0][:11] ==
+    assert row[0][:11] == (
         event.capture_event_id,
         event.payload_hash,
         738561,
