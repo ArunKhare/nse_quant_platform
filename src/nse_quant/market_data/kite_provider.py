@@ -151,10 +151,10 @@ class KiteMarketDataProvider:
             elif isinstance(raw_expiry, str):
                 try:
                     expiry = date.fromisoformat(raw_expiry[:10])
-                except ValueError:
-                    continue
+                except ValueError as exc:
+                    raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}") from exc
             else:
-                continue
+                raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}")
             if expiry < current_date:
                 continue
             token = row.get("instrument_token")
