@@ -175,6 +175,45 @@ class KiteMarketDataProvider:
             )
         return nearest[0]
 
+    def resolve_future_instrument_ref(self, symbol: str, token: int) -> str:
+        """Resolve a provider token to its canonical underlying, expiry and contract identity."""
+        market_data = self.settings.market_data
+        if symbol not in set(market_data.index_symbols) | set(market_data.equity):
+            raise InstrumentResolutionError(
+                f"Underlying {symbol!r} is not in the configured canonical market universe"
+            )
+        provider_name = (
+            symbol
+            if symbol in set(market_data.index_symbols)
+            else market_data.kite.instruments.equity_instrument_symbols.get(symbol)
+        )
+        if not provider_name or type(token) is not int or token <= 0:
+            raise InstrumentResolutionError(f"Invalid Kite futures identity for {symbol!r}")
+        matches = [
+            row
+            for row in self._load_nfo_instruments()
+            if row.get("instrument_type") == "FUT"
+            and row.get("name") == provider_name
+            and row.get("instrument_token") == token
+        ]
+        if len(matches) != 1:
+            raise InstrumentResolutionError(
+                f"Expected one Kite futures identity for {symbol!r}/{token}, found {len(matches)}"
+            )
+        raw_expiry = matches[0].get("expiry")
+        if isinstance(raw_expiry, datetime):
+            expiry = raw_expiry.date()
+        elif isinstance(raw_expiry, date):
+            expiry = raw_expiry
+        elif isinstance(raw_expiry, str):
+            try:
+                expiry = date.fromisoformat(raw_expiry[:10])
+            except ValueError as exc:
+                raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}") from exc
+        else:
+            raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}")
+        return f"NFO:{symbol}:FUT:{expiry.isoformat()}:{token}"
+
     def resolve_configured_futures(
         self,
         *,
