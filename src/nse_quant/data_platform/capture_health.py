@@ -181,17 +181,55 @@ def _valid_envelope(
     if declared_payload_hash not in (None, payload_hash):
         raise ValueError("Payload checksum")
     if expected_source == "kite_websocket":
-        if expected_origin_kind != "live_provider" or payload_format not in {
+        if expected_origin_kind != "live_provider":
+            raise ValueError("Unknown WebSocket payload representation")
+        if payload_format in {
             "kite_ws_binary_payload",
             "kite_ws_text_bytes",
             "kite_ws_text_reencoded_utf8",
-            "kite_decoded_tick_json@1",
         }:
-            raise ValueError("Unknown WebSocket payload representation")
-        if payload_format == "kite_decoded_tick_json@1":
+            pass
+        elif payload_format == "kite_decoded_tick_json@1":
             decoded = json.loads(payload)
             if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
                 raise ValueError("Decoded tick identity")
+        elif payload_format == "native-option-chain-snapshot@1":
+            from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot
+
+            try:
+                snapshot_document = replay_snapshot(payload, expected_snapshot_id=payload_hash)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Invalid native option-chain snapshot payload") from exc
+            source_label = snapshot_document["source_label"]
+            prefix = "kite_live_option_chain:"
+            if not source_label.startswith(prefix):
+                raise ValueError("Invalid native option-chain source label")
+            identity = source_label[len(prefix):]
+            run_id, separator, timestamp_and_expiry = identity.partition(":")
+            timestamp_text, expiry_separator, expiry_text = timestamp_and_expiry.rpartition(":")
+            if not run_id or not separator or not expiry_separator:
+                raise ValueError("Invalid native option-chain source label")
+            try:
+                source_timestamp = datetime.fromisoformat(timestamp_text)
+                source_expiry = datetime.fromisoformat(expiry_text).date()
+                snapshot_timestamp = datetime.fromisoformat(snapshot_document["snapshot"]["ts"])
+                snapshot_expiry = datetime.fromisoformat(snapshot_document["snapshot"]["expiry"]).date()
+            except (TypeError, ValueError, KeyError) as exc:
+                raise ValueError("Invalid native option-chain source label") from exc
+            if (
+                source_timestamp.tzinfo is None
+                or source_timestamp.utcoffset() is None
+                or source_timestamp != snapshot_timestamp
+                or source_expiry != snapshot_expiry
+                or (
+                    value.get("instrument_ref") is not None
+                    and value.get("instrument_ref")
+                    != f"{snapshot_document['snapshot']['underlying']}:{snapshot_expiry.isoformat()}"
+                )
+            ):
+                raise ValueError("Native option-chain source identity mismatch")
+        else:
+            raise ValueError("Unknown WebSocket payload representation")
     elif expected_source == "kite_rest_historical":
         if expected_origin_kind != "historical_import" or payload_format != "kite_historical_candle_json@1":
             raise ValueError("Unknown historical candle payload representation")
