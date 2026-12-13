@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from multiprocessing import get_context
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,7 +15,7 @@ from nse_quant.ops.market_data_writer_ownership import (
 from nse_quant.ops.paper_loop_lock import OperationalProcessLock
 
 
-def _hold_operational_lock(path, ready, stop):
+def _hold_operational_lock(path: Path, ready: Any, stop: Any) -> None:
     lock = OperationalProcessLock(path, role="kite_stream")
     lock.acquire()
     ready.set()

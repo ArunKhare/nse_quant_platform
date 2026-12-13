@@ -13,7 +13,6 @@ from nse_quant.data_platform.audit import AuditLedger, JobState
 from nse_quant.data_platform.bronze import BronzeEventStore
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.capture_bronze_reconciliation import reconcile_capture_session
-from nse_quant.data_platform.manifests import ManifestStore
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, verify_sealed_session
 
 
