@@ -134,7 +134,9 @@ class KiteMarketDataProvider:
         """Resolve the nearest listed NFO future for one canonical underlying."""
         market_data = self.settings.market_data
         if symbol not in set(market_data.index_symbols) | set(market_data.equity):
-            raise InstrumentResolutionError(f"Underlying {symbol!r} is not in the configured canonical market universe")
+            raise InstrumentResolutionError(
+                f"Underlying {symbol!r} is not in the configured canonical market universe"
+            )
         provider_name = (
             symbol
             if symbol in set(market_data.index_symbols)
