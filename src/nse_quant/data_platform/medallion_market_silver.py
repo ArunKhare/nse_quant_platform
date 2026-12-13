@@ -195,9 +195,17 @@ def normalize_kite_session(
         canonical_ref = None if instrument_ref == str(token) else instrument_ref
         if canonical_ref is not None:
             parts = canonical_ref.split(":")
-            valid_spot_or_future = (
+            valid_spot = (
                 len(parts) == 4
-                and ((parts[0] == "NSE" and parts[2] == "SPOT") or (parts[0] == "NFO" and parts[2] == "FUT"))
+                and parts[0] == "NSE"
+                and parts[2] == "SPOT"
+                and parts[1] == parts[1].upper()
+                and bool(parts[1])
+            )
+            valid_future = (
+                len(parts) == 5
+                and parts[0] == "NFO"
+                and parts[2] == "FUT"
                 and parts[1] == parts[1].upper()
                 and bool(parts[1])
             )
@@ -209,8 +217,13 @@ def normalize_kite_session(
                 and parts[2] == "OPT"
                 and parts[5] in {"CE", "PE"}
             )
-            if not (valid_spot_or_future or valid_option) or parts[-1] != str(token):
+            if not (valid_spot or valid_future or valid_option) or parts[-1] != str(token):
                 raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+            if valid_future:
+                try:
+                    date.fromisoformat(parts[3])
+                except ValueError as exc:
+                    raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
             if valid_option:
                 try:
                     date.fromisoformat(parts[3])
