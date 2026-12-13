@@ -122,7 +122,10 @@ def test_interval_must_be_declared() -> None:
 def test_kite_adapter_declares_real_supported_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = SimpleNamespace(
         market_data=SimpleNamespace(
-            candle_intervals={"1m": object(), "5m": object()},
+            kite=SimpleNamespace(
+                candle_intervals={"1m": object(), "5m": object()},
+                historical_request_min_interval_seconds=0.34,
+            ),
             acquisition=SimpleNamespace(max_in_flight_requests=1),
         ),
         universe=SimpleNamespace(underlying="NIFTY"),
