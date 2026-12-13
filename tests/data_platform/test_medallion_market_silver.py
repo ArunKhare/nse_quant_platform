@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import duckdb
@@ -148,21 +149,7 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
     ],
 )
 def test_normalizes_canonical_derivative_instrument_identity(connection, instrument_ref: str) -> None:
-    event = BronzeEvent(
-        **{
-            field: getattr(_event(), field)
-            for field in (
-                "source",
-                "capture_session_id",
-                "source_record_id",
-                "received_at",
-                "payload",
-                "payload_format",
-                "origin_kind",
-            )
-        },
-        instrument_ref=instrument_ref,
-    )
+    event = replace(_event(), instrument_ref=instrument_ref)
     _insert(connection, event)
     parent = _parent(AuditLedger(connection))
     with AuditLedger(connection).execution(parent):
