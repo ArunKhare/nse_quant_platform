@@ -178,6 +178,8 @@ def test_configured_futures_resolve_nearest_expiry_and_classify_unsupported(monk
     assert resolved == {"NIFTY": 10, "BANKNIFTY": 20}
     assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
     assert failures == {}
+    with pytest.raises(module.NoListedFutureError):
+        provider.resolve_nearest_future_token("RELIANCE", as_of=date(2026, 1, 2))
 
 
 def test_configured_futures_reject_invalid_tokens_and_report_resolution_failures(monkeypatch) -> None:
