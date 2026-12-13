@@ -165,6 +165,8 @@ def normalize_kite_session(
             envelope = json.loads(envelope_json)
         except (TypeError, json.JSONDecodeError):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
+        if not isinstance(envelope, dict):
+            raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
         instrument_ref = envelope.get("instrument_ref")
         if instrument_ref is not None and not isinstance(instrument_ref, str):
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
@@ -190,7 +192,7 @@ def normalize_kite_session(
         token = tick.get("instrument_token")
         if type(token) is not int or token <= 0:
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
-        canonical_ref = instrument_ref
+        canonical_ref = None if instrument_ref == str(token) else instrument_ref
         if canonical_ref is not None:
             parts = canonical_ref.split(":")
             valid_spot_or_future = (
@@ -218,7 +220,7 @@ def normalize_kite_session(
                     raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
                 if not math.isfinite(strike) or strike <= 0:
                     raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
-        elif envelope.get("instrument_ref") != str(token):
+        elif instrument_ref != str(token):
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_MISSING")
         receipt = _aware(received)
         if receipt is None:
