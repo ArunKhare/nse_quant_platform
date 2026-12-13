@@ -310,7 +310,7 @@ def test_decoded_tick_envelope_is_validated_with_payload_hash():
         )
 
 
-def native_snapshot_payload(*, source_label="kite_live_option_chain:run-1:2026-10-30T09:15:00+00:00:2026-11-05"):
+def native_snapshot_payload(\n    *, source_label="kite_live_option_chain:run-1:2026-10-30T09:15:00+00:00:2026-11-05"\n):
     from nse_quant.data_platform.native_option_chain_snapshot import make_snapshot
 
     return make_snapshot(
@@ -346,7 +346,7 @@ def native_snapshot_payload(*, source_label="kite_live_option_chain:run-1:2026-1
     )
 
 
-def native_snapshot_line(number=1, *, payload=None, source_label=None, declared_hash=None):
+def native_snapshot_line(\n    number=1, *, payload=None, source_label=None, declared_hash=None\n):
     raw_payload = payload if payload is not None else native_snapshot_payload(
         source_label=source_label or "kite_live_option_chain:run-1:2026-10-30T09:15:00+00:00:2026-11-05"
     )
