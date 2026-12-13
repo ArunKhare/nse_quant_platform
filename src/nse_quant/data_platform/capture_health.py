@@ -6,7 +6,6 @@ import base64
 import hashlib
 import math
 import re
-
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from itertools import islice
@@ -206,7 +205,7 @@ def _valid_envelope(
             prefix = "kite_live_option_chain:"
             if not source_label.startswith(prefix):
                 raise ValueError("Invalid native option-chain source label")
-            identity = source_label[len(prefix):]
+            identity = source_label[len(prefix) :]
             run_id, separator, timestamp_and_expiry = identity.partition(":")
             timestamp_text, expiry_separator, expiry_text = timestamp_and_expiry.rpartition(":")
             if (
@@ -319,15 +318,12 @@ def inspect_capture(
         issues.append("SESSION_ID_UNAVAILABLE")
     session_source = start.get("source", "kite_websocket") if start else None
     session_origin = start.get("origin_kind", "live_provider") if start else None
-    supported_source = (
-        (session_source == "kite_websocket" and session_origin == "live_provider")
-        or (session_source == "kite_rest_historical" and session_origin == "historical_import")
+    supported_source = (session_source == "kite_websocket" and session_origin == "live_provider") or (
+        session_source == "kite_rest_historical" and session_origin == "historical_import"
     )
     if start and not supported_source:
         issues.append("UNEXPECTED_CAPTURE_SOURCE")
-    if start and (
-        type(start.get("journal_version")) is not int or start.get("journal_version") != 1
-    ):
+    if start and (type(start.get("journal_version")) is not int or start.get("journal_version") != 1):
         issues.append("UNSUPPORTED_START_VERSION")
     wanted = final.get("audit_job_id") if final else None
     wanted_job = wanted if isinstance(wanted, str) and wanted else None
@@ -357,10 +353,7 @@ def inspect_capture(
     for number, path in enumerate(paths, 1):
         segment_issues: list[str] = []
         sealed = (source / (path.name + ".seal.json")).exists()
-        if (
-            re.fullmatch(r"segment-[0-9]{6}\.jsonl", path.name) is None
-            or path.name != f"segment-{number:06d}.jsonl"
-        ):
+        if re.fullmatch(r"segment-[0-9]{6}\.jsonl", path.name) is None or path.name != f"segment-{number:06d}.jsonl":
             segment_issues.append("SEGMENT_NAME_OR_ORDER")
         if path.is_symlink() or not path.is_file():
             results.append(SegmentHealth(path.name, 0, None, 0, 0, 0, sealed, ("UNSAFE_SEGMENT",)))
@@ -371,16 +364,12 @@ def inspect_capture(
         total_bytes += size
         if size > limits.max_segment_bytes or total_bytes > limits.max_total_bytes:
             issues.append("INSPECTION_BYTE_LIMIT")
-            results.append(
-                SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("RESOURCE_LIMIT",))
-            )
+            results.append(SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("RESOURCE_LIMIT",)))
             continue
         try:
             checksum = _hash(path)
         except OSError:
-            results.append(
-                SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("SEGMENT_UNREADABLE",))
-            )
+            results.append(SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("SEGMENT_UNREADABLE",)))
             continue
         fingerprints[path.name] = checksum
         prefix = records = 0
@@ -405,9 +394,7 @@ def inspect_capture(
                         expected_record,
                         require_payload_hash=(start is not None and start.get("acknowledgement_version") == 1),
                         expected_source=session_source if isinstance(session_source, str) else "unsupported",
-                        expected_origin_kind=(
-                            session_origin if isinstance(session_origin, str) else "unsupported"
-                        ),
+                        expected_origin_kind=(session_origin if isinstance(session_origin, str) else "unsupported"),
                     )
                 except (ValueError, TypeError, KeyError):
                     invalid = prefix
@@ -433,9 +420,7 @@ def inspect_capture(
         ):
             segment_issues.append("SEAL_CONTENT_MISMATCH")
         results.append(
-            SegmentHealth(
-                path.name, size, checksum, records, prefix, invalid, sealed, tuple(segment_issues)
-            )
+            SegmentHealth(path.name, size, checksum, records, prefix, invalid, sealed, tuple(segment_issues))
         )
     known_seals = {item.filename + ".seal.json" for item in results}
     observed_seals = {path.name for path in entries if path.name.endswith(".jsonl.seal.json")}
@@ -445,8 +430,7 @@ def inspect_capture(
     if final and final.get("seals") != actual_seals:
         issues.append("FINAL_SEAL_LIST_MISMATCH")
     if final and (
-        type(final.get("records")) is not int
-        or final.get("records") != sum(item.complete_records for item in results)
+        type(final.get("records")) is not int or final.get("records") != sum(item.complete_records for item in results)
     ):
         issues.append("FINAL_RECORD_COUNT_MISMATCH")
     changed = False
@@ -480,9 +464,7 @@ def inspect_capture(
     fingerprints["segment_diagnostics"] = [asdict(item) for item in results]
     fingerprints["audit_state"] = audit_state
     fingerprints["audit_job_id"] = audit_job
-    fingerprint = hashlib.sha256(
-        canonical_hash_bytes(fingerprints)
-    ).hexdigest()
+    fingerprint = hashlib.sha256(canonical_hash_bytes(fingerprints)).hexdigest()
     return CaptureHealth(
         1,
         datetime.now(UTC).isoformat(),
