@@ -171,6 +171,45 @@ class KiteMarketDataProvider:
             )
         return nearest[0]
 
+    def resolve_configured_futures(
+        self,
+        *,
+        as_of: date | None = None,
+    ) -> tuple[dict[str, int], dict[str, str], dict[str, str]]:
+        """Resolve nearest listed futures for the canonical universe.
+
+        Returns resolved tokens, explicit no-listed-future capability outcomes,
+        and unexpected resolution failures separately. A missing listed contract
+        is not silently dropped; malformed mappings, invalid tokens and other
+        resolution defects remain failures.
+        """
+        market_data = self.settings.market_data
+        symbols = (*market_data.index_symbols, *market_data.equity)
+        resolved: dict[str, int] = {}
+        unsupported: dict[str, str] = {}
+        failures: dict[str, str] = {}
+        token_owners: dict[int, str] = {}
+        for symbol in symbols:
+            try:
+                token = self.resolve_nearest_future_token(symbol, as_of=as_of)
+            except InstrumentResolutionError as exc:
+                reason = str(exc)
+                if reason.startswith("No unexpired Kite future listed for "):
+                    unsupported[symbol] = "NO_LISTED_UNEXPIRED_FUTURE"
+                else:
+                    failures[symbol] = reason
+                continue
+            previous = token_owners.get(token)
+            if previous is not None and previous != symbol:
+                reason = f"Kite futures token collision: {previous!r} and {symbol!r} both resolve to {token}"
+                failures[symbol] = reason
+                failures[previous] = reason
+                resolved.pop(previous, None)
+                continue
+            token_owners[token] = symbol
+            resolved[symbol] = token
+        return resolved, unsupported, failures
+
     def validate_configured_universe_mappings(self) -> None:
         """Validate Kite mapping coverage without imposing Kite requirements on canonical settings."""
         market_data = self.settings.market_data
