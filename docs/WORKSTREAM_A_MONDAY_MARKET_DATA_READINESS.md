@@ -80,10 +80,15 @@ The command is read-only. It does not start subscriptions or write capture data.
 7. Reconcile every sealed segment to Bronze receipts by session, segment, source,
    instrument, payload hash and record count. Verify retries are idempotent and
    conflicts fail closed.
-8. Simulate or inspect disconnect/restart recovery. Confirm unacknowledged work is
+8. Inspect each closed journal with the source-preserving capture health
+   command before drain/reconciliation:
+   `uv run python scripts/inspect/inspect_capture_health.py --session-dir data/medallion/bronze/journals/SESSION_ID --require-clean`.
+   A clean result is a journal-integrity gate only; it does not prove source-event
+   completeness or Bronze parity.
+9. Simulate or inspect disconnect/restart recovery. Confirm unacknowledged work is
    replayed or explicitly failed, and no journal is marked clean without durable
    acknowledgement.
-9. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
+10. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
    Any unexpected writer is a NO-GO.
 
 ## Required evidence package

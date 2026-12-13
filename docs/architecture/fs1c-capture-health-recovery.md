@@ -32,7 +32,8 @@ middle record, regenerate a seal or change original receipt identities/timestamp
 
 Checks include:
 - start/final version and source/session identity;
-- capture.kite_raw@1 audit state, not an unrelated successful job;
+- capture audit state for capture.kite_raw@1, capture.kite_decoded_ticks@1 or
+capture.kite_source_observations@1, not an unrelated successful job;
 - segment filename order and local receipt sequence;
 - bounded UTF-8 JSON envelope parsing, base64 and aware receipt timestamps;
 - payload representation and native origin contract;

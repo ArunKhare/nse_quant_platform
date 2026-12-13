@@ -39,7 +39,14 @@ def line(number=1):
     )
 
 
-def session(tmp_path, *, audit_state="SUCCEEDED", records=1, status="CLOSED"):
+def session(
+    tmp_path,
+    *,
+    audit_state="SUCCEEDED",
+    audit_command="capture.kite_raw@1",
+    records=1,
+    status="CLOSED",
+):
     source = tmp_path / "session"
     source.mkdir()
     write_json(
@@ -92,7 +99,8 @@ def session(tmp_path, *, audit_state="SUCCEEDED", records=1, status="CLOSED"):
         )
         conn.execute(
             "INSERT INTO medallion_audit.jobs VALUES "
-            "('capture-job-1', 'capture.kite_raw@1', '2026-10-30 09:15:00+00')"
+            "('capture-job-1', ?, '2026-10-30 09:15:00+00')",
+            [audit_command],
         )
         conn.execute(
             "INSERT INTO medallion_audit.job_events VALUES ('capture-job-1', ?, 3)", [audit_state]
@@ -118,6 +126,21 @@ def test_clean_capture_is_verified_without_source_changes(tmp_path):
     serialized = json.dumps(asdict(report))
     assert "private-payload" not in serialized
     assert base64.b64encode(b"private-payload-do-not-print").decode() not in serialized
+
+
+
+
+def test_current_kite_source_observation_audit_command_is_accepted(tmp_path):
+    source = session(
+        tmp_path,
+        audit_command="capture.kite_source_observations@1",
+    )
+
+    report = module.inspect_capture(source)
+
+    assert report.status == "CLOSED_VERIFIED"
+    assert report.audit_state == "SUCCEEDED"
+    assert report.automatic_ingestion_allowed
 
 
 def test_fingerprint_is_stable_across_inspections(tmp_path):
