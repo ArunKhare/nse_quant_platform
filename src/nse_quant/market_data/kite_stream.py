@@ -857,7 +857,10 @@ def main() -> int:
             token: f"NSE:{symbol}:SPOT:{token}" for symbol, token in spot_tokens_by_symbol.items()
         }
         instrument_refs_by_token.update(
-            {token: f"NFO:{symbol}:FUT:{token}" for symbol, token in futures_by_symbol.items()}
+            {
+                token: candidate.resolve_future_instrument_ref(symbol, token)
+                for symbol, token in futures_by_symbol.items()
+            }
         )
         for snapshot in snapshots:
             for option_quote in snapshot.quotes:
