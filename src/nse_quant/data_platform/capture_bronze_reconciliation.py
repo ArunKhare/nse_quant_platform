@@ -48,6 +48,21 @@ def reconcile_capture_session(
             "decision_eligibility_asserted": False,
         }
 
+    start = json.loads((source / "session_start.json").read_text(encoding="utf-8"))
+    source_contracts = {
+        ("kite_websocket", "live_provider"),
+        ("kite_rest_historical", "historical_import"),
+    }
+    expected_source = start.get("source")
+    expected_origin_kind = start.get("origin_kind")
+    if (expected_source, expected_origin_kind) not in source_contracts:
+        return {
+            "status": "UNSUPPORTED_CAPTURE_SOURCE_CONTRACT",
+            "source": expected_source,
+            "origin_kind": expected_origin_kind,
+            "decision_eligibility_asserted": False,
+        }
+
     final = json.loads((source / "session_final.json").read_text(encoding="utf-8"))
     session_id = str(final["capture_session_id"])
     segments = verify_sealed_session(
@@ -208,12 +223,11 @@ def reconcile_capture_session(
             SELECT count(*) AS rows,
                    count(DISTINCT capture_event_id) AS event_ids,
                    count(DISTINCT source_record_id) AS source_records,
-                   count(*) FILTER (WHERE source <> 'kite_websocket'
-                                     OR origin_kind <> 'live_provider') AS wrong_source_rows
+                   count(*) FILTER (WHERE source <> ? OR origin_kind <> ?) AS wrong_source_rows
             FROM {variants}
             WHERE capture_session_id=?
             """,
-            [session_id],
+            [expected_source, expected_origin_kind, session_id],
         ).fetchone()
         if bronze_counts is None:
             return {
