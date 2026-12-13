@@ -498,7 +498,7 @@ class RawFrameJournalWorker:
         with self._lock:
             if self._submitted or self._closed.is_set() or self._failed.is_set():
                 raise CaptureFailure("Instrument manifest must be pinned before tick intake")
-        return self.journal.set_instrument_manifest(instrument_refs_by_token)
+            return self.journal.set_instrument_manifest(instrument_refs_by_token)
 
     def submit_tick(
         self,
