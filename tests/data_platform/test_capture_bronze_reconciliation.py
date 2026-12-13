@@ -308,3 +308,30 @@ def test_reconciles_manifest_inventory_through_silver_and_reports_quiet_instrume
         "NO_OBSERVATION_IN_SESSION_INACTIVITY_OR_DELIVERY_GAP_UNRESOLVED"
     )
     assert coverage["delivery_completeness_asserted"] is False
+
+
+def test_manifest_reconciliation_fails_closed_when_silver_projection_is_missing(tmp_path):
+    source, session_id, manifest_root = _capture_session(
+        tmp_path,
+        with_instrument_manifest=True,
+    )
+    db_path = _bronze_db(
+        tmp_path,
+        source=source,
+        session_id=session_id,
+        manifest_root=manifest_root,
+    )
+    conn = duckdb.connect(str(db_path))
+    try:
+        conn.execute('DROP TABLE "silver"."market_observations"')
+    finally:
+        conn.close()
+
+    result = reconcile_capture_session(
+        session_dir=source,
+        medallion_db=db_path,
+        acknowledgement_manifest_root=manifest_root,
+    )
+
+    assert result["status"] == "INSTRUMENT_COVERAGE_RECONCILIATION_MISMATCH"
+    assert result["instrument_coverage"]["status"] == "SILVER_MARKET_OBSERVATIONS_MISSING"
