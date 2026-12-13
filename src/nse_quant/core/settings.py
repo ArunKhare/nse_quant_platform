@@ -1419,19 +1419,6 @@ class Settings(BaseSettings):
 
         return self
 
-    @model_validator(mode="after")
-    def validate_candle_intervals(self) -> Self:
-        if not self.market_data.candle_intervals:
-            raise ValueError("market_data.candle_intervals must not be empty")
-
-        for interval, config in self.market_data.candle_intervals.items():
-            if not interval:
-                raise ValueError("Candle interval keys must be non-empty")
-            if not config.kite_interval:
-                raise ValueError(f"kite_interval must be configured for interval {interval!r}")
-
-        return self
-
     def get_strategy_profile(
         self,
         strategy_id: str,
