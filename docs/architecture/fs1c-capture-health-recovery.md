@@ -100,8 +100,10 @@ outcome and Bronze event identity counts.
 
     uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID
 
-The command defaults to the configured unified Medallion DB and capture-ingestion
-manifest root. It never opens a writer connection. PASS means the inspected journal
+Run this after the owner has completed ingestion and released its DuckDB writer lock;
+do not open the database read-only while the owner is actively writing. The command
+defaults to the configured unified Medallion DB and capture-ingestion manifest root.
+It never opens a writer connection. PASS means the inspected journal
 and committed Bronze receipts reconcile; it does not prove that the provider emitted
 every expected market event or that Silver/Gold/decision readiness is satisfied.
 

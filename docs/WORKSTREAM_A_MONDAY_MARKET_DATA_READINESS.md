@@ -85,18 +85,19 @@ The command is read-only. It does not start subscriptions or write capture data.
    `uv run python scripts/inspect/inspect_capture_health.py --session-dir data/medallion/bronze/journals/SESSION_ID --require-clean`.
    A clean result is a journal-integrity gate only; it does not prove source-event
    completeness or Bronze parity.
-9. Reconcile the same session to its exact unified-Bronze batch and session receipts:
-   `uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID`.
-   Require status PASS, zero conflicting event IDs, exact segment hashes/counts and
-   a successful session ingestion audit. The command opens the unified Medallion DB
-   read-only and does not perform ingestion or repair.
-10. Simulate or inspect disconnect/restart recovery. The consumer already has a
+9. Run the read-only lock and sidecar inventory while both governed processes
+   are active:
+   `uv run python scripts/inspect/inspect_market_data_writer_ownership.py`.
+   Require both OS locks to report HELD and review every unexpected sidecar DB.
+10. After the capture session is closed and the owner has completed ingestion, stop
+    the owner before opening the unified DuckDB read-only. Reconcile the session to
+    its exact Bronze batch and session receipts:
+    `uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID`.
+    Require status PASS, zero conflicting event IDs, exact segment hashes/counts and
+    a successful session ingestion audit. The command does not perform ingestion or repair.
+11. Simulate or inspect disconnect/restart recovery. The consumer already has a
     partial-segment interruption/replay test that proves a receipted segment is not
     decoded or appended again; run it with the full capture-consumer suite.
-11. Run the read-only lock and sidecar inventory after starting both governed
-    processes:
-    `uv run python scripts/inspect/inspect_market_data_writer_ownership.py`.
-    Require both OS locks to report HELD and review every unexpected sidecar DB.
 12. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
    Any unexpected writer is a NO-GO.
 

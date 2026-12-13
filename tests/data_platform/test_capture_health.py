@@ -128,8 +128,6 @@ def test_clean_capture_is_verified_without_source_changes(tmp_path):
     assert base64.b64encode(b"private-payload-do-not-print").decode() not in serialized
 
 
-
-
 def test_current_kite_source_observation_audit_command_is_accepted(tmp_path):
     source = session(
         tmp_path,
