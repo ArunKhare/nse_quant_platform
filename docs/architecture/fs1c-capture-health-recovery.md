@@ -168,6 +168,11 @@ middle records, checksum failure, missing final/audit states, empty capture, res
 limits, orphan seals, source changes, busy DB, CLI return semantics and output exclusion.
 An actual A1/FS1b integration case is included for local execution, not run here.
 
+Native option-chain snapshot regression coverage has since been added for mixed tick/snapshot
+sessions, segment rotation, malformed snapshot bodies, invalid live source labels, source/origin
+mismatch and payload checksum failures. These new cases are committed but remain pending local
+execution; the earlier 18-case result does not include them.
+
     uv run pytest tests/data_platform -q
     uv run pytest tests -q
     uv run ruff check src/nse_quant/data_platform scripts/inspect scripts/ingest tests/data_platform
