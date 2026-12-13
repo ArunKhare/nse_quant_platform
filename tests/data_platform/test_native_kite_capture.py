@@ -273,6 +273,7 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
     assert worker.submit_tick(
         {"instrument_token": 123, "last_price": 245.5, "exchange_timestamp": received_at},
         received_at=received_at,
+        instrument_ref="NSE:RELIANCE:SPOT:123",
     )
     assert worker.submit_tick(
         {"instrument_token": 456, "last_price": 12.25},
@@ -292,7 +293,7 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
     ]
     assert all(item["payload_format"] == "kite_decoded_tick_json@1" for item in events)
     assert events[0]["exchange_ts"] == received_at.isoformat()
-    assert events[0]["instrument_ref"] == "123"
+    assert events[0]["instrument_ref"] == "NSE:RELIANCE:SPOT:123"
     decoded = [json.loads(base64.b64decode(item["payload_base64"])) for item in events]
     assert decoded[0]["instrument_token"] == 123
     assert decoded[0]["exchange_timestamp"] == received_at.isoformat()
