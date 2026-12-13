@@ -121,12 +121,20 @@ def read_latest_market_state_snapshot(
     if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
         raise ValueError("max_age_seconds must be finite and positive")
     pointer_path = root / "latest.json"
-    try:
-        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise MarketStateSnapshotError("latest_snapshot_pointer_missing") from exc
-    except (OSError, json.JSONDecodeError) as exc:
-        raise MarketStateSnapshotError("latest_snapshot_pointer_invalid") from exc
+    pointer: Any
+    for attempt in range(5):
+        try:
+            pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError as exc:
+            raise MarketStateSnapshotError("latest_snapshot_pointer_missing") from exc
+        except (OSError, json.JSONDecodeError) as exc:
+            # Windows may briefly deny access while another process replaces the
+            # pointer. Retry transient read/parse contention, but never accept an
+            # invalid pointer or fall back to an older snapshot.
+            if attempt == 4:
+                raise MarketStateSnapshotError("latest_snapshot_pointer_invalid") from exc
+            time.sleep(0.01 * (attempt + 1))
 
     if not isinstance(pointer, dict):
         raise MarketStateSnapshotError("latest_snapshot_pointer_invalid")
