@@ -1773,3 +1773,148 @@ def test_owner_stage_timing_records_success_and_failure_without_swallowing_error
     assert timings["failure_probe"]["status"] == "ERROR"
     assert timings["failure_probe"]["error_type"] == "RuntimeError"
     assert isinstance(timings["failure_probe"]["elapsed_seconds"], float)
+
+def test_native_option_chain_replay_accepts_segments_from_successful_recovery_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal_root = tmp_path / "bronze" / "journals"
+    journal_root.mkdir(parents=True)
+    session_id = "native-option-chain-recovery-session"
+    session_dir = journal_root / session_id
+    journal = RawFrameJournal(session_dir, session_id, max_segment_records=1)
+    audit_conn = duckdb.connect(str(session_dir / "audit.duckdb"))
+    received_at = datetime(2026, 11, 30, 10, 0, tzinfo=UTC)
+    payloads: list[bytes] = []
+    try:
+        ledger = AuditLedger(audit_conn)
+        ledger.initialize()
+        audit_job_id = ledger.plan_job(
+            command_name="capture.kite_source_observations@1",
+            actor_id="kite_stream",
+            scope_ref=session_id,
+            code_revision="capture-test-revision",
+            config_hash="d" * 64,
+        )
+        ledger.transition(audit_job_id, JobState.RUNNING)
+        worker = RawFrameJournalWorker(journal, audit_job_id=audit_job_id)
+        for index in range(2):
+            observed_at = received_at + timedelta(minutes=index)
+            source_label = (
+                f"kite_live_option_chain:{session_id}:{observed_at.isoformat()}:2026-12-03"
+            )
+            payload = make_snapshot(
+                source_label,
+                {
+                    "ts": observed_at.isoformat(),
+                    "underlying": "NIFTY",
+                    "spot": 25000.0 + index,
+                    "expiry": "2026-12-03",
+                    "is_market_open": True,
+                    "quotes": [
+                        {
+                            "instrument": {
+                                "tradingsymbol": f"NIFTY26DEC25000CE-{index}",
+                                "instrument_token": 101 + index,
+                                "underlying": "NIFTY",
+                                "expiry": "2026-12-03",
+                                "strike": 25000.0,
+                                "option_type": "CE",
+                                "lot_size": 75,
+                            },
+                            "ltp": 100.0 + index,
+                            "bid": 99.0 + index,
+                            "ask": 101.0 + index,
+                            "volume": 100,
+                            "oi": 1000,
+                            "exchange_ts": observed_at.isoformat(),
+                            "trade_ts": observed_at.isoformat(),
+                            "received_at": observed_at.isoformat(),
+                        }
+                    ],
+                },
+            )
+            payloads.append(payload)
+            assert worker.submit_observation(
+                payload,
+                payload_format=NATIVE_CODEC_VERSION,
+                received_at=observed_at,
+                instrument_ref="NIFTY:2026-12-03",
+            )
+        assert worker.close(clean=True)
+        ledger.transition(audit_job_id, JobState.SUCCEEDED)
+    finally:
+        audit_conn.close()
+
+    consumer = _consumer(tmp_path, journal_root)
+    original_append = BronzeEventStore.append_batch
+
+    def interrupt_second_segment(self, events, **kwargs):
+        if "segment-000002.jsonl" in kwargs["batch_key"]:
+            raise OSError("injected native segment interruption")
+        return original_append(self, events, **kwargs)
+
+    monkeypatch.setattr(BronzeEventStore, "append_batch", interrupt_second_segment)
+    interrupted = consumer.run_once()
+    failed = next(item for item in interrupted if item.get("session_id") == session_id)
+    assert failed["status"] == "INGESTION_FAILED"
+
+    monkeypatch.setattr(BronzeEventStore, "append_batch", original_append)
+    recovered = consumer.run_once()
+    ingested = next(item for item in recovered if item.get("session_id") == session_id)
+    assert ingested["status"] == "INGESTED"
+    native_silver = ingested["native_option_chain_silver"]
+    assert native_silver["status"] == "NORMALIZED"
+    assert native_silver["source_observations"] == 2
+    assert native_silver["decision_eligibility_asserted"] is False
+
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        receipt_parent = conn.execute(
+            "SELECT ingestion_job_id FROM medallion_audit.capture_session_receipts "
+            "WHERE capture_session_id=?",
+            [session_id],
+        ).fetchone()[0]
+        segment_jobs = conn.execute(
+            """
+            SELECT b.batch_key, b.job_id, j.parent_job_id
+            FROM bronze.ingest_batches AS b
+            JOIN medallion_audit.jobs AS j ON j.job_id=b.job_id
+            WHERE starts_with(b.batch_key, ?)
+            ORDER BY b.batch_key
+            """,
+            [f"kite:{session_id}:"],
+        ).fetchall()
+        assert len(segment_jobs) == 2
+        assert len({row[2] for row in segment_jobs}) == 2
+        assert all(row[2] != receipt_parent for row in segment_jobs[:1])
+        assert conn.execute(
+            "SELECT count(*) FROM silver.native_option_chain_session_receipts "
+            "WHERE capture_session_id=? AND publication_asserted=FALSE "
+            "AND decision_eligibility_asserted=FALSE",
+            [session_id],
+        ).fetchone() == (1,)
+        event_rows = conn.execute(
+            """
+            SELECT capture_event_id, envelope_hash
+            FROM bronze.event_variants
+            WHERE capture_session_id=?
+            ORDER BY ingest_sequence
+            """,
+            [session_id],
+        ).fetchall()
+
+    with duckdb.connect(str(db_path), read_only=True) as reader:
+        for index, (event_id, envelope_hash) in enumerate(event_rows):
+            observed_at = received_at + timedelta(minutes=index)
+            source_label = (
+                f"kite_live_option_chain:{session_id}:{observed_at.isoformat()}:2026-12-03"
+            )
+            fingerprint, retained = read_medallion_native_recording_bytes(
+                reader,
+                source_label=source_label,
+                snapshot_id=hashlib.sha256(payloads[index]).hexdigest(),
+                capture_event_id=event_id,
+                envelope_hash=envelope_hash,
+            )
+            assert fingerprint
+            assert retained == payloads[index]
