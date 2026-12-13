@@ -60,7 +60,7 @@ def initialize_market_silver(conn: Any) -> None:
     )
     versions = conn.execute('SELECT version, definition FROM "silver"."market_observation_schema_versions"').fetchall()
     if versions == [(1, "medallion-market-silver@2")]:
-        columns = {row[1] for row in conn.execute('PRAGMA table_info("silver"."market_observations")').fetchall()}
+        columns = {row[1] for row in conn.execute("PRAGMA table_info('silver.market_observations')").fetchall()}
         if "instrument_ref" not in columns:
             conn.execute('ALTER TABLE "silver"."market_observations" ADD COLUMN instrument_ref VARCHAR')
         conn.execute(
