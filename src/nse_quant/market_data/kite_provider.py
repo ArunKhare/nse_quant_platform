@@ -184,7 +184,9 @@ class KiteMarketDataProvider:
                 "Kite equity instrument mappings must cover the configured canonical equity universe exactly"
             )
         if not set(mappings.spot_quote_keys).issubset(market_data.index_symbols):
-            raise InstrumentResolutionError("Kite spot quote-key mappings contain symbols outside the canonical index universe")
+            raise InstrumentResolutionError(
+                "Kite spot quote-key mappings contain symbols outside the canonical index universe"
+            )
 
     def resolve_configured_universe(self) -> dict[str, int]:
         """Resolve every configured canonical instrument and reject token collisions."""

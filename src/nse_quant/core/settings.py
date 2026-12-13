@@ -498,7 +498,8 @@ class KiteAcquisitionSettings(StrictSettingsModel):
                 details.append(f"missing canonical inputs: {', '.join(missing)}")
             if unsupported:
                 details.append(f"provider intervals must not include derived intervals: {', '.join(unsupported)}")
-            raise ValueError("market_data.kite.candle_intervals must contain exactly 1m and day (" + "; ".join(details) + ")")
+            message = "market_data.kite.candle_intervals must contain exactly 1m and day"
+            raise ValueError(f"{message} ({'; '.join(details)})")
         return self
 
 

@@ -251,7 +251,7 @@ def test_configured_universe_rejects_incomplete_kite_mapping(settings) -> None:
         provider.validate_configured_universe_mappings()
 
 
-def test_resolves_nearest_unexpired_underlying_future(settings) -> None:
+def test_resolves_nearest_unexpired_underlying_future() -> None:
     today = datetime.now(IST).date()
     kite = FakeKite(
         instruments=[
