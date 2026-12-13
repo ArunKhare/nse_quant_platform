@@ -194,6 +194,14 @@ def _valid_envelope(
             decoded = loads(payload)
             if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
                 raise ValueError("Decoded tick identity")
+            instrument_token = decoded["instrument_token"]
+            instrument_ref = value.get("instrument_ref")
+            if (
+                not isinstance(instrument_ref, str)
+                or not instrument_ref
+                or instrument_ref.split(":")[-1] != str(instrument_token)
+            ):
+                raise ValueError("Decoded tick instrument reference")
         elif payload_format == "native-option-chain-snapshot@1":
             from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot
 
