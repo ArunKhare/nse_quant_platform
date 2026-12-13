@@ -1263,9 +1263,12 @@ session-ingestion job, and that parent must carry the same sealed manifest
 SHA-256 as the durable session receipt. The segment job scope must still bind
 the exact session ID, segment filename and sealed SHA-256. Batch fingerprint,
 input artifact hash/first-writer identity, event first-writer identity, counts,
-conflict counters and audit clock ordering remain mandatory. The receipt's
-final parent job is independently validated and remains the parent of the
-Silver normalization job.
+conflict counters and audit clock ordering remain mandatory. Audit clocks
+must reflect the nested execution: the session-attempt parent starts before
+the segment child, the segment child completes before that parent succeeds,
+and the final receipt parent succeeds before its receipt timestamp. The
+receipt's final parent job is independently validated and remains the parent
+of the Silver normalization job.
 
 This accepts deterministic recovery of already committed immutable segments;
 it does not accept failed or incomplete attempts, cross-session reuse, a
