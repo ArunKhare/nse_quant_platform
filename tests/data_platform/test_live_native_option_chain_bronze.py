@@ -13,7 +13,6 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
 )
-from nse_quant.data_platform.live_option_stream_bronze import build_live_option_stream_capture_rows
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_recording_bytes
 from nse_quant.market_data.normalizer import normalize_tick
 
@@ -63,7 +62,7 @@ def _snapshot() -> ChainSnapshot:
     )
 
 
-def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None:
+def test_native_capture_preserves_provider_quote_fields_without_legacy_analytics() -> None:
     snapshot = _snapshot()
     raw_tick: dict[str, Any] = {
         "instrument_token": 101,
@@ -75,8 +74,6 @@ def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None
         "last_trade_time": AT,
     }
     ticks = {101: normalize_tick(raw_tick, AT).model_dump(mode="json")}
-    # Match the production cycle: _refresh_snapshot_quotes applies the latest
-    # normalized tick marks to the snapshot before either codec is built.
     quote = snapshot.quotes[0]
     quote.ltp = ticks[101]["ltp"]
     quote.bid = ticks[101]["bid"]
@@ -86,55 +83,37 @@ def test_native_and_enriched_capture_share_exact_provider_quote_fields() -> None
 
     native_payload, _, _, _ = build_live_native_option_chain_capture_records(
         snapshots=[snapshot],
-        run_id="native-parity-001",
+        run_id="native-provider-fields-001",
         ticks=ticks,
     )[0]
     native = json.loads(native_payload)["snapshot"]
-    legacy_groups = build_live_option_stream_capture_rows(
-        snapshots=[snapshot],
-        ticks=ticks,
-    )
-    assert len(legacy_groups) == 1
-    expiry, rows = legacy_groups[0]
-    assert expiry == snapshot.expiry
-    assert len(rows) == 1
-    legacy = rows[0]
     native_quote = native["quotes"][0]
-    instrument = native_quote["instrument"]
 
-    assert native["ts"] == legacy["ts"].isoformat()
-    assert native["underlying"] == legacy["underlying"]
-    assert native["spot"] == legacy["spot"]
-    assert native["expiry"] == legacy["expiry"].isoformat()
-    assert instrument == {
-        "tradingsymbol": legacy["tradingsymbol"],
-        "instrument_token": legacy["instrument_token"],
-        "underlying": legacy["underlying"],
-        "expiry": legacy["expiry"].isoformat(),
-        "strike": legacy["strike"],
-        "option_type": legacy["option_type"],
-        "lot_size": legacy["lot_size"],
+    assert native["ts"] == AT.isoformat()
+    assert native["underlying"] == snapshot.underlying
+    assert native["spot"] == snapshot.spot
+    assert native["expiry"] == snapshot.expiry.isoformat()
+    assert native_quote["instrument"] == {
+        "tradingsymbol": quote.instrument.tradingsymbol,
+        "instrument_token": quote.instrument.instrument_token,
+        "underlying": quote.instrument.underlying,
+        "expiry": quote.instrument.expiry.isoformat(),
+        "strike": quote.instrument.strike,
+        "option_type": quote.instrument.option_type.value,
+        "lot_size": quote.instrument.lot_size,
     }
-    for field in ("ltp", "bid", "ask", "volume", "oi"):
-        assert native_quote[field] == legacy[field]
+    assert native_quote["ltp"] == raw_tick["last_price"]
+    assert native_quote["bid"] == raw_tick["depth"]["buy"][0]["price"]
+    assert native_quote["ask"] == raw_tick["depth"]["sell"][0]["price"]
+    assert native_quote["volume"] == raw_tick["volume_traded"]
+    assert native_quote["oi"] == raw_tick["oi"]
 
-    normalized_tick = json.loads(legacy["payload_json"])
     for field in ("exchange_ts", "trade_ts", "received_at"):
-        normalized_clock = datetime.fromisoformat(normalized_tick[field].replace("Z", "+00:00"))
-        assert datetime.fromisoformat(native_quote[field]).astimezone(UTC) == normalized_clock.astimezone(UTC)
+        assert datetime.fromisoformat(native_quote[field]).astimezone(UTC) == AT
     assert datetime.fromisoformat(native_quote["received_at"]).astimezone(UTC) == AT
 
-    # The legacy payload_json is the normalized tick-state document, not the
-    # original decoded Kite tick. The original decoded provider tick is
-    # journaled separately by RawFrameJournalWorker.
-    assert normalized_tick["ltp"] == raw_tick["last_price"]
-    assert normalized_tick["bid"] == raw_tick["depth"]["buy"][0]["price"]
-    assert normalized_tick["ask"] == raw_tick["depth"]["sell"][0]["price"]
-    assert normalized_tick["volume"] == raw_tick["volume_traded"]
-
-    # These fields are intentionally legacy-derived analytics, not provider
-    # observations. They must not be required in native quote Bronze/Silver.
-    assert {"iv", "delta", "gamma", "vega", "theta"} <= set(legacy)
+    # Bronze retains provider observations only; derived IV and Greeks belong
+    # to Medallion Silver/Gold calculations, not the source capture payload.
     assert not ({"iv", "delta", "gamma", "vega", "theta"} & set(native_quote))
 
 
