@@ -1,4 +1,5 @@
 """Fail-closed tests for the read-only provider-universe preflight."""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -92,6 +93,8 @@ def test_provider_universe_preflight_fails_closed(
     result = validator.validate_universe(kite=object())
 
     assert result["status"] == "FAIL"
-    assert expected_failures.issubset(set(result["failures"]))
+    failures = result["failures"]
+    assert isinstance(failures, list)
+    assert expected_failures.issubset(set(failures))
     assert result["decision_eligible"] is False
     assert result["trading_authority"] is False
