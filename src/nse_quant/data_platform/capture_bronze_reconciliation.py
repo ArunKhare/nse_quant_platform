@@ -215,7 +215,13 @@ def reconcile_capture_session(
             """,
             [session_id],
         ).fetchone()
-        conflict_count = conn.execute(
+        if bronze_counts is None:
+            return {
+                "status": "BRONZE_EVENT_RECONCILIATION_QUERY_RETURNED_NO_ROW",
+                "session_id": session_id,
+                "decision_eligibility_asserted": False,
+            }
+        conflict_row = conn.execute(
             f"""
             SELECT count(*) FROM (
                 SELECT capture_event_id
@@ -226,7 +232,14 @@ def reconcile_capture_session(
             )
             """,
             [session_id],
-        ).fetchone()[0]
+        ).fetchone()
+        if conflict_row is None:
+            return {
+                "status": "BRONZE_CONFLICT_RECONCILIATION_QUERY_RETURNED_NO_ROW",
+                "session_id": session_id,
+                "decision_eligibility_asserted": False,
+            }
+        conflict_count = conflict_row[0]
         row_count, event_ids, source_records, wrong_source_rows = bronze_counts
         if (
             row_count != expected_records
