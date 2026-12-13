@@ -245,4 +245,4 @@ class ReplayExporter:
 
     def _resolve_spot_token(self, underlying: str) -> int | None:
         settings = get_settings()
-        return settings.market_data.index_instrument_tokens.get(underlying)
+        return settings.market_data.kite.instruments.index_instrument_tokens.get(underlying)
