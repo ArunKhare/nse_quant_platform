@@ -5,9 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import math
+import re
 
 import orjson
-import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from itertools import islice
