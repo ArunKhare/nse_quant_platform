@@ -872,6 +872,8 @@ def main() -> int:
                 )
         if set(instrument_refs_by_token) != set(tokens) or len(instrument_refs_by_token) != len(tokens):
             raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_IDENTITY_COVERAGE_MISMATCH")
+        if capture_intake_worker is not None:
+            capture_intake_worker.set_instrument_manifest(instrument_refs_by_token)
         print(
             "Kite live subscription coverage:",
             {
