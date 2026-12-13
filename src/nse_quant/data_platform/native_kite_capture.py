@@ -868,7 +868,10 @@ def verify_sealed_session(
                     ):
                         raise CaptureFailure("Envelope identity/order mismatch")
                     payload = base64.b64decode(envelope["payload_base64"], validate=True)
-                    if instrument_manifest is not None and envelope.get("payload_format") == "kite_decoded_tick_json@1":
+                    if (
+                        instrument_manifest is not None
+                        and envelope.get("payload_format") == "kite_decoded_tick_json@1"
+                    ):
                         try:
                             decoded_tick = json.loads(payload)
                         except (TypeError, ValueError) as exc:
