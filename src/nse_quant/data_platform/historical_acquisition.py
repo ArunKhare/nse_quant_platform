@@ -18,11 +18,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     iter_historical_candle_ranges,
 )
-from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.market_data.provider_registry import (
     HistoricalCandleProvider,
     MarketDataProviderRegistry,
