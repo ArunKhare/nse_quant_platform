@@ -140,6 +140,7 @@ def test_nse_calendar_provider_uses_shared_medallion_owner_connection(tmp_path, 
         BronzeEventStore(conn).initialize()
         AuditLedger(conn).initialize()
         conn.execute("CREATE SCHEMA IF NOT EXISTS silver")
+        conn.execute("CREATE SCHEMA IF NOT EXISTS gold")
         first_seen = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)
         provider = NSEExpiryCalendarProvider(
             lambda: (b"raw-contract-master", "NSE_FO_contract_30112026.csv.gz", first_seen),
