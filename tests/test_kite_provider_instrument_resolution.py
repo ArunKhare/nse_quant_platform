@@ -244,6 +244,7 @@ def test_resolves_entire_configured_universe_without_token_collisions(settings) 
 def test_configured_universe_rejects_incomplete_kite_mapping(settings) -> None:
     kite = FakeKite(instruments=[])
     provider = KiteMarketDataProvider(kite)
+    provider.settings = provider.settings.model_copy(deep=True)
     provider.settings.market_data.kite.instruments.equity_instrument_symbols.pop("ETERNAL")
 
     with pytest.raises(InstrumentResolutionError, match="Kite equity instrument mappings"):
