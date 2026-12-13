@@ -116,24 +116,25 @@ The command is read-only. It does not start subscriptions or write capture data.
 
 ## Known implementation boundary at this revision
 
-The current live Kite stream resolves and subscribes every configured canonical
-index/equity spot instrument, the nearest unexpired NFO future for the selected
-default underlying, and the selected option-chain quote instruments. Futures
-subscription is currently limited to that selected underlying; it does not claim
-futures coverage for every configured index/equity. Spot and futures ticks enter
-the raw provider-observation journal, while dedicated normalized futures Bronze
+The live Kite stream resolves and subscribes every configured canonical index/equity
+spot instrument, every nearest unexpired NFO future found for the canonical universe,
+and the selected option-chain quote instruments. Symbols with no listed unexpired
+future are emitted as explicit unsupported-capability outcomes; unexpected mapping,
+invalid-token or token-collision errors stop startup. Spot and futures ticks enter the
+raw provider-observation journal, while dedicated normalized futures Bronze
 reconciliation remains unverified.
 
 The expanded durable capture subscription does not widen the existing decision-event
 channel: it continues to publish only the selected primary spot and selected option
-chain. Additional configured spots and the selected future are captured to the
+chain. Additional configured spots and supported futures are captured to the
 journal/Bronze path, but PaperLoop consumption remains deferred under Workstream D.
 
 The historical candle path has a Kite-specific Bronze codec and explicitly rejects
-non-Kite providers. The universe validator verifies exact configured spot resolution and classifies
-futures capability for every configured index/equity symbol. This validates provider
-instrument-master resolution only; it does not establish quote freshness, complete
-futures event delivery, or Bronze parity for the expanded live subscription set.
+non-Kite providers. The universe validator verifies exact configured spot resolution
+and classifies futures capability for every configured index/equity symbol. This
+validates provider instrument-master resolution only; it does not establish quote
+freshness, complete futures event delivery, or Bronze parity for the expanded live
+subscription set.
 
 ## GO/NO-GO rules
 
