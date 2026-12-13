@@ -10,13 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
-VERSION = "medallion-market-silver@2"
+VERSION = "medallion-market-silver@3"
 COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
 MAX_ROWS = 2_000_000
@@ -59,13 +59,22 @@ def initialize_market_silver(conn: Any) -> None:
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
     versions = conn.execute('SELECT version, definition FROM "silver"."market_observation_schema_versions"').fetchall()
-    if versions and versions != [(1, VERSION)]:
+    if versions == [(1, "medallion-market-silver@2")]:
+        columns = {row[1] for row in conn.execute('PRAGMA table_info("silver"."market_observations")').fetchall()}
+        if "instrument_ref" not in columns:
+            conn.execute('ALTER TABLE "silver"."market_observations" ADD COLUMN instrument_ref VARCHAR')
+        conn.execute(
+            'UPDATE "silver"."market_observation_schema_versions" SET version=2, definition=? WHERE version=1',
+            [VERSION],
+        )
+        versions = [(2, VERSION)]
+    if versions and versions != [(2, VERSION)]:
         raise ValueError("MEDALLION_MARKET_SILVER_SCHEMA_UNSUPPORTED")
     conn.execute(
         'CREATE TABLE IF NOT EXISTS "silver"."market_observations" ('
         "capture_event_id VARCHAR PRIMARY KEY, envelope_hash VARCHAR NOT NULL, "
         "payload_hash VARCHAR NOT NULL, capture_session_id VARCHAR NOT NULL, "
-        "source_record_id VARCHAR NOT NULL, instrument_token BIGINT NOT NULL, "
+        "source_record_id VARCHAR NOT NULL, instrument_token BIGINT NOT NULL, instrument_ref VARCHAR, "
         "exchange_ts TIMESTAMPTZ, received_at TIMESTAMPTZ NOT NULL, "
         "last_price DOUBLE, open_price DOUBLE, high_price DOUBLE, low_price DOUBLE, "
         "close_price DOUBLE, volume BIGINT, oi BIGINT, source_payload BLOB NOT NULL, "
@@ -79,7 +88,7 @@ def initialize_market_silver(conn: Any) -> None:
         if conn.execute('SELECT 1 FROM "silver"."market_observations" LIMIT 1').fetchone():
             raise ValueError("MEDALLION_MARKET_SILVER_PARTIAL_SCHEMA_NOT_ADOPTABLE")
         conn.execute(
-            'INSERT INTO "silver"."market_observation_schema_versions" VALUES (1, ?)',
+            'INSERT INTO "silver"."market_observation_schema_versions" VALUES (2, ?)',
             [VERSION],
         )
 
@@ -122,7 +131,7 @@ def normalize_kite_session(
     bronze = conn.execute(
         "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
         "source_record_id, received_at, exchange_ts, payload_format, "
-        "envelope_json, source, origin_kind "
+        "envelope_json, source, origin_kind, instrument_ref "
         'FROM "bronze"."event_variants" WHERE capture_session_id=? '
         "AND source=? ORDER BY ingest_sequence",
         [capture_session_id, "kite_websocket"],
@@ -144,6 +153,7 @@ def normalize_kite_session(
         envelope_json,
         source,
         origin_kind,
+        instrument_ref,
     ) in selected:
         payload = bytes(payload_value)
         if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
@@ -165,6 +175,7 @@ def normalize_kite_session(
             or envelope.get("payload_hash") != payload_hash
             or envelope.get("payload_format") != fmt
             or envelope.get("origin_kind") != origin_kind
+            or envelope.get("instrument_ref") != instrument_ref
             or event_id != expected_event_id
         ):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
@@ -177,6 +188,36 @@ def normalize_kite_session(
         token = tick.get("instrument_token")
         if type(token) is not int or token <= 0:
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
+        canonical_ref = instrument_ref
+        if canonical_ref is not None:
+            parts = canonical_ref.split(":")
+            valid_spot_or_future = (
+                len(parts) == 4
+                and parts[0] in {"NSE", "NFO"}
+                and parts[1] == parts[1].upper()
+                and bool(parts[1])
+                and parts[2] in {"SPOT", "FUT"}
+            )
+            valid_option = (
+                len(parts) == 7
+                and parts[0] == "NFO"
+                and parts[1] == parts[1].upper()
+                and bool(parts[1])
+                and parts[2] == "OPT"
+                and parts[5] in {"CE", "PE"}
+            )
+            if not (valid_spot_or_future or valid_option) or parts[-1] != str(token):
+                raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+            if valid_option:
+                try:
+                    date.fromisoformat(parts[3])
+                    strike = float(parts[4])
+                except ValueError as exc:
+                    raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
+                if not math.isfinite(strike) or strike <= 0:
+                    raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+        elif envelope.get("instrument_ref") != str(token):
+            raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_MISSING")
         receipt = _aware(received)
         if receipt is None:
             raise ValueError("MEDALLION_MARKET_SILVER_RECEIPT_CLOCK_INVALID")
@@ -200,7 +241,7 @@ def normalize_kite_session(
             raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
         if oi is not None and (type(oi) is not int or oi < 0):
             raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
-        revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash]).encode())
+        revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]).encode())
         lineage.append((event_id, envelope_hash, payload_hash))
         rows.append(
             (
@@ -210,6 +251,7 @@ def normalize_kite_session(
                 capture_session_id,
                 record_id,
                 token,
+                canonical_ref if not (canonical_ref == str(token)) else None,
                 event_clock,
                 receipt,
                 last,
@@ -237,11 +279,11 @@ def normalize_kite_session(
         try:
             for row in rows:
                 existing = conn.execute(
-                    "SELECT envelope_hash, payload_hash, source_revision "
+                    "SELECT envelope_hash, payload_hash, source_revision, instrument_ref "
                     'FROM "silver"."market_observations" WHERE capture_event_id=?',
                     [row[0]],
                 ).fetchone()
-                expected = (row[1], row[2], row[16])
+                expected = (row[1], row[2], row[17])
                 if existing is not None:
                     if existing != expected:
                         raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
@@ -249,17 +291,17 @@ def normalize_kite_session(
                 conn.execute(
                     'INSERT INTO "silver"."market_observations" ('
                     "capture_event_id, envelope_hash, payload_hash, capture_session_id, "
-                    "source_record_id, instrument_token, exchange_ts, received_at, "
+                    "source_record_id, instrument_token, instrument_ref, exchange_ts, received_at, "
                     "last_price, open_price, high_price, low_price, close_price, volume, oi, "
                     "source_payload, source_revision, normalized_at, source_observation_id, "
                     "revision_id, recorded_at, job_id, publication_asserted, "
                     "decision_eligibility_asserted) VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [
                         *row,
                         datetime.now(UTC),
                         row[0],
-                        row[16],
+                        row[17],
                         datetime.now(UTC),
                         job,
                         False,
