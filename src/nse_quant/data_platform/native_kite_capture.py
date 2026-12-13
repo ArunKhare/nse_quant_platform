@@ -92,6 +92,7 @@ class RawFrameJournal:
         self._total_records = 0
         self._seals: list[str] = []
         self._ack_sequence = 0
+        self._instrument_manifest_sha256: str | None = None
         self._failed = False
         self._closed = False
         _new_json(
@@ -108,6 +109,35 @@ class RawFrameJournal:
                 "max_session_bytes": max_session_bytes,
             },
         )
+
+    def set_instrument_manifest(self, instrument_refs_by_token: dict[int, str]) -> str:
+        """Persist the immutable token-to-canonical-instrument subscription inventory."""
+        if not isinstance(instrument_refs_by_token, dict) or not instrument_refs_by_token:
+            raise ValueError("A nonempty instrument subscription manifest is required")
+        normalized: dict[str, str] = {}
+        for token, instrument_ref in instrument_refs_by_token.items():
+            if type(token) is not int or token <= 0:
+                raise ValueError("Subscription manifest tokens must be positive integers")
+            if (
+                not isinstance(instrument_ref, str)
+                or not instrument_ref.strip()
+                or instrument_ref.split(":")[-1] != str(token)
+            ):
+                raise ValueError("Subscription manifest instrument identity is invalid")
+            normalized[str(token)] = instrument_ref
+        with self._lock:
+            if self._closed or self._failed or self._total_records or self._instrument_manifest_sha256 is not None:
+                raise CaptureFailure("Instrument manifest must be pinned once before capture begins")
+            payload = _json_bytes(
+                {
+                    "manifest_version": 1,
+                    "capture_session_id": self.session_id,
+                    "instruments": normalized,
+                }
+            )
+            _new_json(self.directory / "instrument_manifest.json", json.loads(payload))
+            self._instrument_manifest_sha256 = hashlib.sha256(payload).hexdigest()
+            return self._instrument_manifest_sha256
 
     def _open_segment(self) -> None:
         self._segment_index += 1
@@ -304,6 +334,7 @@ class RawFrameJournal:
                     "records": self._total_records,
                     "acknowledgement_count": self._ack_sequence,
                     "seals": self._seals,
+                    "instrument_manifest_sha256": self._instrument_manifest_sha256,
                     "audit_job_id": audit_job_id,
                     "closed_at": datetime.now(UTC).isoformat(),
                 },
@@ -457,6 +488,13 @@ class RawFrameJournalWorker:
             None,
             resolved_instrument_ref,
         )
+
+    def set_instrument_manifest(self, instrument_refs_by_token: dict[int, str]) -> str:
+        """Pin the subscription inventory before any decoded tick is accepted."""
+        with self._lock:
+            if self._submitted or self._closed.is_set() or self._failed.is_set():
+                raise CaptureFailure("Instrument manifest must be pinned before tick intake")
+        return self.journal.set_instrument_manifest(instrument_refs_by_token)
 
     def submit_tick(
         self,
@@ -694,6 +732,41 @@ def verify_sealed_session(
         raise CaptureFailure("Unsupported capture acknowledgement version")
     session_source = start.get("source", "kite_websocket")
     session_origin = start.get("origin_kind", "live_provider")
+    manifest_hash = final.get("instrument_manifest_sha256")
+    instrument_manifest: dict[str, str] | None = None
+    manifest_path = session_dir / "instrument_manifest.json"
+    if manifest_hash is None:
+        if manifest_path.exists():
+            raise CaptureFailure("Unpinned instrument manifest is not accepted")
+    else:
+        if (
+            not isinstance(manifest_hash, str)
+            or re.fullmatch(r"[a-f0-9]{64}", manifest_hash) is None
+            or manifest_path.is_symlink()
+            or not manifest_path.is_file()
+            or file_hash(manifest_path) != manifest_hash
+        ):
+            raise CaptureFailure("Instrument subscription manifest hash mismatch")
+        manifest_document = json.loads(manifest_path.read_text(encoding="utf-8"))
+        instruments = manifest_document.get("instruments")
+        if (
+            manifest_document.get("manifest_version") != 1
+            or manifest_document.get("capture_session_id") != final["capture_session_id"]
+            or not isinstance(instruments, dict)
+            or not instruments
+        ):
+            raise CaptureFailure("Instrument subscription manifest identity invalid")
+        instrument_manifest = {}
+        for token_text, instrument_ref in instruments.items():
+            if (
+                not isinstance(token_text, str)
+                or not token_text.isdigit()
+                or int(token_text) <= 0
+                or not isinstance(instrument_ref, str)
+                or instrument_ref.split(":")[-1] != token_text
+            ):
+                raise CaptureFailure("Instrument subscription manifest mapping invalid")
+            instrument_manifest[token_text] = instrument_ref
     if (
         session_source not in {"kite_websocket", "kite_rest_historical"}
         or session_origin not in {"live_provider", "historical_import"}
@@ -786,6 +859,15 @@ def verify_sealed_session(
                     ):
                         raise CaptureFailure("Envelope identity/order mismatch")
                     payload = base64.b64decode(envelope["payload_base64"], validate=True)
+                    if instrument_manifest is not None and envelope.get("payload_format") == "kite_decoded_tick_json@1":
+                        try:
+                            decoded_tick = json.loads(payload)
+                        except (TypeError, ValueError) as exc:
+                            raise CaptureFailure("Manifest-bound decoded tick payload invalid") from exc
+                        token = decoded_tick.get("instrument_token") if isinstance(decoded_tick, dict) else None
+                        expected_ref = instrument_manifest.get(str(token)) if type(token) is int else None
+                        if expected_ref is None or envelope.get("instrument_ref") != expected_ref:
+                            raise CaptureFailure("Decoded tick does not match pinned instrument manifest")
                     payload_hash = hashlib.sha256(payload).hexdigest()
                     declared_payload_hash = envelope.get("payload_sha256")
                     if start.get("acknowledgement_version") == 1:
