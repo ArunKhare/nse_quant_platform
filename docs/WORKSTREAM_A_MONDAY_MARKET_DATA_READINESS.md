@@ -123,6 +123,11 @@ futures coverage for every configured index/equity. Spot and futures ticks enter
 the raw provider-observation journal, while dedicated normalized futures Bronze
 reconciliation remains unverified.
 
+The expanded durable capture subscription does not widen the existing decision-event
+channel: it continues to publish only the selected primary spot and selected option
+chain. Additional configured spots and the selected future are captured to the
+journal/Bronze path, but PaperLoop consumption remains deferred under Workstream D.
+
 The historical candle path has a Kite-specific Bronze codec and explicitly rejects
 non-Kite providers. The universe validator verifies configured index/equity token
 resolution; it does not establish futures coverage for the full universe or Bronze

@@ -77,6 +77,29 @@ class _CaptureObservationSubmitter(Protocol):
     def mark_failed(self, reason: str) -> None: ...
 
 
+def _decision_event_payload(
+    instrument_token: int,
+    normalized_quote: dict[str, Any],
+    *,
+    primary_spot_token: int,
+    option_tokens: set[int],
+    underlying: str,
+) -> dict[str, Any] | None:
+    """Keep the existing PaperLoop event scope while broadening durable capture.
+
+    Workstream A captures every configured spot and the selected future, but the
+    decision-event channel remains limited to the primary spot and option chain
+    until the deferred PaperLoop consumer workstream is explicitly validated.
+    """
+    if instrument_token == primary_spot_token:
+        event_kind = "spot"
+    elif instrument_token in option_tokens:
+        event_kind = "option"
+    else:
+        return None
+    return {**normalized_quote, "event_kind": event_kind, "underlying": underlying}
+
+
 def _submit_capture_intake_ticks(
     worker: _CaptureIntakeSubmitter | None,
     ticks: list[dict[str, Any]],
@@ -1026,14 +1049,15 @@ def main() -> int:
                     normalized_quote = quote.model_dump(mode="json")
                     state[token] = normalized_quote
                     if decision_event_publisher is not None:
-                        decision_event_payload = {
-                            **normalized_quote,
-                            "event_kind": (
-                                "spot" if token in spot_tokens else ("future" if token in future_tokens else "option")
-                            ),
-                            "underlying": spot_symbol_by_token.get(token, provider.underlying),
-                        }
-                        decision_events.append((token, decision_event_payload))
+                        decision_event_payload = _decision_event_payload(
+                            token,
+                            normalized_quote,
+                            primary_spot_token=spot_token,
+                            option_tokens=option_tokens,
+                            underlying=provider.underlying,
+                        )
+                        if decision_event_payload is not None:
+                            decision_events.append((token, decision_event_payload))
                     if token == spot_token:
                         completed_spot_candles.extend(
                             aggregator.update(

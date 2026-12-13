@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from nse_quant.core.trading_calendar import NSETradingCalendar, SpecialSession
 from nse_quant.market_data.kite_stream import (
     _provider_candle_empty_response_status,
+    _decision_event_payload,
     _provider_candle_poll_window,
     _stamp_snapshot_batch,
 )
@@ -147,3 +148,36 @@ def test_provider_candle_poll_window_rejects_naive_clock() -> None:
 
     with pytest.raises(ValueError, match="timezone_aware"):
         _provider_candle_poll_window(datetime(2026, 12, 4, 10, 0), NSETradingCalendar())
+
+def test_expanded_spot_and_future_capture_does_not_expand_deferred_decision_event_scope() -> None:
+    quote = {"instrument_token": 101, "last_price": 25000.0}
+
+    assert _decision_event_payload(
+        101,
+        quote,
+        primary_spot_token=101,
+        option_tokens={201},
+        underlying="NIFTY",
+    ) == {**quote, "event_kind": "spot", "underlying": "NIFTY"}
+    assert _decision_event_payload(
+        201,
+        {"instrument_token": 201, "last_price": 100.0},
+        primary_spot_token=101,
+        option_tokens={201},
+        underlying="NIFTY",
+    ) == {"instrument_token": 201, "last_price": 100.0, "event_kind": "option", "underlying": "NIFTY"}
+    assert _decision_event_payload(
+        301,
+        {"instrument_token": 301, "last_price": 25001.0},
+        primary_spot_token=101,
+        option_tokens={201},
+        underlying="NIFTY",
+    ) is None
+    assert _decision_event_payload(
+        401,
+        {"instrument_token": 401, "last_price": 25002.0},
+        primary_spot_token=101,
+        option_tokens={201},
+        underlying="NIFTY",
+    ) is None
+
