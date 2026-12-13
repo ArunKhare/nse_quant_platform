@@ -40,6 +40,7 @@ def validate_universe(kite: Any | None = None) -> dict[str, object]:
         "spot_tokens_unique": unique_tokens,
         "futures_capability_classified_for_every_symbol": future_coverage_symbols == expected_symbols,
         "futures_resolution_error_free": not futures_failures,
+        "at_least_one_future_resolved": bool(futures),
         "future_tokens_positive": valid_future_tokens,
         "future_tokens_unique": unique_future_tokens,
     }
