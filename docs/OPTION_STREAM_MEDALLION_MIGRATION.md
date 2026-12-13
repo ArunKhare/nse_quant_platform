@@ -1251,27 +1251,30 @@ introduced.
 
 ## Native option-chain replay across ingestion recovery attempts
 
-A sealed capture session can be ingested over more than one successful
+A sealed capture session can be ingested over more than one
 `medallion.ingest_kite_session@1` attempt when an earlier owner cycle
 committed some segment batches before interruption. The durable
 `capture_session_receipts` row identifies the final successful session
 attempt; it is not required to be the first-writer parent of every segment.
 
 Native Bronze replay validates each segment against its own first-writer
-lineage: the segment job must be successful, its parent must be a successful
-session-ingestion job, and that parent must carry the same sealed manifest
-SHA-256 as the durable session receipt. The segment job scope must still bind
-the exact session ID, segment filename and sealed SHA-256. Batch fingerprint,
+lineage: the segment child job and committed batch must be successful, while
+the first-writer session-attempt parent must have a valid terminal audit
+history. That parent may be `SUCCEEDED`, or `FAILED` with the audit reason
+`EXECUTION_ERROR` when a later segment interrupted the attempt after this
+segment had committed. The parent must carry the same sealed manifest SHA-256
+as the durable session receipt. The segment job scope must still bind the
+exact session ID, segment filename and sealed SHA-256. Batch fingerprint,
 input artifact hash/first-writer identity, event first-writer identity, counts,
 conflict counters and audit clock ordering remain mandatory. Audit clocks
 must reflect the nested execution: the session-attempt parent starts before
-the segment child, the segment child completes before that parent succeeds,
-and the final receipt parent succeeds before its receipt timestamp. The
-receipt's final parent job is independently validated and remains the parent
-of the Silver normalization job.
+the segment child, the segment child completes before the parent reaches its
+terminal state, and the final receipt parent succeeds before its receipt
+timestamp. The receipt's final parent job is independently validated and
+remains the parent of the Silver normalization job.
 
 This accepts deterministic recovery of already committed immutable segments;
-it does not accept failed or incomplete attempts, cross-session reuse, a
-different manifest, altered segment identity, missing audit jobs, or
-conflicting Bronze data. It does not rewrite Bronze, re-ingest committed
-segments, or relax publication/decision-eligibility controls.
+it does not accept failed segment jobs, incomplete/malformed parent histories,
+cross-session reuse, a different manifest, altered segment identity, missing
+audit jobs, or conflicting Bronze data. It does not rewrite Bronze, re-ingest
+committed segments, or relax publication/decision-eligibility controls.
