@@ -1886,7 +1886,8 @@ def test_native_option_chain_replay_accepts_segments_from_successful_recovery_at
         ).fetchall()
         assert len(segment_jobs) == 2
         assert len({row[2] for row in segment_jobs}) == 2
-        assert all(row[2] != receipt_parent for row in segment_jobs[:1])
+        assert segment_jobs[0][2] != receipt_parent
+        assert segment_jobs[1][2] == receipt_parent
         assert conn.execute(
             "SELECT count(*) FROM silver.native_option_chain_session_receipts "
             "WHERE capture_session_id=? AND publication_asserted=FALSE "
