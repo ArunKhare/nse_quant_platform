@@ -198,6 +198,7 @@ class KiteMarketDataProvider:
                 token = self.resolve_nearest_future_token(symbol, as_of=as_of)
             except NoListedFutureError:
                 unsupported[symbol] = "NO_LISTED_UNEXPIRED_FUTURE"
+                continue
             except InstrumentResolutionError as exc:
                 failures[symbol] = str(exc)
                 continue
