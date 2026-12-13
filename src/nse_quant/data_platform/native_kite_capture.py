@@ -429,6 +429,7 @@ class RawFrameJournalWorker:
         cls,
         tick: dict[str, Any],
         received_at: datetime,
+        instrument_ref: str | None = None,
     ) -> tuple[bytes, datetime, str, datetime | None, str | None, str | None]:
         raw = json.dumps(
             tick,
@@ -443,7 +444,7 @@ class RawFrameJournalWorker:
         ):
             exchange_ts = None
         instrument_token = tick.get("instrument_token")
-        instrument_ref = (
+        resolved_instrument_ref = instrument_ref or (
             str(instrument_token)
             if isinstance(instrument_token, (str, int)) and not isinstance(instrument_token, bool)
             else None
@@ -454,10 +455,16 @@ class RawFrameJournalWorker:
             "kite_decoded_tick_json@1",
             exchange_ts,
             None,
-            instrument_ref,
+            resolved_instrument_ref,
         )
 
-    def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool:
+    def submit_tick(
+        self,
+        tick: dict[str, Any],
+        *,
+        received_at: datetime,
+        instrument_ref: str | None = None,
+    ) -> bool:
         """Enqueue a decoded provider tick without serialization or disk I/O."""
         if self.journal.source != "kite_websocket":
             raise CaptureFailure("Decoded WebSocket ticks require a kite_websocket journal")
@@ -465,6 +472,8 @@ class RawFrameJournalWorker:
             raise TypeError("Decoded provider tick must be a mapping")
         if received_at.tzinfo is None or received_at.utcoffset() is None:
             raise ValueError("Receipt timestamp must be timezone-aware")
+        if instrument_ref is not None and (not isinstance(instrument_ref, str) or not instrument_ref.strip()):
+            raise ValueError("Canonical instrument reference must be a nonempty string")
         with self._lock:
             if not self._accepting or self._failed.is_set():
                 self._rejected += 1
@@ -473,7 +482,7 @@ class RawFrameJournalWorker:
                     self._failed.set()
                 return False
             try:
-                self._queue.put_nowait((tick, received_at.astimezone(UTC), None, None, None))
+                self._queue.put_nowait((tick, received_at.astimezone(UTC), None, None, instrument_ref))
             except queue.Full:
                 self._rejected += 1
                 self._last_error = "CAPTURE_INTAKE_QUEUE_FULL"
@@ -610,7 +619,7 @@ class RawFrameJournalWorker:
                             if payload_format is None:
                                 if not isinstance(observation, dict):
                                     raise TypeError("Decoded tick mapping required")
-                                encoded_batch.append(self._encode_tick(observation, received_at))
+                                encoded_batch.append(self._encode_tick(observation, received_at, instrument_ref))
                             else:
                                 if not isinstance(observation, bytes):
                                     raise TypeError("Source observation bytes required")
