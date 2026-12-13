@@ -90,7 +90,7 @@ def test_atomic_rollback_in_catalog_named_bronze(tmp_path):
             def execute(self, sql, parameters=None):
                 if "INSERT INTO" in sql and "event_variants" in sql:
                     self.inserts += 1
-                    if self.inserts == 2:
+                    if self.inserts == 1:
                         raise RuntimeError("injected failure")
                 if parameters is None:
                     return self.real.execute(sql)
