@@ -20,7 +20,7 @@ from nse_quant.data_platform.native_kite_capture import verify_sealed_session
 def _instrument_coverage_report(
     *,
     source: Path,
-    segments: list[Any],
+    segments: tuple[Any, ...],
     conn: Any,
     variants_table: str,
     session_id: str,
