@@ -182,6 +182,18 @@ def test_configured_futures_resolve_nearest_expiry_and_classify_unsupported(monk
         provider.resolve_nearest_future_token("RELIANCE", as_of=date(2026, 1, 2))
 
 
+def test_resolve_future_instrument_ref_pins_canonical_symbol_expiry_and_token(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-01-29", "instrument_token": 10},
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-02-26", "instrument_token": 11},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    assert provider.resolve_future_instrument_ref("NIFTY", 10) == "NFO:NIFTY:FUT:2026-01-29:10"
+    with pytest.raises(module.InstrumentResolutionError, match="Expected one Kite futures identity"):
+        provider.resolve_future_instrument_ref("NIFTY", 999)
+
+
 def test_configured_futures_reject_invalid_tokens_and_report_resolution_failures(monkeypatch) -> None:
     rows = [
         {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-01-29", "instrument_token": True},
