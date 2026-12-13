@@ -474,6 +474,7 @@ def _read_recording_bytes_unchecked(
             segment_parent_history = _job_history(conn, segment_parent_job_id)
             if len(segment_parent_history) != 3:
                 raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
+            segment_parent_running_at = _aware(segment_parent_history[1][2])
             segment_parent_succeeded_at = _aware(segment_parent_history[2][2])
             child = _verify_job(
                 conn,
@@ -553,6 +554,7 @@ def _read_recording_bytes_unchecked(
                 raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_SUCCEEDED")
             segment_entry = {
                 "segment_parent": segment_parent,
+                "segment_parent_running_at": segment_parent_running_at,
                 "segment_parent_succeeded_at": segment_parent_succeeded_at,
                 "child": child,
                 "batch": batch,
@@ -576,6 +578,7 @@ def _read_recording_bytes_unchecked(
     if event_id not in segment_entry["event_ids"]:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_FINGERPRINT_MISMATCH")
     segment_parent = segment_entry["segment_parent"]
+    segment_parent_running_at = segment_entry["segment_parent_running_at"]
     segment_parent_succeeded_at = segment_entry["segment_parent_succeeded_at"]
     if batch[7] != child_job_id or child[1] != segment_parent[0]:
         raise NativeBronzeRejected("NATIVE_BRONZE_BATCH_LINEAGE_INVALID")
@@ -587,8 +590,9 @@ def _read_recording_bytes_unchecked(
     child_succeeded_at = segment_entry["child_succeeded_at"]
     session_ingested_at = ingested_at
     if not (
-        segment_parent_succeeded_at <= child_running_at
+        segment_parent_running_at <= child_running_at
         and child_running_at <= event_recorded_at <= batch_committed_at <= child_succeeded_at
+        and child_succeeded_at <= segment_parent_succeeded_at
         and artifact_recorded_at <= batch_committed_at
         and parent_succeeded_at <= session_ingested_at
     ):
