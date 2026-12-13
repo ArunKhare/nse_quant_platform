@@ -139,50 +139,52 @@ validates provider instrument-master resolution only; it does not establish quot
 freshness, complete futures event delivery, or Bronze parity for the expanded live
 subscription set.
 
-## Futures observation identity and reconciliation — next implementation increment
+## Futures observation identity and reconciliation — implemented boundary
 
-The current live callback submits every decoded WebSocket tick to the durable capture
-journal. The unified capture consumer imports the sealed session into
-`bronze.event_variants`, and `normalize_kite_session` projects decoded tick payloads
-into `silver.market_observations`. This is a general decoded-tick path, not a
-futures-specific normalized dataset.
+The live callback submits every decoded WebSocket tick to the existing durable capture
+journal. Before the WebSocket subscription starts, the stream now builds an explicit
+token-to-canonical-instrument map for every subscribed configured spot, resolved
+nearest future and selected option contract. Futures references include the canonical
+underlying, FUT classification, expiry and provider token; option references include
+underlying, expiry, strike, right and provider token.
 
-The current Silver projection retains the numeric provider token, source payload,
-payload/envelope hashes, capture session and record identity, exchange timestamp and
-receipt timestamp. It does not yet persist a source-pinned canonical instrument
-identity or instrument classification for each observation. Therefore, the
-subscription inventory cannot yet be reconciled independently against canonical
-spot/futures/options identities at Silver level. Futures Bronze/Silver coverage is
-not accepted as complete solely because a tick has a valid token or a Bronze receipt.
+The capture worker pins this subscription inventory once as
+`instrument_manifest.json`. Its SHA-256 is recorded in the closed session manifest.
+Sealed-session verification validates the manifest hash and checks every decoded tick
+against the exact token-to-instrument binding. An unmapped token, altered instrument
+reference, duplicate canonical identity or manifest mismatch fails closed. The
+existing raw provider payload, payload hash, envelope hash, session/sequence identity,
+exchange timestamp and receipt timestamp remain preserved.
 
-The next implementation increment must extend the existing journal/owner path rather
-than introduce a parallel capture or storage path:
+The unified capture consumer imports the sealed session into
+`bronze.event_variants` using the existing segment receipts and idempotent retry
+contract. It validates decoded tick identity before Bronze append. The existing
+`normalize_kite_session` projection now persists the canonical `instrument_ref`
+alongside the numeric token and immutable source lineage in
+`silver.market_observations`. Silver schema version 3 adds this field through an
+additive migration from version 2; pre-existing observations retain a null
+`instrument_ref` and are not retroactively assigned an unverified identity.
+Spot, futures and option ticks remain in the same generic source-observation Silver
+dataset; no parallel futures storage path was introduced.
 
-1. Bind each subscribed provider token to an explicit canonical instrument identity
-   and instrument class before the WebSocket subscription begins.
-2. Persist that identity with each decoded tick envelope while retaining the original
-   provider payload bytes, token, timestamps, checksums, session/sequence identity
-   and source provenance.
-3. Validate the identity binding against the session's immutable subscription
-   inventory during sealed-session verification and Bronze ingestion. Missing,
-   ambiguous, duplicate or conflicting token bindings fail closed.
-4. Persist the validated canonical identity and instrument class in the unified
-   Medallion Silver observation lineage, with an explicit schema/version migration
-   policy and immutable replay semantics.
-5. Reconcile expected subscription tokens and canonical identities against sealed
-   journal records, Bronze receipts and Silver observations. Report missing
-   observations separately from exact retries and conflicting identities; do not
-   infer source-event completeness from a clean journal or a successful Bronze
-   receipt.
-6. Keep the PaperLoop decision-event channel restricted to its existing primary
-   spot and selected option-chain events. This increment does not change strategy
-   eligibility, Gold publication authority or live-order permissions.
+The PaperLoop decision-event channel is unchanged: only the primary spot and selected
+option chain continue to be published there. The broader journal/Bronze/Silver capture
+does not change strategy eligibility, Gold publication authority or live-order
+permissions.
 
-Acceptance requires focused tests for mixed spot/futures/options ticks, token mapping
-mismatch, missing and duplicate mappings, token reuse/collision, segment rotation,
-exact retry, immutable conflict, interrupted-session replay and reconciliation count
-parity. Until those checks pass on the active branch, expanded futures observation
-coverage remains unverified and Workstream A cannot claim a GO on that basis.
+### Remaining reconciliation limits
+
+The manifest proves the expected subscription inventory and the identity of each
+observed decoded tick. It does not prove that every subscribed instrument emitted a
+tick during the session: illiquid or inactive instruments may have no observation.
+Therefore, a clean journal and exact Bronze receipt still do not establish complete
+provider event delivery or quote freshness. A distinct expected-versus-observed
+coverage report, including explicit zero-observation outcomes, remains required
+before expanded futures coverage can be accepted as complete.
+
+The Silver schema migration and focused tests have been added, but local test/lint
+execution and live-session reconciliation have not yet been confirmed for this
+revision. Do not treat this implementation increment as Workstream A GO evidence.
 
 ## GO/NO-GO rules
 
