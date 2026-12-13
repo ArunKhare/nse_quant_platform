@@ -60,7 +60,15 @@ from ..persistence.store_factory import open_market_data_store
 
 
 class _CaptureIntakeSubmitter(Protocol):
-    def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool: ...
+    def submit_tick(
+        self,
+        tick: dict[str, Any],
+        *,
+        received_at: datetime,
+        instrument_ref: str | None = None,
+    ) -> bool: ...
+
+    def mark_failed(self, reason: str) -> None: ...
 
 
 class _CaptureObservationSubmitter(Protocol):
@@ -105,12 +113,19 @@ def _submit_capture_intake_ticks(
     ticks: list[dict[str, Any]],
     *,
     received_at: datetime,
+    instrument_refs_by_token: dict[int, str],
 ) -> None:
-    """Queue decoded provider ticks without performing journal I/O on the callback."""
+    """Queue decoded ticks with their prevalidated canonical instrument identity."""
     if worker is None:
         return
     for raw_tick in ticks:
-        worker.submit_tick(raw_tick, received_at=received_at)
+        token = raw_tick.get("instrument_token")
+        instrument_ref = instrument_refs_by_token.get(token) if type(token) is int else None
+        if instrument_ref is None:
+            worker.mark_failed("UNMAPPED_KITE_SUBSCRIPTION_TOKEN")
+            return
+        if not worker.submit_tick(raw_tick, received_at=received_at, instrument_ref=instrument_ref):
+            return
 
 
 def _submit_capture_intake_native_option_chain(
@@ -838,6 +853,22 @@ def main() -> int:
         ):
             raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_TOKEN_COLLISION")
         tokens = sorted(option_tokens | spot_tokens | future_tokens)
+        instrument_refs_by_token: dict[int, str] = {
+            token: f"NSE:{symbol}:SPOT:{token}" for symbol, token in spot_tokens_by_symbol.items()
+        }
+        instrument_refs_by_token.update(
+            {token: f"NFO:{symbol}:FUT:{token}" for symbol, token in futures_by_symbol.items()}
+        )
+        for snapshot in snapshots:
+            for option_quote in snapshot.quotes:
+                instrument = option_quote.instrument
+                instrument_refs_by_token[option_quote.instrument_token] = (
+                    f"NFO:{instrument.underlying}:OPT:{instrument.expiry.isoformat()}:"
+                    f"{format(instrument.strike, '.8g')}:{instrument.option_type.value}:"
+                    f"{option_quote.instrument_token}"
+                )
+        if set(instrument_refs_by_token) != set(tokens) or len(instrument_refs_by_token) != len(tokens):
+            raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_IDENTITY_COVERAGE_MISMATCH")
         print(
             "Kite live subscription coverage:",
             {
@@ -1055,6 +1086,7 @@ def main() -> int:
                 capture_intake_worker,
                 ticks,
                 received_at=received_at,
+                instrument_refs_by_token=instrument_refs_by_token,
             )
             with lock:
                 for raw_tick in ticks:
