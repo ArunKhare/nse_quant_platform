@@ -131,7 +131,7 @@ def normalize_kite_session(
     bronze = conn.execute(
         "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
         "source_record_id, received_at, exchange_ts, payload_format, "
-        "envelope_json, source, origin_kind, instrument_ref "
+        "envelope_json, source, origin_kind "
         'FROM "bronze"."event_variants" WHERE capture_session_id=? '
         "AND source=? ORDER BY ingest_sequence",
         [capture_session_id, "kite_websocket"],
@@ -153,7 +153,6 @@ def normalize_kite_session(
         envelope_json,
         source,
         origin_kind,
-        instrument_ref,
     ) in selected:
         payload = bytes(payload_value)
         if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
@@ -166,6 +165,9 @@ def normalize_kite_session(
             envelope = json.loads(envelope_json)
         except (TypeError, json.JSONDecodeError):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
+        instrument_ref = envelope.get("instrument_ref")
+        if instrument_ref is not None and not isinstance(instrument_ref, str):
+            raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
         expected_event_id = _sha(_canonical([source, capture_session_id, record_id]).encode())
         if (
             not isinstance(envelope, dict)
@@ -283,7 +285,7 @@ def normalize_kite_session(
                     'FROM "silver"."market_observations" WHERE capture_event_id=?',
                     [row[0]],
                 ).fetchone()
-                expected = (row[1], row[2], row[17])
+                expected = (row[1], row[2], row[17], row[6])
                 if existing is not None:
                     if existing != expected:
                         raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
