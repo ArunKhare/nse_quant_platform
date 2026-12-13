@@ -21,7 +21,7 @@ class FakeKite:
         self.calls: list[dict] = []
 
     def instruments(self, exchange: str) -> list[dict]:
-        assert exchange == "NSE"
+        assert exchange in {"NSE", "NFO"}
         return self._instruments
 
     def historical_data(self, **kwargs: object) -> list[dict]:
@@ -249,3 +249,35 @@ def test_configured_universe_rejects_incomplete_kite_mapping(settings) -> None:
 
     with pytest.raises(InstrumentResolutionError, match="Kite equity instrument mappings"):
         provider.validate_configured_universe_mappings()
+
+
+def test_resolves_nearest_unexpired_underlying_future(settings) -> None:
+    today = datetime.now(IST).date()
+    kite = FakeKite(
+        instruments=[
+            {
+                "exchange": "NFO",
+                "instrument_type": "FUT",
+                "name": "NIFTY",
+                "expiry": today + timedelta(days=30),
+                "instrument_token": 900002,
+            },
+            {
+                "exchange": "NFO",
+                "instrument_type": "FUT",
+                "name": "NIFTY",
+                "expiry": today + timedelta(days=7),
+                "instrument_token": 900001,
+            },
+            {
+                "exchange": "NFO",
+                "instrument_type": "FUT",
+                "name": "NIFTY",
+                "expiry": today - timedelta(days=1),
+                "instrument_token": 900000,
+            },
+        ]
+    )
+    provider = KiteMarketDataProvider(kite)
+
+    assert provider.resolve_nearest_future_token("NIFTY", as_of=today) == 900001

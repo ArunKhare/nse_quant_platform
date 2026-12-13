@@ -799,12 +799,15 @@ def main() -> int:
         spot_tokens = set(spot_symbol_by_token)
         if spot_tokens_by_symbol.get(provider.underlying) != spot_token:
             raise RuntimeError("KITE_PRIMARY_SPOT_TOKEN_NOT_IN_CONFIGURED_UNIVERSE")
+        future_token = candidate.resolve_nearest_future_token(provider.underlying)
+        future_tokens = {future_token}
         option_tokens = {quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes}
-        tokens = sorted(option_tokens | spot_tokens)
+        tokens = sorted(option_tokens | spot_tokens | future_tokens)
         print(
             "Kite live subscription coverage:",
             {
                 "canonical_spot_instruments": len(spot_tokens),
+                "future_instruments": len(future_tokens),
                 "option_quote_instruments": len(option_tokens),
                 "total_unique_tokens": len(tokens),
             },
@@ -1025,7 +1028,9 @@ def main() -> int:
                     if decision_event_publisher is not None:
                         decision_event_payload = {
                             **normalized_quote,
-                            "event_kind": "spot" if token in spot_tokens else "option",
+                            "event_kind": (
+                                "spot" if token in spot_tokens else ("future" if token in future_tokens else "option")
+                            ),
                             "underlying": spot_symbol_by_token.get(token, provider.underlying),
                         }
                         decision_events.append((token, decision_event_payload))

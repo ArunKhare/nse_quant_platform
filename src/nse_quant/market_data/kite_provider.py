@@ -126,6 +126,51 @@ class KiteMarketDataProvider:
             )
         return int(matches[0]["instrument_token"])
 
+    def resolve_nearest_future_token(self, symbol: str, *, as_of: date | None = None) -> int:
+        """Resolve the nearest listed NFO future for one canonical underlying."""
+        market_data = self.settings.market_data
+        if symbol not in set(market_data.index_symbols) | set(market_data.equity):
+            raise InstrumentResolutionError(f"Underlying {symbol!r} is not in the configured canonical market universe")
+        provider_name = (
+            symbol
+            if symbol in set(market_data.index_symbols)
+            else market_data.kite.instruments.equity_instrument_symbols.get(symbol)
+        )
+        if not provider_name:
+            raise InstrumentResolutionError(f"No Kite NFO underlying mapping configured for {symbol!r}")
+        current_date = as_of or datetime.now(IST).date()
+        candidates: list[tuple[date, int]] = []
+        for row in self._load_nfo_instruments():
+            if row.get("instrument_type") != "FUT" or row.get("name") != provider_name:
+                continue
+            raw_expiry = row.get("expiry")
+            if isinstance(raw_expiry, datetime):
+                expiry = raw_expiry.date()
+            elif isinstance(raw_expiry, date):
+                expiry = raw_expiry
+            elif isinstance(raw_expiry, str):
+                try:
+                    expiry = date.fromisoformat(raw_expiry[:10])
+                except ValueError:
+                    continue
+            else:
+                continue
+            if expiry < current_date:
+                continue
+            token = row.get("instrument_token")
+            if isinstance(token, bool) or not isinstance(token, int) or token <= 0:
+                raise InstrumentResolutionError(f"Invalid Kite futures token for {symbol!r}")
+            candidates.append((expiry, token))
+        if not candidates:
+            raise InstrumentResolutionError(f"No unexpired Kite future listed for {symbol!r}")
+        nearest_expiry = min(expiry for expiry, _ in candidates)
+        nearest = [token for expiry, token in candidates if expiry == nearest_expiry]
+        if len(nearest) != 1:
+            raise InstrumentResolutionError(
+                f"Expected one nearest Kite future for {symbol!r} expiring {nearest_expiry}, found {len(nearest)}"
+            )
+        return nearest[0]
+
     def validate_configured_universe_mappings(self) -> None:
         """Validate Kite mapping coverage without imposing Kite requirements on canonical settings."""
         market_data = self.settings.market_data
