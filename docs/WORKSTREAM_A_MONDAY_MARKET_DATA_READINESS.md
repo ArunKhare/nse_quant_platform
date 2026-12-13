@@ -90,10 +90,14 @@ The command is read-only. It does not start subscriptions or write capture data.
    Require status PASS, zero conflicting event IDs, exact segment hashes/counts and
    a successful session ingestion audit. The command opens the unified Medallion DB
    read-only and does not perform ingestion or repair.
-10. Simulate or inspect disconnect/restart recovery. Confirm unacknowledged work is
-   replayed or explicitly failed, and no journal is marked clean without durable
-   acknowledgement.
-11. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
+10. Simulate or inspect disconnect/restart recovery. The consumer already has a
+    partial-segment interruption/replay test that proves a receipted segment is not
+    decoded or appended again; run it with the full capture-consumer suite.
+11. Run the read-only lock and sidecar inventory after starting both governed
+    processes:
+    `uv run python scripts/inspect/inspect_market_data_writer_ownership.py`.
+    Require both OS locks to report HELD and review every unexpected sidecar DB.
+12. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
    Any unexpected writer is a NO-GO.
 
 ## Required evidence package

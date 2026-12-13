@@ -78,6 +78,28 @@ The following tables exist in the current monolithic schema but do not yet have 
 
 Do not copy these tables into all three databases as a compatibility measure. Their ownership must be decided from active producers, consumers, retention requirements, and the Medallion contract.
 
+## Live capture and unified Medallion writer acceptance
+
+The Kite capture role uses the persistent OS lock at `data/kite_stream.lock`.
+The Medallion store owner uses the OS lock at
+`data/medallion/.locks/medallion-store-owner.lock`. Lock-file existence is not
+ownership; the kernel lock is authoritative. Redis heartbeats are supplementary
+telemetry and must not be treated as a substitute for the OS lock.
+
+Run the read-only inventory after both processes have started:
+
+    uv run python scripts/inspect/inspect_market_data_writer_ownership.py
+
+The report probes both locks without creating or modifying lock files and inventories
+persistent DuckDB files under the Medallion root, excluding the unified DB and
+session-local journal audit DBs. PASS requires both governed locks to be held, the
+unified DB to exist and no unexpected persistent sidecar DB files.
+
+This is not a general process or open-file-handle enumerator. A PASS does not prove
+that no arbitrary process outside the governed roles can open a database. Investigate
+unexpected legacy writers and sidecar paths separately; do not infer inactivity from
+a stale lock-file PID or from Redis heartbeat state alone.
+
 ## 3. Current implementation facts
 
 At the inspected HEAD:
