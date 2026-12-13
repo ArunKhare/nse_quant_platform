@@ -208,3 +208,18 @@ def test_configured_futures_reject_cross_symbol_token_collisions(monkeypatch) ->
     assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
     assert set(failures) == {"NIFTY", "BANKNIFTY"}
     assert all("token collision" in reason for reason in failures.values())
+
+
+def test_configured_futures_fail_closed_on_malformed_expiry(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "not-a-date", "instrument_token": 10},
+        {"name": "BANKNIFTY", "instrument_type": "FUT", "expiry": "2026-02-05", "instrument_token": 20},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    resolved, unsupported, failures = provider.resolve_configured_futures(as_of=date(2026, 1, 2))
+
+    assert resolved == {"BANKNIFTY": 20}
+    assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
+    assert "NIFTY" in failures
+    assert "Invalid Kite futures expiry" in failures["NIFTY"]
