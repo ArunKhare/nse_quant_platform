@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -14,6 +15,182 @@ from nse_quant.data_platform.bronze import BronzeEventStore, qualified_bronze_na
 from nse_quant.data_platform.capture_health import inspect_capture
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from nse_quant.data_platform.native_kite_capture import verify_sealed_session
+
+
+
+def _instrument_coverage_report(
+    *,
+    source: Path,
+    segments: list[Any],
+    conn: Any,
+    variants_table: str,
+    session_id: str,
+    expected_source: str,
+    final: dict[str, Any],
+) -> dict[str, Any]:
+    """Reconcile pinned live subscription tokens across journal, Bronze and Silver."""
+    manifest_path = source / "instrument_manifest.json"
+    if expected_source != "kite_websocket" or not manifest_path.exists():
+        return {
+            "status": "UNAVAILABLE_LEGACY_SESSION",
+            "reason": "NO_PINNED_LIVE_INSTRUMENT_MANIFEST",
+            "decision_eligibility_asserted": False,
+        }
+    if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size > 4_194_304:
+        return {"status": "INSTRUMENT_MANIFEST_MISSING_OR_UNSAFE"}
+    manifest_bytes = manifest_path.read_bytes()
+    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+    if final.get("instrument_manifest_sha256") != manifest_sha256:
+        return {"status": "INSTRUMENT_MANIFEST_HASH_MISMATCH"}
+    try:
+        manifest = json.loads(manifest_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return {"status": "INSTRUMENT_MANIFEST_INVALID"}
+    instruments = manifest.get("instruments") if isinstance(manifest, dict) else None
+    if (
+        not isinstance(instruments, dict)
+        or manifest.get("manifest_version") != 1
+        or manifest.get("capture_session_id") != session_id
+        or not instruments
+    ):
+        return {"status": "INSTRUMENT_MANIFEST_CONTENT_INVALID"}
+    for token, instrument_ref in instruments.items():
+        if (
+            not isinstance(token, str)
+            or not token.isdigit()
+            or int(token) <= 0
+            or not isinstance(instrument_ref, str)
+            or not instrument_ref.strip()
+            or instrument_ref.split(":")[-1] != token
+        ):
+            return {"status": "INSTRUMENT_MANIFEST_IDENTITY_INVALID"}
+    if len(set(instruments.values())) != len(instruments):
+        return {"status": "INSTRUMENT_MANIFEST_DUPLICATE_IDENTITY"}
+
+    journal_by_record: dict[str, tuple[str, str]] = {}
+    for segment in segments:
+        with segment.path.open("rb") as handle:
+            for raw_line in handle:
+                envelope = json.loads(raw_line)
+                if envelope.get("payload_format") != "kite_decoded_tick_json@1":
+                    continue
+                payload = json.loads(base64.b64decode(envelope["payload_base64"], validate=True))
+                token_value = payload.get("instrument_token") if isinstance(payload, dict) else None
+                if type(token_value) is not int or token_value <= 0:
+                    return {"status": "JOURNAL_TICK_TOKEN_INVALID"}
+                token = str(token_value)
+                instrument_ref = envelope.get("instrument_ref")
+                if token not in instruments or instrument_ref != instruments[token]:
+                    return {"status": "JOURNAL_INSTRUMENT_IDENTITY_MISMATCH"}
+                record_id = envelope.get("source_record_id")
+                if not isinstance(record_id, str) or record_id in journal_by_record:
+                    return {"status": "JOURNAL_SOURCE_RECORD_ID_INVALID_OR_DUPLICATE"}
+                journal_by_record[record_id] = (token, instrument_ref)
+
+    bronze_by_record: dict[str, tuple[str, str, str]] = {}
+    bronze_rows = conn.execute(
+        f"""
+        SELECT capture_event_id, source_record_id, payload, envelope_json
+        FROM {variants_table}
+        WHERE capture_session_id=? AND source=? AND payload_format=?
+        ORDER BY ingest_sequence
+        """,
+        [session_id, "kite_websocket", "kite_decoded_tick_json@1"],
+    ).fetchall()
+    for event_id, record_id, payload_value, envelope_json in bronze_rows:
+        payload = json.loads(bytes(payload_value))
+        envelope = json.loads(envelope_json)
+        token_value = payload.get("instrument_token") if isinstance(payload, dict) else None
+        token = str(token_value) if type(token_value) is int else ""
+        instrument_ref = envelope.get("instrument_ref")
+        if (
+            token not in instruments
+            or instrument_ref != instruments[token]
+            or record_id in bronze_by_record
+        ):
+            return {"status": "BRONZE_INSTRUMENT_IDENTITY_MISMATCH"}
+        bronze_by_record[record_id] = (str(event_id), token, instrument_ref)
+
+    if set(journal_by_record) != set(bronze_by_record):
+        return {
+            "status": "JOURNAL_BRONZE_TICK_SET_MISMATCH",
+            "journal_tick_count": len(journal_by_record),
+            "bronze_tick_count": len(bronze_by_record),
+        }
+    for record_id, identity in journal_by_record.items():
+        if identity != bronze_by_record[record_id][1:]:
+            return {"status": "JOURNAL_BRONZE_INSTRUMENT_IDENTITY_MISMATCH"}
+
+    silver_table = conn.execute(
+        """
+        SELECT count(*) FROM information_schema.tables
+        WHERE table_schema='silver' AND table_name='market_observations'
+        """
+    ).fetchone()
+    if silver_table is None or silver_table[0] != 1:
+        return {"status": "SILVER_MARKET_OBSERVATIONS_MISSING"}
+    silver_rows = conn.execute(
+        """
+        SELECT capture_event_id, source_record_id, instrument_token, instrument_ref
+        FROM silver.market_observations
+        WHERE capture_session_id=?
+        """,
+        [session_id],
+    ).fetchall()
+    silver_by_record: dict[str, tuple[str, str, str]] = {}
+    for event_id, record_id, token_value, instrument_ref in silver_rows:
+        token = str(token_value)
+        if (
+            token not in instruments
+            or instrument_ref != instruments[token]
+            or record_id in silver_by_record
+        ):
+            return {"status": "SILVER_INSTRUMENT_IDENTITY_MISMATCH"}
+        silver_by_record[record_id] = (str(event_id), token, instrument_ref)
+    if silver_by_record != {
+        record_id: (event_id, token, instrument_ref)
+        for record_id, (event_id, token, instrument_ref) in bronze_by_record.items()
+    }:
+        return {
+            "status": "BRONZE_SILVER_TICK_SET_OR_IDENTITY_MISMATCH",
+            "bronze_tick_count": len(bronze_by_record),
+            "silver_tick_count": len(silver_by_record),
+        }
+
+    counts = {
+        token: {
+            "instrument_ref": instrument_ref,
+            "journal_observations": 0,
+            "bronze_observations": 0,
+            "silver_observations": 0,
+            "observation_status": "ZERO_OBSERVATIONS",
+            "interpretation": "NO_OBSERVATION_IN_SESSION_INACTIVITY_OR_DELIVERY_GAP_UNRESOLVED",
+        }
+        for token, instrument_ref in instruments.items()
+    }
+    for token, _ in journal_by_record.values():
+        counts[token]["journal_observations"] += 1
+    for _, token, _ in bronze_by_record.values():
+        counts[token]["bronze_observations"] += 1
+    for _, token, _ in silver_by_record.values():
+        counts[token]["silver_observations"] += 1
+    for item in counts.values():
+        if item["journal_observations"] or item["bronze_observations"] or item["silver_observations"]:
+            item["observation_status"] = "OBSERVED"
+            item["interpretation"] = "OBSERVATION_RECONCILED_ACROSS_JOURNAL_BRONZE_SILVER"
+    return {
+        "status": "PASS",
+        "instrument_manifest_sha256": manifest_sha256,
+        "subscribed_instrument_count": len(instruments),
+        "journal_tick_count": len(journal_by_record),
+        "bronze_tick_count": len(bronze_by_record),
+        "silver_tick_count": len(silver_by_record),
+        "zero_observation_count": sum(
+            item["observation_status"] == "ZERO_OBSERVATIONS" for item in counts.values()
+        ),
+        "instruments": counts,
+        "delivery_completeness_asserted": False,
+    }
 
 
 def reconcile_capture_session(
@@ -274,9 +451,28 @@ def reconcile_capture_session(
                 "decision_eligibility_asserted": False,
             }
 
+        instrument_coverage = _instrument_coverage_report(
+            source=source,
+            segments=segments,
+            conn=conn,
+            variants_table=variants,
+            session_id=session_id,
+            expected_source=expected_source,
+            final=final,
+        )
+        if instrument_coverage["status"] not in {"PASS", "UNAVAILABLE_LEGACY_SESSION"}:
+            return {
+                "status": "INSTRUMENT_COVERAGE_RECONCILIATION_MISMATCH",
+                "session_id": session_id,
+                "instrument_coverage": instrument_coverage,
+                "decision_eligibility_asserted": False,
+                "trading_authority": False,
+            }
+
         return {
             "status": "PASS",
             "session_id": session_id,
+            "instrument_coverage": instrument_coverage,
             "capture_health_status": health.status,
             "capture_audit_state": health.audit_state,
             "ingestion_job_id": ingestion_job_id,
