@@ -7,7 +7,6 @@ the persistent kill switch.
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import tempfile
 import threading
@@ -25,6 +24,7 @@ from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform import medallion_decision_context_relay
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_str_legacy, loads
 from nse_quant.data_platform.medallion_decision_context_cache import (
     MedallionDecisionContextCache,
     warmup_decision_context,
@@ -189,6 +189,17 @@ def capture_chain_snapshots(
     return len(snapshots)
 
 
+def _reject_legacy_replay_mode(replay_file: str | None) -> None:
+    """Keep legacy persisted-chain replay out of the supported PaperLoop runtime."""
+    if replay_file:
+        raise RuntimeError(
+            "legacy_persisted_chain_replay_quarantined: replay currently reads "
+            "legacy option_stream/market_data tables and invokes legacy analytics; "
+            "use only receipt-confirmed Medallion Gold context until a "
+            "Medallion-native replay consumer is implemented"
+        )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the NSE Quant paper loop")
     parser.add_argument(
@@ -268,6 +279,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    _reject_legacy_replay_mode(args.replay_file)
     settings = get_settings(args.config)
 
     if args.allow_out_of_hours:
@@ -790,7 +802,7 @@ def main() -> int:
             decision_artifact_path = Path("logs/paper_loop_last_decision.json")
             decision_artifact_path.parent.mkdir(parents=True, exist_ok=True)
             decision_artifact_path.write_text(
-                json.dumps(decision_artifact, indent=2, default=str),
+                dumps_str_legacy(decision_artifact, indent=2),
                 encoding="utf-8",
             )
 
@@ -800,8 +812,8 @@ def main() -> int:
             current_status: dict[str, Any] = {}
             if status_path.exists():
                 try:
-                    current_status = json.loads(status_path.read_text(encoding="utf-8"))
-                except (json.JSONDecodeError, OSError):
+                    current_status = loads(status_path.read_text(encoding="utf-8"))
+                except (JSONDecodeError, OSError):
                     current_status = {}
             eligibility = result.get("strategy_eligibility", {})
             features = result.get("features", {})
@@ -828,7 +840,7 @@ def main() -> int:
                 )
 
             status_path.write_text(
-                json.dumps(current_status, indent=2, default=str),
+                dumps_str_legacy(current_status, indent=2),
                 encoding="utf-8",
             )
 

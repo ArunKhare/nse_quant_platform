@@ -1,4 +1,6 @@
+import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import duckdb
 
@@ -20,6 +22,40 @@ def make_features(ts: datetime, iv: float) -> MarketFeatures:
         intraday_shape=IntradayShape.RANGE,
     )
 
+
+def test_feature_store_diagnostics_preserve_legacy_json_encoding(tmp_path):
+    store = DuckDBStore(tmp_path / "feature-diagnostics.duckdb")
+    feature_store = FeatureStore(store.conn)
+    ts = datetime(2026, 10, 16, 10, 0, tzinfo=UTC)
+    diagnostics = {
+        "captured_at": ts,
+        "notional": Decimal("123.450"),
+        "source": "Kite",
+    }
+    features = MarketFeatures(
+        ts=ts,
+        underlying="NIFTY",
+        expiry=ts.date() + timedelta(days=7),
+        spot=25000.0,
+        diagnostics=diagnostics,
+    )
+
+    try:
+        feature_store.save("run-diagnostics", features)
+        stored = store.conn.execute(
+            "SELECT diagnostics FROM feature_snapshots WHERE underlying = 'NIFTY'"
+        ).fetchone()[0]
+        expected = json.dumps(diagnostics, default=str)
+        assert stored == expected
+        loaded = feature_store.latest("NIFTY")
+        assert loaded is not None
+        assert loaded.diagnostics == {
+            "captured_at": str(ts),
+            "notional": "123.450",
+            "source": "Kite",
+        }
+    finally:
+        store.close()
 
 def test_feature_store_persists_and_reads(tmp_path):
     store = DuckDBStore(tmp_path / "test.duckdb")

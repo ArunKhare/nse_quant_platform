@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_str_legacy, loads
 
 DEFAULT_SNAPSHOT_PATH = Path("data/live_snapshot.json")
 
@@ -18,7 +19,7 @@ def write_live_snapshot(payload: dict[str, Any], *, snapshot_path: Path | None =
     temporary_path = target.with_suffix(".json.tmp")
 
     temporary_path.write_text(
-        json.dumps(payload, default=str, separators=(",", ":")),
+        dumps_str_legacy(payload, separators=(",", ":")),
         encoding="utf-8",
     )
 
@@ -36,8 +37,8 @@ def read_live_snapshot(
         return {}
 
     try:
-        return json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return loads(target.read_text(encoding="utf-8"))
+    except (OSError, JSONDecodeError):
         return {}
 
 

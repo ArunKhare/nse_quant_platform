@@ -232,13 +232,19 @@ def test_transaction_rolls_back_all_events_artifact_and_batch(store):
         def execute(self, sql, parameters=None):
             if "INSERT INTO" in sql and "event_variants" in sql:
                 self.inserts += 1
-                if self.inserts == 2:
+                if self.inserts == 1:
                     raise RuntimeError("injected write failure")
 
             if parameters is not None:
                 return self.real.execute(sql, parameters)
 
             return self.real.execute(sql)
+
+        def register(self, *args, **kwargs):
+            return self.real.register(*args, **kwargs)
+
+        def unregister(self, *args, **kwargs):
+            return self.real.unregister(*args, **kwargs)
 
     connection = FailingConnection(store.conn)
     faulty = BronzeEventStore(cast(duckdb.DuckDBPyConnection, connection))
@@ -252,7 +258,7 @@ def test_transaction_rolls_back_all_events_artifact_and_batch(store):
             ),
         )
 
-    assert connection.inserts == 2
+    assert connection.inserts == 1
     assert count(store) == 0
     assert count(store, "input_artifacts") == 0
     assert count(store, "ingest_batches") == 0

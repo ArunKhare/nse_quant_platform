@@ -1,4 +1,5 @@
 """Scheduled provider capture of completed NSE daily candles into Medallion Bronze."""
+
 from __future__ import annotations
 
 import argparse
@@ -10,11 +11,11 @@ from typing import Any
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     iter_historical_candle_ranges,
 )
-from nse_quant.data_platform.live_option_stream_bronze import resolve_code_revision
 from nse_quant.integrations.kite_auth import get_authenticated_kite
 from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 
@@ -38,9 +39,7 @@ def _fetch_range(
     start = datetime.combine(start_date, time.min, tzinfo=IST)
     end_exclusive = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=IST)
     batches: list[tuple[list[dict[str, Any]], int]] = []
-    for chunk_start, chunk_end in iter_historical_candle_ranges(
-        start, end_exclusive, max_days=max_request_days
-    ):
+    for chunk_start, chunk_end in iter_historical_candle_ranges(start, end_exclusive, max_days=max_request_days):
         # Kite's daily endpoint treats both date-only bounds as inclusive.
         chunk_to = chunk_end - timedelta(seconds=1)
         candles = provider.get_historical_candles(
@@ -53,9 +52,7 @@ def _fetch_range(
             continue
         token = int(candles[0]["instrument_token"])
         if any(
-            candle.get("symbol") != symbol
-            or candle.get("interval") != "day"
-            or candle.get("instrument_token") != token
+            candle.get("symbol") != symbol or candle.get("interval") != "day" or candle.get("instrument_token") != token
             for candle in candles
         ):
             raise ValueError("DAILY_CANDLE_PROVIDER_IDENTITY_MISMATCH")

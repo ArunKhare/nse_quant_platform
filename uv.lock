@@ -1901,6 +1901,7 @@ dependencies = [
     { name = "duckdb-extensions" },
     { name = "kiteconnect" },
     { name = "numpy" },
+    { name = "orjson" },
     { name = "pandas" },
     { name = "pandas-ta-classic" },
     { name = "plotly" },
@@ -1940,7 +1941,6 @@ redis = [
 dev = [
     { name = "harlequin" },
     { name = "mypy" },
-    { name = "orjson" },
     { name = "pre-commit" },
     { name = "pylint" },
     { name = "pylint-pydantic" },
@@ -1961,6 +1961,7 @@ requires-dist = [
     { name = "kiteconnect", specifier = ">=5.0.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13.0" },
     { name = "numpy", specifier = ">=2.0.0" },
+    { name = "orjson", specifier = ">=3.10.0" },
     { name = "pandas", specifier = ">=2.2.0" },
     { name = "pandas-ta-classic", specifier = ">=0.3.14" },
     { name = "plotly", specifier = ">=5.24.0" },
@@ -1991,7 +1992,6 @@ provides-extras = ["dev", "redis", "quack"]
 dev = [
     { name = "harlequin", specifier = ">=2.0.0" },
     { name = "mypy", specifier = ">=1.13.0" },
-    { name = "orjson", specifier = ">=3.10.0" },
     { name = "pre-commit", specifier = ">=4.0.0" },
     { name = "pylint", specifier = ">=3.0.0" },
     { name = "pylint-pydantic", specifier = ">=0.4.0" },

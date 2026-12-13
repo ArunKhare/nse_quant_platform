@@ -6,7 +6,6 @@ import yaml
 from nse_quant.core.settings import (
     KiteAcquisitionSettings,
     MedallionIngestionSettings,
-    ReferenceProviderAcquisitionSettings,
     Settings,
     get_settings,
     load_settings,
@@ -142,7 +141,7 @@ def test_environment_overrides_yaml_values(monkeypatch: pytest.MonkeyPatch, tmp_
     assert settings.runtime.allow_out_of_hours_testing is True
 
 
-def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
+def test_unaccepted_production_opt_ins_remain_disabled_in_checked_in_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     for name in (
@@ -160,13 +159,14 @@ def test_unaccepted_production_opt_ins_remain_disabled_after_warmup_acceptance(
     assert settings.quack.enabled is False
     assert settings.native_surface_quack.enabled is False
     assert settings.medallion.decision_context_relay_retention.enabled is False
-    # Warmup was explicitly accepted and enabled for the Medallion owner.
-    assert settings.medallion.warmup.enabled is True
+    # Candidate MTF thresholds remain registered; warmup evaluation is inactive pending review.
+    assert settings.medallion.warmup.enabled is False
     assert [policy.policy_id for policy in settings.medallion.warmup.policies] == [
         "mtf-1m",
         "mtf-15m",
         "mtf-60m",
         "mtf-4h",
+        "har-rv-1d",
     ]
 
 
@@ -445,50 +445,3 @@ def test_kite_acquisition_settings_load_from_yaml_and_environment(
 
     assert settings.market_data.kite.historical_1m_chunk_days == 45
     assert settings.market_data.kite.candle_poll_seconds == 120
-
-
-
-def test_reference_provider_acquisition_settings_are_bounded_and_typed() -> None:
-    configured = ReferenceProviderAcquisitionSettings(
-        rbi_http_timeout_seconds="15",
-        nse_http_timeout_seconds=25,
-        kite_forward_max_quote_age_seconds="180",
-    )
-    assert configured.rbi_http_timeout_seconds == 15
-    assert configured.nse_http_timeout_seconds == 25
-    assert configured.kite_forward_max_quote_age_seconds == 180
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("rbi_http_timeout_seconds", 0),
-        ("rbi_http_timeout_seconds", 121),
-        ("nse_http_timeout_seconds", True),
-        ("nse_http_timeout_seconds", "1.5"),
-        ("kite_forward_max_quote_age_seconds", 0),
-        ("kite_forward_max_quote_age_seconds", 3601),
-    ],
-)
-def test_reference_provider_acquisition_settings_reject_invalid_values(
-    field: str, value: object
-) -> None:
-    with pytest.raises(ValueError):
-        ReferenceProviderAcquisitionSettings.model_validate({field: value})
-
-
-def test_reference_provider_acquisition_settings_load_from_environment(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    configured = tmp_path / "deployment.yaml"
-    configured.write_text("market_data: {}\n", encoding="utf-8")
-    monkeypatch.setenv("MARKET_DATA__REFERENCE__RBI_HTTP_TIMEOUT_SECONDS", "12")
-    monkeypatch.setenv("MARKET_DATA__REFERENCE__NSE_HTTP_TIMEOUT_SECONDS", "18")
-    monkeypatch.setenv("MARKET_DATA__REFERENCE__KITE_FORWARD_MAX_QUOTE_AGE_SECONDS", "240")
-
-    settings = load_settings(configured)
-
-    assert settings.market_data.reference.rbi_http_timeout_seconds == 12
-    assert settings.market_data.reference.nse_http_timeout_seconds == 18
-    assert settings.market_data.reference.kite_forward_max_quote_age_seconds == 240

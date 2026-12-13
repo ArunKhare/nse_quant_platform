@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from nse_quant.core.models import MarketFeatures
+from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
 
 
 class FeatureStore:
@@ -54,9 +54,7 @@ class FeatureStore:
         # Older retained feature_snapshots tables have the legacy "regime"
         # column but no "intraday_shape" column. Do not write intraday shape
         # into that legacy field: the two vocabularies are intentionally distinct.
-        schema_columns = {
-            row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()
-        }
+        schema_columns = {row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()}
         if "intraday_shape" in schema_columns:
             columns.append("intraday_shape")
             values.append(features.intraday_shape.value)
@@ -88,9 +86,7 @@ class FeatureStore:
         return feature_id
 
     def _intraday_shape_projection(self) -> str:
-        schema_columns = {
-            row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()
-        }
+        schema_columns = {row[1] for row in self.conn.execute("PRAGMA table_info('feature_snapshots')").fetchall()}
         if "intraday_shape" in schema_columns:
             return '"intraday_shape"'
         return "'UNKNOWN' AS intraday_shape"
@@ -162,9 +158,9 @@ class FeatureStore:
             straddle_price=row[18],
             expected_move_pct=row[19],
             expected_move_points=row[20],
-            diagnostics=json.loads(row[21]) if row[21] else {},
+            diagnostics=loads(row[21]) if row[21] else {},
         )
 
 
 def _json(value: Any) -> str:
-    return json.dumps(value, default=str)
+    return dumps_str_legacy(value)

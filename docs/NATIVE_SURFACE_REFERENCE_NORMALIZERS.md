@@ -188,7 +188,7 @@ The normalizers alone do not authorize any provider cutover, Gold publication, p
 ## Immutable RBI session-freeze persistence — implementation on feature branch
 
 The Medallion single-writer owner initializes
-`silver.rbi_session_rate_freezes` in the existing unified Medallion database.
+`silver.rbi_session_rate_freezes` in the existing single-database Medallion store.
 The table stores the session/underlying identity, methodology, freeze clock,
 exact rate artifact bytes and hash, full canonical metadata/provenance,
 record hash, audit job ID and recorded-at clock. A unique constraint on
@@ -229,14 +229,14 @@ APIs are now called by the opt-in native-surface cycle in `run_forever`.
 The cycle supplies exact resolver output through the connection-scoped owner
 method. Paper-loop inputs and live-order execution remain unchanged.
 
-The reference-data normalizer uses a separate Silver database because
-`normalize_reference_data_batch` rejects a Bronze/Silver database identity
-collision. The configured owner resolves this database as
-`medallion.silver.root_path / "reference_data.duckdb"` (rebased with
-`TRADING_DATA_ROOT` like the other layer roots). The session-freeze ledger
-remains in the unified owner database; reference-data Silver remains separate.
-This avoids mixing the raw reference-data assessment store with the owner’s
-Bronze and immutable session-freeze ledger.
+Reference-data Silver is initialized and maintained in the current
+single-database Medallion store, using the active owner connection. The configured
+owner sets `reference_silver_db` to the same
+`medallion.duckdb` path as `medallion_db`; the consumer rejects a different
+path and requires the supplied owner connection. Reference assessments,
+provider Bronze records, option-chain Bronze/Silver, and the immutable
+session-freeze ledger therefore share the current database while retaining
+their schema and ownership boundaries.
 
 Focused QA (PowerShell):
 
@@ -332,13 +332,13 @@ silver_receipt["context_sha256"])` with the combined resolver and the exact
 calendar/forward pins. The ingestion window deliberately reaches back ten
 calendar days so a weekly auction result remains discoverable at the next
 session start. The Bronze writer must remain the designated owner; do not run
-this as a competing process against the unified Medallion database.
+this as a competing process against the single-database Medallion store.
 
 **Operational boundary (current status):** the opt-in continuous Medallion
 owner now imports audited native Kite option-chain capture sessions, selects
 the newest exact-pinned snapshot cohort, refreshes matched forwards for each
 surface evaluation, reuses the immutable session-frozen RBI rate, and persists
-an audited S2 result in the existing unified Medallion database. This is
+an audited S2 result in the existing single-database Medallion store. This is
 owner-side surface recording only; it does not wire the result into paper-loop
 decisions. No decision eligibility, live execution, existing daily IV30 path
 or `bootstrap_nse_eod_iv.py` behavior is changed.
@@ -356,9 +356,10 @@ uv run mypy src/nse_quant/market_data/rbi_tbill_auction_provider.py src/nse_quan
 
 The configured Medallion owner explicitly registers the RBI 91-day auction
 adapter and runs its reference-data ingestion cycle at startup and once per
-NSE-local date. It writes the exact provider response into the existing
-unified Medallion Bronze store and normalizes into the separate
-`medallion.silver.root_path / "reference_data.duckdb"` database.
+NSE-local date. It writes the exact provider response into the current Unified
+Medallion Bronze schema and normalizes into the reference-data Silver tables
+within the same `medallion.duckdb` database, through the active owner
+connection.
 
 The request scope is deterministic for each NSE-local date. If the Bronze
 batch already exists, the owner verifies its exact manifest and event lineage

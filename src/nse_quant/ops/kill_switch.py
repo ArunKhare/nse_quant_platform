@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_str, loads
 
 
 class KillSwitch:
@@ -18,13 +19,16 @@ class KillSwitch:
             return {"active": False, "reason": None, "updated_at": None}
 
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            payload = loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                return {"active": False, "reason": None, "updated_at": None}
+            return payload
+        except (OSError, JSONDecodeError):
             return {"active": False, "reason": None, "updated_at": None}
 
     def _write(self, active: bool, reason: str) -> None:
         self.path.write_text(
-            json.dumps(
+            dumps_str(
                 {
                     "active": active,
                     "reason": reason,

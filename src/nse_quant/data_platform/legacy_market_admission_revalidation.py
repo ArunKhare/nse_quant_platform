@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from nse_quant.data_platform import legacy_market_admission_capture as capture
-from nse_quant.data_platform import legacy_market_publication as publication
 from nse_quant.data_platform import legacy_market_publication_admission as policy
+from nse_quant.data_platform import legacy_publication_replay as publication
 from nse_quant.data_platform.publication_admission import _request_from_json
 
 VERSION = "legacy-research-captured-admission-revalidation@1"
@@ -44,9 +44,7 @@ def revalidate_legacy_admission_capture(
     Changed/corrupt/operational sources raise, never downgrade to policy acceptance.
     """
     publication.foundation._separate(publications, captures)
-    args = dict(
-        capture_id=capture_id, expected_recording_fingerprint=expected_recording_fingerprint
-    )
+    args = dict(capture_id=capture_id, expected_recording_fingerprint=expected_recording_fingerprint)
     before = capture.read_legacy_admission_capture(captures, **args)
     request = _request_from_json(json.loads(before.request_json))
     fresh = capture._observe(publications, before.pins, request)
@@ -62,8 +60,8 @@ def revalidate_legacy_admission_capture(
             VERSION,
             before.recording_fingerprint,
             after.recording_fingerprint,
-            publication.bundle.gold.sha(fresh),
-            publication.bundle.gold.sha(repeated),
+            publication.sha_bytes(fresh),
+            publication.sha_bytes(repeated),
             "CURRENT_PUBLICATION_NOT_CURRENT_NATIVE_UPSTREAM",
         ]
     )
@@ -89,9 +87,7 @@ def revalidate_legacy_admission_upstream(
     """Adds actual current native publication revalidation, NEVER current legacy SQL."""
     for source in (bronze, silver, gold, publications):
         publication.foundation._separate(source, captures)
-    args = dict(
-        capture_id=capture_id, expected_recording_fingerprint=expected_recording_fingerprint
-    )
+    args = dict(capture_id=capture_id, expected_recording_fingerprint=expected_recording_fingerprint)
     archived = capture.read_legacy_admission_capture(captures, **args)
     first = revalidate_legacy_admission_capture(publications, captures, **args)
     one = publication.revalidate_legacy_research_publication(

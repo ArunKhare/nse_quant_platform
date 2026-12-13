@@ -104,28 +104,23 @@ def _assert_inventory_reconciliation_consistent(
     source_sidecars = option_bronze.get("source_sidecars")
     if not isinstance(source_sidecars, list):
         raise ValueError("MD2_OPTION_STREAM_SOURCE_PATHS_MISSING")
-    expected_bronze_paths = {
-        str(Path(str(item["path"])).resolve())
-        for family, item in entries.items()
-        if family.startswith("option_stream_")
-        and family.endswith("_bronze")
-        and item.get("status") == "INSPECTED"
-        and item.get("source_role", "NATIVE_BRONZE_DATABASE") == "NATIVE_BRONZE_DATABASE"
-    }
-    reconciled_bronze_paths = {
-        str(Path(str(item["path"])).resolve())
-        for item in source_sidecars
-        if isinstance(item, dict) and isinstance(item.get("path"), str)
-    }
-    if not expected_bronze_paths or reconciled_bronze_paths != expected_bronze_paths:
+    # The historical option stream is a logical table in the legacy
+    # database, not a separate native Bronze sidecar. Current architecture
+    # must therefore reconcile zero option-stream Bronze sidecar paths.
+    historical_source = inspected_file("option_stream_historical_bronze")
+    if (
+        historical_source.get("source_role") != "LEGACY_SQL_SOURCE_NOT_BRONZE"
+        or historical_source.get("source_table_scope") != "main.option_stream"
+        or historical_source.get("source_table_status") != "INSPECTED"
+        or source_sidecars
+    ):
         raise ValueError("MD2_OPTION_STREAM_INVENTORY_RECONCILIATION_PATH_MISMATCH")
 
     analytics = reconciliation["option_stream_silver_gold"]
-    live_bronze = inspected_file("option_stream_live_bronze")
     silver = inspected_file("option_stream_silver")
     gold = inspected_file("option_stream_gold")
     if (
-        analytics.get("source_bronze_database_sha256") != live_bronze["file_sha256"]
+        analytics.get("source_bronze_database_sha256") != historical_source["file_sha256"]
         or analytics.get("source_silver_database_sha256") != silver["file_sha256"]
         or analytics.get("source_gold_database_sha256") != gold["file_sha256"]
     ):

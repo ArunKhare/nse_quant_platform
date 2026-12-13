@@ -2,16 +2,39 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
 from threading import Lock
+from typing import Any
 
 import duckdb
+import pyarrow as pa
 
 from nse_quant.core.settings import get_settings
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
+
+_EVENT_VARIANTS_SCHEMA = pa.schema(
+    [
+        ("capture_event_id", pa.string()),
+        ("envelope_hash", pa.string()),
+        ("source", pa.string()),
+        ("capture_session_id", pa.string()),
+        ("source_record_id", pa.string()),
+        ("received_at", pa.timestamp("us", tz="UTC")),
+        ("recorded_at", pa.timestamp("us", tz="UTC")),
+        ("exchange_ts", pa.timestamp("us", tz="UTC")),
+        ("payload", pa.binary()),
+        ("payload_hash", pa.string()),
+        ("payload_format", pa.string()),
+        ("origin_kind", pa.string()),
+        ("envelope_json", pa.string()),
+        ("first_batch_key", pa.string()),
+        ("first_job_id", pa.string()),
+    ]
+)
 
 
 def configured_bronze_max_payload_bytes() -> int:
@@ -29,7 +52,7 @@ def sha256(payload: bytes) -> str:
 
 
 def _json(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return canonical_hash_bytes(value).decode("utf-8")
 
 
 def _instant(value: datetime) -> str:
@@ -327,40 +350,58 @@ class BronzeEventStore:
                     variants_by_event.setdefault(capture_event_id, set()).add(envelope_hash)
 
                 inserted = retries = conflicts = 0
+                recorded_at = datetime.now(UTC)
+                cols: dict[str, list[Any]] = {field.name: [] for field in _EVENT_VARIANTS_SCHEMA}
+
                 for event in events:
                     variants = variants_by_event.setdefault(event.capture_event_id, set())
                     if event.envelope_hash in variants:
                         retries += 1
                         continue
                     conflicts += int(bool(variants))
-                    self.conn.execute(
-                        f"""INSERT INTO {variants_table} (
-                            capture_event_id, envelope_hash, source, capture_session_id,
-                            source_record_id, received_at, recorded_at, exchange_ts,
-                            payload, payload_hash, payload_format, origin_kind,
-                            envelope_json, first_batch_key, first_job_id, ingest_sequence
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                                  nextval('{sequence_literal}'))""",
-                        [
-                            event.capture_event_id,
-                            event.envelope_hash,
-                            event.source,
-                            event.capture_session_id,
-                            event.source_record_id,
-                            event.received_at,
-                            datetime.now(UTC),
-                            event.exchange_ts,
-                            event.payload,
-                            event.payload_hash,
-                            event.payload_format,
-                            event.origin_kind,
-                            event.envelope_json,
-                            batch_key,
-                            job_id,
-                        ],
+                    cols["capture_event_id"].append(event.capture_event_id)
+                    cols["envelope_hash"].append(event.envelope_hash)
+                    cols["source"].append(event.source)
+                    cols["capture_session_id"].append(event.capture_session_id)
+                    cols["source_record_id"].append(event.source_record_id)
+                    cols["received_at"].append(event.received_at.astimezone(UTC))
+                    cols["recorded_at"].append(recorded_at)
+                    cols["exchange_ts"].append(
+                        event.exchange_ts.astimezone(UTC) if event.exchange_ts is not None else None
                     )
+                    cols["payload"].append(event.payload)
+                    cols["payload_hash"].append(event.payload_hash)
+                    cols["payload_format"].append(event.payload_format)
+                    cols["origin_kind"].append(event.origin_kind)
+                    cols["envelope_json"].append(event.envelope_json)
+                    cols["first_batch_key"].append(batch_key)
+                    cols["first_job_id"].append(job_id)
                     inserted += 1
                     variants.add(event.envelope_hash)
+
+                if inserted:
+                    variants_arrow = pa.table(cols, schema=_EVENT_VARIANTS_SCHEMA)
+                    self.conn.register("_tmp_bronze_event_variants", variants_arrow)
+                    try:
+                        self.conn.execute(
+                            f"""INSERT INTO {variants_table} (
+                                capture_event_id, envelope_hash, source, capture_session_id,
+                                source_record_id, received_at, recorded_at, exchange_ts,
+                                payload, payload_hash, payload_format, origin_kind,
+                                envelope_json, first_batch_key, first_job_id, ingest_sequence
+                            )
+                            SELECT
+                                capture_event_id, envelope_hash, source, capture_session_id,
+                                source_record_id, received_at, recorded_at, exchange_ts,
+                                payload, payload_hash, payload_format, origin_kind,
+                                envelope_json, first_batch_key, first_job_id,
+                                nextval('{sequence_literal}')
+                            FROM _tmp_bronze_event_variants"""
+                        )
+                    finally:
+                        with contextlib.suppress(Exception):
+                            self.conn.unregister("_tmp_bronze_event_variants")
+
                 sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {variants_table}").fetchone()
                 last = sequence[0] if sequence is not None else None
                 self.conn.execute(

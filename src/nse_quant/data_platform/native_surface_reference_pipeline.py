@@ -85,7 +85,8 @@ def _acquire_and_normalize(
     acquisition_id: str | None = None,
     max_payload_bytes: int | None = None,
 ) -> dict[str, Any]:
-    initialize_reference_data_silver(silver)
+    shared_owner_connection = bronze is silver
+    initialize_reference_data_silver(silver, allow_shared_catalog=shared_owner_connection)
     provider_id = provider.provider_id
     batch_key = _batch_key(
         provider_id=provider_id,
@@ -150,6 +151,7 @@ def _acquire_and_normalize(
         actor_id=actor_id,
         code_revision=code_revision,
         initialize=False,
+        allow_shared_catalog=shared_owner_connection,
     )
     if assessment.get("decision_eligibility_asserted") is not False:
         raise ValueError("NATIVE_SURFACE_REFERENCE_ELIGIBILITY_MUST_REMAIN_FALSE")

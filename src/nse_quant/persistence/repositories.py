@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -22,6 +21,7 @@ from nse_quant.core.models import (
     StrategyPosition,
     TradeProposal,
 )
+from nse_quant.data_platform.json_codec import dumps_str_legacy, loads
 
 
 def _utcnow() -> datetime:
@@ -29,7 +29,7 @@ def _utcnow() -> datetime:
 
 
 def _json(value: Any) -> str:
-    return json.dumps(value, default=str)
+    return dumps_str_legacy(value)
 
 
 class DecisionRepository:
@@ -184,8 +184,7 @@ class PositionRepository:
         filled_order_counts = {str(row[0]): int(row[1]) for row in orders if row[0] is not None}
 
         parents = self.conn.execute(
-            "SELECT strategy_position_id, proposal_id, strategy, status, metadata "
-            "FROM strategy_positions"
+            "SELECT strategy_position_id, proposal_id, strategy, status, metadata FROM strategy_positions"
         ).fetchall()
         parent_by_id = {str(row[0]): row for row in parents}
         parent_counts: dict[str, int] = {}
@@ -195,7 +194,7 @@ class PositionRepository:
             if filled_order_counts.get(proposal_id, 0) != 1:
                 errors.append(f"strategy_position_without_exactly_one_filled_order:{row[0]}")
             try:
-                metadata = json.loads(row[4]) if isinstance(row[4], str) else row[4]
+                metadata = loads(row[4]) if isinstance(row[4], str) else row[4]
             except (TypeError, ValueError):
                 metadata = None
             original = metadata.get("original_proposal") if isinstance(metadata, dict) else None
@@ -234,7 +233,7 @@ class PositionRepository:
                 continue
             metadata = parent[4]
             try:
-                metadata = json.loads(metadata) if isinstance(metadata, str) else metadata
+                metadata = loads(metadata) if isinstance(metadata, str) else metadata
             except (TypeError, ValueError):
                 metadata = None
             original = metadata.get("original_proposal") if isinstance(metadata, dict) else None
@@ -471,10 +470,10 @@ class PositionRepository:
             unrealized_pnl=float(row[9]),
             status=row[10],
             exit_reason=ExitReason(row[11]) if row[11] else None,
-            all_triggered_exits=[ExitReason(item) for item in json.loads(row[12])],
+            all_triggered_exits=[ExitReason(item) for item in loads(row[12])],
             closed_at=row[13],
             thesis=row[14] or "",
-            metadata=json.loads(row[15]) if row[15] else {},
+            metadata=loads(row[15]) if row[15] else {},
         )
 
     def _leg_position_from_row(self, row: tuple[Any, ...]) -> LegPosition:

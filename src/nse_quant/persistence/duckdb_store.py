@@ -48,6 +48,7 @@ class DuckDBStore:
         *,
         read_only: bool = False,
         schema_role: StoreSchemaRole = StoreSchemaRole.LEGACY,
+        memory_limit: str | None = None,
     ) -> None:
         self.settings = get_settings()
         self.path = Path(path or self.settings.storage.db_path)
@@ -58,7 +59,13 @@ class DuckDBStore:
             str(self.path),
             read_only=read_only,
         )
-        self.conn.execute(f"SET memory_limit = '{self.settings.storage.db_memory_limit}'")
+        if memory_limit is not None:
+            configured_memory_limit = memory_limit
+        elif self.schema_role is StoreSchemaRole.MARKET_DATA:
+            configured_memory_limit = self.settings.medallion.resources.live.market_data_memory_limit
+        else:
+            configured_memory_limit = self.settings.storage.db_memory_limit
+        self.conn.execute(f"SET memory_limit = '{configured_memory_limit}'")
         self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
         if not read_only:
             self._create_schema()
@@ -709,7 +716,7 @@ class DuckDBStore:
                 complete,
                 expiries[0] if expiries else None,
                 expiries[1] if len(expiries) > 1 else None,
-                json.dumps(completeness, default=str),
+                json.dumps(completeness),
             ],
         )
         return 1
@@ -800,7 +807,7 @@ class DuckDBStore:
                     quote.vega,
                     quote.theta,
                     "ready" if tick else "missing",
-                    json.dumps(tick, default=str),
+                    json.dumps(tick),
                 )
             )
 
@@ -1222,7 +1229,7 @@ class DuckDBStore:
                 "feature_availability",
                 passed,
                 json.dumps(reasons),
-                json.dumps(checks, default=str),
+                json.dumps(checks),
             ],
         )
 
@@ -1251,7 +1258,7 @@ class DuckDBStore:
                 volatility_regime,
                 iv_regime,
                 regime,
-                json.dumps(features, default=str),
+                json.dumps(features),
             ],
         )
 
@@ -1326,9 +1333,9 @@ class DuckDBStore:
                 test_start,
                 test_end,
                 json.dumps(sorted(allowed_labels)),
-                json.dumps(metrics, default=str),
+                json.dumps(metrics),
                 policy.selection_status,
-                json.dumps(risk_limits, default=str),
+                json.dumps(risk_limits),
                 datetime.now(UTC),
             ],
         )
@@ -1567,7 +1574,7 @@ class DuckDBStore:
                 iv_term_regime,
                 iv_skew_regime,
                 iv_regime,
-                json.dumps(metrics, default=str),
+                json.dumps(metrics),
             ],
         )
 
@@ -1824,7 +1831,7 @@ class DuckDBStore:
                 symbol,
                 plugin,
                 bool(evidence.get("available", False)),
-                json.dumps(evidence, default=str),
+                json.dumps(evidence),
             ],
         )
         row = self.conn.execute(

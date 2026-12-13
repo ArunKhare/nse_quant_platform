@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import duckdb
 
@@ -12,6 +14,7 @@ from nse_quant.data_platform.live_native_option_chain_bronze import (
     preserve_live_native_option_chain_snapshots,
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import read_recording_bytes
+from nse_quant.market_data.normalizer import normalize_tick
 
 AT = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 REVISION = "c" * 40
@@ -57,6 +60,61 @@ def _snapshot() -> ChainSnapshot:
         quotes=[quote],
         is_market_open=True,
     )
+
+
+def test_native_capture_preserves_provider_quote_fields_without_legacy_analytics() -> None:
+    snapshot = _snapshot()
+    raw_tick: dict[str, Any] = {
+        "instrument_token": 101,
+        "last_price": 102.0,
+        "depth": {"buy": [{"price": 101.0}], "sell": [{"price": 103.0}]},
+        "volume_traded": 120,
+        "oi": 1_200,
+        "exchange_timestamp": AT,
+        "last_trade_time": AT,
+    }
+    ticks = {101: normalize_tick(raw_tick, AT).model_dump(mode="json")}
+    quote = snapshot.quotes[0]
+    quote.ltp = ticks[101]["ltp"]
+    quote.bid = ticks[101]["bid"]
+    quote.ask = ticks[101]["ask"]
+    quote.volume = ticks[101]["volume"]
+    quote.oi = ticks[101]["oi"]
+
+    native_payload, _, _, _ = build_live_native_option_chain_capture_records(
+        snapshots=[snapshot],
+        run_id="native-provider-fields-001",
+        ticks=ticks,
+    )[0]
+    native = json.loads(native_payload)["snapshot"]
+    native_quote = native["quotes"][0]
+
+    assert native["ts"] == AT.isoformat()
+    assert native["underlying"] == snapshot.underlying
+    assert native["spot"] == snapshot.spot
+    assert native["expiry"] == snapshot.expiry.isoformat()
+    assert native_quote["instrument"] == {
+        "tradingsymbol": quote.instrument.tradingsymbol,
+        "instrument_token": quote.instrument.instrument_token,
+        "underlying": quote.instrument.underlying,
+        "expiry": quote.instrument.expiry.isoformat(),
+        "strike": quote.instrument.strike,
+        "option_type": quote.instrument.option_type.value,
+        "lot_size": quote.instrument.lot_size,
+    }
+    assert native_quote["ltp"] == raw_tick["last_price"]
+    assert native_quote["bid"] == raw_tick["depth"]["buy"][0]["price"]
+    assert native_quote["ask"] == raw_tick["depth"]["sell"][0]["price"]
+    assert native_quote["volume"] == raw_tick["volume_traded"]
+    assert native_quote["oi"] == raw_tick["oi"]
+
+    for field in ("exchange_ts", "trade_ts", "received_at"):
+        assert datetime.fromisoformat(native_quote[field]).astimezone(UTC) == AT
+    assert datetime.fromisoformat(native_quote["received_at"]).astimezone(UTC) == AT
+
+    # Bronze retains provider observations only; derived IV and Greeks belong
+    # to Medallion Silver/Gold calculations, not the source capture payload.
+    assert not ({"iv", "delta", "gamma", "vega", "theta"} & set(native_quote))
 
 
 def test_live_native_option_chain_is_recorded_with_exact_raw_quote_pins(tmp_path: Path) -> None:

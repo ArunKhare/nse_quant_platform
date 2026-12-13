@@ -1,8 +1,19 @@
 # Market-Data and Native Analytics Migration to Medallion
 
-**Status (2026-12-05):** On `feat/md03-evidence-calibration`, `scripts/run_paper_loop.py` optionally starts the authenticated loopback `DecisionEventServer`, which feeds a bounded `DecisionEventInbox` and per-instrument latest-event hot state. The inbox independently enforces one session identity and contiguous sequence beginning at 1; session rollover, duplicate events and sequence gaps latch a fault. Recovery is an explicit operator restart of both runtime processes, followed by a new session and fresh spot event; there is no in-place inbox reset or automatic replay of missed ticks. The paper loop drains ordered event batches and wakes `DecisionLoop` on market events while retaining receipt-confirmed Gold context as the evidence boundary. Transport faults fail the paper process closed. Recovery tests are committed; target-Windows QA and multi-process operational acceptance remain operator-run gates. New-entry eligibility remains false and no live execution path is introduced. Production analytics warmup remains disabled (`medallion.warmup.enabled: false`). Candidate versioned MTF policies cover 1m, 15m, 60m and 4h; empirical Silver coverage review and explicit threshold approval remain open (`docs/MTF_4H_POLICY_REVIEW.md`). Source-sidecar reconciliation, sustained operational acceptance, strategy eligibility, execution authorization and legacy-store retirement remain separate open gates.  
-**Working branch:** `feat/md03-evidence-calibration`  
-**PR base:** `feat/md02-native-surface-integration`  
+> **Current-state reconciliation — 2026-12-12**  
+> Inspected branch: `chore/legacy-analytics-retirement-20261210`  
+> Current implementation HEAD is tracked by the branch; earlier dated snapshots below remain historical records, not current-state assertions.  
+> The checked-in `config/settings.yaml` now sets `medallion.warmup.enabled: false`. The four versioned MTF policy definitions (1m, 15m, 60m and 4h), 60-second evaluation interval and five-instrument cycle limit are retained unchanged for review. The owner warmup evaluator therefore remains inactive under the checked-in configuration until empirical Silver-coverage review and explicit threshold approval are complete. Separate MTF Gold, VRP Gold, decision-context publication and Gold-coverage cycles remain independent and continue; HAR-RV Gold requires a separate realized-volatility policy, which is not configured. No realized-volatility warmup policy is configured.  
+>  
+> Warmup evaluation/checkpointing is distinct from Gold feature construction and paper-loop decision-context cache warmup. Environment variables and `.env` values override YAML; deployments must not set `MEDALLION__WARMUP__ENABLED=true` before approval.  
+>  
+> The enriched option-stream producer and automatic sidecar import into the unified owner have been retired. No enriched historical Silver/Gold reconciliation or backfill is required. A one-off NIFTY historical Bronze import from `nse_quant.main.option_stream` was separately completed and source-to-target identity/hash reconciled as compatibility/audit evidence only; it does not reinstate the producer, make enriched rows canonical native observations, or add a Silver/Gold replay gate. See `docs/OPTION_STREAM_HISTORICAL_BRONZE_IMPORT_AUDIT.md`. Native option-chain capture remains the supported provider path; captured RV lineage remains preserved, and derived analytics are rebuilt through Medallion. Older migration/reconciliation sections below document historical decisions and must not be interpreted as authorization to restart the retired producer or legacy analytics worker.  
+>  
+> The supported paper runner remains paper-only; live order execution and positive decision eligibility are not authorized.
+
+**Historical status snapshot (2026-12-05; superseded by the 2026-12-11 reconciliation above):** On `feat/md03-evidence-calibration`, `scripts/run_paper_loop.py` optionally starts the authenticated loopback `DecisionEventServer`, which feeds a bounded `DecisionEventInbox` and per-instrument latest-event hot state. The inbox independently enforces one session identity and contiguous sequence beginning at 1; session rollover, duplicate events and sequence gaps latch a fault. Recovery is an explicit operator restart of both runtime processes, followed by a new session and fresh spot event; there is no in-place inbox reset or automatic replay of missed ticks. The paper loop drains ordered event batches and wakes `DecisionLoop` on market events while retaining receipt-confirmed Gold context as the evidence boundary. Transport faults fail the paper process closed. Recovery tests are committed; target-Windows QA and multi-process operational acceptance remain operator-run gates. New-entry eligibility remains false and no live execution path is introduced. The pre-correction 2026-12-11 configuration had enabled analytics warmup (`medallion.warmup.enabled: true`) before the approval mismatch was identified. The current checked-in YAML has since been corrected to disabled; the four candidate MTF policies remain registered pending empirical Silver coverage review and explicit threshold approval (`docs/MTF_4H_POLICY_REVIEW.md`). Source-sidecar reconciliation, sustained operational acceptance, strategy eligibility, execution authorization and legacy-store retirement remain separate open gates.  
+**Working branch:** `chore/legacy-analytics-retirement-20261210`  
+**Historical PR base:** `feat/md02-native-surface-integration`  
 **Authority:** `docs/IMPLEMENTATION_CHARTER.md` v1.3.0, `docs/P0_IMPLEMENTATION_CLOSURE.md`, and the applicable Bronze/Silver/Gold dataset contracts  
 **Scope:** Retire the transitional `market_data.duckdb` path and consolidate live/historical market observations and analytical artifacts into the target Medallion store.
 
@@ -33,7 +44,7 @@ This document is a migration contract. It does not authorize live acquisition, h
 
 The low-latency event channel has an optional receiver-to-paper-runtime integration. `kite_stream` publishes normalized sequenced ticks; `run_paper_loop` starts the authenticated receiver when enabled, enqueues events into a bounded inbox, applies them to per-instrument latest-event hot state, and invokes an event-triggered context-only decision cycle. The inbox independently validates the first sequence (must be 1), session identity and every contiguous sequence before accepting an event. A session change, duplicate, gap, disconnect or overflow permanently faults that inbox/runtime session. Recovery is operator-controlled: stop both `kite_stream` and `run_paper_loop`, preserve the capture journal/logs, start a fresh paper loop, then start a fresh Kite stream so a new publisher session begins at sequence 1. The new hot state is empty and cannot be considered resynchronized until a fresh valid spot event for the configured underlying arrives and passes the existing DecisionLoop freshness gate. The runtime does not replay missed ticks or restore hot state from arbitrary latest rows; durable capture remains the independent investigation/replay source. The immutable Gold context remains the strategy evidence source. This is not yet direct tick-derived feature/strategy evaluation: option hot-state values are not yet used for Gold analytics or position marks. The one-second (configurable) receipt/cache worker remains a supervisory context-delivery mechanism. Transport faults terminate the paper runtime fail-closed.
 
-The owner-managed analytics warmup evaluator, audited checkpoint store and family adapters are implemented. Candidate versioned policies are configured for MTF 1m/15m/60m/4h, but production warmup remains intentionally disabled (`medallion.warmup.enabled: false`) pending empirical Silver coverage review and explicit threshold approval. Do not enable warmup by changing the boolean alone; see `docs/MTF_4H_POLICY_REVIEW.md`.
+The owner-managed analytics warmup evaluator, audited checkpoint store and family adapters are implemented. The checked-in YAML now keeps the owner scheduler disabled while retaining four candidate MTF policies (1m/15m/60m/4h). Empirical Silver coverage review and explicit threshold approval remain pending under `docs/MTF_4H_POLICY_REVIEW.md`. Do not enable the scheduler or treat a READY checkpoint as policy approval before that review is accepted.
 
 To enable the optional event-triggered paper runtime, set `DECISION_EVENT_TRANSPORT__ENABLED=true` and configure the same 43-character URL-safe `DECISION_EVENT_TRANSPORT__TOKEN` in both processes. The listener binds only to `127.0.0.1` on the configured port (default `8767`). Start `run_paper_loop` first and wait for its authenticated receiver startup message; then start `kite_stream`. On any receiver, publisher or sequence fault, stop both processes and restart them in that order. Do not attempt to reconnect a new publisher session to an old receiver or clear a latched fault. Verify the new `session_id`, first sequence 1, queue diagnostics and a fresh valid spot event before treating the stream as resynchronized. The durable capture journal is not replayed into hot state by this procedure. This switch does not enable strategy eligibility or live trading.
 
@@ -143,7 +154,7 @@ Inventory all current stores before migration, including:
 - Native IV30 option-chain Bronze and Silver recording stores.
 - Existing Gold research artifacts and publication manifests.
 - Existing immutable market-state JSON/Parquet snapshots, history manifests and the MD-01 capture journal.
-- Retained legacy daily-RV Bronze, daily-RV-observations Bronze and underlying-IV-observations Bronze recordings; inventory each independently from provider-captured RV and native IV30.
+- Legacy `daily_rv_observations` and `underlying_iv_observations` source tables, inventoried as excluded legacy-derived outputs only; do not create target Bronze families from them.
 - Existing decision and paper-order stores, which remain separate target databases.
 
 For each source, record exact path, database identity, schema, tables, row counts, date ranges, current owner, writer lock state, source contract version and checksums.
@@ -180,8 +191,27 @@ collapsed into one retirement target.
 | `operational/market_data.duckdb` | `src/nse_quant/market_data/kite_stream.py` opens `open_market_data_store()` and persists option-chain snapshots, spot candles/features and related capture state while also submitting durable journal observations | Move every required provider observation to the durable journal/Medallion intake path; verify exact source clocks, quote/chain completeness and capture durability without the DuckDB writer |
 | Published market-state snapshot facade | The supported non-replay `scripts/run_paper_loop.py` path now uses the receipt-confirmed Medallion context cache and does not open the snapshot facade; `SnapshotMarketDataStore` / `PersistedChainSnapshotProvider` remain in isolated replay and legacy compatibility paths. `kite_stream` still publishes market-state Parquet/JSON/Quack artifacts. | Keep replay isolated; migrate or quarantine remaining consumers of published snapshot history and remove its writer/publication only after inventory, parity and rollback acceptance |
 | `operational/market_data.duckdb` | `kite_stream` is the sole writer and uses it for spot candles/features, option-stream rows, chain summaries and feature snapshots; it also reads these tables to build the immutable market-state Parquet/JSON/Quack publication | Move all required live observations and historical candle capture to the durable Medallion intake, rebuild state/history from Medallion, and remove the writer only after capture parity and downstream reader cutover |
-| Legacy-compatible `DecisionLoop` mode | The non-replay `scripts/run_paper_loop.py` path uses `context_only_mode=True`, passes no market-data store, and supplies the receipt-confirmed context cache. In that mode the loop does not instantiate `FeatureStore`, `SpotFeatureService`, `FeatureAvailabilityChecker` or legacy evidence plugins. Replay/compatibility entry points still retain the legacy services. | Keep the supported non-replay runner on the context-only contract; validate receipt, exact pins, freshness, position-mark coverage and fail-closed behavior. Quarantine or replace compatibility runners before global legacy retirement |
+| Legacy-compatible `DecisionLoop` mode | The supported non-replay `scripts/run_paper_loop.py` path uses `context_only_mode=True`, passes no market-data store and supplies the receipt-confirmed context cache. Its `--replay-file` path is now rejected before settings/store initialization; legacy replay modules remain in the tree but are not reachable through the supported PaperLoop entry point. | Keep live PaperLoop on the context-only contract. A replacement replay consumer must reconstruct exact receipt-confirmed Gold context at each replay clock; do not re-enable persisted-chain replay or legacy analytics |
 | Default `DuckDBStore()` path | `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are now explicit fail-closed quarantine stubs; they no longer import or instantiate `DuckDBStore` or construct a legacy `DecisionLoop` | Keep both entry points quarantined; inventory remaining direct `DuckDBStore()` callers and dashboard/operational readers before any store retirement |
+
+### 4.0.3 PaperLoop legacy replay quarantine — 2026-12-12
+
+The supported PaperLoop runtime now rejects `--replay-file` before settings,
+store initialization or worker startup. The former isolated replay branch
+reconstructed option chains from legacy `market_data.duckdb` /
+`option_stream` tables, persisted replay snapshots back into a temporary
+legacy store, and invoked the non-context-only `DecisionLoop` analytics path.
+Temporary-copy isolation protected operational databases but did not make
+those derived analytics Medallion-canonical.
+
+This is a runtime quarantine, not deletion of the historical replay utilities
+or source artifacts. Do not re-enable the PaperLoop replay flag as a workaround.
+A replacement replay consumer must reconstruct the exact historical
+receipt-confirmed Medallion Gold decision-context bundle at each replay clock,
+preserve market-as-of and knowledge-cutoff semantics, and remain non-eligible
+unless a separate eligibility contract is approved. Until then, the live
+PaperLoop remains on the receipt-confirmed Medallion context path and replay
+is unavailable through this entry point.
 
 ### 4.0.2 Context-only paper consumer boundary — 2026-12-04
 
@@ -390,11 +420,9 @@ not be treated as interchangeable databases.
 ### 4.0.6 Operator-locked migration scope for the original monolith — 2026-12-04
 
 The operator has explicitly narrowed the source-data migration from
-`data/nse_quant.duckdb` to two retained source families only:
-
-1. Provider-captured option-stream observations from `option_stream`.
-2. Existing daily realized-volatility observations from
-   `daily_rv_observations`.
+`data/nse_quant.duckdb` to provider source observations and the separately
+approved RV observations captured at option-stream time. Legacy calculated
+daily-RV and underlying-IV table outputs are excluded from target migration.
 
 No other table in the original monolithic database is in scope for migration
 as a historical source dataset. The operator-provided inventory is the
@@ -404,19 +432,20 @@ environment.
 | Source table / family | Operator-reported rows | Migration treatment |
 |---|---:|---|
 | `option_stream` | 1,984,250 | Preserve provider-captured option-stream records in Bronze with exact source identity, run/time/contract keys, quote fields, payload and hashes. Keep any calculated IV/Greeks explicitly marked as legacy-derived fields; do not promote them as raw provider observations. |
-| `daily_rv_observations` | 81 | Preserve the exact daily RV records as a distinct legacy RV observation family, retaining original `symbol`, `trading_date`, `rv` and `observation_count`. Their method, units/annualization and source lineage must be assessed before Silver normalization or decision eligibility. |
+| Option-stream-time captured RV | To be reconciled from immutable capture evidence | Preserve only the approved capture-time RV observations with original value, units, window, method/version, as-of/event clocks, receipt/recording clocks, capture identity and exact source payload lineage. Do not substitute daily-RV table outputs or recomputed HAR-RV. |
+| `daily_rv_observations` | 81 | Exclude from target migration. This is a legacy-calculated output with incomplete method/input provenance, not the approved option-stream-time captured-RV lineage. Leave the source table unchanged for audit/rollback. |
 | `spot_candles` | 55,630 | Do not migrate historical rows from this table. Acquire required daily candles from explicitly supported providers through the governed provider-candle Bronze ingestion path. |
 | `feature_snapshots` | 11,410 | Exclude from historical migration. Rebuild features from eligible Silver inputs. |
 | `spot_features` | 30,148 | Exclude from historical migration. Rebuild Gold spot features from provider candles and governed inputs. |
-| `underlying_iv_observations` | 26,817 | Exclude from historical migration as a source family under this scope. Rebuild IV analytics from the retained option-stream/native option-chain source observations and approved inputs. |
+| `underlying_iv_observations` | 26,817 | Exclude from target migration. Rebuild IV analytics from retained provider option-stream/native option-chain source observations and approved inputs. Leave the source table unchanged for audit/rollback. |
 | `daily_iv_regime` | 0 | No rows reported; no migration job. |
 | `market_regimes` | 517 | Exclude; rebuild canonical regimes from approved Gold features. |
 | Decisions, decision evidence, gate results, orders, positions, reviews, policies and other legacy tables | Various | Exclude from this market-data source migration. They are not source market observations and are not to be copied into Medallion. Decisions and paper-order records remain governed by their separate operational-store contracts. |
 | Other empty or legacy analytical/event tables | 0 or various | Exclude unless a separately approved, versioned migration contract is raised. |
-
 The reported option-stream coverage is NIFTY, 1,984,250 rows across 30
-calendar days from 2026-10-18 through 2026-11-30. The reported daily-RV
-coverage is NIFTY, 81 observations/days from 2026-08-03 through 2026-11-27.
+calendar days from 2026-10-18 through 2026-11-30. The reported 81 daily-RV
+rows are retained only in the untouched legacy source database for audit; they
+are excluded from target migration and do not stand in for capture-time RV.
 The reported candle inventory includes NIFTY daily bars from 2023-10-19
 through 2026-11-27; these rows are deliberately not copied. Provider
 acquisition must independently validate supported interval coverage,
@@ -428,7 +457,7 @@ The reported 78 IV/RV aligned days and the 26,817
 are inventory facts only; underlying-IV observations are not an additional
 retained historical source family under this decision.
 
-#### Daily RV preservation constraints
+#### Legacy daily RV exclusion constraints
 
 The inspected legacy schema for `daily_rv_observations` contains only
 `symbol`, `trading_date`, `rv` and `observation_count`, with
@@ -437,18 +466,16 @@ window, return sampling convention, annualization factor, source candle
 revision IDs, source clock, calculation version or a separate durable clock.
 Consequently:
 
-- Preserve all 81 source rows byte/value-faithfully as legacy RV observations,
-  together with source database identity, extraction manifest and row hashes.
+- Do not copy these 81 legacy-calculated rows into target Bronze, Silver or Gold.
 - Do not infer the RV units, annualization or calculation method from the
   column name or observation count.
-- Do not overwrite the historical values with recomputed RV or relabel them
-  as provider-native RV/HAR-RV.
-- Mark missing methodology and input lineage explicitly. Such rows remain
-  provenance-limited and are not decision-eligible unless their source
-  methodology and inputs are independently reconstructed and verified.
-- New live/daily RV Gold calculations are separate versioned derived outputs
-  with exact Silver candle revision pins and calculation metadata.
-
+- Do not relabel these historical values as provider-captured RV, native RV or
+  HAR-RV, and do not use them as the captured-RV migration input.
+- Keep the original source database and its rows unchanged for audit/rollback
+  until migration acceptance and retention approval.
+- New daily RV/HAR-RV Gold calculations are separate versioned derived outputs
+  from eligible Silver candle revisions with exact source pins and calculation
+  metadata. Option-stream-time captured RV remains a distinct source lineage.
 #### Provider candle acquisition
 
 Historical daily candles are acquired from an explicitly selected provider
@@ -671,11 +698,10 @@ MD-02 implementation utilities are documented in
 `docs/MD02_COMPLETION_TRANCHE.md`: explicit read-only source-family inventory,
 owner-locked native IV30 Bronze/Silver sidecar migration, and combined
 option-stream/native IV30 source reconciliation. The inventory's required
-families explicitly include the capture journal and retained legacy RV/IV
-Bronze stores so these cannot be omitted from scope review. Their presence in
-the inventory does not authorize provenance promotion or generic migration;
-unknown or legacy-derived payloads require field-level mapping and a separate
-approved import contract. These tools implement the known migration contracts
+families explicitly include the capture journal, immutable market-state
+snapshots and captured-RV lineage. Legacy daily-RV and underlying-IV SQL tables
+remain visible as `EXCLUDED_LEGACY_DERIVED_OUTPUT` source evidence, not required
+Bronze stores. Their historical rows are not copied into the target. These tools implement the known migration contracts
 but do not authorize production cutover. Execute them only against reviewed,
 operator-supplied source paths and retain their reports.
 
@@ -808,3 +834,85 @@ Passing unit, integration, replay or synthetic multi-process tests alone does no
 - `docs/OPTION_STREAM_MEDALLION_MIGRATION.md` — option-stream-specific live/historical artifact migration; must remain consistent with this plan.
 - `docs/architecture/medallion-conceptual.md` — Bronze/Silver/Gold point-in-time principles.
 - `docs/architecture/medallion-implementation.md` — implementation packages, replay and migration controls.
+
+
+## Enriched option-stream producer retirement — 2026-12-12
+
+The legacy enriched option-stream producer and its automatic sidecar import into the unified Medallion owner have been disconnected. Historical enriched option-stream sidecar contents will not be reconciled or backfilled into unified Medallion; they remain archival and are not a prerequisite for native option-chain operation. The active Kite source path is the native option-chain capture, while raw decoded-tick journal durability and captured RV lineage remain preserved. Legacy derived IV/Greeks, features and regimes are not migration inputs. Operator-local sidecar files are not deleted by repository changes.
+
+
+## Option-stream enriched lineage retirement — 2026-12-12
+
+The enriched `kite_live_option_stream:` producer and its dedicated Bronze
+writer have been removed from the active Kite runtime. The unified owner no
+longer imports enriched live/historical sidecars, and its dormant enriched
+import methods are removed. Legacy option-stream history migration, Silver/Gold
+builders, derived-feature completeness/retrieval utilities and enriched
+reconciliation scripts/tests are retired. Historical enriched-sidecar
+reconciliation/backfill was explicitly waived; no old enriched data is
+required to enter unified Medallion.
+
+The historical sections above that describe `live_option_stream_bronze.py`,
+legacy option-stream Bronze-to-Silver/Gold projection, or enriched quote
+reconciliation remain as dated implementation history, not current migration
+instructions. Existing sidecar databases and legacy Silver/Gold files remain
+archival operator data and are not deleted by repository changes.
+
+The separate provider-only migration adapter from
+`nse_quant.main.option_stream` remains under its own source-preservation
+contract: it selects provider-candidate rows, rejects derived IV/Greeks in the
+provider payload, and preserves exact source payload identity. Native Kite
+option-chain capture, raw capture journals, captured RV, native IV30 and
+reference-data lineages remain governed independently. All features, regimes
+and option analytics are calculated through the native Medallion architecture.
+No live order execution or positive decision eligibility is authorized.
+
+The operator reported QA passed on the preceding retirement head. The
+additional deletions recorded after that QA report require local Ruff, mypy,
+full pytest and `git diff --check`; no such execution is claimed here.
+
+
+## Historical market observation acquisition — Tranche 1 architecture assessment (2026-12-12)
+
+The provider-neutral historical acquisition scope is documented separately in [Historical Market Observation Acquisition Architecture](HISTORICAL_MARKET_OBSERVATION_ACQUISITION_ARCHITECTURE.md). It inventories underlying candles, option quotes and chains, provider IV, native IV30 inputs, India VIX, captured RV/state and reference assessments; distinguishes provider-supplied observations from immutable capture-time values and platform-calculated Gold features; and maps each family to the existing Bronze/Silver/Gold owner boundary.
+
+This is an architecture assessment, not an implementation tranche. The existing candle acquisition path remains Kite-specific at the Bronze codec, and checkpoint recovery does not yet discover sealed journals before repeating provider calls. Historical option-chain ingestion has a provider protocol but no current provider capability. Historical VIX CSV ingestion and the RBI/NSE/Kite reference paths are distinct family-specific contracts, not a universal historical provider. Do not infer historical bid/ask, option-chain or provider-IV coverage from OHLCV support.
+
+The proposed next step is review and approval of the Tranche 1 envelope, family contracts, provider capability extension, journal-first recovery and live-capacity reservation policy. Tranche 2 must not begin until that review is complete. No code, configuration, schema, database or operational behavior changes are implied here.
+
+
+## Historical option-stream provider observations and captured-RV migration completion — 2026-12-12
+
+The operator confirms that the historical provider-observation option-stream
+records and the separately governed captured-RV market-state records have
+been migrated into the unified Medallion database, and the corresponding
+migration documentation has been updated.
+
+For the historical provider-only option-stream import, the recorded NIFTY
+scope is 1,394,014 source rows with matching target provider-observation
+projections, Bronze event variants and migration receipts; the operator
+reported zero missing projection/receipt rows, source-payload hash mismatches,
+capture-event ID mismatches, envelope-hash mismatches or Bronze conflicts.
+This is Bronze source preservation only. It does not promote enriched legacy
+IV/Greeks, features or regimes and does not create legacy Silver/Gold outputs.
+
+The captured-RV market-state migration is separately closed at the Bronze
+source-preservation boundary. Immutable source snapshots, source-file
+lineage, typed capture-time RV measurements and explicit missing-value
+dispositions remain in the unified owner. This captured local measurement
+lineage is not provider-supplied RV and does not replace canonical candle-based
+RV calculation in Gold.
+
+The one-off provider option-stream and captured-RV migration adapters, their
+CLIs and migration-only tests, and their owner-side import entrypoints have
+been retired after migration completion. The target Bronze rows, event
+variants, input-artifact manifests and audit receipts are retained. Read-only
+source/replay audit utilities remain available where useful. Existing source
+stores and archival sidecars are not deleted by this code retirement.
+
+This closes the historical source migration work only. MD2-03..MD2-06 source
+inventory, native IV30 reconciliation, backup/restore, rollback and operational
+acceptance remain distinct gates where not already operator-accepted. Native
+Silver/Gold analytical calculations, decision-context freshness, PaperLoop
+consumption and strategy eligibility must be validated separately. No live
+order execution or positive decision eligibility is authorized.

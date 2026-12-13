@@ -116,10 +116,36 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
             self.closed = True
 
     client = FakeHeartbeat()
-    calls: list[tuple[str | None, str, str, int]] = []
+    calls: list[dict[str, object]] = []
 
-    def from_url(_cls, url, *, role, run_id, ttl_seconds):
-        calls.append((url, role, run_id, ttl_seconds))
+    def from_url(
+        _cls,
+        url,
+        *,
+        role,
+        run_id,
+        ttl_seconds,
+        connect_timeout_seconds,
+        socket_timeout_seconds,
+        health_check_interval_seconds,
+        retry_initial_seconds,
+        retry_max_seconds,
+        worker_join_timeout_seconds,
+    ):
+        calls.append(
+            {
+                "url": url,
+                "role": role,
+                "run_id": run_id,
+                "ttl_seconds": ttl_seconds,
+                "connect_timeout_seconds": connect_timeout_seconds,
+                "socket_timeout_seconds": socket_timeout_seconds,
+                "health_check_interval_seconds": health_check_interval_seconds,
+                "retry_initial_seconds": retry_initial_seconds,
+                "retry_max_seconds": retry_max_seconds,
+                "worker_join_timeout_seconds": worker_join_timeout_seconds,
+            }
+        )
         return client
 
     monkeypatch.setattr(kite_stream.RedisProcessHeartbeatWorker, "from_url", classmethod(from_url))
@@ -129,7 +155,20 @@ def test_kite_stream_heartbeat_is_optional_and_publishes_lifecycle(monkeypatch) 
         ttl_seconds=90,
     )
     assert heartbeat is client
-    assert calls == [("redis://localhost:6379/0", "kite_stream", "capture-1", 90)]
+    assert calls == [
+        {
+            "url": "redis://localhost:6379/0",
+            "role": "kite_stream",
+            "run_id": "capture-1",
+            "ttl_seconds": 90,
+            "connect_timeout_seconds": 1.0,
+            "socket_timeout_seconds": 1.0,
+            "health_check_interval_seconds": 15,
+            "retry_initial_seconds": 1.0,
+            "retry_max_seconds": 30.0,
+            "worker_join_timeout_seconds": 3.0,
+        }
+    ]
     assert client.statuses == []
 
     heartbeat = kite_stream._publish_optional_redis_heartbeat(heartbeat, "running")

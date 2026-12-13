@@ -30,17 +30,14 @@ def test_option_stream_silver_and_gold_resolve_to_unified_owner_db(monkeypatch) 
     )
     monkeypatch.setattr(
         inventory,
-        "option_stream_bronze_path",
-        lambda _settings: bronze_root / "option_stream" / "option_stream_bronze.duckdb",
-    )
-    monkeypatch.setattr(
-        inventory,
         "operational_store_path",
         lambda store: Path("data/operational") / f"{store.value}.duckdb",
     )
 
     configured = dict(inventory.configured_database_specs())
 
+    assert configured["option_stream_historical_bronze"] == settings.storage.db_path
+    assert "option_stream_live_bronze" not in configured
     assert configured["option_stream_silver"] == owner_db
     assert configured["option_stream_gold"] == owner_db
     assert configured["black76_gold"] == owner_db

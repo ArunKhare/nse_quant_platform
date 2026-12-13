@@ -25,6 +25,38 @@ Append-only normalized option-chain ticks and analytics.
 | quote_status | VARCHAR | ready, stale, missing, invalid |
 | payload_json | JSON | Full normalized tick |
 
+### Provider-only Bronze migration representation
+
+Historical rows selected from `nse_quant.main.option_stream` are not copied as
+the legacy mixed row. The provider-only importer selects the provider observation
+and contract-context columns, preserves the retained `payload_json` text, and
+excludes the analytics/status columns below.
+
+The unified Bronze typed projection is registered as dataset contract version 1 and is
+`bronze.option_stream_provider_observations`. It is a queryable projection of
+the corresponding immutable `bronze.event_variants` event, not a replacement
+for the event envelope or payload.
+
+| Included column | Meaning |
+|---|---|
+| source_row_key | Stable hash of legacy run_id, snapshot ts and instrument_token |
+| source / payload_hash / payload_format / schema_version | Bronze source identity, event payload hash, representation format and projection schema version |
+| capture_event_id / envelope_hash | Generic Bronze event identity |
+| run_id / snapshot_ts | Original capture run and snapshot boundary |
+| received_at / received_at_basis / exchange_ts | Provider receipt time when present; otherwise the legacy snapshot timestamp is retained with an explicit fallback basis. An unzoned exchange time remains in the preserved payload only |
+| underlying / expiry / strike / option_type | Contract identity |
+| tradingsymbol / instrument_token / lot_size | Provider/instrument-master identity |
+| spot / ltp / bid / ask / volume / oi | Retained market observations |
+| provider_payload_json / provider_payload_hash | Exact decoded JSON text retained by the legacy source and its SHA-256 |
+| first_batch_key / first_job_id / recorded_at | Unified Bronze ingestion lineage |
+
+The importer excludes rows explicitly marked `quote_status='legacy_import'` or
+with a `run_id` beginning `legacy:`; the dormant `LegacyOptionsImporter` uses those
+markers for reconstructed historical imports. It deliberately excludes `iv`,
+`delta`, `gamma`, `vega`, `theta` (analytics) and does not persist `quote_status`
+(platform quality classification). It does not write Silver or Gold. The payload format identifies this as the earliest retained
+normalized representation; it is not labelled as original wire bytes.
+
 ### decision_events
 
 | Field | Purpose |

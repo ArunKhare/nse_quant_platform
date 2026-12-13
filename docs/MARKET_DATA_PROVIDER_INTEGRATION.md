@@ -302,3 +302,12 @@ NSE session. Since only closed and audited capture sessions are imported, the
 actual surface latency includes the Kite capture-session lifetime and Medallion
 ingestion. This is not a sub-second feed and does not change the operational
 market-data writer, paper loop, decision eligibility or live execution policy.
+
+
+## Historical observation acquisition architecture — Tranche 1 assessment
+
+The consolidated source-backed inventory, current/target data-flow diagrams, typed observation-envelope proposal, family payload examples, evidence-based provider capability matrix, historical/live isolation design, Medallion mapping, recovery requirements and phased implementation plan are recorded in [Historical Market Observation Acquisition Architecture](HISTORICAL_MARKET_OBSERVATION_ACQUISITION_ARCHITECTURE.md).
+
+The current `historical_acquisition.py` workflow remains a candle-specific compatibility implementation. Its deterministic partitions, bounded worker submissions, historical capture journals and owner-consumed Bronze handoff are reusable. Its persistence codec remains Kite-specific; its checkpoint resume does not yet reconcile sealed journals before provider calls; and its reported `gap_count=None` is unknown coverage, not completeness. The provider registry is explicit and vendor-neutral at selection time, but its capability metadata does not yet describe retention, field-level support, rate-limit scope, timestamp/revision semantics or coverage guarantees.
+
+The architecture document is a Tranche 1 proposal only. No new observation schema, acquisition executor, provider adapter, runtime setting or persistence writer is implemented or authorized by this documentation update. Review and approve the contract before Tranche 2.

@@ -9,7 +9,7 @@ import json
 import threading
 import time
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -20,6 +20,7 @@ from nse_quant.analytics.features import build_features
 from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.constants import IST
 from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.code_revision import resolve_code_revision
 from nse_quant.data_platform.historical_candle_capture import (
     ProviderCandleCaptureSession,
     encode_historical_candle,
@@ -28,11 +29,6 @@ from nse_quant.data_platform.historical_candle_capture import (
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
-)
-from nse_quant.data_platform.live_option_stream_bronze import (
-    build_live_option_stream_capture_rows,
-    preserve_live_option_stream_snapshots,
-    resolve_code_revision,
 )
 from nse_quant.data_platform.native_kite_capture import RawFrameJournal, RawFrameJournalWorker
 from nse_quant.integrations.kite_auth import get_authenticated_kite
@@ -131,6 +127,12 @@ def _start_optional_redis_heartbeat(
     *,
     run_id: str,
     ttl_seconds: int = 90,
+    connect_timeout_seconds: float = 1.0,
+    socket_timeout_seconds: float = 1.0,
+    health_check_interval_seconds: int = 15,
+    retry_initial_seconds: float = 1.0,
+    retry_max_seconds: float = 30.0,
+    worker_join_timeout_seconds: float = 3.0,
 ) -> RedisProcessHeartbeatWorker | None:
     """Start background telemetry without connecting to Redis on the capture thread."""
     try:
@@ -139,6 +141,12 @@ def _start_optional_redis_heartbeat(
             role="kite_stream",
             run_id=run_id,
             ttl_seconds=ttl_seconds,
+            connect_timeout_seconds=connect_timeout_seconds,
+            socket_timeout_seconds=socket_timeout_seconds,
+            health_check_interval_seconds=health_check_interval_seconds,
+            retry_initial_seconds=retry_initial_seconds,
+            retry_max_seconds=retry_max_seconds,
+            worker_join_timeout_seconds=worker_join_timeout_seconds,
         )
     except Exception as exc:  # noqa: BLE001
         print(
@@ -302,9 +310,7 @@ def _provider_candle_poll_window(
     session = calendar.session_for_date(local_now.date(), include_special=True)
     if session is None:
         return None
-    if local_now < session.opens_at or local_now > (
-        session.closes_at + timedelta(seconds=close_grace_seconds)
-    ):
+    if local_now < session.opens_at or local_now > (session.closes_at + timedelta(seconds=close_grace_seconds)):
         return None
 
     poll_end = min(
@@ -530,9 +536,7 @@ def main() -> int:
     args = parser.parse_args()
     settings = get_settings()
     candle_poll_seconds = (
-        settings.market_data.kite.candle_poll_seconds
-        if args.candle_poll_seconds is None
-        else args.candle_poll_seconds
+        settings.market_data.kite.candle_poll_seconds if args.candle_poll_seconds is None else args.candle_poll_seconds
     )
     if type(candle_poll_seconds) is not int or not 30 <= candle_poll_seconds <= 3600:
         raise ValueError("--candle-poll-seconds must be an integer from 30 to 3600")
@@ -551,12 +555,8 @@ def main() -> int:
         candidate = KiteMarketDataProvider(kite, underlying=settings.market_data.default_symbol)
         warmup_from = datetime.fromisoformat(args.warmup_from) if args.warmup_from else None
         warmup_to = datetime.fromisoformat(args.warmup_to) if args.warmup_to else None
-        daily_warmup_from = (
-            datetime.fromisoformat(args.daily_warmup_from) if args.daily_warmup_from else None
-        )
-        daily_warmup_to = (
-            datetime.fromisoformat(args.daily_warmup_to) if args.daily_warmup_to else None
-        )
+        daily_warmup_from = datetime.fromisoformat(args.daily_warmup_from) if args.daily_warmup_from else None
+        daily_warmup_to = datetime.fromisoformat(args.daily_warmup_to) if args.daily_warmup_to else None
         if (warmup_from is None) != (warmup_to is None):
             raise ValueError("--warmup-from and --warmup-to must be supplied together")
         if (daily_warmup_from is None) != (daily_warmup_to is None):
@@ -565,9 +565,7 @@ def main() -> int:
             ("1m", warmup_from, warmup_to),
             ("daily", daily_warmup_from, daily_warmup_to),
         ):
-            if start is not None and end is not None and (
-                start.tzinfo is None or end.tzinfo is None or end <= start
-            ):
+            if start is not None and end is not None and (start.tzinfo is None or end.tzinfo is None or end <= start):
                 raise ValueError(f"{label} warm-up range must be increasing and timezone-aware")
         if daily_warmup_from is None and warmup_to is not None:
             daily_warmup_to = warmup_to
@@ -581,13 +579,9 @@ def main() -> int:
             ProviderRequest(asset_class, "spot_quote", "snapshot"),
             ProviderRequest(option_asset_class, "option_chain_snapshot", "snapshot"),
         ]
-        required_capabilities.append(
-            ProviderRequest(asset_class, "historical_ohlcv", "historical", "1m")
-        )
+        required_capabilities.append(ProviderRequest(asset_class, "historical_ohlcv", "historical", "1m"))
         if daily_warmup_from is not None:
-            required_capabilities.append(
-                ProviderRequest(asset_class, "historical_ohlcv", "historical", "day")
-            )
+            required_capabilities.append(ProviderRequest(asset_class, "historical_ohlcv", "historical", "day"))
         registry = MarketDataProviderRegistry()
         registry.register(candidate)
         provider = select_provider_for_requests(registry, "kite", tuple(required_capabilities))
@@ -613,10 +607,6 @@ def main() -> int:
     market_state_root = data_root / "market_state"
     medallion_capture_enabled = settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
     medallion_code_revision: str | None = None
-    medallion_status: dict[str, Any] = {
-        "status": "PENDING" if medallion_capture_enabled else "DISABLED",
-        "decision_eligibility_asserted": False,
-    }
     native_medallion_status: dict[str, Any] = {
         "status": "PENDING" if medallion_capture_enabled else "DISABLED",
         "decision_eligibility_asserted": False,
@@ -625,13 +615,12 @@ def main() -> int:
         try:
             medallion_code_revision = resolve_code_revision()
         except ValueError as exc:
-            medallion_status = {
+            native_medallion_status = {
                 "status": "UNAVAILABLE",
                 "reason": str(exc),
                 "decision_eligibility_asserted": False,
             }
-            native_medallion_status = dict(medallion_status)
-            print(f"Live option-stream Bronze capture unavailable: {exc}")
+            print(f"Native option-chain Bronze capture unavailable: {exc}")
 
     capture_intake_worker: RawFrameJournalWorker | None = None
     capture_audit_conn: duckdb.DuckDBPyConnection | None = None
@@ -644,7 +633,7 @@ def main() -> int:
             if not medallion_capture_enabled
             else ("PENDING" if medallion_code_revision is not None else "UNAVAILABLE")
         ),
-        "reason": medallion_status.get("reason"),
+        "reason": native_medallion_status.get("reason"),
         "decision_eligibility_asserted": False,
     }
     if medallion_capture_enabled and medallion_code_revision is not None:
@@ -707,7 +696,8 @@ def main() -> int:
     historical_daily_candle_capture: ProviderCandleCaptureSession | None = None
     historical_daily_candle_capture_status: dict[str, Any] = {
         "status": (
-            "NOT_REQUESTED" if daily_warmup_from is None
+            "NOT_REQUESTED"
+            if daily_warmup_from is None
             else ("PENDING" if medallion_capture_enabled else "UNAVAILABLE")
         ),
         "decision_eligibility_asserted": False,
@@ -735,11 +725,7 @@ def main() -> int:
             }
             print("Provider 1m candle capture unavailable:", type(exc).__name__)
 
-    if (
-        daily_warmup_from is not None
-        and medallion_capture_enabled
-        and medallion_code_revision is not None
-    ):
+    if daily_warmup_from is not None and medallion_capture_enabled and medallion_code_revision is not None:
         try:
             historical_daily_candle_capture = ProviderCandleCaptureSession(
                 journal_root=settings.medallion.bronze.root_path / "journals",
@@ -761,21 +747,26 @@ def main() -> int:
             }
             print("Provider daily candle capture unavailable:", type(exc).__name__)
 
-    pending_bronze_capture: tuple[datetime, list[tuple[date, list[dict[str, Any]]]]] | None = None
     pending_native_capture: tuple[datetime, list[Any], dict[int, dict[str, Any]]] | None = None
     native_journaled_count = 0
-    next_bronze_capture = 0.0
-    next_bronze_retry = 0.0
     next_native_capture = 0.0
     next_native_retry = 0.0
     quack_uri: str | None = None
 
     try:
-        heartbeat = _start_optional_redis_heartbeat(
-            settings.redis_url,
-            run_id=run_id,
-            ttl_seconds=90,
-        )
+        if settings.redis.enabled:
+            redis_settings = settings.redis
+            heartbeat = _start_optional_redis_heartbeat(
+                settings.redis_url,
+                run_id=run_id,
+                ttl_seconds=redis_settings.heartbeat_ttl_seconds,
+                connect_timeout_seconds=redis_settings.connect_timeout_seconds,
+                socket_timeout_seconds=redis_settings.socket_timeout_seconds,
+                health_check_interval_seconds=redis_settings.health_check_interval_seconds,
+                retry_initial_seconds=redis_settings.retry_initial_seconds,
+                retry_max_seconds=redis_settings.retry_max_seconds,
+                worker_join_timeout_seconds=redis_settings.worker_join_timeout_seconds,
+            )
         quack_publisher: MarketStateSnapshotPublisher | None = None
         if store is not None and settings.quack.enabled:
             quack_publisher = MarketStateSnapshotPublisher(store.conn)
@@ -910,10 +901,7 @@ def main() -> int:
                             boundary_timestamp,
                             chunk_seen_timestamps[boundary_timestamp],
                         )
-                    capture_session = (
-                        historical_candle_capture if interval == "1m"
-                        else historical_daily_candle_capture
-                    )
+                    capture_session = historical_candle_capture if interval == "1m" else historical_daily_candle_capture
                     if args.capture_only and capture_session is None:
                         raise RuntimeError(f"MEDALLION_{interval.upper()}_CANDLE_CAPTURE_UNAVAILABLE")
                     if completed_candles and capture_session is not None:
@@ -948,15 +936,14 @@ def main() -> int:
                         "fetched": interval_fetched,
                         "warmup_journaled": interval_journaled,
                         "first_candle_at": (
-                            first_interval_timestamp.isoformat()
-                            if first_interval_timestamp is not None else None
+                            first_interval_timestamp.isoformat() if first_interval_timestamp is not None else None
                         ),
                         "last_candle_at": (
-                            latest_interval_timestamp.isoformat()
-                            if latest_interval_timestamp is not None else None
+                            latest_interval_timestamp.isoformat() if latest_interval_timestamp is not None else None
                         ),
                         "submitted": historical_candle_capture.submitted_count
-                        if historical_candle_capture is not None else 0,
+                        if historical_candle_capture is not None
+                        else 0,
                         "decision_eligibility_asserted": False,
                     }
                 else:
@@ -971,15 +958,14 @@ def main() -> int:
                         "fetched": interval_fetched,
                         "warmup_journaled": interval_journaled,
                         "first_candle_at": (
-                            first_interval_timestamp.isoformat()
-                            if first_interval_timestamp is not None else None
+                            first_interval_timestamp.isoformat() if first_interval_timestamp is not None else None
                         ),
                         "last_candle_at": (
-                            latest_interval_timestamp.isoformat()
-                            if latest_interval_timestamp is not None else None
+                            latest_interval_timestamp.isoformat() if latest_interval_timestamp is not None else None
                         ),
                         "submitted": historical_daily_candle_capture.submitted_count
-                        if historical_daily_candle_capture is not None else 0,
+                        if historical_daily_candle_capture is not None
+                        else 0,
                         "decision_eligibility_asserted": False,
                     }
                 if store is None:
@@ -1107,10 +1093,7 @@ def main() -> int:
                 )
 
             monotonic_now = time.monotonic()
-            if (
-                historical_candle_capture is not None
-                and monotonic_now >= next_historical_candle_poll
-            ):
+            if historical_candle_capture is not None and monotonic_now >= next_historical_candle_poll:
                 poll_clock = datetime.now(IST)
                 poll_window = _provider_candle_poll_window(
                     poll_clock,
@@ -1124,15 +1107,13 @@ def main() -> int:
                     )
                     inside_close_grace = bool(
                         session
-                        and session.opens_at <= poll_clock <= (
-                            session.closes_at + timedelta(seconds=candle_poll_seconds)
-                        )
+                        and session.opens_at
+                        <= poll_clock
+                        <= (session.closes_at + timedelta(seconds=candle_poll_seconds))
                     )
                     historical_candle_capture_status = {
                         "status": (
-                            "IDLE_WAITING_FOR_COMPLETED_CANDLE"
-                            if inside_close_grace
-                            else "IDLE_OUTSIDE_SESSION"
+                            "IDLE_WAITING_FOR_COMPLETED_CANDLE" if inside_close_grace else "IDLE_OUTSIDE_SESSION"
                         ),
                         "interval": "1m",
                         "submitted": historical_candle_capture.submitted_count,
@@ -1249,25 +1230,6 @@ def main() -> int:
             if (
                 medallion_capture_enabled
                 and medallion_code_revision is not None
-                and pending_bronze_capture is None
-                and monotonic_now >= next_bronze_capture
-            ):
-                bronze_groups = build_live_option_stream_capture_rows(
-                    snapshots=snapshots,
-                    ticks=current,
-                )
-                if bronze_groups:
-                    pending_bronze_capture = (capture_ts, bronze_groups)
-                else:
-                    medallion_status = {
-                        "status": "NO_OPTION_STREAM_ROWS",
-                        "source_ts": capture_ts.isoformat(),
-                        "decision_eligibility_asserted": False,
-                    }
-                    next_bronze_capture = monotonic_now + 30
-            if (
-                medallion_capture_enabled
-                and medallion_code_revision is not None
                 and pending_native_capture is None
                 and monotonic_now >= next_native_capture
             ):
@@ -1342,53 +1304,6 @@ def main() -> int:
                         f"{type(exc).__name__}: {exc}"
                     )
 
-            if pending_bronze_capture is not None and monotonic_now >= next_bronze_retry:
-                pending_ts, pending_groups = pending_bronze_capture
-                try:
-                    bronze_receipts = preserve_live_option_stream_snapshots(
-                        settings,
-                        underlying=provider.underlying,
-                        snapshot_ts=pending_ts,
-                        run_id=run_id,
-                        snapshots=pending_groups,
-                        actor_id="kite_stream",
-                        code_revision=medallion_code_revision or "",
-                    )
-                    medallion_status = {
-                        "status": "RECORDED",
-                        "source_ts": pending_ts.isoformat(),
-                        "recordings": bronze_receipts,
-                        "decision_eligibility_asserted": False,
-                    }
-                    pending_bronze_capture = None
-                    next_bronze_capture = monotonic_now + 30
-                    next_bronze_retry = 0.0
-                except (duckdb.IOException, OSError) as exc:
-                    medallion_status = {
-                        "status": "RETRY_PENDING",
-                        "source_ts": pending_ts.isoformat(),
-                        "reason": f"{type(exc).__name__}: {exc}",
-                        "decision_eligibility_asserted": False,
-                    }
-                    next_bronze_retry = monotonic_now + 1.0
-                    print(
-                        "Live option-stream Bronze is temporarily unavailable; retaining this capture: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-                except Exception as exc:
-                    pending_bronze_capture = None
-                    next_bronze_capture = monotonic_now + 30
-                    medallion_status = {
-                        "status": "REJECTED",
-                        "source_ts": pending_ts.isoformat(),
-                        "reason": f"{type(exc).__name__}: {exc}",
-                        "decision_eligibility_asserted": False,
-                    }
-                    print(
-                        "Live option-stream Bronze rejected this capture; the operational stream continues: "
-                        f"{type(exc).__name__}: {exc}"
-                    )
-
             atomic_write(
                 status_path,
                 {
@@ -1398,7 +1313,6 @@ def main() -> int:
                     "ticks": len(current),
                     "expiries": len(snapshots),
                     "completed_spot_candles": len(completed),
-                    "medallion_option_stream": medallion_status,
                     "medallion_native_option_chain": native_medallion_status,
                     "provider_candles_1m": historical_candle_capture_status,
                     "provider_candles_1d": historical_daily_candle_capture_status,
@@ -1444,7 +1358,6 @@ def main() -> int:
                     )
                     payload["history_manifest"] = history_manifest
                     payload["medallion"] = {
-                        "option_stream": medallion_status,
                         "native_option_chain": native_medallion_status,
                         "provider_candles_1m": historical_candle_capture_status,
                         "provider_candles_1d": historical_daily_candle_capture_status,
@@ -1494,9 +1407,7 @@ def main() -> int:
             try:
                 if historical_candle_capture is not None:
                     try:
-                        candle_capture_clean = historical_candle_capture.close(
-                            clean=stream_final_status == "stopped"
-                        )
+                        candle_capture_clean = historical_candle_capture.close(clean=stream_final_status == "stopped")
                     except Exception as exc:  # noqa: BLE001
                         candle_capture_clean = False
                         print("Historical candle capture shutdown failed:", type(exc).__name__)
@@ -1530,9 +1441,7 @@ def main() -> int:
                 try:
                     if capture_intake_worker is not None:
                         try:
-                            intake_clean = capture_intake_worker.close(
-                                clean=stream_final_status == "stopped"
-                            )
+                            intake_clean = capture_intake_worker.close(clean=stream_final_status == "stopped")
                         except Exception as exc:  # noqa: BLE001
                             intake_clean = False
                             print("Capture intake shutdown failed:", type(exc).__name__)

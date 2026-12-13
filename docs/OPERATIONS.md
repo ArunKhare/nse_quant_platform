@@ -29,7 +29,59 @@ Use these files for operational monitoring while the paper loop is running:
 - `logs/live_status.json`: latest candle-capture and loop-status heartbeat.
 - `market_data/latest_stream.json`: WebSocket connection, tick count, and expiry coverage.
 
+The `live_snapshot.json`, `live_status.json`, and `paper_loop_last_decision.json`
+text interfaces use the shared JSON codec. These existing operational artifacts
+retain stdlib `default=str` formatting (including datetime string representation)
+and their current compact/pretty layouts for compatibility. Their payload schemas
+and decision-eligibility semantics are unchanged.
+
+Typed decision/position repositories and the intraday `FeatureStore` also use the
+shared codec at their JSON persistence boundary. Their stored JSON continues to
+use the legacy stdlib `default=str` representation; this migration does not alter
+DuckDB table schemas, repository transaction behavior, feature columns, or
+decision/eligibility semantics.
+
+
 Do not query DuckDB directly while the scheduled paper loop holds the write lock.
+
+### Redis process health (optional)
+
+Redis heartbeats provide process-liveness telemetry for `kite_stream`,
+`paper_loop` and `medallion_store_owner`. They do not establish market-data
+quality, decision-context completeness, strategy eligibility or trading
+readiness. If Redis is unavailable or `REDIS_URL` is not configured, use the
+process logs and status files above; the capture and paper workflows do not
+depend on Redis telemetry.
+
+Set `REDIS_URL` in the environment of each process you want monitored. For a
+local Redis server:
+
+```powershell
+$env:REDIS_URL = "redis://127.0.0.1:6379/0"
+```
+
+Inspect only processes that should be running in the current operating
+topology. For an owner-only session:
+
+```powershell
+uv run python scripts/inspect/redis_process_health.py --expected-role medallion_store_owner
+```
+
+Add `--expected-role kite_stream` or `--expected-role paper_loop` only when
+those processes are expected to be active. An expected role with no heartbeat
+is `MISSING`; this is not a Redis connectivity failure. `NO_EXPECTATIONS`
+means no expected roles were supplied.
+
+A recently stopped process can remain visible until its heartbeat key expires.
+A `STOPPED` record is terminal status for that run, not a live process; if a
+new run for the same role is `HEALTHY`, recheck after the stopped record's
+remaining TTL expires. Multiple records for one role can temporarily make the
+aggregate role health `DEGRADED`.
+
+The inspector's default heartbeat age bound is 45 seconds. If an owner is
+configured with a slower refresh cadence, set `--max-age-seconds` to a bound
+appropriate for that cadence. A Redis `HEALTHY` result confirms only that the
+declared process heartbeats are fresh.
 
 ### Required healthy state
 
