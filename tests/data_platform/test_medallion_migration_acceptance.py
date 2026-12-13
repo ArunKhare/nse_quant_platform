@@ -67,15 +67,14 @@ def _complete_inventory(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Path]
 
 
 def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
-    # The historical option stream is a logical SQL source inside the
-    # legacy database, not a native Bronze sidecar.
-    bronze_families = ("option_stream_live_bronze",)
+    # Historical option-stream observations remain a logical SQL source
+    # in legacy_market_data; there is no separate live Bronze sidecar.
     return {
         "schema_version": "medallion-source-family-reconciliation@1",
         "status": "PASS",
         "option_stream_bronze": {
             "status": "PASS",
-            "source_sidecars": [{"path": str(paths[family].resolve()), "event_count": 1} for family in bronze_families],
+            "source_sidecars": [],
             "missing_in_unified": [],
             "source_target_mismatches": [],
             "migration_receipt_errors": [],
@@ -83,7 +82,7 @@ def _reconciliation(paths: dict[str, Path]) -> dict[str, Any]:
         },
         "option_stream_silver_gold": {
             "status": "PASS",
-            "source_bronze_database_sha256": _sha(paths["option_stream_live_bronze"]),
+            "source_bronze_database_sha256": _sha(paths["option_stream_historical_bronze"]),
             "source_silver_database_sha256": _sha(paths["option_stream_silver"]),
             "source_gold_database_sha256": _sha(paths["option_stream_gold"]),
             "missing_silver_revisions": [],
