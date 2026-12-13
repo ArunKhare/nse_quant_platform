@@ -90,10 +90,13 @@ def _verify_job(conn: Any, job_id: str, *, command: str, parent_job_id: str | No
 def _verify_session_attempt_job(
     conn: Any,
     job_id: str,
-    *,
-    plan_hash: str,
 ) -> tuple[tuple[Any, ...], datetime, datetime]:
-    """Verify a session attempt that may have failed after committing valid segments."""
+    """Verify a terminal session attempt that may have committed valid segments.
+
+    Recovery attempts have their own immutable plan manifests. Their scope pins
+    must be well-formed, but must not be compared with the final receipt's
+    manifest pin, which identifies only the final successful attempt.
+    """
     rows = conn.execute(
         """
         SELECT job_id, parent_job_id, command_name, actor_id, scope_ref,
@@ -111,17 +114,23 @@ def _verify_session_attempt_job(
         row[1] is not None
         or row[2] != SESSION_COMMAND
         or not all(isinstance(value, str) and value for value in (row[3], row[4], row[5], row[6]))
-        or row[4] != "sha256:" + plan_hash
+        or not isinstance(row[4], str)
+        or not row[4].startswith("sha256:")
+        or len(row[4]) != 71
+        or any(char not in "0123456789abcdef" for char in row[4][7:])
         or len(history) != 3
         or (history[0][0], history[0][1], history[0][3]) != (1, "PLANNED", None)
         or (history[1][0], history[1][1], history[1][3]) != (2, "RUNNING", None)
         or history[2][0] != 3
-        or history[2][1] not in {"SUCCEEDED", "FAILED"}
+        or history[2][1] not in {"SUCCEEDED", "FAILED", "CANCELLED"}
         or (
             history[2][1] == "SUCCEEDED" and history[2][3] is not None
         )
         or (
             history[2][1] == "FAILED" and history[2][3] != "EXECUTION_ERROR"
+        )
+        or (
+            history[2][1] == "CANCELLED" and history[2][3] != "INTERRUPTED"
         )
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_AUDIT_JOB_NOT_TERMINAL")
@@ -513,7 +522,6 @@ def _read_recording_bytes_unchecked(
             ) = _verify_session_attempt_job(
                 conn,
                 segment_parent_job_id,
-                plan_hash=plan_hash,
             )
             child = _verify_job(
                 conn,
