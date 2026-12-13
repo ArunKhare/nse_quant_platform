@@ -465,3 +465,14 @@ def test_native_snapshot_codec_hash_mismatch_is_rejected():
     value["payload_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="checksum"):
         module._valid_envelope(json.dumps(value).encode(), "session-1", 1)
+
+
+def test_native_snapshot_is_rejected_under_historical_source_contract():
+    with pytest.raises(ValueError, match="historical candle payload"):
+        module._valid_envelope(
+            native_snapshot_line(),
+            "session-1",
+            1,
+            expected_source="kite_rest_historical",
+            expected_origin_kind="historical_import",
+        )
