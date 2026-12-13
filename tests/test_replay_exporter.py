@@ -2,7 +2,6 @@ import json
 from types import SimpleNamespace
 
 import nse_quant.market_data.replay_exporter as replay_exporter_module
-
 from nse_quant.market_data.replay_exporter import ReplayExporter
 
 
@@ -37,9 +36,7 @@ def test_replay_exporter_writes_snapshots(
 def test_replay_exporter_resolves_spot_token_from_kite_mapping(monkeypatch):
     settings = SimpleNamespace(
         market_data=SimpleNamespace(
-            kite=SimpleNamespace(
-                instruments=SimpleNamespace(index_instrument_tokens={"NIFTY": 256265})
-            )
+            kite=SimpleNamespace(instruments=SimpleNamespace(index_instrument_tokens={"NIFTY": 256265}))
         )
     )
     monkeypatch.setattr(replay_exporter_module, "get_settings", lambda: settings)
