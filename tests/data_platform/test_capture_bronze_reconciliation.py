@@ -333,7 +333,6 @@ def test_reconciles_manifest_inventory_through_silver_and_reports_quiet_instrume
     assert coverage["delivery_completeness_asserted"] is False
 
 
-
 def test_reconciles_spot_future_and_option_identity_through_bronze_and_silver(tmp_path):
     source, session_id, manifest_root = _capture_session(
         tmp_path,
