@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -220,8 +219,3 @@ def reconcile_capture_session(
         }
     finally:
         conn.close()
-
-
-def sha256_bytes(value: bytes) -> str:
-    """Small shared helper for exact manifest and test fixture hashes."""
-    return hashlib.sha256(value).hexdigest()

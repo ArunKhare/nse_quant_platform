@@ -85,10 +85,15 @@ The command is read-only. It does not start subscriptions or write capture data.
    `uv run python scripts/inspect/inspect_capture_health.py --session-dir data/medallion/bronze/journals/SESSION_ID --require-clean`.
    A clean result is a journal-integrity gate only; it does not prove source-event
    completeness or Bronze parity.
-9. Simulate or inspect disconnect/restart recovery. Confirm unacknowledged work is
+9. Reconcile the same session to its exact unified-Bronze batch and session receipts:
+   `uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID`.
+   Require status PASS, zero conflicting event IDs, exact segment hashes/counts and
+   a successful session ingestion audit. The command opens the unified Medallion DB
+   read-only and does not perform ingestion or repair.
+10. Simulate or inspect disconnect/restart recovery. Confirm unacknowledged work is
    replayed or explicitly failed, and no journal is marked clean without durable
    acknowledgement.
-10. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
+11. Inspect for legacy DB writes, sidecar databases and stale market-state publishers.
    Any unexpected writer is a NO-GO.
 
 ## Required evidence package

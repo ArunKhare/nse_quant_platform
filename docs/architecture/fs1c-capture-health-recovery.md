@@ -89,6 +89,21 @@ A failed review publication may leave partial outputs in its own failed run. Ver
 its audit state and receipt before treating it as a completed review. No original
 capture state changes because a review job succeeds.
 
+## Source-to-Bronze reconciliation
+
+`scripts/inspect/reconcile_capture_bronze.py` is a read-only acceptance check for
+one closed session. It verifies capture-health/audit state, exact sealed segment
+hashes, each deterministic `kite:<session>:<segment>:<sha256>` batch receipt,
+the stored input artifact hash, first-write/retry/conflict counts, the session-level
+ingestion receipt, the parent ingestion audit outcome and Bronze event identity counts.
+
+    uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID
+
+The command defaults to the configured unified Medallion DB and capture-ingestion
+manifest root. It never opens a writer connection. PASS means the inspected journal
+and committed Bronze receipts reconcile; it does not prove that the provider emitted
+every expected market event or that Silver/Gold/decision readiness is satisfied.
+
 ## Drain update
 
 Native drainer now requires the health gate before planning or opening a target writer.
