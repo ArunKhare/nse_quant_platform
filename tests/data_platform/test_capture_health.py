@@ -308,3 +308,156 @@ def test_decoded_tick_envelope_is_validated_with_payload_hash():
             "session-1",
             1,
         )
+
+
+def native_snapshot_payload(*, source_label="kite_live_option_chain:run-1:2026-10-30T09:15:00+00:00:2026-11-05"):
+    from nse_quant.data_platform.native_option_chain_snapshot import make_snapshot
+
+    return make_snapshot(
+        source_label,
+        {
+            "ts": "2026-10-30T09:15:00+00:00",
+            "underlying": "NIFTY",
+            "spot": 25000.0,
+            "expiry": "2026-11-05",
+            "is_market_open": True,
+            "quotes": [
+                {
+                    "instrument": {
+                        "tradingsymbol": "NIFTY26110525000CE",
+                        "instrument_token": 12345,
+                        "underlying": "NIFTY",
+                        "expiry": "2026-11-05",
+                        "strike": 25000.0,
+                        "option_type": "CE",
+                        "lot_size": 65,
+                    },
+                    "ltp": 125.0,
+                    "bid": 124.5,
+                    "ask": 125.5,
+                    "volume": 100,
+                    "oi": 200,
+                    "exchange_ts": "2026-10-30T09:14:59+00:00",
+                    "trade_ts": None,
+                    "received_at": "2026-10-30T09:15:00+00:00",
+                }
+            ],
+        },
+    )
+
+
+def native_snapshot_line(number=1, *, payload=None, source_label=None, declared_hash=None):
+    raw_payload = payload if payload is not None else native_snapshot_payload(
+        source_label=source_label or "kite_live_option_chain:run-1:2026-10-30T09:15:00+00:00:2026-11-05"
+    )
+    payload_hash = hashlib.sha256(raw_payload).hexdigest()
+    value = {
+        "envelope_version": 1,
+        "source": "kite_websocket",
+        "capture_session_id": "session-1",
+        "source_record_id": f"frame-{number:012d}",
+        "received_at": "2026-10-30T09:15:00+00:00",
+        "origin_kind": "live_provider",
+        "payload_format": "native-option-chain-snapshot@1",
+        "payload_base64": base64.b64encode(raw_payload).decode(),
+        "payload_sha256": declared_hash or payload_hash,
+        "exchange_ts": "2026-10-30T09:15:00+00:00",
+        "provider_event_id": None,
+        "instrument_ref": "NIFTY:2026-11-05",
+    }
+    return json.dumps(value).encode() + b"\\n"
+
+
+def _write_sealed_segment(source, number, raw, record_count):
+    path = source / f"segment-{number:06d}.jsonl"
+    path.write_bytes(raw)
+    write_json(
+        source / (path.name + ".seal.json"),
+        {
+            "journal_version": 1,
+            "capture_session_id": "session-1",
+            "file": path.name,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw),
+            "records": record_count,
+        },
+    )
+    return path.name + ".seal.json"
+
+
+def test_mixed_tick_and_native_snapshot_records_are_verified(tmp_path):
+    source = session(tmp_path, records=0)
+    seals = [
+        _write_sealed_segment(source, 1, line(1), 1),
+        _write_sealed_segment(source, 2, native_snapshot_line(2), 1),
+    ]
+    write_json(
+        source / "session_final.json",
+        {
+            "journal_version": 1,
+            "capture_session_id": "session-1",
+            "status": "CLOSED",
+            "records": 2,
+            "seals": seals,
+            "audit_job_id": "capture-job-1",
+        },
+    )
+
+    report = module.inspect_capture(source)
+
+    assert report.status == "CLOSED_VERIFIED"
+    assert report.automatic_ingestion_allowed
+    assert [item.complete_records for item in report.segments] == [1, 1]
+
+
+def test_native_snapshot_validation_survives_segment_rotation(tmp_path):
+    source = session(tmp_path, records=0)
+    seals = [
+        _write_sealed_segment(source, 1, line(1) + native_snapshot_line(2), 2),
+        _write_sealed_segment(source, 2, line(3) + native_snapshot_line(4), 2),
+    ]
+    write_json(
+        source / "session_final.json",
+        {
+            "journal_version": 1,
+            "capture_session_id": "session-1",
+            "status": "CLOSED",
+            "records": 4,
+            "seals": seals,
+            "audit_job_id": "capture-job-1",
+        },
+    )
+
+    report = module.inspect_capture(source)
+
+    assert report.status == "CLOSED_VERIFIED"
+    assert report.automatic_ingestion_allowed
+    assert [item.complete_records for item in report.segments] == [2, 2]
+
+
+def test_malformed_native_snapshot_body_is_rejected(tmp_path):
+    payload = b'{"source_label":"kite_live_option_chain:run-1:2026-10-30T09:15:00+00:00:2026-11-05","snapshot":{}}'
+    with pytest.raises(ValueError, match="native option-chain snapshot"):
+        module._valid_envelope(native_snapshot_line(payload=payload), "session-1", 1)
+
+
+def test_native_snapshot_with_invalid_source_label_is_rejected(tmp_path):
+    payload = native_snapshot_payload(source_label="other_provider:run-1:2026-10-30T09:15:00+00:00:2026-11-05")
+    with pytest.raises(ValueError, match="source label"):
+        module._valid_envelope(native_snapshot_line(payload=payload), "session-1", 1)
+
+
+def test_native_snapshot_payload_checksum_mismatch_is_rejected():
+    raw = native_snapshot_line()
+    value = json.loads(raw)
+    value["payload_base64"] = base64.b64encode(b"tampered snapshot").decode()
+    with pytest.raises(ValueError, match="checksum"):
+        module._valid_envelope(json.dumps(value).encode(), "session-1", 1)
+
+
+def test_native_snapshot_codec_hash_mismatch_is_rejected():
+    payload = native_snapshot_payload()
+    value = json.loads(native_snapshot_line(payload=payload))
+    value["payload_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="checksum"):
+        module._valid_envelope(json.dumps(value).encode(), "session-1", 1)
