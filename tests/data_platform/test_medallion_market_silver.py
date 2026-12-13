@@ -7,6 +7,7 @@ import pytest
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent
 from nse_quant.data_platform.medallion_market_silver import (
+    initialize_market_silver,
     normalize_kite_session,
 )
 
@@ -137,6 +138,101 @@ def test_normalizes_exact_live_tick_into_medallion_silver(connection) -> None:
     )
     assert bytes(row[0][11]) == event.payload
     assert row[0][12:] == (False, False)
+
+
+@pytest.mark.parametrize(
+    "instrument_ref",
+    [
+        "NFO:NIFTY:FUT:2026-12-31:738561",
+        "NFO:NIFTY:OPT:2026-12-31:25000:CE:738561",
+    ],
+)
+def test_normalizes_canonical_derivative_instrument_identity(connection, instrument_ref: str) -> None:
+    event = BronzeEvent(
+        **{
+            field: getattr(_event(), field)
+            for field in (
+                "source",
+                "capture_session_id",
+                "source_record_id",
+                "received_at",
+                "payload",
+                "payload_format",
+                "origin_kind",
+            )
+        },
+        instrument_ref=instrument_ref,
+    )
+    _insert(connection, event)
+    parent = _parent(AuditLedger(connection))
+    with AuditLedger(connection).execution(parent):
+        normalize_kite_session(
+            connection,
+            capture_session_id="session-001",
+            parent_job_id=parent,
+            actor_id="medallion_owner",
+            code_revision="d" * 40,
+        )
+    assert connection.execute(
+        "SELECT instrument_ref FROM silver.market_observations"
+    ).fetchone() == (instrument_ref,)
+
+
+def test_rejects_canonical_instrument_token_mismatch(connection) -> None:
+    event = BronzeEvent(
+        source="kite_websocket",
+        capture_session_id="session-001",
+        source_record_id="frame-000000000001",
+        received_at=datetime(2026, 11, 30, 9, 15, tzinfo=UTC),
+        payload=json.dumps({"instrument_token": 738561, "last_price": 125.5}).encode(),
+        payload_format="kite_decoded_tick_json@1",
+        origin_kind="live_provider",
+        instrument_ref="NSE:RELIANCE:SPOT:999",
+    )
+    _insert(connection, event)
+    parent = _parent(AuditLedger(connection))
+    with AuditLedger(connection).execution(parent), pytest.raises(
+        ValueError, match="INSTRUMENT_REFERENCE_INVALID"
+    ):
+        normalize_kite_session(
+            connection,
+            capture_session_id="session-001",
+            parent_job_id=parent,
+            actor_id="medallion_owner",
+            code_revision="d" * 40,
+        )
+    assert connection.execute(
+        "SELECT count(*) FROM silver.market_observations"
+    ).fetchone() == (0,)
+
+
+def test_market_silver_v2_schema_migrates_additive_instrument_reference(tmp_path) -> None:
+    conn = duckdb.connect(str(tmp_path / "legacy-medallion.duckdb"))
+    try:
+        conn.execute(
+            """
+            CREATE SCHEMA silver;
+            CREATE TABLE silver.market_observation_schema_versions (
+                version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL
+            );
+            INSERT INTO silver.market_observation_schema_versions
+            VALUES (1, 'medallion-market-silver@2');
+            CREATE TABLE silver.market_observations (capture_event_id VARCHAR PRIMARY KEY);
+            """
+        )
+        initialize_market_silver(conn)
+        columns = {
+            row[1]
+            for row in conn.execute(
+                "PRAGMA table_info('silver.market_observations')"
+            ).fetchall()
+        }
+        assert "instrument_ref" in columns
+        assert conn.execute(
+            "SELECT version, definition FROM silver.market_observation_schema_versions"
+        ).fetchone() == (2, "medallion-market-silver@3")
+    finally:
+        conn.close()
 
 
 def test_rejects_invalid_tick_without_partial_silver_write(connection) -> None:
