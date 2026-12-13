@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +48,7 @@ def reconcile_capture_session(
             "decision_eligibility_asserted": False,
         }
 
-    final = __import__("json").loads((source / "session_final.json").read_text(encoding="utf-8"))
+    final = json.loads((source / "session_final.json").read_text(encoding="utf-8"))
     session_id = str(final["capture_session_id"])
     segments = verify_sealed_session(
         source,
@@ -97,6 +99,13 @@ def reconcile_capture_session(
         if manifest_path.is_symlink() or not manifest_path.is_file():
             return {
                 "status": "SESSION_MANIFEST_MISSING_OR_UNSAFE",
+                "session_id": session_id,
+                "manifest_sha256": manifest_sha256,
+                "decision_eligibility_asserted": False,
+            }
+        if manifest_path.stat().st_size > 4_194_304:
+            return {
+                "status": "SESSION_MANIFEST_SIZE_LIMIT",
                 "session_id": session_id,
                 "manifest_sha256": manifest_sha256,
                 "decision_eligibility_asserted": False,
