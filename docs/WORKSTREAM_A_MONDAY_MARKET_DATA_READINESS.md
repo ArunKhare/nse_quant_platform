@@ -58,6 +58,7 @@ Acceptance:
 - status is PASS;
 - every configured index and equity resolves exactly once;
 - every resolved provider token is positive and unique;
+- the nearest unexpired future for the configured default underlying resolves exactly once;
 - no configured symbol is silently substituted or omitted.
 
 The command is read-only. It does not start subscriptions or write capture data.

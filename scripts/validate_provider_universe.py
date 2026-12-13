@@ -18,6 +18,7 @@ def validate_universe(kite: Any | None = None) -> dict[str, object]:
     settings = get_settings()
     provider = KiteMarketDataProvider(kite or get_authenticated_kite())
     resolved = provider.resolve_configured_universe()
+    future_token = provider.resolve_nearest_future_token(settings.market_data.default_symbol)
     indices = tuple(settings.market_data.index_symbols)
     equities = tuple(settings.market_data.equity)
     return {
@@ -29,6 +30,9 @@ def validate_universe(kite: Any | None = None) -> dict[str, object]:
         "resolved_equity_count": sum(symbol in resolved for symbol in equities),
         "resolved_instrument_count": len(resolved),
         "instrument_tokens_unique": len(set(resolved.values())) == len(resolved),
+        "default_underlying": settings.market_data.default_symbol,
+        "nearest_future_token": future_token,
+        "nearest_future_resolved": future_token > 0,
         "resolved_symbols": sorted(resolved),
         "decision_eligible": False,
         "trading_authority": False,
