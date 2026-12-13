@@ -1284,7 +1284,8 @@ it does not accept failed/cancelled segment jobs, unsupported terminal reason
 codes, incomplete/malformed parent histories, cross-session reuse, altered
 segment identity, missing audit jobs, invalid artifact hashes or conflicting
 Bronze data. The attempt-level plan pin is checked for valid SHA-256 syntax;
-segment-level plan membership is enforced through the immutable segment job
-scope and batch/artifact lineage. This recovery path does not rewrite Bronze,
+segment identity is independently enforced through the immutable segment job
+scope and batch/artifact lineage; this reader does not reopen historical
+attempt-plan manifest files. This recovery path does not rewrite Bronze,
 re-ingest committed segments, or relax publication/decision-eligibility
 controls.
