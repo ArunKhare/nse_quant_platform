@@ -1,4 +1,4 @@
-"""Validate configured canonical instruments against the selected Kite instrument master.
+"""Validate configured canonical instruments and Kite futures capability coverage.
 
 This is a read-only pre-session check. It does not start subscriptions, capture data,
 write Bronze, or grant decision/trading eligibility.
@@ -15,11 +15,11 @@ from nse_quant.market_data.kite_provider import KiteMarketDataProvider
 
 
 def validate_universe(kite: Any | None = None) -> dict[str, object]:
-    """Return PASS only when every configured spot and the required future resolve."""
+    """Return PASS only for exact spot coverage and error-free futures resolution."""
     settings = get_settings()
     provider = KiteMarketDataProvider(kite or get_authenticated_kite())
     resolved = provider.resolve_configured_universe()
-    future_token = provider.resolve_nearest_future_token(settings.market_data.default_symbol)
+    futures, futures_unsupported, futures_failures = provider.resolve_configured_futures()
 
     indices = tuple(settings.market_data.index_symbols)
     equities = tuple(settings.market_data.equity)
@@ -28,14 +28,20 @@ def validate_universe(kite: Any | None = None) -> dict[str, object]:
     tokens = tuple(resolved.values())
     valid_tokens = all(type(token) is int and token > 0 for token in tokens)
     unique_tokens = valid_tokens and len(set(tokens)) == len(tokens)
-    future_resolved = type(future_token) is int and future_token > 0
+    future_tokens = tuple(futures.values())
+    valid_future_tokens = all(type(token) is int and token > 0 for token in future_tokens)
+    unique_future_tokens = valid_future_tokens and len(set(future_tokens)) == len(future_tokens)
+    future_coverage_symbols = set(futures) | set(futures_unsupported) | set(futures_failures)
     checks = {
         "configured_symbols_exactly_resolved": resolved_symbols == expected_symbols,
         "all_indices_resolved": all(symbol in resolved for symbol in indices),
         "all_equities_resolved": all(symbol in resolved for symbol in equities),
         "spot_tokens_positive": valid_tokens,
         "spot_tokens_unique": unique_tokens,
-        "nearest_future_resolved": future_resolved,
+        "futures_capability_classified_for_every_symbol": future_coverage_symbols == expected_symbols,
+        "futures_resolution_error_free": not futures_failures,
+        "future_tokens_positive": valid_future_tokens,
+        "future_tokens_unique": unique_future_tokens,
     }
     failures = [name for name, passed in checks.items() if not passed]
 
@@ -49,8 +55,12 @@ def validate_universe(kite: Any | None = None) -> dict[str, object]:
         "canonical_instrument_count": len(expected_symbols),
         "resolved_instrument_count": len(resolved),
         "instrument_tokens_unique": unique_tokens,
-        "nearest_future_token": future_token if future_resolved else None,
-        "nearest_future_resolved": future_resolved,
+        "futures_resolved_count": len(futures),
+        "futures_unsupported_count": len(futures_unsupported),
+        "futures_resolved_by_symbol": futures,
+        "futures_unsupported_by_symbol": futures_unsupported,
+        "futures_resolution_failures": futures_failures,
+        "future_tokens_unique": unique_future_tokens,
         "checks": checks,
         "failures": failures,
         "resolved_symbols": sorted(resolved_symbols),
