@@ -59,7 +59,7 @@ Acceptance:
 - failures return a non-zero process exit and identify the failed assertions;
 - every configured index and equity resolves exactly once;
 - every resolved provider token is positive and unique;
-- the nearest unexpired future for the configured default underlying resolves exactly once;
+- every canonical symbol is explicitly classified as having one nearest unexpired future or no listed unexpired future;\n- unexpected future mapping, token, or collision errors fail the preflight;\n- all resolved futures tokens are positive and unique;
 - no configured symbol is silently substituted or omitted.
 
 The command is read-only. It does not start subscriptions or write capture data.
@@ -130,9 +130,10 @@ chain. Additional configured spots and the selected future are captured to the
 journal/Bronze path, but PaperLoop consumption remains deferred under Workstream D.
 
 The historical candle path has a Kite-specific Bronze codec and explicitly rejects
-non-Kite providers. The universe validator verifies configured index/equity token
-resolution; it does not establish futures coverage for the full universe or Bronze
-parity for the expanded live subscription set.
+non-Kite providers. The universe validator verifies exact configured spot resolution and classifies
+futures capability for every configured index/equity symbol. This validates provider
+instrument-master resolution only; it does not establish quote freshness, complete
+futures event delivery, or Bronze parity for the expanded live subscription set.
 
 ## GO/NO-GO rules
 
