@@ -31,6 +31,7 @@ from nse_quant.data_platform.medallion_capture_consumer import (
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
+    _verify_session_attempt_job,
     latest_snapshot_cohort_pins_owner,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
@@ -1773,6 +1774,33 @@ def test_owner_stage_timing_records_success_and_failure_without_swallowing_error
     assert timings["failure_probe"]["status"] == "ERROR"
     assert timings["failure_probe"]["error_type"] == "RuntimeError"
     assert isinstance(timings["failure_probe"]["elapsed_seconds"], float)
+
+
+
+def test_native_option_chain_attempt_validator_accepts_cancelled_recovery_attempt(tmp_path: Path) -> None:
+    db_path = tmp_path / "attempt-audit.duckdb"
+    conn = duckdb.connect(str(db_path))
+    try:
+        ledger = AuditLedger(conn)
+        ledger.initialize()
+        attempt_id = ledger.plan_job(
+            command_name="medallion.ingest_kite_session@1",
+            actor_id="medallion_store_owner",
+            scope_ref="sha256:" + "a" * 64,
+            code_revision="recovery-test-revision",
+            config_hash="b" * 64,
+        )
+        ledger.transition(attempt_id, JobState.RUNNING)
+        ledger.transition(attempt_id, JobState.CANCELLED, "INTERRUPTED")
+
+        row, running_at, terminal_at = _verify_session_attempt_job(conn, attempt_id)
+
+        assert row[0] == attempt_id
+        assert row[4] == "sha256:" + "a" * 64
+        assert running_at <= terminal_at
+    finally:
+        conn.close()
+
 
 def test_native_option_chain_replay_accepts_segments_from_successful_recovery_attempts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
