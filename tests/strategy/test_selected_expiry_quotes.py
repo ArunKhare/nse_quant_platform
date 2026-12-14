@@ -15,13 +15,17 @@ OTHER = EXPIRY + timedelta(days=7)
 
 def quote(expiry: date, strike: int, kind: OptionType, token: int,
           price: float = 50, oi: int = 100_000, underlying: str = "NIFTY") -> OptionQuote:
+    if kind == OptionType.PE:
+        delta = -0.075 if strike <= 24600 else -0.125 if strike <= 24800 else -0.50
+    else:
+        delta = 0.075 if strike >= 25400 else 0.125 if strike >= 25200 else 0.50
     instrument = Instrument(
         tradingsymbol=f"{underlying}-{expiry}-{strike}-{kind.value}",
         instrument_token=token, underlying=underlying, expiry=expiry,
         strike=strike, option_type=kind, lot_size=75,
     )
     return OptionQuote(
-        instrument_token=token, instrument=instrument, ltp=price,
+        instrument_token=token, instrument=instrument, ltp=price, delta=delta,
         bid=price * 0.995, ask=price * 1.005, oi=oi, volume=100_000,
     )
 
@@ -40,7 +44,12 @@ def own_quotes() -> list[OptionQuote]:
 
 def strategy() -> IronCondorMonitor:
     monitor = IronCondorMonitor.__new__(IronCondorMonitor)
-    monitor.config = SimpleNamespace(wing_distance_points=200, min_credit=20)
+    monitor.config = SimpleNamespace(
+        wing_distance_points=200, min_credit=20,
+        min_days_to_expiry=25, max_days_to_expiry=40,
+        short_delta_min=0.10, short_delta_max=0.15,
+        long_delta_min=0.05, long_delta_max=0.10,
+    )
     monitor.risk_settings = RiskSettings()
     monitor.exit_settings = SimpleNamespace(
         profit_target_pct=50.0,
