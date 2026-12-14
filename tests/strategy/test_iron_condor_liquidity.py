@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
+from nse_quant.core.models import ChainSnapshot, OptionQuote, OptionType
 from nse_quant.strategy.gates import LiquidityGate
 
 
