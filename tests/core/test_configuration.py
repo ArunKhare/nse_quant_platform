@@ -494,10 +494,24 @@ def test_iron_condor_profile_uses_playbook_dte_and_delta_bands() -> None:
     assert profile.risk.max_loss_per_trade == 25_000
 
 
+def test_iron_condor_profile_allows_touching_delta_band_boundaries() -> None:
+    from nse_quant.core.settings import IronCondorProfileSettings
+
+    profile = IronCondorProfileSettings(
+        strategy_type="iron_condor",
+        short_delta_min=0.10,
+        short_delta_max=0.15,
+        long_delta_min=0.05,
+        long_delta_max=0.10,
+    )
+
+    assert profile.long_delta_max == profile.short_delta_min
+
+
 def test_iron_condor_profile_rejects_overlapping_delta_bands() -> None:
     from nse_quant.core.settings import IronCondorProfileSettings
 
-    with pytest.raises(ValueError, match="protective_delta_must_be_below_short_delta"):
+    with pytest.raises(ValueError, match="protective_delta_band_overlaps_short_delta_band"):
         IronCondorProfileSettings(
             strategy_type="iron_condor",
             short_delta_min=0.10,
