@@ -32,11 +32,35 @@ middle record, regenerate a seal or change original receipt identities/timestamp
 
 Checks include:
 - start/final version and source/session identity;
-- capture.kite_raw@1 audit state, not an unrelated successful job;
+- capture audit state for capture.kite_raw@1, capture.kite_decoded_ticks@1 or
+capture.kite_source_observations@1, not an unrelated successful job;
 - segment filename order and local receipt sequence;
 - bounded UTF-8 JSON envelope parsing, base64 and aware receipt timestamps;
-- payload representation and native origin contract;
+- payload representation and native origin contract, including canonical
+  native option-chain snapshot replay validation for the live WebSocket contract;
 - checksums, bytes, record counts and listed/orphan seals;
+
+The inspector supports two distinct source contracts and does not conflate them:
+- `kite_websocket` / `live_provider`: WebSocket frame bytes, text payloads,
+  decoded tick JSON, or `native-option-chain-snapshot@1` artifacts. The native
+  snapshot representation is accepted only under this exact source/origin pair.
+  Its decoded bytes are checked by the canonical
+  `native_option_chain_snapshot.replay_snapshot()` codec using the computed
+  SHA-256 payload digest. The codec validates the snapshot structure and the
+  inspector additionally requires a `kite_live_option_chain:` source label whose
+  run ID, aware timestamp and expiry agree with the snapshot body and envelope
+  instrument reference. Invalid source labels, malformed bodies and checksum
+  mismatches deny automatic ingestion. Existing raw WebSocket and decoded-tick
+  validation remains unchanged.
+- `kite_rest_historical` / `historical_import`: provider-returned
+  `kite_historical_candle_json@1` records with symbol, instrument token, interval,
+  timestamp, OHLCV and matching NSE instrument reference.
+
+Historical candle journals use the same durable envelope, sequence, acknowledgement
+and seal format, but their source/origin/payload semantics differ. A WebSocket-only
+validator must not be used to diagnose historical candle sessions. A clean historical
+capture inspection proves journal integrity and candle-record shape; it does not prove
+historical coverage, gap-free exchange publication, or Bronze/Silver parity.
 - partial/unterminated tails and first invalid offsets;
 - source size/mtime and metadata changes during inspection;
 - explicit per-line, segment-count, segment-size and total-byte budgets.
@@ -88,6 +112,28 @@ A failed review publication may leave partial outputs in its own failed run. Ver
 its audit state and receipt before treating it as a completed review. No original
 capture state changes because a review job succeeds.
 
+## Source-to-Bronze reconciliation
+
+`scripts/inspect/reconcile_capture_bronze.py` is a read-only acceptance check for
+one closed session. It verifies capture-health/audit state, exact sealed segment
+hashes, each deterministic `kite:<session>:<segment>:<sha256>` batch receipt,
+the stored input artifact hash, first-write/retry/conflict counts, the session-level
+ingestion receipt and its content-addressed manifest, the parent ingestion audit
+outcome and Bronze event identity counts.
+
+    uv run python scripts/inspect/reconcile_capture_bronze.py --session-dir data/medallion/bronze/journals/SESSION_ID
+
+Run this after the owner has completed ingestion and released its DuckDB writer lock;
+do not open the database read-only while the owner is actively writing. The command
+defaults to the configured unified Medallion DB and capture-ingestion manifest root.
+The reconciler validates Bronze `source` and `origin_kind` against the immutable
+`session_start.json` contract: `kite_websocket` / `live_provider` or
+`kite_rest_historical` / `historical_import`. It does not relabel historical rows as
+live WebSocket observations. Unsupported source/origin pairs fail closed.
+It never opens a writer connection. PASS means the inspected journal
+and committed Bronze receipts reconcile; it does not prove that the provider emitted
+every expected market event or that Silver/Gold/decision readiness is satisfied.
+
 ## Drain update
 
 Native drainer now requires the health gate before planning or opening a target writer.
@@ -121,6 +167,11 @@ DuckDB audit fixtures. Covered no source changes, positive gating, truncation, c
 middle records, checksum failure, missing final/audit states, empty capture, resource
 limits, orphan seals, source changes, busy DB, CLI return semantics and output exclusion.
 An actual A1/FS1b integration case is included for local execution, not run here.
+
+Native option-chain snapshot regression coverage has since been added for mixed tick/snapshot
+sessions, segment rotation, malformed snapshot bodies, invalid live source labels, source/origin
+mismatch and payload checksum failures. These new cases are committed but remain pending local
+execution; the earlier 18-case result does not include them.
 
     uv run pytest tests/data_platform -q
     uv run pytest tests -q

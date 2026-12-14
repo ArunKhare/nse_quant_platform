@@ -60,7 +60,15 @@ from ..persistence.store_factory import open_market_data_store
 
 
 class _CaptureIntakeSubmitter(Protocol):
-    def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool: ...
+    def submit_tick(
+        self,
+        tick: dict[str, Any],
+        *,
+        received_at: datetime,
+        instrument_ref: str | None = None,
+    ) -> bool: ...
+
+    def mark_failed(self, reason: str) -> None: ...
 
 
 class _CaptureObservationSubmitter(Protocol):
@@ -77,17 +85,47 @@ class _CaptureObservationSubmitter(Protocol):
     def mark_failed(self, reason: str) -> None: ...
 
 
+def _decision_event_payload(
+    instrument_token: int,
+    normalized_quote: dict[str, Any],
+    *,
+    primary_spot_token: int,
+    option_tokens: set[int],
+    underlying: str,
+) -> dict[str, Any] | None:
+    """Keep the existing PaperLoop event scope while broadening durable capture.
+
+    Workstream A captures every configured spot and the selected future, but the
+    decision-event channel remains limited to the primary spot and option chain
+    until the deferred PaperLoop consumer workstream is explicitly validated.
+    """
+    if instrument_token == primary_spot_token:
+        event_kind = "spot"
+    elif instrument_token in option_tokens:
+        event_kind = "option"
+    else:
+        return None
+    return {**normalized_quote, "event_kind": event_kind, "underlying": underlying}
+
+
 def _submit_capture_intake_ticks(
     worker: _CaptureIntakeSubmitter | None,
     ticks: list[dict[str, Any]],
     *,
     received_at: datetime,
+    instrument_refs_by_token: dict[int, str],
 ) -> None:
-    """Queue decoded provider ticks without performing journal I/O on the callback."""
+    """Queue decoded ticks with their prevalidated canonical instrument identity."""
     if worker is None:
         return
     for raw_tick in ticks:
-        worker.submit_tick(raw_tick, received_at=received_at)
+        token = raw_tick.get("instrument_token")
+        instrument_ref = instrument_refs_by_token.get(token) if type(token) is int else None
+        if instrument_ref is None:
+            worker.mark_failed("UNMAPPED_KITE_SUBSCRIPTION_TOKEN")
+            return
+        if not worker.submit_tick(raw_tick, received_at=received_at, instrument_ref=instrument_ref):
+            return
 
 
 def _submit_capture_intake_native_option_chain(
@@ -794,7 +832,59 @@ def main() -> int:
         if not snapshots:
             raise RuntimeError("Kite provider returned no option-chain snapshots")
         spot_token = provider.resolve_spot_instrument_token(provider.underlying)
-        tokens = sorted({quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes} | {spot_token})
+        spot_tokens_by_symbol = candidate.resolve_configured_universe()
+        spot_tokens = set(spot_tokens_by_symbol.values())
+        if spot_tokens_by_symbol.get(provider.underlying) != spot_token:
+            raise RuntimeError("KITE_PRIMARY_SPOT_TOKEN_NOT_IN_CONFIGURED_UNIVERSE")
+        futures_by_symbol, futures_unsupported, futures_failures = candidate.resolve_configured_futures()
+        if futures_failures:
+            raise RuntimeError(f"KITE_CONFIGURED_FUTURES_RESOLUTION_FAILED:{futures_failures}")
+        future_tokens = set(futures_by_symbol.values())
+        if not future_tokens:
+            raise RuntimeError("KITE_CONFIGURED_FUTURES_UNAVAILABLE_FOR_CANONICAL_UNIVERSE")
+        option_token_rows = [quote.instrument_token for snapshot in snapshots for quote in snapshot.quotes]
+        option_tokens = set(option_token_rows)
+        if not option_tokens or len(option_tokens) != len(option_token_rows):
+            raise RuntimeError("KITE_OPTION_SUBSCRIPTION_TOKENS_EMPTY_OR_DUPLICATED")
+        if (
+            spot_tokens & future_tokens
+            or spot_tokens & option_tokens
+            or future_tokens & option_tokens
+        ):
+            raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_TOKEN_COLLISION")
+        tokens = sorted(option_tokens | spot_tokens | future_tokens)
+        instrument_refs_by_token: dict[int, str] = {
+            token: f"NSE:{symbol}:SPOT:{token}" for symbol, token in spot_tokens_by_symbol.items()
+        }
+        instrument_refs_by_token.update(
+            {
+                token: candidate.resolve_future_instrument_ref(symbol, token)
+                for symbol, token in futures_by_symbol.items()
+            }
+        )
+        for snapshot in snapshots:
+            for option_quote in snapshot.quotes:
+                instrument = option_quote.instrument
+                instrument_refs_by_token[option_quote.instrument_token] = (
+                    f"NFO:{instrument.underlying}:OPT:{instrument.expiry.isoformat()}:"
+                    f"{format(instrument.strike, '.8g')}:{instrument.option_type.value}:"
+                    f"{option_quote.instrument_token}"
+                )
+        if set(instrument_refs_by_token) != set(tokens) or len(instrument_refs_by_token) != len(tokens):
+            raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_IDENTITY_COVERAGE_MISMATCH")
+        if capture_intake_worker is not None:
+            capture_intake_worker.set_instrument_manifest(instrument_refs_by_token)
+        print(
+            "Kite live subscription coverage:",
+            {
+                "canonical_spot_instruments": len(spot_tokens),
+                "future_instruments": len(future_tokens),
+                "future_symbols": sorted(futures_by_symbol),
+                "future_capability_unsupported": futures_unsupported,
+                "option_quote_instruments": len(option_tokens),
+                "total_unique_tokens": len(tokens),
+            },
+        )
         state: dict[int, dict[str, Any]] = {}
         lock = threading.Lock()
         connected = threading.Event()
@@ -1001,6 +1091,7 @@ def main() -> int:
                 capture_intake_worker,
                 ticks,
                 received_at=received_at,
+                instrument_refs_by_token=instrument_refs_by_token,
             )
             with lock:
                 for raw_tick in ticks:
@@ -1009,12 +1100,15 @@ def main() -> int:
                     normalized_quote = quote.model_dump(mode="json")
                     state[token] = normalized_quote
                     if decision_event_publisher is not None:
-                        decision_event_payload = {
-                            **normalized_quote,
-                            "event_kind": "spot" if token == spot_token else "option",
-                            "underlying": provider.underlying,
-                        }
-                        decision_events.append((token, decision_event_payload))
+                        decision_event_payload = _decision_event_payload(
+                            token,
+                            normalized_quote,
+                            primary_spot_token=spot_token,
+                            option_tokens=option_tokens,
+                            underlying=provider.underlying,
+                        )
+                        if decision_event_payload is not None:
+                            decision_events.append((token, decision_event_payload))
                     if token == spot_token:
                         completed_spot_candles.extend(
                             aggregator.update(

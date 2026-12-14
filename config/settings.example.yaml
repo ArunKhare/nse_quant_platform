@@ -68,17 +68,18 @@ market_data:
     websocket_connect_timeout_seconds: 30
     websocket_reconnect_max_tries: 50
     websocket_reconnect_max_delay_seconds: 60
+    candle_intervals:
+      1m:
+        kite_interval: minute
+      day:
+        kite_interval: day
   reference:
     rbi_http_timeout_seconds: 20
     nse_http_timeout_seconds: 20
     kite_forward_max_quote_age_seconds: 300
   default_symbol: NIFTY
   index_symbols: [NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY]
-  candle_intervals:
-    1m:
-      kite_interval: minute
-    day:
-      kite_interval: day
+
 
 research:
   enforce_feature_availability: true

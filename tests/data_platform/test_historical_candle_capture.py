@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from nse_quant.data_platform.capture_health import inspect_capture
 from nse_quant.data_platform.historical_candle_capture import (
     PAYLOAD_FORMAT,
     _capture_config_hash,
@@ -79,6 +80,24 @@ def test_capture_provider_candles_writes_audited_historical_session(tmp_path: Pa
     assert record["origin_kind"] == "historical_import"
     assert record["payload_format"] == PAYLOAD_FORMAT
     assert record["instrument_ref"] == "NSE:NIFTY:256265:1m"
+
+
+def test_historical_capture_health_uses_historical_source_contract(tmp_path: Path):
+    result = capture_provider_candles(
+        journal_root=tmp_path / "journals",
+        session_id="historical-health-session-1",
+        candles=[_candle()],
+        symbol="NIFTY",
+        instrument_token=256265,
+        actor_id="kite_stream",
+        code_revision="test-revision",
+    )
+    assert result["status"] == "CLOSED"
+    report = inspect_capture(tmp_path / "journals" / "historical-health-session-1")
+    assert report.status == "CLOSED_VERIFIED"
+    assert report.audit_state == "SUCCEEDED"
+    assert report.automatic_ingestion_allowed
+    assert report.segments[0].complete_records == 1
 
 
 def test_encode_preserves_provider_daily_candle_identity_and_ist_timestamp():

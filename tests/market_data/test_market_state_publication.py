@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -141,3 +142,38 @@ def test_medallion_bronze_receipt_is_preserved_as_observational_metadata(tmp_pat
     )
     assert latest["medallion"] == source["medallion"]
     assert published.exists()
+
+
+
+def test_reader_retries_transient_pointer_read_contention(tmp_path, monkeypatch) -> None:
+    publish_market_state_snapshot(tmp_path, payload(), published_at=AT)
+    original_read_text = Path.read_text
+    failures_remaining = 2
+
+    def transient_pointer_lock(path: Path, *args, **kwargs):
+        nonlocal failures_remaining
+        if path.name == "latest.json" and failures_remaining == 2:
+            failures_remaining -= 1
+            raise PermissionError("temporary pointer read contention")
+        if path.name == "latest.json" and failures_remaining == 1:
+            failures_remaining -= 1
+            return "{"
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", transient_pointer_lock)
+
+    latest = read_latest_market_state_snapshot(
+        tmp_path,
+        max_age_seconds=30,
+        now=AT + timedelta(seconds=1),
+    )
+
+    assert latest["complete"] is True
+    assert failures_remaining == 0
+
+
+def test_reader_keeps_failing_closed_for_persistently_invalid_pointer(tmp_path) -> None:
+    (tmp_path / "latest.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(MarketStateSnapshotError, match="latest_snapshot_pointer_invalid"):
+        read_latest_market_state_snapshot(tmp_path, max_age_seconds=30, now=AT)

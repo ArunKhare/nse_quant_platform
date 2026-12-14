@@ -28,12 +28,16 @@ class InstrumentResolutionError(ValueError):
     """Raised when an underlying cannot be resolved to a Kite instrument."""
 
 
+class NoListedFutureError(InstrumentResolutionError):
+    """Raised when a canonical underlying has no unexpired listed future."""
+
+
 class KiteMarketDataProvider:
     def __init__(self, kite: Any, underlying: str | None = None):
         self.settings = get_settings()
         self._provider_id = "kite"
         market_data_settings = getattr(self.settings, "market_data", None)
-        configured_intervals = getattr(market_data_settings, "candle_intervals", {})
+        configured_intervals = getattr(getattr(market_data_settings, "kite", None), "candle_intervals", {})
         acquisition_settings = getattr(market_data_settings, "acquisition", None)
         kite_acquisition_settings = getattr(market_data_settings, "kite", None)
         # Production Settings always supplies these governed sections. Keep the
@@ -86,10 +90,10 @@ class KiteMarketDataProvider:
 
     def _resolve_index_token(self, symbol: str) -> int:
         market_data = self.settings.market_data
-        override = market_data.index_instrument_tokens.get(symbol)
+        override = market_data.kite.instruments.index_instrument_tokens.get(symbol)
         if override:
             return int(override)
-        index_tradingsymbol = market_data.index_instrument_symbols.get(symbol)
+        index_tradingsymbol = market_data.kite.instruments.index_instrument_symbols.get(symbol)
         if not index_tradingsymbol:
             raise InstrumentResolutionError(f"No Kite index tradingsymbol configured for underlying {symbol!r}")
         matches = [
@@ -106,17 +110,185 @@ class KiteMarketDataProvider:
         return int(matches[0]["instrument_token"])
 
     def _resolve_equity_token(self, symbol: str) -> int:
+        market_data = self.settings.market_data
+        if symbol not in set(market_data.equity):
+            raise InstrumentResolutionError(f"Equity {symbol!r} is not in the configured canonical market universe")
+        provider_symbol = market_data.kite.instruments.equity_instrument_symbols.get(symbol)
+        if not provider_symbol:
+            raise InstrumentResolutionError(f"No Kite equity trading-symbol mapping configured for {symbol!r}")
         matches = [
             row
             for row in self._load_nse_instruments()
             if row.get("exchange") == "NSE"
             and row.get("instrument_type") == "EQ"
             and row.get("segment") != "INDICES"
-            and row.get("tradingsymbol") == symbol
+            and row.get("tradingsymbol") == provider_symbol
         ]
         if len(matches) != 1:
-            raise InstrumentResolutionError(f"Expected one NSE EQ instrument for {symbol!r}, found {len(matches)}")
+            raise InstrumentResolutionError(
+                f"Expected one NSE EQ instrument for {symbol!r} ({provider_symbol!r}), found {len(matches)}"
+            )
         return int(matches[0]["instrument_token"])
+
+    def resolve_nearest_future_token(self, symbol: str, *, as_of: date | None = None) -> int:
+        """Resolve the nearest listed NFO future for one canonical underlying."""
+        market_data = self.settings.market_data
+        if symbol not in set(market_data.index_symbols) | set(market_data.equity):
+            raise InstrumentResolutionError(
+                f"Underlying {symbol!r} is not in the configured canonical market universe"
+            )
+        provider_name = (
+            symbol
+            if symbol in set(market_data.index_symbols)
+            else market_data.kite.instruments.equity_instrument_symbols.get(symbol)
+        )
+        if not provider_name:
+            raise InstrumentResolutionError(f"No Kite NFO underlying mapping configured for {symbol!r}")
+        current_date = as_of or datetime.now(IST).date()
+        candidates: list[tuple[date, int]] = []
+        for row in self._load_nfo_instruments():
+            if row.get("instrument_type") != "FUT" or row.get("name") != provider_name:
+                continue
+            raw_expiry = row.get("expiry")
+            if isinstance(raw_expiry, datetime):
+                expiry = raw_expiry.date()
+            elif isinstance(raw_expiry, date):
+                expiry = raw_expiry
+            elif isinstance(raw_expiry, str):
+                try:
+                    expiry = date.fromisoformat(raw_expiry[:10])
+                except ValueError as exc:
+                    raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}") from exc
+            else:
+                raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}")
+            if expiry < current_date:
+                continue
+            token = row.get("instrument_token")
+            if isinstance(token, bool) or not isinstance(token, int) or token <= 0:
+                raise InstrumentResolutionError(f"Invalid Kite futures token for {symbol!r}")
+            candidates.append((expiry, token))
+        if not candidates:
+            raise NoListedFutureError(f"No unexpired Kite future listed for {symbol!r}")
+        nearest_expiry = min(expiry for expiry, _ in candidates)
+        nearest = [token for expiry, token in candidates if expiry == nearest_expiry]
+        if len(nearest) != 1:
+            raise InstrumentResolutionError(
+                f"Expected one nearest Kite future for {symbol!r} expiring {nearest_expiry}, found {len(nearest)}"
+            )
+        return nearest[0]
+
+    def resolve_future_instrument_ref(self, symbol: str, token: int) -> str:
+        """Resolve a provider token to its canonical underlying, expiry and contract identity."""
+        market_data = self.settings.market_data
+        if symbol not in set(market_data.index_symbols) | set(market_data.equity):
+            raise InstrumentResolutionError(
+                f"Underlying {symbol!r} is not in the configured canonical market universe"
+            )
+        provider_name = (
+            symbol
+            if symbol in set(market_data.index_symbols)
+            else market_data.kite.instruments.equity_instrument_symbols.get(symbol)
+        )
+        if not provider_name or type(token) is not int or token <= 0:
+            raise InstrumentResolutionError(f"Invalid Kite futures identity for {symbol!r}")
+        matches = [
+            row
+            for row in self._load_nfo_instruments()
+            if row.get("instrument_type") == "FUT"
+            and row.get("name") == provider_name
+            and row.get("instrument_token") == token
+        ]
+        if len(matches) != 1:
+            raise InstrumentResolutionError(
+                f"Expected one Kite futures identity for {symbol!r}/{token}, found {len(matches)}"
+            )
+        raw_expiry = matches[0].get("expiry")
+        if isinstance(raw_expiry, datetime):
+            expiry = raw_expiry.date()
+        elif isinstance(raw_expiry, date):
+            expiry = raw_expiry
+        elif isinstance(raw_expiry, str):
+            try:
+                expiry = date.fromisoformat(raw_expiry[:10])
+            except ValueError as exc:
+                raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}") from exc
+        else:
+            raise InstrumentResolutionError(f"Invalid Kite futures expiry for {symbol!r}")
+        return f"NFO:{symbol}:FUT:{expiry.isoformat()}:{token}"
+
+    def resolve_configured_futures(
+        self,
+        *,
+        as_of: date | None = None,
+    ) -> tuple[dict[str, int], dict[str, str], dict[str, str]]:
+        """Resolve nearest listed futures for the canonical universe.
+
+        Returns resolved tokens, explicit no-listed-future capability outcomes,
+        and unexpected resolution failures separately. A missing listed contract
+        is not silently dropped; malformed mappings, invalid tokens and other
+        resolution defects remain failures.
+        """
+        market_data = self.settings.market_data
+        symbols = (*market_data.index_symbols, *market_data.equity)
+        resolved: dict[str, int] = {}
+        unsupported: dict[str, str] = {}
+        failures: dict[str, str] = {}
+        token_owners: dict[int, str] = {}
+        for symbol in symbols:
+            try:
+                token = self.resolve_nearest_future_token(symbol, as_of=as_of)
+            except NoListedFutureError:
+                unsupported[symbol] = "NO_LISTED_UNEXPIRED_FUTURE"
+                continue
+            except InstrumentResolutionError as exc:
+                failures[symbol] = str(exc)
+                continue
+            previous = token_owners.get(token)
+            if previous is not None and previous != symbol:
+                reason = f"Kite futures token collision: {previous!r} and {symbol!r} both resolve to {token}"
+                failures[symbol] = reason
+                failures[previous] = reason
+                resolved.pop(previous, None)
+                continue
+            token_owners[token] = symbol
+            resolved[symbol] = token
+        return resolved, unsupported, failures
+
+    def validate_configured_universe_mappings(self) -> None:
+        """Validate Kite mapping coverage without imposing Kite requirements on canonical settings."""
+        market_data = self.settings.market_data
+        mappings = market_data.kite.instruments
+        if set(mappings.index_instrument_symbols) != set(market_data.index_symbols):
+            raise InstrumentResolutionError(
+                "Kite index instrument mappings must cover the configured canonical index universe exactly"
+            )
+        if set(mappings.equity_instrument_symbols) != set(market_data.equity):
+            raise InstrumentResolutionError(
+                "Kite equity instrument mappings must cover the configured canonical equity universe exactly"
+            )
+        if not set(mappings.spot_quote_keys).issubset(market_data.index_symbols):
+            raise InstrumentResolutionError(
+                "Kite spot quote-key mappings contain symbols outside the canonical index universe"
+            )
+
+    def resolve_configured_universe(self) -> dict[str, int]:
+        """Resolve every configured canonical instrument and reject token collisions."""
+        self.validate_configured_universe_mappings()
+        market_data = self.settings.market_data
+        resolved: dict[str, int] = {}
+        token_owners: dict[int, str] = {}
+        for symbol in (*market_data.index_symbols, *market_data.equity):
+            token = self.resolve_spot_instrument_token(symbol)
+            if token <= 0:
+                raise InstrumentResolutionError(f"Invalid Kite instrument token for {symbol!r}")
+            previous = token_owners.get(token)
+            if previous is not None and previous != symbol:
+                raise InstrumentResolutionError(
+                    f"Kite instrument token collision: {previous!r} and {symbol!r} both resolve to {token}"
+                )
+            token_owners[token] = symbol
+            resolved[symbol] = token
+        return resolved
 
     def resolve_spot_instrument_token(self, symbol: str) -> int:
         """Resolve an underlying to its NSE spot instrument token."""
@@ -137,7 +309,7 @@ class KiteMarketDataProvider:
         if self._index_instruments is None:
             self.refresh_index_instruments()
         assert self._index_instruments is not None
-        index_symbol = self.settings.market_data.index_instrument_symbols.get(symbol)
+        index_symbol = self.settings.market_data.kite.instruments.index_instrument_symbols.get(symbol)
         if index_symbol is None:
             raise ValueError(f"No index instrument mapping for {symbol}")
         matches = [
@@ -158,12 +330,18 @@ class KiteMarketDataProvider:
         return float(quote["last_price"])
 
     def get_spot_key(self, symbol: str) -> str:
-        configured = self.settings.market_data.spot_quote_keys.get(symbol)
+        market_data = self.settings.market_data
+        configured = market_data.kite.instruments.spot_quote_keys.get(symbol)
         if configured:
             return configured
         if self._is_index(symbol):
-            raise ValueError(f"No spot_quote_keys mapping configured for index {symbol!r}")
-        return f"NSE:{symbol}"
+            raise InstrumentResolutionError(f"No Kite spot quote-key mapping configured for index {symbol!r}")
+        if symbol not in set(market_data.equity):
+            raise InstrumentResolutionError(f"Equity {symbol!r} is not in the configured canonical market universe")
+        provider_symbol = market_data.kite.instruments.equity_instrument_symbols.get(symbol)
+        if not provider_symbol:
+            raise InstrumentResolutionError(f"No Kite equity trading-symbol mapping configured for {symbol!r}")
+        return f"NSE:{provider_symbol}"
 
     def get_chain_snapshot(self, expiry: date | None = None):
         raw_instruments = self._load_nfo_instruments()
@@ -326,7 +504,7 @@ class KiteMarketDataProvider:
 
     def _resolve_kite_interval(self, interval: str) -> str:
         try:
-            return self.settings.market_data.candle_intervals[interval].kite_interval
+            return self.settings.market_data.kite.candle_intervals[interval].kite_interval
         except KeyError as exc:
             raise ValueError(f"Unsupported candle interval: {interval!r}") from exc
 

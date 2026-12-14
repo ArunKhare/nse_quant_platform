@@ -273,6 +273,7 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
     assert worker.submit_tick(
         {"instrument_token": 123, "last_price": 245.5, "exchange_timestamp": received_at},
         received_at=received_at,
+        instrument_ref="NSE:RELIANCE:SPOT:123",
     )
     assert worker.submit_tick(
         {"instrument_token": 456, "last_price": 12.25},
@@ -292,10 +293,54 @@ def test_async_intake_worker_persists_decoded_ticks_and_reports_durability(tmp_p
     ]
     assert all(item["payload_format"] == "kite_decoded_tick_json@1" for item in events)
     assert events[0]["exchange_ts"] == received_at.isoformat()
-    assert events[0]["instrument_ref"] == "123"
+    assert events[0]["instrument_ref"] == "NSE:RELIANCE:SPOT:123"
     decoded = [json.loads(base64.b64decode(item["payload_base64"])) for item in events]
     assert decoded[0]["instrument_token"] == 123
     assert decoded[0]["exchange_timestamp"] == received_at.isoformat()
+
+
+def test_subscription_manifest_is_pinned_and_verified_with_decoded_ticks(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(journal_store, audit_job_id="capture-job")
+    manifest_hash = worker.set_instrument_manifest(
+        {123: "NSE:RELIANCE:SPOT:123", 456: "NFO:NIFTY:FUT:2026-12-31:456"}
+    )
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_tick(
+        {"instrument_token": 123, "last_price": 245.5},
+        received_at=received_at,
+        instrument_ref="NSE:RELIANCE:SPOT:123",
+    )
+    assert worker.close(clean=True)
+    final = json.loads((journal_store.directory / "session_final.json").read_text())
+    assert final["instrument_manifest_sha256"] == manifest_hash
+    segments = module.verify_sealed_session(journal_store.directory)
+    assert len(segments) == 1
+
+
+def test_subscription_manifest_mismatch_fails_sealed_session_verification(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(journal_store, audit_job_id="capture-job")
+    worker.set_instrument_manifest({123: "NSE:RELIANCE:SPOT:123"})
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_tick(
+        {"instrument_token": 123, "last_price": 245.5},
+        received_at=received_at,
+        instrument_ref="NSE:TCS:SPOT:123",
+    )
+    assert worker.close(clean=True)
+    with pytest.raises(module.CaptureFailure, match="pinned instrument manifest"):
+        module.verify_sealed_session(journal_store.directory)
+
+
+def test_subscription_manifest_must_be_pinned_before_tick_intake(tmp_path):
+    journal_store = journal(tmp_path)
+    worker = module.RawFrameJournalWorker(journal_store, audit_job_id="capture-job")
+    received_at = datetime(2026, 10, 30, 10, 0, tzinfo=UTC)
+    assert worker.submit_tick({"instrument_token": 123}, received_at=received_at)
+    with pytest.raises(module.CaptureFailure, match="before tick intake"):
+        worker.set_instrument_manifest({123: "NSE:RELIANCE:SPOT:123"})
+    assert worker.close(clean=True)
 
 
 def test_async_intake_worker_queue_overflow_is_explicit_and_not_clean(tmp_path, monkeypatch):
@@ -490,10 +535,11 @@ def test_async_intake_submission_does_not_serialize_on_callback_thread(tmp_path,
         cls: type[module.RawFrameJournalWorker],
         tick: dict[str, Any],
         received_at: datetime,
+        instrument_ref: str | None = None,
     ) -> tuple[bytes, datetime, str, datetime | None, str | None, str | None]:
         encoding_started.set()
         assert release_encoding.wait(timeout=2)
-        return original_encode(tick, received_at)
+        return original_encode(tick, received_at, instrument_ref)
 
     monkeypatch.setattr(
         module.RawFrameJournalWorker,

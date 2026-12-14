@@ -138,3 +138,102 @@ def test_multi_expiry_provider_batch_reaches_forward_validation(monkeypatch) -> 
             calendar_reference_id="calendar-fixture-v1",
             as_of=Clock.now(UTC),
         )
+
+
+def _make_futures_provider(monkeypatch, rows):
+    from contextlib import nullcontext
+
+    market_data = SimpleNamespace(
+        index_symbols=("NIFTY", "BANKNIFTY"),
+        equity=("RELIANCE",),
+        kite=SimpleNamespace(
+            candle_intervals={},
+            historical_request_min_interval_seconds=0.34,
+            instruments=SimpleNamespace(equity_instrument_symbols={"RELIANCE": "RELIANCE"}),
+        ),
+        acquisition=SimpleNamespace(max_in_flight_requests=1),
+    )
+    settings = SimpleNamespace(
+        market_data=market_data,
+        universe=SimpleNamespace(underlying="NIFTY"),
+    )
+    monkeypatch.setattr(module, "get_settings", lambda: settings)
+    monkeypatch.setattr(module, "get_shared_provider_request_limiter", lambda _limit: nullcontext())
+    monkeypatch.setattr(module, "get_shared_kite_historical_request_pacer", lambda _interval: nullcontext())
+    provider = module.KiteMarketDataProvider(Mock())
+    provider._instruments = rows
+    return provider
+
+
+def test_configured_futures_resolve_nearest_expiry_and_classify_unsupported(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-01-29", "instrument_token": 10},
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-02-26", "instrument_token": 11},
+        {"name": "BANKNIFTY", "instrument_type": "FUT", "expiry": "2026-02-05", "instrument_token": 20},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    resolved, unsupported, failures = provider.resolve_configured_futures(as_of=date(2026, 1, 2))
+
+    assert resolved == {"NIFTY": 10, "BANKNIFTY": 20}
+    assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
+    assert failures == {}
+    with pytest.raises(module.NoListedFutureError):
+        provider.resolve_nearest_future_token("RELIANCE", as_of=date(2026, 1, 2))
+
+
+def test_resolve_future_instrument_ref_pins_canonical_symbol_expiry_and_token(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-01-29", "instrument_token": 10},
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-02-26", "instrument_token": 11},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    assert provider.resolve_future_instrument_ref("NIFTY", 10) == "NFO:NIFTY:FUT:2026-01-29:10"
+    with pytest.raises(module.InstrumentResolutionError, match="Expected one Kite futures identity"):
+        provider.resolve_future_instrument_ref("NIFTY", 999)
+
+
+def test_configured_futures_reject_invalid_tokens_and_report_resolution_failures(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-01-29", "instrument_token": True},
+        {"name": "BANKNIFTY", "instrument_type": "FUT", "expiry": "2026-02-05", "instrument_token": 20},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    resolved, unsupported, failures = provider.resolve_configured_futures(as_of=date(2026, 1, 2))
+
+    assert resolved == {"BANKNIFTY": 20}
+    assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
+    assert "NIFTY" in failures
+    assert "Invalid Kite futures token" in failures["NIFTY"]
+
+
+def test_configured_futures_reject_cross_symbol_token_collisions(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "2026-01-29", "instrument_token": 20},
+        {"name": "BANKNIFTY", "instrument_type": "FUT", "expiry": "2026-02-05", "instrument_token": 20},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    resolved, unsupported, failures = provider.resolve_configured_futures(as_of=date(2026, 1, 2))
+
+    assert resolved == {}
+    assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
+    assert set(failures) == {"NIFTY", "BANKNIFTY"}
+    assert all("token collision" in reason for reason in failures.values())
+
+
+def test_configured_futures_fail_closed_on_malformed_expiry(monkeypatch) -> None:
+    rows = [
+        {"name": "NIFTY", "instrument_type": "FUT", "expiry": "not-a-date", "instrument_token": 10},
+        {"name": "BANKNIFTY", "instrument_type": "FUT", "expiry": "2026-02-05", "instrument_token": 20},
+    ]
+    provider = _make_futures_provider(monkeypatch, rows)
+
+    resolved, unsupported, failures = provider.resolve_configured_futures(as_of=date(2026, 1, 2))
+
+    assert resolved == {"BANKNIFTY": 20}
+    assert unsupported == {"RELIANCE": "NO_LISTED_UNEXPIRED_FUTURE"}
+    assert "NIFTY" in failures
+    assert "Invalid Kite futures expiry" in failures["NIFTY"]

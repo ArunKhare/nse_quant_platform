@@ -392,7 +392,34 @@ class NotifierSettings(StrictSettingsModel):
 
 
 class CandleIntervalSettings(StrictSettingsModel):
+    """One canonical interval mapped to the Kite adapter's native interval."""
+
     kite_interval: str
+
+
+class KiteInstrumentMappingSettings(StrictSettingsModel):
+    """Kite-native instrument identifiers, isolated from the canonical universe."""
+
+    index_instrument_symbols: dict[str, str] = Field(default_factory=lambda: {
+        "NIFTY": "NIFTY 50", "BANKNIFTY": "NIFTY BANK",
+        "FINNIFTY": "FINNIFTY", "MIDCPNIFTY": "MIDCPNIFTY",
+    })
+    equity_instrument_symbols: dict[str, str] = Field(default_factory=dict)
+    spot_quote_keys: dict[str, str] = Field(default_factory=lambda: {
+        "NIFTY": "NSE:NIFTY 50", "BANKNIFTY": "NSE:NIFTY BANK",
+        "FINNIFTY": "FINNIFTY", "MIDCPNIFTY": "MIDCPNIFTY",
+    })
+    index_instrument_tokens: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("index_instrument_symbols", "equity_instrument_symbols", "spot_quote_keys")
+    @classmethod
+    def validate_symbol_mappings(cls, values: dict[str, str]) -> dict[str, str]:
+        if any(
+            not key or key != key.strip() or key != key.upper() or not value or value != value.strip()
+            for key, value in values.items()
+        ):
+            raise ValueError("market_data.kite.instruments mappings require canonical keys and non-empty values")
+        return values
 
 
 class ProviderAcquisitionSettings(StrictSettingsModel):
@@ -411,8 +438,13 @@ class ProviderAcquisitionSettings(StrictSettingsModel):
 
 
 class KiteAcquisitionSettings(StrictSettingsModel):
-    """Kite REST acquisition controls; provider-specific and never decision authority."""
+    """Kite adapter controls; provider-specific and never decision authority."""
 
+    instruments: KiteInstrumentMappingSettings = Field(default_factory=KiteInstrumentMappingSettings)
+    candle_intervals: dict[str, CandleIntervalSettings] = Field(default_factory=lambda: {
+        "1m": CandleIntervalSettings(kite_interval="minute"),
+        "day": CandleIntervalSettings(kite_interval="day"),
+    })
     historical_request_min_interval_seconds: float = Field(default=0.34, ge=0.0, le=60.0, allow_inf_nan=False)
     historical_1m_chunk_days: int = Field(default=60, ge=1, le=60, strict=True)
     historical_day_chunk_days: int = Field(default=2000, ge=1, le=2000, strict=True)
@@ -453,6 +485,22 @@ class KiteAcquisitionSettings(StrictSettingsModel):
         if type(value) is not int:
             raise ValueError("kite acquisition integer settings must be integers")
         return value
+
+    @model_validator(mode="after")
+    def validate_canonical_candle_inputs(self) -> Self:
+        required = {"1m", "day"}
+        configured = set(self.candle_intervals)
+        if configured != required:
+            missing = sorted(required - configured)
+            unsupported = sorted(configured - required)
+            details = []
+            if missing:
+                details.append(f"missing canonical inputs: {', '.join(missing)}")
+            if unsupported:
+                details.append(f"provider intervals must not include derived intervals: {', '.join(unsupported)}")
+            message = "market_data.kite.candle_intervals must contain exactly 1m and day"
+            raise ValueError(f"{message} ({'; '.join(details)})")
+        return self
 
 
 class HistoricalAcquisitionSettings(StrictSettingsModel):
@@ -500,64 +548,38 @@ class ReferenceProviderAcquisitionSettings(StrictSettingsModel):
 
 
 class MarketDataSettings(StrictSettingsModel):
+    """Canonical market universe and shared policy; provider-native IDs stay in adapters."""
+
     acquisition: ProviderAcquisitionSettings = Field(default_factory=ProviderAcquisitionSettings)
     historical: HistoricalAcquisitionSettings = Field(default_factory=HistoricalAcquisitionSettings)
     india_vix: IndiaVixInputSettings = Field(default_factory=IndiaVixInputSettings)
     kite: KiteAcquisitionSettings = Field(default_factory=KiteAcquisitionSettings)
     reference: ReferenceProviderAcquisitionSettings = Field(default_factory=ReferenceProviderAcquisitionSettings)
     default_symbol: str = "NIFTY"
+    index_symbols: list[str] = Field(default_factory=lambda: ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"])
+    equity: list[str] = Field(default_factory=list)
 
-    index_symbols: list[str] = Field(
-        default_factory=lambda: [
-            "NIFTY",
-            "BANKNIFTY",
-            "FINNIFTY",
-            "MIDCPNIFTY",
-        ]
-    )
-
-    spot_quote_keys: dict[str, str] = Field(
-        default_factory=lambda: {
-            "NIFTY": "NSE:NIFTY 50",
-            "BANKNIFTY": "NSE:NIFTY BANK",
-            "FINNIFTY": "NSE:FINNIFTY",
-            "MIDCPNIFTY": "NSE:MIDCPNIFTY",
-        }
-    )
-
-    index_instrument_symbols: dict[str, str] = Field(
-        default_factory=lambda: {
-            "NIFTY": "NIFTY 50",
-            "BANKNIFTY": "NIFTY BANK",
-            "FINNIFTY": "FINNIFTY",
-            "MIDCPNIFTY": "MIDCPNIFTY",
-        }
-    )
-
-    index_instrument_tokens: dict[str, int] = Field(default_factory=dict)
-
-    # Provider-captured canonical candle inputs only. Higher intraday intervals
-    # are derived from 1m by the shared, versioned resampler.
-    candle_intervals: dict[str, CandleIntervalSettings] = Field(
-        default_factory=lambda: {
-            "1m": CandleIntervalSettings(kite_interval="minute"),
-            "day": CandleIntervalSettings(kite_interval="day"),
-        }
-    )
+    @field_validator("index_symbols", "equity")
+    @classmethod
+    def validate_market_universe_symbols(cls, values: list[str]) -> list[str]:
+        if (
+            any(
+                not value or value != value.strip() or value != value.upper()
+                or any(character.isspace() for character in value)
+                for value in values
+            )
+            or len(values) != len(set(values))
+        ):
+            raise ValueError("market_data universe symbols must be unique uppercase canonical symbols")
+        return values
 
     @model_validator(mode="after")
-    def validate_canonical_candle_inputs(self) -> Self:
-        required = {"1m", "day"}
-        configured = set(self.candle_intervals)
-        if configured != required:
-            missing = sorted(required - configured)
-            unsupported = sorted(configured - required)
-            details = []
-            if missing:
-                details.append(f"missing canonical inputs: {', '.join(missing)}")
-            if unsupported:
-                details.append(f"provider intervals must not include derived intervals: {', '.join(unsupported)}")
-            raise ValueError("candle_intervals must contain exactly 1m and day (" + "; ".join(details) + ")")
+    def validate_canonical_universe(self) -> Self:
+        overlap = set(self.index_symbols) & set(self.equity)
+        if overlap:
+            raise ValueError(f"market_data index and equity universes must not overlap: {sorted(overlap)}")
+        if self.default_symbol not in set(self.index_symbols) | set(self.equity):
+            raise ValueError("market_data.default_symbol must belong to the configured index or equity universe")
         return self
 
 
@@ -1394,19 +1416,6 @@ class Settings(BaseSettings):
 
         if self.risk.max_lots_per_order < 1:
             raise ValueError("max_lots_per_order must be >=1")
-
-        return self
-
-    @model_validator(mode="after")
-    def validate_candle_intervals(self) -> Self:
-        if not self.market_data.candle_intervals:
-            raise ValueError("market_data.candle_intervals must not be empty")
-
-        for interval, config in self.market_data.candle_intervals.items():
-            if not interval:
-                raise ValueError("Candle interval keys must be non-empty")
-            if not config.kite_interval:
-                raise ValueError(f"kite_interval must be configured for interval {interval!r}")
 
         return self
 

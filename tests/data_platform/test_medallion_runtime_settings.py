@@ -35,7 +35,7 @@ def test_runtime_accessors_use_medallion_settings():
     assert governance_retention_days() == 365
     assert execution_mode() == "paper"
     assert live_execution_enabled() is False
-    assert expansion_underlyings() == ["NIFTY", "BANKNIFTY"]
+    assert expansion_underlyings() == ["NIFTY"]
 
 
 @pytest.mark.parametrize(

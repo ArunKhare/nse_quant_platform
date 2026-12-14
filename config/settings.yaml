@@ -116,6 +116,63 @@ market_data:
     websocket_connect_timeout_seconds: 30
     websocket_reconnect_max_tries: 50
     websocket_reconnect_max_delay_seconds: 60
+    instruments:
+      index_instrument_symbols:
+        NIFTY: "NIFTY 50"
+        BANKNIFTY: "NIFTY BANK"
+        NIFTY100: "NIFTY 100"
+        FINNIFTY: "NIFTY FIN SERVICE"
+        MIDCPNIFTY: "NIFTY MID SELECT"
+        NIFTYMIDCAP: "NIFTY MIDCAP 100"
+        NIFTYSMLCAP: "NIFTY SMLCAP 100"
+        NIFTYAUTO: "NIFTY AUTO"
+        NIFTYMETAL: "NIFTY METAL"
+        NIFTYGSEC10YRCLN: "NIFTY GS 10YR CLN"
+        NIFTYGSEC4TO8YR: "NIFTY GS 4 8YR"
+        NIFTYGSEC15YR: "NIFTY GS 15YRPLUS"
+        NIFTYGSCOMPOSITE: "NIFTY GS COMPSITE"
+        NIFTYOILANDGAS: "NIFTY OIL AND GAS"
+        NIFTYREALTY: "NIFTY REALTY"
+      equity_instrument_symbols:
+        # Provider tradingsymbols; keep keys aligned with market_data.equity.
+        ETERNAL: "ETERNAL"
+        BDL: "BDL"
+        BEL: "BEL"
+        ICICIBANK: "ICICIBANK"
+        HDFCBANK: "HDFCBANK"
+        SBIN: "SBIN"
+        BAJFINANCE: "BAJFINANCE"
+        LT: "LT"
+        TITAN: "TITAN"
+        SWIGGY: "SWIGGY"
+        SUNPHARMA: "SUNPHARMA"
+        DRREDDY: "DRREDDY"
+        DIVISLAB: "DIVISLAB"
+        ALKEM: "ALKEM"
+        GRSE: "GRSE"
+        ENGINERSIN: "ENGINERSIN"
+        ENRIN: "ENRIN"
+        ACMESOLAR: "ACMESOLAR"
+        SUDARSCHEM: "SUDARSCHEM"
+        CEATLTD: "CEATLTD"
+        ITCHOTELS: "ITCHOTELS"
+        ADANIENT: "ADANIENT"
+        ADANIPORTS: "ADANIPORTS"
+        BSE: "BSE"
+        ANGELONE: "ANGELONE"
+        RECLTD: "RECLTD"
+        PFC: "PFC"
+        VEDL: "VEDL"
+        HINDCOPPER: "HINDCOPPER"
+        MAZDOCK: "MAZDOCK"
+        RVNL: "RVNL"
+        DIXON: "DIXON"
+        PAYTM: "PAYTM"
+    candle_intervals:
+      1m:
+        kite_interval: minute
+      day:
+        kite_interval: day
   reference:
     rbi_http_timeout_seconds: 20
     nse_http_timeout_seconds: 20
@@ -130,19 +187,58 @@ market_data:
   index_symbols:
     - NIFTY
     - BANKNIFTY
+    - NIFTY100
     - FINNIFTY
     - MIDCPNIFTY
-  index_instrument_symbols:
-    NIFTY: "NIFTY 50"
-    BANKNIFTY: "NIFTY BANK"
-    FINNIFTY: "NIFTY FIN SERVICE"
-    MIDCPNIFTY: "NIFTY MID SELECT"
+    - NIFTYMIDCAP
+    - NIFTYSMLCAP
+    - NIFTYAUTO
+    - NIFTYMETAL
+    - NIFTYGSEC10YRCLN
+    - NIFTYGSEC4TO8YR
+    - NIFTYGSEC15YR
+    - NIFTYGSCOMPOSITE
+    - NIFTYOILANDGAS
+    - NIFTYREALTY
+
   # Only canonical provider inputs. Intraday higher intervals are derived from 1m.
-  candle_intervals:
-    1m:
-      kite_interval: minute
-    day:
-      kite_interval: day
+  equity:
+    # Core requested equities and liquid large caps.
+    - ETERNAL
+    - BDL
+    - BEL
+    - ICICIBANK
+    - HDFCBANK
+    - SBIN
+    - BAJFINANCE
+    - LT
+    - TITAN
+    - SWIGGY
+    - SUNPHARMA
+    - DRREDDY
+    - DIVISLAB
+    - ALKEM
+    - GRSE
+    - ENGINERSIN
+    - ENRIN
+    - ACMESOLAR
+    - SUDARSCHEM
+    - CEATLTD
+    - ITCHOTELS
+    # Additional liquid / high-beta F&O names for market-observation coverage.
+    - ADANIENT
+    - ADANIPORTS
+    - BSE
+    - ANGELONE
+    - RECLTD
+    - PFC
+    - VEDL
+    - HINDCOPPER
+    - MAZDOCK
+    - RVNL
+    - DIXON
+    - PAYTM
+
 
 research:
   event_outcomes:
@@ -255,7 +351,7 @@ evidence:
       opening_range_minutes: 15
     market_context:
       enabled: true
-      symbols: [NIFTY, BANKNIFTY]
+      symbols: [NIFTY, BANKNIFTY, NIFTYMIDCAP, NIFTYSMLCAP]
       max_age_seconds: 86400
     execution_quality:
       enabled: true
@@ -353,13 +449,18 @@ medallion:
     kill_switch_enforced: true
   expansion:
     enabled: true
-    underlyings: [NIFTY, BANKNIFTY]
+    # Initial controlled rollout: NIFTY is the only enabled options/surface
+    # underlying; the configured equity universe is enabled for stock data
+    # expansion, not stock-option strategies.
+    underlyings: [NIFTY]
     stock_options_enabled: false
-    stocks_enabled: false
+    stocks_enabled: true
     spreads_enabled: false
     multi_leg_strategies_enabled: false
   # Explicitly opt in after confirming a valid Kite access token is available.
   native_surface:
+    # Keep native option-surface capture scoped to the validated NIFTY path.
+    # Add BANKNIFTY or stock underlyings only after separate provider/QA acceptance.
     enabled: true
     underlyings: [NIFTY]
     max_forward_quote_age_seconds: 300

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
+import math
 import re
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import islice
 from pathlib import Path
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes, loads
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,7 @@ def _metadata(path: Path) -> tuple[dict[str, object] | None, str | None, str | N
     if len(raw) > 1_048_576:
         return None, None, "UNSAFE_OR_OVERSIZE"
     try:
-        value = json.loads(raw)
+        value = loads(raw)
     except ValueError:
         return None, hashlib.sha256(raw).hexdigest(), "INVALID_JSON"
     if not isinstance(value, dict):
@@ -127,7 +129,9 @@ def _audit(source: Path, wanted_job: str | None) -> tuple[str, str | None]:
             query = (
                 "SELECT j.job_id, e.state FROM medallion_audit.jobs j "
                 "JOIN medallion_audit.job_events e ON j.job_id=e.job_id "
-                "WHERE j.command_name IN ('capture.kite_raw@1', 'capture.kite_decoded_ticks@1')"
+                "WHERE j.command_name IN ("
+                "'capture.kite_raw@1', 'capture.kite_decoded_ticks@1', "
+                "'capture.kite_source_observations@1')"
             )
             params = []
             if wanted_job is not None:
@@ -148,14 +152,16 @@ def _valid_envelope(
     expected_record: int,
     *,
     require_payload_hash: bool = False,
+    expected_source: str = "kite_websocket",
+    expected_origin_kind: str = "live_provider",
 ) -> None:
-    value = json.loads(raw)
+    value = loads(raw)
     if not isinstance(value, dict) or type(value.get("envelope_version")) is not int:
         raise ValueError("Envelope type/version")
     if (
         value["envelope_version"] != 1
-        or value.get("source") != "kite_websocket"
-        or value.get("origin_kind") != "live_provider"
+        or value.get("source") != expected_source
+        or value.get("origin_kind") != expected_origin_kind
     ):
         raise ValueError("Envelope contract")
     if session_id is not None and value.get("capture_session_id") != session_id:
@@ -166,13 +172,6 @@ def _valid_envelope(
     if received.tzinfo is None or received.utcoffset() is None:
         raise ValueError("Naive receipt time")
     payload_format = value.get("payload_format")
-    if payload_format not in {
-        "kite_ws_binary_payload",
-        "kite_ws_text_bytes",
-        "kite_ws_text_reencoded_utf8",
-        "kite_decoded_tick_json@1",
-    }:
-        raise ValueError("Unknown payload representation")
     payload = base64.b64decode(value["payload_base64"], validate=True)
     if len(payload) > 1_048_576:
         raise ValueError("Payload limit")
@@ -182,10 +181,103 @@ def _valid_envelope(
         raise ValueError("Payload checksum missing")
     if declared_payload_hash not in (None, payload_hash):
         raise ValueError("Payload checksum")
-    if payload_format == "kite_decoded_tick_json@1":
-        decoded = json.loads(payload)
-        if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
-            raise ValueError("Decoded tick identity")
+    if expected_source == "kite_websocket":
+        if expected_origin_kind != "live_provider":
+            raise ValueError("Unknown WebSocket payload representation")
+        if payload_format in {
+            "kite_ws_binary_payload",
+            "kite_ws_text_bytes",
+            "kite_ws_text_reencoded_utf8",
+        }:
+            pass
+        elif payload_format == "kite_decoded_tick_json@1":
+            decoded = loads(payload)
+            if not isinstance(decoded, dict) or type(decoded.get("instrument_token")) is not int:
+                raise ValueError("Decoded tick identity")
+            instrument_token = decoded["instrument_token"]
+            instrument_ref = value.get("instrument_ref")
+            if (
+                not isinstance(instrument_ref, str)
+                or not instrument_ref
+                or instrument_ref.split(":")[-1] != str(instrument_token)
+            ):
+                raise ValueError("Decoded tick instrument reference")
+        elif payload_format == "native-option-chain-snapshot@1":
+            from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot
+
+            try:
+                snapshot_document = replay_snapshot(payload, expected_snapshot_id=payload_hash)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Invalid native option-chain snapshot payload") from exc
+            source_label = snapshot_document["source_label"]
+            prefix = "kite_live_option_chain:"
+            if not source_label.startswith(prefix):
+                raise ValueError("Invalid native option-chain source label")
+            identity = source_label[len(prefix) :]
+            run_id, separator, timestamp_and_expiry = identity.partition(":")
+            timestamp_text, expiry_separator, expiry_text = timestamp_and_expiry.rpartition(":")
+            if (
+                not run_id
+                or run_id != run_id.strip()
+                or any(character.isspace() for character in run_id)
+                or not separator
+                or not expiry_separator
+            ):
+                raise ValueError("Invalid native option-chain source label")
+            try:
+                source_timestamp = datetime.fromisoformat(timestamp_text)
+                source_expiry = date.fromisoformat(expiry_text)
+                snapshot_timestamp = datetime.fromisoformat(snapshot_document["snapshot"]["ts"])
+                snapshot_expiry = date.fromisoformat(snapshot_document["snapshot"]["expiry"])
+            except (TypeError, ValueError, KeyError) as exc:
+                raise ValueError("Invalid native option-chain source label") from exc
+            if (
+                source_timestamp.tzinfo is None
+                or source_timestamp.utcoffset() is None
+                or source_timestamp != snapshot_timestamp
+                or source_expiry != snapshot_expiry
+                or (
+                    value.get("instrument_ref") is not None
+                    and value.get("instrument_ref")
+                    != f"{snapshot_document['snapshot']['underlying']}:{snapshot_expiry.isoformat()}"
+                )
+            ):
+                raise ValueError("Native option-chain source identity mismatch")
+        else:
+            raise ValueError("Unknown WebSocket payload representation")
+    elif expected_source == "kite_rest_historical":
+        if expected_origin_kind != "historical_import" or payload_format != "kite_historical_candle_json@1":
+            raise ValueError("Unknown historical candle payload representation")
+        decoded = loads(payload)
+        if not isinstance(decoded, dict):
+            raise ValueError("Historical candle payload type")
+        symbol = decoded.get("symbol")
+        token = decoded.get("instrument_token")
+        interval = decoded.get("interval")
+        stamp = decoded.get("date")
+        if (
+            not isinstance(symbol, str)
+            or not symbol
+            or symbol != symbol.strip()
+            or symbol != symbol.upper()
+            or type(token) is not int
+            or token <= 0
+            or interval not in {"1m", "day"}
+            or not isinstance(stamp, str)
+            or value.get("instrument_ref") != f"NSE:{symbol}:{token}:{interval}"
+            or value.get("exchange_ts") is None
+        ):
+            raise ValueError("Historical candle identity")
+        datetime.fromisoformat(stamp)
+        for field in ("open", "high", "low", "close"):
+            number = decoded.get(field)
+            if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(number):
+                raise ValueError("Historical candle OHLC")
+        volume = decoded.get("volume")
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not math.isfinite(volume) or volume < 0:
+            raise ValueError("Historical candle volume")
+    else:
+        raise ValueError("Unsupported capture source")
     for field in ("provider_event_id", "instrument_ref"):
         if value.get(field) is not None and not isinstance(value[field], str):
             raise ValueError("Invalid provider identity field")
@@ -232,11 +324,14 @@ def inspect_capture(
     session_id = session if isinstance(session, str) and session.strip() else None
     if session_id is None:
         issues.append("SESSION_ID_UNAVAILABLE")
-    if start and start.get("source") != "kite_websocket":
+    session_source = start.get("source", "kite_websocket") if start else None
+    session_origin = start.get("origin_kind", "live_provider") if start else None
+    supported_source = (session_source == "kite_websocket" and session_origin == "live_provider") or (
+        session_source == "kite_rest_historical" and session_origin == "historical_import"
+    )
+    if start and not supported_source:
         issues.append("UNEXPECTED_CAPTURE_SOURCE")
-    if start and (
-        type(start.get("journal_version")) is not int or start.get("journal_version") != 1
-    ):
+    if start and (type(start.get("journal_version")) is not int or start.get("journal_version") != 1):
         issues.append("UNSUPPORTED_START_VERSION")
     wanted = final.get("audit_job_id") if final else None
     wanted_job = wanted if isinstance(wanted, str) and wanted else None
@@ -266,10 +361,7 @@ def inspect_capture(
     for number, path in enumerate(paths, 1):
         segment_issues: list[str] = []
         sealed = (source / (path.name + ".seal.json")).exists()
-        if (
-            re.fullmatch(r"segment-[0-9]{6}\.jsonl", path.name) is None
-            or path.name != f"segment-{number:06d}.jsonl"
-        ):
+        if re.fullmatch(r"segment-[0-9]{6}\.jsonl", path.name) is None or path.name != f"segment-{number:06d}.jsonl":
             segment_issues.append("SEGMENT_NAME_OR_ORDER")
         if path.is_symlink() or not path.is_file():
             results.append(SegmentHealth(path.name, 0, None, 0, 0, 0, sealed, ("UNSAFE_SEGMENT",)))
@@ -280,16 +372,12 @@ def inspect_capture(
         total_bytes += size
         if size > limits.max_segment_bytes or total_bytes > limits.max_total_bytes:
             issues.append("INSPECTION_BYTE_LIMIT")
-            results.append(
-                SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("RESOURCE_LIMIT",))
-            )
+            results.append(SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("RESOURCE_LIMIT",)))
             continue
         try:
             checksum = _hash(path)
         except OSError:
-            results.append(
-                SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("SEGMENT_UNREADABLE",))
-            )
+            results.append(SegmentHealth(path.name, size, None, 0, 0, 0, sealed, ("SEGMENT_UNREADABLE",)))
             continue
         fingerprints[path.name] = checksum
         prefix = records = 0
@@ -313,6 +401,8 @@ def inspect_capture(
                         session_id,
                         expected_record,
                         require_payload_hash=(start is not None and start.get("acknowledgement_version") == 1),
+                        expected_source=session_source if isinstance(session_source, str) else "unsupported",
+                        expected_origin_kind=(session_origin if isinstance(session_origin, str) else "unsupported"),
                     )
                 except (ValueError, TypeError, KeyError):
                     invalid = prefix
@@ -338,9 +428,7 @@ def inspect_capture(
         ):
             segment_issues.append("SEAL_CONTENT_MISMATCH")
         results.append(
-            SegmentHealth(
-                path.name, size, checksum, records, prefix, invalid, sealed, tuple(segment_issues)
-            )
+            SegmentHealth(path.name, size, checksum, records, prefix, invalid, sealed, tuple(segment_issues))
         )
     known_seals = {item.filename + ".seal.json" for item in results}
     observed_seals = {path.name for path in entries if path.name.endswith(".jsonl.seal.json")}
@@ -350,8 +438,7 @@ def inspect_capture(
     if final and final.get("seals") != actual_seals:
         issues.append("FINAL_SEAL_LIST_MISMATCH")
     if final and (
-        type(final.get("records")) is not int
-        or final.get("records") != sum(item.complete_records for item in results)
+        type(final.get("records")) is not int or final.get("records") != sum(item.complete_records for item in results)
     ):
         issues.append("FINAL_RECORD_COUNT_MISMATCH")
     changed = False
@@ -385,13 +472,7 @@ def inspect_capture(
     fingerprints["segment_diagnostics"] = [asdict(item) for item in results]
     fingerprints["audit_state"] = audit_state
     fingerprints["audit_job_id"] = audit_job
-    fingerprint = hashlib.sha256(
-        json.dumps(
-            fingerprints,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-    ).hexdigest()
+    fingerprint = hashlib.sha256(canonical_hash_bytes(fingerprints)).hexdigest()
     return CaptureHealth(
         1,
         datetime.now(UTC).isoformat(),
