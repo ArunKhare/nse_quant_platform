@@ -287,10 +287,10 @@ def test_market_state_payload_rejects_old_candle_even_when_feature_refresh_is_re
 def test_kite_tick_callback_handoff_submits_each_decoded_tick_without_waiting():
     class Intake:
         def __init__(self) -> None:
-            self.items: list[tuple[dict[str, Any], datetime]] = []
+            self.items: list[tuple[dict[str, Any], datetime, str]] = []
 
-        def submit_tick(self, tick: dict[str, Any], *, received_at: datetime) -> bool:
-            self.items.append((tick, received_at))
+        def submit_tick(self, tick: dict[str, Any], *, received_at: datetime, instrument_ref: str) -> bool:
+            self.items.append((tick, received_at, instrument_ref))
             return True
 
     intake = Intake()
@@ -299,8 +299,16 @@ def test_kite_tick_callback_handoff_submits_each_decoded_tick_without_waiting():
         {"instrument_token": 101, "last_price": 100.0},
         {"instrument_token": 102, "last_price": 200.0},
     ]
-    _submit_capture_intake_ticks(intake, ticks, received_at=received_at)
-    assert intake.items == [(ticks[0], received_at), (ticks[1], received_at)]
+    _submit_capture_intake_ticks(
+        intake,
+        ticks,
+        received_at=received_at,
+        instrument_refs_by_token={101: "NSE:NIFTY:SPOT:101", 102: "NSE:NIFTY:SPOT:102"},
+    )
+    assert intake.items == [
+        (ticks[0], received_at, "NSE:NIFTY:SPOT:101"),
+        (ticks[1], received_at, "NSE:NIFTY:SPOT:102"),
+    ]
 
 
 def test_kite_tick_callback_handoff_is_optional():
@@ -308,6 +316,7 @@ def test_kite_tick_callback_handoff_is_optional():
         None,
         [{"instrument_token": 101}],
         received_at=datetime(2026, 10, 30, 10, 0, tzinfo=UTC),
+        instrument_refs_by_token={},
     )
 
 def test_native_option_chain_capture_is_submitted_per_expiry_to_journal_intake():
