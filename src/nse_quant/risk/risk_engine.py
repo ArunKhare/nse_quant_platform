@@ -7,6 +7,7 @@ configuration-driven limits.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from nse_quant.core.models import (
