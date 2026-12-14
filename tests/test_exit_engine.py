@@ -14,12 +14,12 @@ from nse_quant.core.models import (
 from nse_quant.strategy.exit_engine import ExitEngine
 
 
-def make_proposal():
+def make_proposal(days_to_expiry: int = 5):
     instrument = Instrument(
         tradingsymbol="NIFTY26OCT25000CE",
         instrument_token=1,
         underlying="NIFTY",
-        expiry=datetime.now(UTC).date() + timedelta(days=5),
+        expiry=datetime.now(UTC).date() + timedelta(days=days_to_expiry),
         strike=25000,
         option_type=OptionType.CE,
         lot_size=75,
