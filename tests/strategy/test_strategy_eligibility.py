@@ -232,7 +232,7 @@ def test_paper_broker_marks_remaining_credit(
     monkeypatch,
 ):
     broker = PaperBroker()
-    proposal = build_valid_iron_condor_proposal(
+    proposal, _ = build_valid_iron_condor_proposal(
         expiry,
         instrument_factory,
         test_settings,
