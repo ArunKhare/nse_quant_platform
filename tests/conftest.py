@@ -202,6 +202,59 @@ def cleanup_memory_after_test():
     gc.collect()
 
 
+def _test_expected_shortfall_evidence(as_of: datetime) -> dict[str, Any]:
+    return {
+        "available": True,
+        "complete": True,
+        "method": "monte_carlo",
+        "model_version": "test-mc-v1",
+        "as_of": as_of.isoformat(),
+        "source_snapshot_id": "snapshot-risk-test-01",
+        "input_sha256": "a" * 64,
+        "confidence_level": 0.975,
+        "simulation_count": 10000,
+        "value": 0.018,
+        "limit": 0.03,
+        "probability_of_loss": {"value": 0.10, "limit": 0.20},
+        "drawdown": {"max_drawdown": 0.15, "limit": 0.25, "gate_passed": True},
+        "margin": {
+            "source": "broker_span",
+            "required_margin": 100000.0,
+            "stress_margin": 20000.0,
+            "available_capital": 150000.0,
+            "gate_passed": True,
+        },
+        "execution_costs": {"estimated_total_cost": 500.0, "expected_net_pnl": 5000.0, "gate_passed": True},
+        "portfolio_greeks": {
+            "delta": {"projected": 0.0, "limit": 200.0, "gate_passed": True},
+            "gamma": {"projected": 0.0, "limit": 0.02, "gate_passed": True},
+            "theta": {"projected": 0.0, "limit": 10000.0, "gate_passed": True},
+            "vega": {"projected": 0.0, "limit": 10000.0, "gate_passed": True},
+            "vanna": {"projected": 0.0, "limit": 1000.0, "gate_passed": True},
+            "volga": {"projected": 0.0, "limit": 1000.0, "gate_passed": True},
+        },
+        "scenario_coverage": [
+            "base_case",
+            "bull_shock",
+            "bear_shock",
+            "volatility_crush",
+            "volatility_expansion",
+            "gap_up",
+            "gap_down",
+            "whipsaw",
+            "curve_inversion_normalization",
+            "skew_migration",
+            "liquidity_collapse",
+            "expiry_pin",
+            "assignment_settlement",
+            "correlation_shock",
+        ],
+        "gate_passed": True,
+        "asymmetric_wing_justified": False,
+        "tail_side": "BALANCED",
+    }
+
+
 @pytest.fixture(scope="session")
 def test_settings():
     settings = Settings.model_validate(get_settings().model_dump())
@@ -403,16 +456,18 @@ def instrument_factory(expiry):
         strike: float,
         option_type: OptionType,
         token: int,
+        expiry_override=None,
     ):
         suffix = "CE" if option_type == OptionType.CE else "PE"
 
-        tradingsymbol = f"NIFTY{expiry.strftime('%y%b').upper()}{int(strike)}{suffix}"
+        instrument_expiry = expiry_override or expiry
+        tradingsymbol = f"NIFTY{instrument_expiry.strftime('%y%b').upper()}{int(strike)}{suffix}"
 
         return Instrument(
             tradingsymbol=tradingsymbol,
             instrument_token=token,
             underlying="NIFTY",
-            expiry=expiry,
+            expiry=instrument_expiry,
             strike=strike,
             option_type=option_type,
             lot_size=65,
@@ -541,6 +596,18 @@ def decision_loop_environment(
             loop.settings.research.enforce_regime_policy = False
             loop.settings.research.enforce_strategy_eligibility = enforce_strategy_eligibility
 
+            original_build_features = loop._build_features
+
+            def build_features_with_risk_evidence(*args, **kwargs):
+                features, history_count, evidence = original_build_features(*args, **kwargs)
+                diagnostics = dict(features.diagnostics)
+                diagnostics["expected_shortfall"] = _test_expected_shortfall_evidence(features.ts)
+                features = features.model_copy(update={"diagnostics": diagnostics})
+                evidence["expected_shortfall"] = diagnostics["expected_shortfall"]
+                return features, history_count, evidence
+
+            monkeypatch.setattr(loop, "_build_features", build_features_with_risk_evidence)
+
             if approve_regime_risk:
                 test_regime_limits = RegimeRiskLimits(
                     regime="UNKNOWN",
@@ -602,31 +669,33 @@ def decision_loop(
 
 @pytest.fixture
 def test_proposal(expiry, instrument_factory) -> TradeProposal:
+    definitions = [
+        (22900, OptionType.PE, 1001, OrderSide.BUY, 20.0),
+        (23000, OptionType.PE, 1002, OrderSide.SELL, 30.0),
+        (23100, OptionType.CE, 1003, OrderSide.SELL, 30.0),
+        (23200, OptionType.CE, 1004, OrderSide.BUY, 20.0),
+    ]
+    legs = [
+        Leg(
+            instrument=instrument_factory(strike, option_type, token),
+            side=side,
+            lots=1,
+            entry_price=entry_price,
+        )
+        for strike, option_type, token, side, entry_price in definitions
+    ]
+    net_credit = (30.0 + 30.0 - 20.0 - 20.0) * legs[0].instrument.lot_size
     return TradeProposal(
         proposal_id="test-proposal",
         strategy="iron_condor_monitor",
         underlying="NIFTY",
         expiry=expiry,
-        entry_limit_price=1300.0,
-        thesis="Test iron condor proposal",
-        stop_loss_price=500,
+        entry_limit_price=net_credit,
+        target_price=net_credit * 0.5,
+        stop_loss_price=net_credit * 2.0,
+        thesis="Test four-leg defined-risk iron condor proposal",
         metadata={},
-        legs=[
-            Leg(
-                instrument=instrument_factory(
-                    23000,
-                    option_type,
-                    token,
-                ),
-                side=side,
-                lots=1,
-                entry_price=entry_price,
-            )
-            for option_type, side, token, entry_price in [
-                (OptionType.CE, OrderSide.BUY, 1001, 100.0),
-                (OptionType.PE, OrderSide.SELL, 1050, 120.0),
-            ]
-        ],
+        legs=legs,
     )
 
 

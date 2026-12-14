@@ -125,7 +125,12 @@ strategies:
       - NIFTY
     wing_distance_points: 200
     min_credit: 20
-    min_days_to_expiry: 1
+    min_days_to_expiry: 25
+    max_days_to_expiry: 40
+    short_delta_min: 0.10
+    short_delta_max: 0.15
+    long_delta_min: 0.05
+    long_delta_max: 0.10
     min_iv_rank: 30
 
     regime_policy:
@@ -157,6 +162,7 @@ strategies:
       max_lots_per_order: 2
       max_open_positions: 1
       max_daily_loss: 25000
+      max_loss_per_trade: 25000
       max_notional_exposure: 2000000
       max_spread_pct: 0.06
     exits:

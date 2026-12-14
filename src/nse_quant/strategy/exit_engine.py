@@ -75,7 +75,44 @@ class ExitEngine:
         details["days_to_expiry"] = days_to_expiry
         details["holding_days"] = holding_days
         details["time_stop_days"] = exit_settings.time_stop_days
-        if holding_days >= exit_settings.time_stop_days:
+        details["time_stop_basis"] = "days_to_expiry"
+        leg_deltas = features.diagnostics.get("option_leg_deltas")
+        delta_defence: dict[str, Any] = {
+            "status": "UNAVAILABLE",
+            "threshold_abs_delta": 0.30,
+            "action": "manual_review_required",
+            "automated_adjustment": False,
+        }
+        if isinstance(leg_deltas, dict):
+            breached = []
+            for leg_position in leg_positions:
+                if leg_position.side.value != "SELL":
+                    continue
+                delta = leg_deltas.get(str(leg_position.instrument.instrument_token))
+                if isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) > 0.30:
+                    breached.append({
+                        "instrument_token": leg_position.instrument.instrument_token,
+                        "delta": float(delta),
+                    })
+            if breached:
+                delta_defence = {
+                    "status": "TRIGGERED",
+                    "threshold_abs_delta": 0.30,
+                    "breached_short_legs": breached,
+                    "action": "close_tested_wing_or_adjust_untested_spread",
+                    "automated_adjustment": False,
+                }
+            else:
+                delta_defence = {
+                    "status": "CLEAR",
+                    "threshold_abs_delta": 0.30,
+                    "breached_short_legs": [],
+                    "automated_adjustment": False,
+                }
+        details["delta_defence"] = delta_defence
+        # The Iron Condor playbook time stop is based on remaining DTE,
+        # not elapsed holding days; this reduces concentrated short-gamma exposure.
+        if 0 < days_to_expiry <= exit_settings.time_stop_days:
             triggered.append(ExitReason.TIME_STOP)
 
         if (

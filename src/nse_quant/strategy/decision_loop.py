@@ -1295,6 +1295,22 @@ class DecisionLoop:
             iv_history,
             spot_history,
         )
+        diagnostics = dict(features.diagnostics or {})
+        diagnostics["option_leg_deltas"] = {
+            str(quote.instrument_token): float(quote.delta)
+            for quote in snapshot.quotes
+            if quote.delta is not None
+        }
+        diagnostics.setdefault(
+            "expected_shortfall",
+            {
+                "available": False,
+                "complete": False,
+                "gate_passed": False,
+                "reason": "monte_carlo_expected_shortfall_evidence_not_connected",
+            },
+        )
+        features = features.model_copy(update={"diagnostics": diagnostics})
 
         market_regime = self.store.get_market_regime_as_of(
             symbol=snapshot.underlying,
@@ -1333,6 +1349,25 @@ class DecisionLoop:
 
         evidence_results = self.evidence_runner.run(context)
         evidence = {result.plugin: result.payload for result in evidence_results}
+        expected_shortfall = evidence.get("expected_shortfall")
+        if not isinstance(expected_shortfall, dict):
+            expected_shortfall = features.diagnostics.get("expected_shortfall")
+        if not isinstance(expected_shortfall, dict):
+            expected_shortfall = {
+                "available": False,
+                "complete": False,
+                "gate_passed": False,
+                "reason": "monte_carlo_expected_shortfall_evidence_not_connected",
+            }
+        evidence["expected_shortfall"] = expected_shortfall
+        features = features.model_copy(
+            update={
+                "diagnostics": {
+                    **dict(features.diagnostics or {}),
+                    "expected_shortfall": expected_shortfall,
+                }
+            }
+        )
         evidence_pins: dict[str, str] = {}
         for result in evidence_results:
             evidence_id = self.decisions_store.write_decision_evidence(
@@ -1342,7 +1377,7 @@ class DecisionLoop:
                 plugin=result.plugin,
                 evidence=result.payload,
             )
-            if result.plugin == "institutional_regime":
+            if result.plugin in {"institutional_regime", "expected_shortfall"}:
                 evidence_pins[result.plugin] = evidence_id
         evidence["_decision_evidence_pins"] = evidence_pins
 
@@ -1371,14 +1406,18 @@ class DecisionLoop:
 
         # Derived decision evidence is persisted alongside plugin evidence so
         # every decision can be replayed from decision_evidence alone.
-        for plugin_name in ("timing_filter", "variance_risk_premium"):
-            self.decisions_store.write_decision_evidence(
+        for plugin_name in ("timing_filter", "variance_risk_premium", "expected_shortfall"):
+            if plugin_name == "expected_shortfall" and plugin_name in evidence_pins:
+                continue
+            evidence_id = self.decisions_store.write_decision_evidence(
                 run_id=self.run_id,
                 ts=context.ts,
                 symbol=context.symbol,
                 plugin=plugin_name,
                 evidence=evidence[plugin_name],
             )
+            if plugin_name == "expected_shortfall":
+                evidence_pins[plugin_name] = evidence_id
 
         return features, len(iv_history), evidence
 
@@ -1400,6 +1439,7 @@ class DecisionLoop:
         if isinstance(cycle_evidence, dict) and cycle_evidence:
             extra.setdefault("timing_filter", cycle_evidence.get("timing_filter"))
             extra.setdefault("variance_risk_premium", cycle_evidence.get("variance_risk_premium"))
+            extra.setdefault("expected_shortfall", cycle_evidence.get("expected_shortfall"))
             extra["decision_audit"] = self._decision_audit(status=status, evidence=cycle_evidence)
 
         kill_switch_active = self.kill_switch.is_active()
@@ -2464,6 +2504,12 @@ class DecisionLoop:
                 "gate_passed": vrp.get("gate_passed"),
                 "reasons": vrp.get("reasons"),
             },
+            "expected_shortfall": evidence.get("expected_shortfall"),
+            "expected_shortfall_evidence_id": (
+                evidence_pins.get("expected_shortfall")
+                if isinstance(evidence_pins, dict)
+                else None
+            ),
             "timing_filter": {
                 "filter_name": timing.get("filter_name"),
                 "filter_version": timing.get("filter_version"),
