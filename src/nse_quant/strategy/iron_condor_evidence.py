@@ -27,12 +27,11 @@ REQUIRED_SCENARIOS = frozenset(
 )
 
 
-def _finite_number(value: object) -> TypeGuard[int | float]:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+def _finite_float(value: object) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    result = float(value)
+    return result if math.isfinite(result) else None
 
 
 def validate_expected_shortfall_evidence(
@@ -49,10 +48,11 @@ def validate_expected_shortfall_evidence(
         return False, "expected_shortfall_evidence_missing", {}
     if value.get("available") is not True or value.get("complete") is not True:
         return False, "expected_shortfall_evidence_incomplete", {}
+    model_version = value.get("model_version")
     if (
         value.get("method") != "monte_carlo"
-        or not isinstance(value.get("model_version"), str)
-        or not value.get("model_version").strip()
+        or not isinstance(model_version, str)
+        or not model_version.strip()
     ):
         return False, "monte_carlo_model_identity_missing", {}
     as_of = value.get("as_of")
@@ -79,23 +79,28 @@ def validate_expected_shortfall_evidence(
     confidence = value.get("confidence_level")
     simulations = value.get("simulation_count")
     es_value, es_limit = value.get("value"), value.get("limit")
-    if not _finite_number(confidence) or not 0.90 < float(confidence) < 1.0:
+    confidence_number = _finite_float(confidence)
+    if confidence_number is None or not 0.90 < confidence_number < 1.0:
         return False, "expected_shortfall_confidence_level_invalid", {}
     if type(simulations) is not int or simulations <= 0:
         return False, "expected_shortfall_simulation_count_invalid", {}
-    if not _finite_number(es_value) or not _finite_number(es_limit) or float(es_limit) <= 0:
+    es_number = _finite_float(es_value)
+    es_limit_number = _finite_float(es_limit)
+    if es_number is None or es_limit_number is None or es_limit_number <= 0:
         return False, "expected_shortfall_measure_or_limit_invalid", {}
-    if float(es_value) < 0 or float(es_value) > float(es_limit):
+    if es_number < 0 or es_number > es_limit_number:
         return False, "expected_shortfall_limit_exceeded", {}
 
     probability = value.get("probability_of_loss")
     if not isinstance(probability, dict):
         return False, "probability_of_loss_evidence_missing", {}
     probability_value, probability_limit = probability.get("value"), probability.get("limit")
+    probability_number = _finite_float(probability_value)
+    probability_limit_number = _finite_float(probability_limit)
     if (
-        not _finite_number(probability_value)
-        or not _finite_number(probability_limit)
-        or not 0 <= float(probability_value) <= float(probability_limit) <= 1
+        probability_number is None
+        or probability_limit_number is None
+        or not 0 <= probability_number <= probability_limit_number <= 1
     ):
         return False, "probability_of_loss_limit_exceeded_or_invalid", {}
 
@@ -103,12 +108,14 @@ def validate_expected_shortfall_evidence(
     if not isinstance(drawdown, dict) or drawdown.get("gate_passed") is not True:
         return False, "drawdown_gate_not_passed", {}
     drawdown_value, drawdown_limit = drawdown.get("max_drawdown"), drawdown.get("limit")
+    drawdown_number = _finite_float(drawdown_value)
+    drawdown_limit_number = _finite_float(drawdown_limit)
     if (
-        not _finite_number(drawdown_value)
-        or not _finite_number(drawdown_limit)
-        or float(drawdown_value) < 0
-        or float(drawdown_limit) <= 0
-        or float(drawdown_value) > float(drawdown_limit)
+        drawdown_number is None
+        or drawdown_limit_number is None
+        or drawdown_number < 0
+        or drawdown_limit_number <= 0
+        or drawdown_number > drawdown_limit_number
     ):
         return False, "drawdown_limit_exceeded_or_invalid", {}
 
@@ -120,12 +127,19 @@ def validate_expected_shortfall_evidence(
     required_margin = margin.get("required_margin")
     stress_margin = margin.get("stress_margin")
     available_capital = margin.get("available_capital")
-    if not all(_finite_number(item) for item in (required_margin, stress_margin, available_capital)):
+    required_margin_number = _finite_float(required_margin)
+    stress_margin_number = _finite_float(stress_margin)
+    available_capital_number = _finite_float(available_capital)
+    if (
+        required_margin_number is None
+        or stress_margin_number is None
+        or available_capital_number is None
+    ):
         return False, "margin_headroom_inputs_invalid", {}
     if (
-        float(required_margin) <= 0
-        or float(stress_margin) < 0
-        or float(available_capital) < float(required_margin) + float(stress_margin)
+        required_margin_number <= 0
+        or stress_margin_number < 0
+        or available_capital_number < required_margin_number + stress_margin_number
     ):
         return False, "stressed_margin_headroom_insufficient", {}
 
@@ -134,11 +148,13 @@ def validate_expected_shortfall_evidence(
         return False, "execution_cost_gate_not_passed", {}
     estimated_cost = costs.get("estimated_total_cost")
     expected_net_pnl = costs.get("expected_net_pnl")
+    estimated_cost_number = _finite_float(estimated_cost)
+    expected_net_pnl_number = _finite_float(expected_net_pnl)
     if (
-        not _finite_number(estimated_cost)
-        or not _finite_number(expected_net_pnl)
-        or float(estimated_cost) < 0
-        or float(expected_net_pnl) <= 0
+        estimated_cost_number is None
+        or expected_net_pnl_number is None
+        or estimated_cost_number < 0
+        or expected_net_pnl_number <= 0
     ):
         return False, "net_execution_economics_invalid", {}
 
@@ -167,16 +183,18 @@ def validate_expected_shortfall_evidence(
         if not isinstance(measure, dict) or measure.get("gate_passed") is not True:
             return False, f"portfolio_{greek}_gate_not_passed", {}
         projected, greek_limit = measure.get("projected"), measure.get("limit")
+        projected_number = _finite_float(projected)
+        greek_limit_number = _finite_float(greek_limit)
         if (
-            not _finite_number(projected)
-            or not _finite_number(greek_limit)
-            or float(greek_limit) <= 0
-            or abs(float(projected)) > float(greek_limit)
+            projected_number is None
+            or greek_limit_number is None
+            or greek_limit_number <= 0
+            or abs(projected_number) > greek_limit_number
         ):
             return False, f"portfolio_{greek}_limit_exceeded_or_invalid", {}
         normalized_greeks[greek] = {
-            "projected": float(projected),
-            "limit": float(greek_limit),
+            "projected": projected_number,
+            "limit": greek_limit_number,
         }
 
     if value.get("gate_passed") is not True:
@@ -185,20 +203,20 @@ def validate_expected_shortfall_evidence(
         "as_of": as_of_dt.isoformat(),
         "source_snapshot_id": source_snapshot_id,
         "input_sha256": input_sha256,
-        "confidence_level": float(confidence),
+        "confidence_level": confidence_number,
         "simulation_count": simulations,
-        "expected_shortfall": float(es_value),
-        "expected_shortfall_limit": float(es_limit),
-        "probability_of_loss": float(probability_value),
-        "probability_of_loss_limit": float(probability_limit),
-        "max_drawdown": float(drawdown_value),
-        "drawdown_limit": float(drawdown_limit),
+        "expected_shortfall": es_number,
+        "expected_shortfall_limit": es_limit_number,
+        "probability_of_loss": probability_number,
+        "probability_of_loss_limit": probability_limit_number,
+        "max_drawdown": drawdown_number,
+        "drawdown_limit": drawdown_limit_number,
         "broker_margin_source": margin.get("source"),
-        "required_margin": float(required_margin),
-        "stress_margin": float(stress_margin),
-        "available_capital": float(available_capital),
-        "estimated_total_cost": float(estimated_cost),
-        "expected_net_pnl": float(expected_net_pnl),
+        "required_margin": required_margin_number,
+        "stress_margin": stress_margin_number,
+        "available_capital": available_capital_number,
+        "estimated_total_cost": estimated_cost_number,
+        "expected_net_pnl": expected_net_pnl_number,
         "scenario_coverage": sorted(REQUIRED_SCENARIOS),
         "portfolio_greeks": normalized_greeks,
         "asymmetric_wing_justified": value.get("asymmetric_wing_justified") is True,
