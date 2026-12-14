@@ -2,7 +2,6 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-
 from nse_quant.core.models import (
     ExitEvaluation,
     ExitReason,
