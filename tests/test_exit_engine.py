@@ -92,7 +92,7 @@ def test_stop_loss_has_priority_over_target():
 
 
 def test_no_exit_when_no_rules_trigger():
-    proposal = make_proposal()
+    proposal = make_proposal(days_to_expiry=30)
     now = datetime.now(UTC)
 
     strategy_position = StrategyPosition(
