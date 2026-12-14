@@ -14,7 +14,7 @@ from nse_quant.strategy.iron_condor import IronCondorMonitor
 
 @pytest.fixture
 def snapshot(test_settings) -> ChainSnapshot:
-    expiry = date.today() + timedelta(days=7)
+    expiry = date.today() + timedelta(days=30)
     atm_strike = 25000.0
     wing = test_settings.get_strategy_profile("iron_condor_monitor").wing_distance_points
     strikes = [
