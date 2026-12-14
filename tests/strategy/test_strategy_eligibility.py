@@ -83,7 +83,7 @@ def build_valid_iron_condor_proposal(
     expiry,
     instrument_factory,
     test_settings,
-    monkeypatch,
+    monkeypatch=None,
     *,
     min_credit: float | None = None,
 ):
@@ -115,11 +115,13 @@ def build_valid_iron_condor_proposal(
             for strike, option_type, token, price, delta in quote_details
         ],
     )
-    monkeypatch.setattr(
-        monitor.gates,
-        "evaluate",
-        lambda *_args, **_kwargs: [GateResult(gate="test", passed=True, reason="Test gate passed")],
-    )
+    evaluate_gates = lambda *_args, **_kwargs: [
+        GateResult(gate="test", passed=True, reason="Test gate passed")
+    ]
+    if monkeypatch is None:
+        monitor.gates.evaluate = evaluate_gates
+    else:
+        monkeypatch.setattr(monitor.gates, "evaluate", evaluate_gates)
     proposal, _ = monitor.evaluate(snapshot, make_features(expiry=strategy_expiry))
 
     assert proposal is not None
