@@ -36,7 +36,7 @@ def _allow_vrp_for_downstream_test(loop):
     }
 
 
-def test_new_position_rejects_missing_leg_entry_premium(
+def test_missing_leg_entry_premium_is_rejected_before_paper_fill(
     decision_loop_environment,
     replay_snapshots,
 ):
@@ -50,8 +50,10 @@ def test_new_position_rejects_missing_leg_entry_premium(
     )
     _allow_vrp_for_downstream_test(loop)
 
-    with pytest.raises(ValueError, match="Missing or invalid entry premium"):
-        loop.run_once()
+    result = loop.run_once()
+
+    assert result["status"] == "regime_risk_rejected"
+    assert "iron_condor_payoff_geometry_invalid" in result["reasons"]
 
 
 def test_open_position_is_marked_and_exit_evaluated(
