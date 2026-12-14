@@ -63,7 +63,13 @@ def strategy() -> IronCondorMonitor:
 
 
 def features(expiry: date = EXPIRY, underlying: str = "NIFTY") -> SimpleNamespace:
-    return SimpleNamespace(expiry=expiry, underlying=underlying, expected_move_points=500)
+    return SimpleNamespace(
+        ts=datetime(2026, 1, 1, 6, tzinfo=UTC),
+        expiry=expiry,
+        underlying=underlying,
+        expected_move_points=500,
+        diagnostics={},
+    )
 
 
 @pytest.mark.parametrize("foreign_first", [False, True])
