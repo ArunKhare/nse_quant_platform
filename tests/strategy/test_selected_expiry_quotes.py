@@ -105,7 +105,11 @@ def test_foreign_wings_cannot_fill_missing_selected_wings() -> None:
                for index, (strike, kind) in enumerate(((24600, OptionType.PE), (25400, OptionType.CE)))]
     proposal, gates = strategy().evaluate(snapshot(own + foreign), features())
     assert proposal is None
-    assert any(g.reason == "no_liquid_long_wing" for g in gates)
+    assert any(
+        g.gate == "iron_condor_protective_delta"
+        and g.reason == "protective_wings_outside_configured_delta_band_or_missing_delta"
+        for g in gates
+    )
 
 
 @pytest.mark.parametrize("feature_values", [(OTHER, "NIFTY"), (EXPIRY, "BANKNIFTY")])
