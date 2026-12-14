@@ -46,7 +46,9 @@ def snapshot(test_settings) -> ChainSnapshot:
             )
             price = premiums.get((option_type, strike), 50.0)
             if option_type == OptionType.PE:
-                delta = -0.075 if strike == atm_strike - 2 * wing else (-0.125 if strike == atm_strike - wing else -0.50)
+                delta = (
+                    -0.075 if strike == atm_strike - 2 * wing else (-0.125 if strike == atm_strike - wing else -0.50)
+                )
             else:
                 delta = 0.075 if strike == atm_strike + 2 * wing else (0.125 if strike == atm_strike + wing else 0.50)
             quotes.append(

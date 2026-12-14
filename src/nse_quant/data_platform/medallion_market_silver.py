@@ -272,7 +272,7 @@ def normalize_kite_session(
                 capture_session_id,
                 record_id,
                 token,
-                canonical_ref,
+                canonical_ref if canonical_ref != str(token) else None,
                 event_clock,
                 receipt,
                 last,
