@@ -329,8 +329,8 @@ class IronCondorProfileSettings(StrategyProfileSettings):
             raise ValueError("iron_condor_short_delta_range_invalid")
         if self.long_delta_min > self.long_delta_max:
             raise ValueError("iron_condor_long_delta_range_invalid")
-        if self.long_delta_max >= self.short_delta_min:
-            raise ValueError("iron_condor_protective_delta_must_be_below_short_delta")
+        if self.long_delta_max > self.short_delta_min:
+            raise ValueError("iron_condor_protective_delta_band_overlaps_short_delta_band")
         return self
 
 
