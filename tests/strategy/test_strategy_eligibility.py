@@ -121,10 +121,8 @@ def build_valid_iron_condor_proposal(
         monitor.gates.evaluate = evaluate_gates
     else:
         monkeypatch.setattr(monitor.gates, "evaluate", evaluate_gates)
-    proposal, _ = monitor.evaluate(snapshot, make_features(expiry=strategy_expiry))
-
-    assert proposal is not None
-    return proposal
+    proposal, gates = monitor.evaluate(snapshot, make_features(expiry=strategy_expiry))
+    return proposal, gates
 
 
 def test_eligibility_rejects_unknown_regime(decision_loop_environment):
@@ -185,7 +183,7 @@ def test_iron_condor_entry_credit_matches_distinct_leg_prices(
     test_settings,
     monkeypatch,
 ):
-    proposal = build_valid_iron_condor_proposal(
+    proposal, _ = build_valid_iron_condor_proposal(
         expiry,
         instrument_factory,
         test_settings,
