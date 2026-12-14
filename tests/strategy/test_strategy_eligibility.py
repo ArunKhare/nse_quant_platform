@@ -84,8 +84,12 @@ def build_valid_iron_condor_proposal(
     instrument_factory,
     test_settings,
     monkeypatch,
+    *,
+    min_credit: float | None = None,
 ):
     monitor = IronCondorMonitor(settings=test_settings)
+    if min_credit is not None:
+        monitor.config = monitor.config.model_copy(update={"min_credit": min_credit})
     strategy_expiry = datetime.now(UTC).date() + timedelta(days=30)
     atm_strike = 25000
     wing = monitor.config.wing_distance_points
