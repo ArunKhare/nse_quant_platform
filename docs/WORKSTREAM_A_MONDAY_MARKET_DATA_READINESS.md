@@ -123,9 +123,12 @@ The live Kite stream resolves and subscribes every configured canonical index/eq
 spot instrument, every nearest unexpired NFO future found for the canonical universe,
 and the selected option-chain quote instruments. Symbols with no listed unexpired
 future are emitted as explicit unsupported-capability outcomes; unexpected mapping,
-invalid-token or token-collision errors stop startup. Spot and futures ticks enter the
-raw provider-observation journal, while dedicated normalized futures Bronze
-reconciliation remains unverified.
+invalid-token or token-collision errors stop startup. Spot, futures and option ticks
+enter the same raw provider-observation journal and unified Bronze event table; the
+canonical instrument identity is carried into the shared Silver market-observation
+projection. Derivative identity now has explicit spot/futures/options integration-test
+coverage through journal, Bronze and Silver. This is deterministic pipeline evidence,
+not proof of complete live provider delivery.
 
 The expanded durable capture subscription does not widen the existing decision-event
 channel: it continues to publish only the selected primary spot and selected option
@@ -205,7 +208,9 @@ permissions.
 ### Remaining reconciliation limits
 
 The report proves equality of observed decoded-tick identities and per-instrument
-counts across the sealed journal, Bronze and Silver. It does not prove that every
+counts across the sealed journal, Bronze and Silver. Integration coverage exercises
+spot, futures and option instrument references through this path, including the
+canonical expiry/strike/right fields for derivatives. It does not prove that every
 subscribed instrument emitted a tick during the session: a zero-observation outcome
 remains ambiguous between inactivity and a provider delivery gap. It also does not
 prove quote freshness or provider event completeness. A separate activity/coverage

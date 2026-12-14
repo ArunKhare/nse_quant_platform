@@ -23,13 +23,21 @@ def _capture_session(
     capture_source: str = "kite_websocket",
     origin_kind: str = "live_provider",
     with_instrument_manifest: bool = False,
+    with_derivative_instruments: bool = False,
 ) -> tuple[Path, str, Path]:
     session_id = f"session-reconcile-{capture_source}"
     source = root / "journals" / session_id
     journal = RawFrameJournal(
         source, session_id, source=capture_source, origin_kind=origin_kind
     )
-    if with_instrument_manifest:
+    if with_derivative_instruments:
+        instrument_manifest = {
+            256265: "NSE:NIFTY:SPOT:256265",
+            888001: "NFO:NIFTY:FUT:2026-12-31:888001",
+            888002: "NFO:NIFTY:OPT:2026-12-31:25000:CE:888002",
+        }
+        journal.set_instrument_manifest(instrument_manifest)
+    elif with_instrument_manifest:
         journal.set_instrument_manifest(
             {
                 256265: "NSE:NIFTY:SPOT:256265",
@@ -68,6 +76,22 @@ def _capture_session(
                 exchange_ts=received_at,
                 instrument_ref="NSE:NIFTY:256265:1m",
             )
+        elif with_derivative_instruments:
+            for token, instrument_ref, price in (
+                (256265, "NSE:NIFTY:SPOT:256265", 25000.0),
+                (888001, "NFO:NIFTY:FUT:2026-12-31:888001", 25010.0),
+                (888002, "NFO:NIFTY:OPT:2026-12-31:25000:CE:888002", 125.0),
+            ):
+                journal.append(
+                    json.dumps(
+                        {"instrument_token": token, "last_price": price},
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode(),
+                    received_at=received_at,
+                    payload_format="kite_decoded_tick_json@1",
+                    instrument_ref=instrument_ref,
+                )
         else:
             journal.append(
                 json.dumps({"instrument_token": 256265, "last_price": 25000.0}).encode(),
@@ -166,7 +190,7 @@ def _bronze_db(
         manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
         conn.execute(
             "INSERT INTO medallion_audit.capture_session_receipts VALUES (?, ?, ?, ?, ?, ?)",
-            [session_id, session_job, manifest_sha256, 1, 1, datetime.now(UTC)],
+            [session_id, session_job, manifest_sha256, 1, segment.records, datetime.now(UTC)],
         )
     finally:
         conn.close()
@@ -306,6 +330,47 @@ def test_reconciles_manifest_inventory_through_silver_and_reports_quiet_instrume
     assert quiet["interpretation"] == (
         "NO_OBSERVATION_IN_SESSION_INACTIVITY_OR_DELIVERY_GAP_UNRESOLVED"
     )
+    assert coverage["delivery_completeness_asserted"] is False
+
+
+def test_reconciles_spot_future_and_option_identity_through_bronze_and_silver(tmp_path):
+    source, session_id, manifest_root = _capture_session(
+        tmp_path,
+        with_derivative_instruments=True,
+    )
+    db_path = _bronze_db(
+        tmp_path,
+        source=source,
+        session_id=session_id,
+        manifest_root=manifest_root,
+    )
+
+    result = reconcile_capture_session(
+        session_dir=source,
+        medallion_db=db_path,
+        acknowledgement_manifest_root=manifest_root,
+    )
+
+    assert result["status"] == "PASS"
+    coverage = result["instrument_coverage"]
+    assert coverage["status"] == "PASS"
+    assert coverage["subscribed_instrument_count"] == 3
+    assert coverage["journal_tick_count"] == 3
+    assert coverage["bronze_tick_count"] == 3
+    assert coverage["silver_tick_count"] == 3
+    assert coverage["zero_observation_count"] == 0
+    expected_refs = {
+        "256265": "NSE:NIFTY:SPOT:256265",
+        "888001": "NFO:NIFTY:FUT:2026-12-31:888001",
+        "888002": "NFO:NIFTY:OPT:2026-12-31:25000:CE:888002",
+    }
+    for token, instrument_ref in expected_refs.items():
+        observed = coverage["instruments"][token]
+        assert observed["instrument_ref"] == instrument_ref
+        assert observed["observation_status"] == "OBSERVED"
+        assert observed["journal_observations"] == 1
+        assert observed["bronze_observations"] == 1
+        assert observed["silver_observations"] == 1
     assert coverage["delivery_completeness_asserted"] is False
 
 
