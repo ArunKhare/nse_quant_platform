@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from nse_quant.core.models import OptionType, OrderSide, TradeProposal
+from nse_quant.core.models import Leg, OptionType, OrderSide, TradeProposal
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ def calculate_iron_condor_payoff(proposal: TradeProposal) -> IronCondorPayoff:
     """
     if len(proposal.legs) != 4:
         raise ValueError("iron_condor_requires_exactly_four_legs")
-    roles = {
+    roles: dict[tuple[OptionType, OrderSide], list[Leg]] = {
         (OptionType.PE, OrderSide.BUY): [],
         (OptionType.PE, OrderSide.SELL): [],
         (OptionType.CE, OrderSide.SELL): [],
