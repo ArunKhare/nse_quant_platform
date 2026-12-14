@@ -115,9 +115,8 @@ def build_valid_iron_condor_proposal(
             for strike, option_type, token, price, delta in quote_details
         ],
     )
-    evaluate_gates = lambda *_args, **_kwargs: [
-        GateResult(gate="test", passed=True, reason="Test gate passed")
-    ]
+    def evaluate_gates(*_args, **_kwargs):
+        return [GateResult(gate="test", passed=True, reason="Test gate passed")]
     if monkeypatch is None:
         monitor.gates.evaluate = evaluate_gates
     else:
