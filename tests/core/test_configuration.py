@@ -445,3 +445,74 @@ def test_kite_acquisition_settings_load_from_yaml_and_environment(
 
     assert settings.market_data.kite.historical_1m_chunk_days == 45
     assert settings.market_data.kite.candle_poll_seconds == 120
+
+
+def test_regime_strategy_candidates_cover_all_108_playbook_regimes_as_research_only() -> None:
+    from nse_quant.core.regime_registry import IRON_CONDOR_REGIMES, REGIMES
+
+    settings = load_settings(Path("config/settings.yaml"))
+
+    assert set(settings.research.regime_strategy_candidates) == set(REGIMES)
+    assert len(settings.research.regime_strategy_candidates) == 108
+    assert all(
+        isinstance(candidates, list)
+        and candidates
+        and all(isinstance(candidate, str) and candidate.strip() for candidate in candidates)
+        for candidates in settings.research.regime_strategy_candidates.values()
+    )
+    assert {
+        regime
+        for regime, candidates in settings.research.regime_strategy_candidates.items()
+        if "iron_condor" in candidates
+    } == set(IRON_CONDOR_REGIMES)
+    # Candidate metadata must not silently enable unimplemented strategy families.
+    assert settings.safety.allowed_strategies == ["iron_condor_monitor"]
+    assert set(settings.strategies) == {"iron_condor_monitor"}
+    assert settings.safety.trading_enabled is False
+
+
+def test_regime_strategy_candidates_reject_incomplete_nonempty_mapping() -> None:
+    from nse_quant.core.settings import ResearchSettings
+
+    with pytest.raises(ValueError, match="cover all 108 canonical regimes"):
+        ResearchSettings(
+            regime_strategy_candidates={
+                "HIGH_IV_CONTANGO_NORMAL_SKEW_STRONG_BULL_TREND": ["bull_put_credit_spread"]
+            }
+        )
+
+
+def test_iron_condor_profile_uses_playbook_dte_and_delta_bands() -> None:
+    profile = load_settings(Path("config/settings.yaml")).get_strategy_profile("iron_condor_monitor")
+
+    assert profile.min_days_to_expiry == 25
+    assert profile.max_days_to_expiry == 40
+    assert profile.short_delta_min == 0.10
+    assert profile.short_delta_max == 0.15
+    assert profile.long_delta_min == 0.05
+    assert profile.long_delta_max == 0.10
+    assert profile.risk.max_loss_per_trade == 25_000
+
+
+def test_iron_condor_profile_rejects_overlapping_delta_bands() -> None:
+    from nse_quant.core.settings import IronCondorProfileSettings
+
+    with pytest.raises(ValueError, match="protective_delta_must_be_below_short_delta"):
+        IronCondorProfileSettings(
+            strategy_type="iron_condor",
+            short_delta_min=0.10,
+            short_delta_max=0.15,
+            long_delta_min=0.10,
+            long_delta_max=0.12,
+        )
+
+
+def test_regime_strategy_candidates_reject_unknown_strategy_names() -> None:
+    from nse_quant.core.regime_registry import REGIMES
+    from nse_quant.core.settings import ResearchSettings
+
+    candidates = {label: ["iron_condor"] for label in REGIMES}
+    candidates["HIGH_IV_CONTANGO_NORMAL_SKEW_STRONG_BULL_TREND"] = ["not_a_strategy"]
+
+    with pytest.raises(ValueError, match="unsupported playbook candidates"):
+        ResearchSettings(regime_strategy_candidates=candidates)

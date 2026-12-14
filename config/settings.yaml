@@ -249,6 +249,118 @@ research:
   enforce_regime_policy: true
   enforce_strategy_eligibility: true
   min_history_observations: 1
+  # Research-only candidates transcribed from docs/INFO/108-regime-strategy-playbook.md.
+  # These are not executable strategy profiles or entry permissions. Only strategies
+  # with a registered profile/adapter may be enabled in safety.allowed_strategies.
+  regime_strategy_candidates:
+    HIGH_IV_CONTANGO_NORMAL_SKEW_STRONG_BULL_TREND: [bull_put_credit_spread]  # H01
+    HIGH_IV_CONTANGO_NORMAL_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # H02
+    HIGH_IV_CONTANGO_NORMAL_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # H03
+    HIGH_IV_CONTANGO_NORMAL_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # H04
+    HIGH_IV_CONTANGO_NORMAL_SKEW_COMPRESSION: [long_calendar_spread]  # H05
+    HIGH_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP: [iron_condor, long_gamma_event_straddle]  # H06
+    HIGH_IV_CONTANGO_HIGH_PUT_SKEW_STRONG_BULL_TREND: [bull_put_credit_spread]  # H07
+    HIGH_IV_CONTANGO_HIGH_PUT_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # H08
+    HIGH_IV_CONTANGO_HIGH_PUT_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # H09
+    HIGH_IV_CONTANGO_HIGH_PUT_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # H10
+    HIGH_IV_CONTANGO_HIGH_PUT_SKEW_COMPRESSION: [long_calendar_spread]  # H11
+    HIGH_IV_CONTANGO_HIGH_PUT_SKEW_HIGH_VOL_CHOP: [iron_condor, long_gamma_event_straddle]  # H12
+    HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread, bull_put_credit_spread]  # H13
+    HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_STRONG_BEAR_TREND: [bear_call_credit_spread, bear_put_debit_spread]  # H14
+    HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # H15
+    HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_RANGE_LOW: [bull_call_debit_spread]  # H16
+    HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_COMPRESSION: [long_calendar_spread]  # H17
+    HIGH_IV_CONTANGO_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP: [iron_condor, long_gamma_event_straddle]  # H18
+    HIGH_IV_FLAT_TERM_NORMAL_SKEW_STRONG_BULL_TREND: [bull_put_credit_spread]  # H19
+    HIGH_IV_FLAT_TERM_NORMAL_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # H20
+    HIGH_IV_FLAT_TERM_NORMAL_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # H21
+    HIGH_IV_FLAT_TERM_NORMAL_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # H22
+    HIGH_IV_FLAT_TERM_NORMAL_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # H23
+    HIGH_IV_FLAT_TERM_NORMAL_SKEW_HIGH_VOL_CHOP: [iron_condor, long_gamma_event_straddle]  # H24
+    HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_STRONG_BULL_TREND: [bull_put_credit_spread]  # H25
+    HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # H26
+    HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # H27
+    HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # H28
+    HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # H29
+    HIGH_IV_FLAT_TERM_HIGH_PUT_SKEW_HIGH_VOL_CHOP: [iron_condor, long_gamma_event_straddle]  # H30
+    HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread, bull_put_credit_spread]  # H31
+    HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_STRONG_BEAR_TREND: [bear_call_credit_spread, bear_put_debit_spread]  # H32
+    HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # H33
+    HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_RANGE_LOW: [bull_call_debit_spread]  # H34
+    HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_COMPRESSION: [call_calendar_spread, long_calendar_spread]  # H35
+    HIGH_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP: [iron_condor, long_gamma_event_straddle]  # H36
+    HIGH_IV_BACKWARDATION_NORMAL_SKEW_STRONG_BULL_TREND: [bull_put_credit_spread]  # H37
+    HIGH_IV_BACKWARDATION_NORMAL_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # H38
+    HIGH_IV_BACKWARDATION_NORMAL_SKEW_RANGE_HIGH: [deferred_expiry_bear_call_credit_spread]  # H39
+    HIGH_IV_BACKWARDATION_NORMAL_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # H40
+    HIGH_IV_BACKWARDATION_NORMAL_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # H41
+    HIGH_IV_BACKWARDATION_NORMAL_SKEW_HIGH_VOL_CHOP: [long_gamma_event_straddle]  # H42
+    HIGH_IV_BACKWARDATION_HIGH_PUT_SKEW_STRONG_BULL_TREND: [bull_put_credit_spread]  # H43
+    HIGH_IV_BACKWARDATION_HIGH_PUT_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # H44
+    HIGH_IV_BACKWARDATION_HIGH_PUT_SKEW_RANGE_HIGH: [deferred_expiry_bear_call_credit_spread]  # H45
+    HIGH_IV_BACKWARDATION_HIGH_PUT_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # H46
+    HIGH_IV_BACKWARDATION_HIGH_PUT_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # H47
+    HIGH_IV_BACKWARDATION_HIGH_PUT_SKEW_HIGH_VOL_CHOP: [long_gamma_event_straddle]  # H48
+    HIGH_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread, bull_put_credit_spread]  # H49
+    HIGH_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_STRONG_BEAR_TREND: [bear_call_credit_spread, bear_put_debit_spread]  # H50
+    HIGH_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_RANGE_HIGH: [deferred_expiry_bear_call_credit_spread]  # H51
+    HIGH_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_RANGE_LOW: [bull_call_debit_spread]  # H52
+    HIGH_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_COMPRESSION: [call_calendar_spread, long_calendar_spread]  # H53
+    HIGH_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP: [long_gamma_event_straddle]  # H54
+    LOW_IV_CONTANGO_NORMAL_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread]  # L01
+    LOW_IV_CONTANGO_NORMAL_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # L02
+    LOW_IV_CONTANGO_NORMAL_SKEW_RANGE_HIGH: [bear_call_debit_spread, bear_call_credit_spread]  # L03
+    LOW_IV_CONTANGO_NORMAL_SKEW_RANGE_LOW: [bull_call_debit_spread]  # L04
+    LOW_IV_CONTANGO_NORMAL_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # L05
+    LOW_IV_CONTANGO_NORMAL_SKEW_HIGH_VOL_CHOP: [long_atm_straddle, long_strangle]  # L06
+    LOW_IV_CONTANGO_HIGH_PUT_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread]  # L07
+    LOW_IV_CONTANGO_HIGH_PUT_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # L08
+    LOW_IV_CONTANGO_HIGH_PUT_SKEW_RANGE_HIGH: [bear_call_debit_spread, bear_call_credit_spread]  # L09
+    LOW_IV_CONTANGO_HIGH_PUT_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # L10
+    LOW_IV_CONTANGO_HIGH_PUT_SKEW_COMPRESSION: [skew_adjusted_asymmetric_long_strangle, long_calendar_spread]  # L11
+    LOW_IV_CONTANGO_HIGH_PUT_SKEW_HIGH_VOL_CHOP: [skew_adjusted_long_straddle, long_strangle]  # L12
+    LOW_IV_CONTANGO_FORWARD_REVERSE_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread]  # L13
+    LOW_IV_CONTANGO_FORWARD_REVERSE_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # L14
+    LOW_IV_CONTANGO_FORWARD_REVERSE_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # L15
+    LOW_IV_CONTANGO_FORWARD_REVERSE_SKEW_RANGE_LOW: [bull_call_debit_spread]  # L16
+    LOW_IV_CONTANGO_FORWARD_REVERSE_SKEW_COMPRESSION: [skew_adjusted_asymmetric_long_strangle, long_calendar_spread]  # L17
+    LOW_IV_CONTANGO_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP: [skew_adjusted_long_straddle, long_strangle]  # L18
+    LOW_IV_FLAT_TERM_NORMAL_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread]  # L19
+    LOW_IV_FLAT_TERM_NORMAL_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # L20
+    LOW_IV_FLAT_TERM_NORMAL_SKEW_RANGE_HIGH: [bear_call_debit_spread, bear_call_credit_spread]  # L21
+    LOW_IV_FLAT_TERM_NORMAL_SKEW_RANGE_LOW: [bull_call_debit_spread]  # L22
+    LOW_IV_FLAT_TERM_NORMAL_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # L23
+    LOW_IV_FLAT_TERM_NORMAL_SKEW_HIGH_VOL_CHOP: [long_atm_straddle, long_strangle]  # L24
+    LOW_IV_FLAT_TERM_HIGH_PUT_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread]  # L25
+    LOW_IV_FLAT_TERM_HIGH_PUT_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # L26
+    LOW_IV_FLAT_TERM_HIGH_PUT_SKEW_RANGE_HIGH: [bear_call_debit_spread, bear_call_credit_spread]  # L27
+    LOW_IV_FLAT_TERM_HIGH_PUT_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # L28
+    LOW_IV_FLAT_TERM_HIGH_PUT_SKEW_COMPRESSION: [skew_adjusted_asymmetric_long_strangle, long_calendar_spread]  # L29
+    LOW_IV_FLAT_TERM_HIGH_PUT_SKEW_HIGH_VOL_CHOP: [skew_adjusted_long_straddle, long_strangle]  # L30
+    LOW_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_STRONG_BULL_TREND: [bull_call_debit_spread]  # L31
+    LOW_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_STRONG_BEAR_TREND: [bear_put_debit_spread]  # L32
+    LOW_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # L33
+    LOW_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_RANGE_LOW: [bull_call_debit_spread]  # L34
+    LOW_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_COMPRESSION: [skew_adjusted_asymmetric_long_strangle, long_calendar_spread]  # L35
+    LOW_IV_FLAT_TERM_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP: [skew_adjusted_long_straddle, long_strangle]  # L36
+    LOW_IV_BACKWARDATION_NORMAL_SKEW_STRONG_BULL_TREND: [deferred_expiry_bull_call_debit_spread]  # L37
+    LOW_IV_BACKWARDATION_NORMAL_SKEW_STRONG_BEAR_TREND: [deferred_expiry_bear_put_debit_spread]  # L38
+    LOW_IV_BACKWARDATION_NORMAL_SKEW_RANGE_HIGH: [bear_call_debit_spread, bear_call_credit_spread]  # L39
+    LOW_IV_BACKWARDATION_NORMAL_SKEW_RANGE_LOW: [bull_call_debit_spread]  # L40
+    LOW_IV_BACKWARDATION_NORMAL_SKEW_COMPRESSION: [long_strangle, long_calendar_spread]  # L41
+    LOW_IV_BACKWARDATION_NORMAL_SKEW_HIGH_VOL_CHOP: [long_atm_straddle, long_strangle]  # L42
+    LOW_IV_BACKWARDATION_HIGH_PUT_SKEW_STRONG_BULL_TREND: [deferred_expiry_bull_call_debit_spread]  # L43
+    LOW_IV_BACKWARDATION_HIGH_PUT_SKEW_STRONG_BEAR_TREND: [deferred_expiry_bear_put_debit_spread]  # L44
+    LOW_IV_BACKWARDATION_HIGH_PUT_SKEW_RANGE_HIGH: [bear_call_debit_spread, bear_call_credit_spread]  # L45
+    LOW_IV_BACKWARDATION_HIGH_PUT_SKEW_RANGE_LOW: [bull_put_credit_spread, bull_call_debit_spread]  # L46
+    LOW_IV_BACKWARDATION_HIGH_PUT_SKEW_COMPRESSION: [skew_adjusted_asymmetric_long_strangle, long_calendar_spread]  # L47
+    LOW_IV_BACKWARDATION_HIGH_PUT_SKEW_HIGH_VOL_CHOP: [skew_adjusted_long_straddle, long_strangle]  # L48
+    LOW_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_STRONG_BULL_TREND: [deferred_expiry_bull_call_debit_spread]  # L49
+    LOW_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_STRONG_BEAR_TREND: [deferred_expiry_bear_put_debit_spread]  # L50
+    LOW_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_RANGE_HIGH: [bear_call_credit_spread]  # L51
+    LOW_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_RANGE_LOW: [bull_call_debit_spread]  # L52
+    LOW_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_COMPRESSION: [skew_adjusted_asymmetric_long_strangle, long_calendar_spread]  # L53
+    LOW_IV_BACKWARDATION_FORWARD_REVERSE_SKEW_HIGH_VOL_CHOP: [skew_adjusted_long_straddle, long_strangle]  # L54
   backtest_readiness:
     min_complete_days: 20
     min_iv_rv_aligned_days: 10
@@ -262,7 +374,12 @@ strategies:
       - NIFTY
     wing_distance_points: 200
     min_credit: 20
-    min_days_to_expiry: 1
+    min_days_to_expiry: 25
+    max_days_to_expiry: 40
+    short_delta_min: 0.10
+    short_delta_max: 0.15
+    long_delta_min: 0.05
+    long_delta_max: 0.10
     min_iv_rank: 30
 
     regime_policy:
@@ -294,6 +411,7 @@ strategies:
       max_lots_per_order: 2
       max_open_positions: 1
       max_daily_loss: 25000
+      max_loss_per_trade: 25000
       max_notional_exposure: 2000000
       max_spread_pct: 0.05
 

@@ -15,7 +15,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from nse_quant.core.evidence import EvidenceMode
-from nse_quant.core.regime_registry import IRON_CONDOR_REGIMES, validate_regime_labels
+from nse_quant.core.regime_registry import IRON_CONDOR_REGIMES, REGIMES, validate_regime_labels
 from nse_quant.core.s2_input_settings import IndiaVixInputSettings
 
 CONFIG_DIR = Path("config")
@@ -261,6 +261,7 @@ class StrategyRiskSettings(StrictSettingsModel):
     max_lots_per_order: int = 2
     max_open_positions: int = 1
     max_daily_loss: float = 25_000
+    max_loss_per_trade: float = Field(default=25_000, gt=0)
     max_notional_exposure: float = 2_000_000
     max_spread_pct: float = 0.03
 
@@ -311,9 +312,26 @@ class IronCondorProfileSettings(StrategyProfileSettings):
     strategy_type: str = "iron_condor"
     wing_distance_points: float = 200.0
     min_credit: float = 20.0
-    min_days_to_expiry: int = 1
+    min_days_to_expiry: int = Field(default=25, ge=1, le=90)
+    max_days_to_expiry: int = Field(default=40, ge=1, le=90)
+    short_delta_min: float = Field(default=0.10, gt=0, lt=0.5)
+    short_delta_max: float = Field(default=0.15, gt=0, lt=0.5)
+    long_delta_min: float = Field(default=0.05, gt=0, lt=0.5)
+    long_delta_max: float = Field(default=0.10, gt=0, lt=0.5)
     timing_filter: StrategyTimingFilterSettings = Field(default_factory=StrategyTimingFilterSettings)
     vrp_gate: StrategyVrpGateSettings = Field(default_factory=StrategyVrpGateSettings)
+
+    @model_validator(mode="after")
+    def validate_iron_condor_construction(self) -> Self:
+        if self.min_days_to_expiry > self.max_days_to_expiry:
+            raise ValueError("iron_condor_min_days_to_expiry_exceeds_maximum")
+        if self.short_delta_min > self.short_delta_max:
+            raise ValueError("iron_condor_short_delta_range_invalid")
+        if self.long_delta_min > self.long_delta_max:
+            raise ValueError("iron_condor_long_delta_range_invalid")
+        if self.long_delta_max >= self.short_delta_min:
+            raise ValueError("iron_condor_protective_delta_must_be_below_short_delta")
+        return self
 
 
 STRATEGY_PROFILE_TYPES: dict[str, type[StrategyProfileSettings]] = {
@@ -644,14 +662,86 @@ class EventOutcomePanelSettings(StrictSettingsModel):
     min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+REGIME_STRATEGY_CANDIDATE_TYPES = frozenset(
+    {
+        "iron_condor",
+        "bull_put_credit_spread",
+        "bear_put_debit_spread",
+        "bear_call_credit_spread",
+        "long_calendar_spread",
+        "bull_call_debit_spread",
+        "long_strangle",
+        "call_calendar_spread",
+        "long_gamma_event_straddle",
+        "deferred_expiry_bear_call_credit_spread",
+        "bear_call_debit_spread",
+        "long_atm_straddle",
+        "skew_adjusted_asymmetric_long_strangle",
+        "skew_adjusted_long_straddle",
+        "deferred_expiry_bull_call_debit_spread",
+        "deferred_expiry_bear_put_debit_spread",
+    }
+)
+
+
 class ResearchSettings(StrictSettingsModel):
     enforce_feature_availability: bool = True
     enforce_regime_policy: bool = True
     enforce_strategy_eligibility: bool = True
     min_history_observations: int = 1
     enable_parameter_experiments: bool = False
+    # Research-only playbook candidates; never an execution allowlist.
+    regime_strategy_candidates: dict[str, list[str]] = Field(default_factory=dict)
     backtest_readiness: BacktestReadinessSettings = Field(default_factory=BacktestReadinessSettings)
     event_outcomes: EventOutcomePanelSettings = EventOutcomePanelSettings()
+
+    @model_validator(mode="after")
+    def validate_regime_strategy_candidates(self) -> Self:
+        candidates = self.regime_strategy_candidates
+        if candidates:
+            validate_regime_labels(candidates.keys(), context="research.regime_strategy_candidates")
+            missing = sorted(set(REGIMES) - set(candidates))
+            unexpected = sorted(set(candidates) - set(REGIMES))
+            if missing or unexpected:
+                raise ValueError(
+                    "research.regime_strategy_candidates must cover all 108 canonical regimes; "
+                    f"missing={missing}, unexpected={unexpected}"
+                )
+            invalid = sorted(
+                key
+                for key, values in candidates.items()
+                if not isinstance(values, list)
+                or not values
+                or any(not isinstance(value, str) or not value.strip() for value in values)
+                or len(values) != len(set(values))
+            )
+            if invalid:
+                raise ValueError(
+                    "research.regime_strategy_candidates values must be non-empty, unique candidate lists: "
+                    f"{invalid}"
+                )
+            unsupported = sorted(
+                {
+                    candidate
+                    for values in candidates.values()
+                    for candidate in values
+                    if candidate not in REGIME_STRATEGY_CANDIDATE_TYPES
+                }
+            )
+            if unsupported:
+                raise ValueError(
+                    "research.regime_strategy_candidates contains unsupported playbook candidates: "
+                    f"{unsupported}"
+                )
+            iron_condor_regimes = {
+                label for label, values in candidates.items() if "iron_condor" in values
+            }
+            if iron_condor_regimes != set(IRON_CONDOR_REGIMES):
+                raise ValueError(
+                    "research.regime_strategy_candidates must map iron_condor to exactly the six "
+                    "HIGH_VOL_CHOP playbook regimes"
+                )
+        return self
 
 
 class WalkForwardSettings(StrictSettingsModel):

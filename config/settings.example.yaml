@@ -102,7 +102,12 @@ strategies:
     underlyings: [NIFTY]
     wing_distance_points: 200
     min_credit: 20
-    min_days_to_expiry: 1
+    min_days_to_expiry: 25
+    max_days_to_expiry: 40
+    short_delta_min: 0.10
+    short_delta_max: 0.15
+    long_delta_min: 0.05
+    long_delta_max: 0.10
     min_iv_rank: 30
     regime_policy:
       allowed_regimes:

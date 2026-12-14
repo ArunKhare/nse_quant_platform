@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from nse_quant.core.models import (
@@ -16,12 +17,65 @@ from nse_quant.strategy.iron_condor import IronCondorMonitor
 
 
 def make_features(iv_rank=None, expiry=None):
+    ts = datetime.now(UTC)
     return MarketFeatures(
-        ts=__import__("datetime").datetime.now(__import__("datetime").UTC),
+        ts=ts,
         underlying="NIFTY",
         spot=25000,
         expiry=expiry or __import__("datetime").date.today(),
         iv_rank=iv_rank,
+        diagnostics={
+            "expected_shortfall": {
+                "available": True,
+                "complete": True,
+                "method": "monte_carlo",
+                "model_version": "test-mc-v1",
+                "as_of": ts.isoformat(),
+                "source_snapshot_id": "snapshot-risk-test-01",
+                "input_sha256": "a" * 64,
+                "confidence_level": 0.975,
+                "simulation_count": 10000,
+                "value": 0.018,
+                "limit": 0.03,
+                "probability_of_loss": {"value": 0.10, "limit": 0.20},
+                "drawdown": {"max_drawdown": 0.15, "limit": 0.25, "gate_passed": True},
+                "margin": {
+                    "source": "broker_span",
+                    "required_margin": 100000.0,
+                    "stress_margin": 20000.0,
+                    "available_capital": 150000.0,
+                    "gate_passed": True,
+                },
+                "execution_costs": {"estimated_total_cost": 500.0, "expected_net_pnl": 5000.0, "gate_passed": True},
+        "portfolio_greeks": {
+            "delta": {"projected": 0.0, "limit": 200.0, "gate_passed": True},
+            "gamma": {"projected": 0.0, "limit": 0.02, "gate_passed": True},
+            "theta": {"projected": 0.0, "limit": 10000.0, "gate_passed": True},
+            "vega": {"projected": 0.0, "limit": 10000.0, "gate_passed": True},
+            "vanna": {"projected": 0.0, "limit": 1000.0, "gate_passed": True},
+            "volga": {"projected": 0.0, "limit": 1000.0, "gate_passed": True},
+        },
+                "scenario_coverage": [
+                    "base_case",
+                    "bull_shock",
+                    "bear_shock",
+                    "volatility_crush",
+                    "volatility_expansion",
+                    "gap_up",
+                    "gap_down",
+                    "whipsaw",
+                    "curve_inversion_normalization",
+                    "skew_migration",
+                    "liquidity_collapse",
+                    "expiry_pin",
+                    "assignment_settlement",
+                    "correlation_shock",
+                ],
+                "gate_passed": True,
+                "asymmetric_wing_justified": False,
+                "tail_side": "BALANCED",
+            }
+        },
     )
 
 
@@ -32,27 +86,29 @@ def build_valid_iron_condor_proposal(
     monkeypatch,
 ):
     monitor = IronCondorMonitor(settings=test_settings)
+    strategy_expiry = datetime.now(UTC).date() + timedelta(days=30)
     atm_strike = 25000
     wing = monitor.config.wing_distance_points
     quote_details = [
-        (atm_strike, OptionType.CE, 0, 100.0),
-        (atm_strike - 2 * wing, OptionType.PE, 1, 5.0),
-        (atm_strike - wing, OptionType.PE, 2, 15.0),
-        (atm_strike + wing, OptionType.CE, 3, 15.0),
-        (atm_strike + 2 * wing, OptionType.CE, 4, 5.0),
+        (atm_strike, OptionType.CE, 0, 100.0, 0.50),
+        (atm_strike - 2 * wing, OptionType.PE, 1, 5.0, -0.075),
+        (atm_strike - wing, OptionType.PE, 2, 15.0, -0.125),
+        (atm_strike + wing, OptionType.CE, 3, 15.0, 0.125),
+        (atm_strike + 2 * wing, OptionType.CE, 4, 5.0, 0.075),
     ]
 
     snapshot = ChainSnapshot(
         underlying="NIFTY",
         spot=atm_strike,
-        expiry=expiry,
+        expiry=strategy_expiry,
         quotes=[
             OptionQuote(
                 instrument_token=token,
-                instrument=instrument_factory(strike, option_type, token),
+                instrument=instrument_factory(strike, option_type, token, expiry_override=strategy_expiry),
                 ltp=price,
+                delta=delta,
             )
-            for strike, option_type, token, price in quote_details
+            for strike, option_type, token, price, delta in quote_details
         ],
     )
     monkeypatch.setattr(
@@ -60,7 +116,7 @@ def build_valid_iron_condor_proposal(
         "evaluate",
         lambda *_args, **_kwargs: [GateResult(gate="test", passed=True, reason="Test gate passed")],
     )
-    proposal, _ = monitor.evaluate(snapshot, make_features(expiry=expiry))
+    proposal, _ = monitor.evaluate(snapshot, make_features(expiry=strategy_expiry))
 
     assert proposal is not None
     return proposal
@@ -242,3 +298,64 @@ def test_regime_risk_static_fallback_still_fails_closed_for_noncanonical_label(
     assert limits.allowed is False
     assert limits.reason == "non_canonical_regime"
     assert limits.max_lots_per_order == 0
+
+
+
+def test_iron_condor_rejects_expiry_outside_playbook_dte_window(
+    instrument_factory,
+    test_settings,
+):
+    monitor = IronCondorMonitor(settings=test_settings)
+    ts = datetime.now(UTC)
+    expiry = ts.date() + timedelta(days=20)
+    instrument = instrument_factory(
+        24900,
+        OptionType.PE,
+        9901,
+        expiry_override=expiry,
+    )
+    snapshot = ChainSnapshot(
+        underlying="NIFTY",
+        ts=ts,
+        spot=25000.0,
+        expiry=expiry,
+        quotes=[
+            OptionQuote(
+                instrument_token=9901,
+                instrument=instrument,
+                ltp=10.0,
+                delta=-0.12,
+            )
+        ],
+    )
+    features = MarketFeatures(
+        ts=ts,
+        underlying="NIFTY",
+        spot=25000.0,
+        expiry=expiry,
+    )
+
+    proposal, gates = monitor.evaluate(snapshot, features)
+
+    assert proposal is None
+    assert gates[0].gate == "iron_condor_dte"
+    assert gates[0].passed is False
+    assert gates[0].details["days_to_expiry"] == 20
+
+
+def test_iron_condor_minimum_credit_is_per_underlying_unit(
+    expiry,
+    instrument_factory,
+    test_settings,
+):
+    proposal, gates = build_valid_iron_condor_proposal(
+        expiry,
+        instrument_factory,
+        test_settings,
+        min_credit=20.1,
+    )
+
+    assert proposal is None
+    credit_gate = next(gate for gate in gates if gate.gate == "minimum_credit")
+    assert credit_gate.details["credit_per_unit"] == 20.0
+    assert credit_gate.details["min_credit_per_unit"] == 20.1
