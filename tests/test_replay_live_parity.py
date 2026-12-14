@@ -14,7 +14,7 @@ from nse_quant.strategy.iron_condor import IronCondorMonitor
 
 @pytest.fixture
 def snapshot(test_settings) -> ChainSnapshot:
-    expiry = date.today() + timedelta(days=7)
+    expiry = date.today() + timedelta(days=30)
     atm_strike = 25000.0
     wing = test_settings.get_strategy_profile("iron_condor_monitor").wing_distance_points
     strikes = [
@@ -45,6 +45,10 @@ def snapshot(test_settings) -> ChainSnapshot:
                 lot_size=65,
             )
             price = premiums.get((option_type, strike), 50.0)
+            if option_type == OptionType.PE:
+                delta = -0.075 if strike == atm_strike - 2 * wing else (-0.125 if strike == atm_strike - wing else -0.50)
+            else:
+                delta = 0.075 if strike == atm_strike + 2 * wing else (0.125 if strike == atm_strike + wing else 0.50)
             quotes.append(
                 OptionQuote(
                     instrument_token=token,
@@ -54,6 +58,7 @@ def snapshot(test_settings) -> ChainSnapshot:
                     ask=price + 0.05,
                     volume=1000,
                     oi=100000,
+                    delta=delta,
                 )
             )
             token += 1

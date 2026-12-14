@@ -14,12 +14,12 @@ from nse_quant.core.models import (
 from nse_quant.strategy.exit_engine import ExitEngine
 
 
-def make_proposal():
+def make_proposal(days_to_expiry: int = 5):
     instrument = Instrument(
         tradingsymbol="NIFTY26OCT25000CE",
         instrument_token=1,
         underlying="NIFTY",
-        expiry=datetime.now(UTC).date() + timedelta(days=5),
+        expiry=datetime.now(UTC).date() + timedelta(days=days_to_expiry),
         strike=25000,
         option_type=OptionType.CE,
         lot_size=75,
@@ -92,7 +92,7 @@ def test_stop_loss_has_priority_over_target():
 
 
 def test_no_exit_when_no_rules_trigger():
-    proposal = make_proposal()
+    proposal = make_proposal(days_to_expiry=30)
     now = datetime.now(UTC)
 
     strategy_position = StrategyPosition(
