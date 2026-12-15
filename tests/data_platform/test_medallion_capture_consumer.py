@@ -31,6 +31,7 @@ from nse_quant.data_platform.medallion_capture_consumer import (
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
+    _verify_attempt_manifest_segment,
     _verify_session_attempt_job,
     latest_snapshot_cohort_pins_owner,
 )
@@ -1799,6 +1800,84 @@ def test_native_option_chain_attempt_validator_accepts_cancelled_recovery_attemp
         assert row[0] == attempt_id
         assert row[4] == "sha256:" + "a" * 64
         assert running_at <= terminal_at
+    finally:
+        conn.close()
+
+
+def test_native_option_chain_attempt_manifest_membership_is_exact_and_fail_closed(tmp_path: Path) -> None:
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    db_path.parent.mkdir(parents=True)
+    conn = duckdb.connect(str(db_path))
+    session_id = "manifest-membership-session"
+    segment_name = "segment-000001.jsonl"
+    segment_hash = "c" * 64
+    descriptor = {"file": segment_name, "sha256": segment_hash, "records": 3}
+    plan = {
+        "command": "medallion.ingest_kite_session@1",
+        "session_id": session_id,
+        "acknowledgements": [],
+        "segments": [descriptor],
+        "target_db": str(db_path.resolve()),
+        "actor": "medallion_store_owner",
+        "code_revision": "manifest-test-revision",
+    }
+    raw = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+    plan_hash = hashlib.sha256(raw).hexdigest()
+    manifest_root = db_path.parent / "manifests" / "capture_ingestion"
+    manifest_root.mkdir(parents=True)
+    manifest_path = manifest_root / f"{plan_hash}.json"
+    manifest_path.write_bytes(raw)
+    attempt_row = (
+        "attempt-job",
+        None,
+        "medallion.ingest_kite_session@1",
+        "medallion_store_owner",
+        "sha256:" + plan_hash,
+        "manifest-test-revision",
+        "d" * 64,
+        datetime(2026, 12, 15, 4, 0, tzinfo=UTC),
+    )
+    try:
+        _verify_attempt_manifest_segment(
+            conn,
+            attempt_row=attempt_row,
+            session_id=session_id,
+            segment_name=segment_name,
+            segment_hash=segment_hash,
+            segment_records=3,
+        )
+
+        with pytest.raises(ValueError, match="NATIVE_BRONZE_SEGMENT_NOT_IN_ATTEMPT_MANIFEST"):
+            _verify_attempt_manifest_segment(
+                conn,
+                attempt_row=attempt_row,
+                session_id=session_id,
+                segment_name=segment_name,
+                segment_hash="e" * 64,
+                segment_records=3,
+            )
+
+        manifest_path.write_bytes(raw + b" ")
+        with pytest.raises(ValueError, match="NATIVE_BRONZE_ATTEMPT_MANIFEST_HASH_MISMATCH"):
+            _verify_attempt_manifest_segment(
+                conn,
+                attempt_row=attempt_row,
+                session_id=session_id,
+                segment_name=segment_name,
+                segment_hash=segment_hash,
+                segment_records=3,
+            )
+
+        manifest_path.unlink()
+        with pytest.raises(ValueError, match="NATIVE_BRONZE_ATTEMPT_MANIFEST_MISSING"):
+            _verify_attempt_manifest_segment(
+                conn,
+                attempt_row=attempt_row,
+                session_id=session_id,
+                segment_name=segment_name,
+                segment_hash=segment_hash,
+                segment_records=3,
+            )
     finally:
         conn.close()
 

@@ -106,14 +106,41 @@ uv run python scripts/run_medallion_store_owner.py --code-revision $revision
 
 The process polls `medallion.bronze.root_path/journals`, ingests only CLOSED,
 sealed and acknowledged sessions whose capture audit job is SUCCEEDED, and
-holds an exclusive OS-level owner lock for its lifetime. Stop it with Ctrl+C.
-Use `--once` for one discovery/import pass.
+holds an exclusive OS-level owner lock around the complete `run_forever()`
+lifecycle, including store initialization and every polling cycle. The lock is
+released when the continuous owner exits (including an unhandled failure).
+Stop it with Ctrl+C.
+
+Use `--once` for one discovery/import pass. In this mode, the owner lock is
+held for the bounded `run_once()` pass and released when that invocation
+finishes. Do not run a `--once` invocation alongside the continuous owner:
+the non-blocking OS lock makes the competing invocation fail with
+`MedallionOwnerAlreadyRunning`.
+
+The lock is an operating-system advisory lock on
+`data/medallion/.locks/medallion-store-owner.lock` (resolved from the
+configured Medallion database directory). The lock file may remain on disk
+after a process exits; its existence or modification time is not evidence that
+a process currently holds the lock. Process liveness telemetry and the OS lock
+serve different purposes: the lock is authoritative for writer exclusion,
+while process/Redis heartbeats are diagnostic only.
 
 Do not start a second Medallion owner. Do not point the transitional
 `drain_capture` utility at `medallion.duckdb`. Active, failed, empty or
 unaudited capture sessions are not ingested. This owner currently performs
 Bronze intake only; it does not imply Silver/Gold readiness, publication,
 decision eligibility or production cutover.
+
+Native option-chain Bronze lineage validation also verifies every segment
+against the immutable plan manifest belonging to that segment's parent session
+attempt. The plan is loaded from
+`data/medallion/manifests/capture_ingestion` (resolved beside the active
+unified database), checked against its SHA-256 address, and matched on session,
+database, actor, code revision, segment filename, segment hash and record
+count. This check applies independently to successful, failed and cancelled
+recovery attempts. A missing, altered or mismatched attempt manifest rejects
+the lineage; the final successful session receipt is not used as a substitute
+for an earlier attempt's own plan.
 
 ### Run option-stream/native quote reconciliation
 
