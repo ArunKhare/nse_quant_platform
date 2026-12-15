@@ -142,6 +142,31 @@ recovery attempts. A missing, altered or mismatched attempt manifest rejects
 the lineage; the final successful session receipt is not used as a substitute
 for an earlier attempt's own plan.
 
+### Kite capture shutdown diagnostics
+
+Each Kite stream run writes a versioned shutdown diagnostic to
+`data/market_data/capture_shutdown/<session-id>.json` (resolved beneath the
+effective data root). The file is written after capture-worker shutdown and
+before its audit connection is closed. It is separate from the latest-stream
+heartbeat and is retained per run rather than overwritten by the next run.
+
+The diagnostic keeps two independent outcomes:
+
+- `stream`: final stream status, exit reason, first observed WebSocket fault
+  code and timestamp, and whether the socket was connected when shutdown
+  began. `SDK_ERROR` and `UNEXPECTED_DISCONNECT` identify callback classes;
+  callback payloads are not copied into the diagnostic.
+- `capture_intake`: worker status, submitted/durable/pending/rejected counts,
+  last worker error, failed/closed flags, close result, close exception class,
+  and audit job ID where available.
+
+A disconnected stream with a fully drained and cleanly closed journal is
+therefore distinguishable from a writer failure or shutdown timeout. A
+missing diagnostic means shutdown observability was not persisted; it is not
+proof that the worker succeeded. The diagnostic does not seal, replay, repair
+or make a failed session eligible for Medallion ingestion. It never asserts
+decision eligibility.
+
 ### Run option-stream/native quote reconciliation
 
 The reconciliation command takes a consistent, temporary snapshot of the
