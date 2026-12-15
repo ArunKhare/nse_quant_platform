@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -301,6 +302,66 @@ def _read_migrated_sidecar_recording(
     return fingerprint, payload
 
 
+def _verify_attempt_manifest_segment(
+    conn: Any,
+    *,
+    attempt_row: tuple[Any, ...],
+    session_id: str,
+    segment_name: str,
+    segment_hash: str,
+    segment_records: int,
+) -> None:
+    """Prove that a committed segment is an exact member of its attempt plan."""
+    scope_ref = attempt_row[4]
+    if not isinstance(scope_ref, str) or _SHA256_REF_RE.fullmatch(scope_ref) is None:
+        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_PIN_INVALID")
+    plan_hash = scope_ref.removeprefix("sha256:")
+    database_rows = conn.execute(
+        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+    ).fetchall()
+    if len(database_rows) != 1 or not isinstance(database_rows[0][0], str) or not database_rows[0][0]:
+        raise NativeBronzeRejected("NATIVE_BRONZE_DATABASE_PATH_UNAVAILABLE")
+    database_path = Path(database_rows[0][0]).resolve()
+    manifest_root = database_path.parent / "manifests" / "capture_ingestion"
+    manifest_path = manifest_root / f"{plan_hash}.json"
+    if (
+        manifest_root.is_symlink()
+        or manifest_path.is_symlink()
+        or not manifest_path.is_file()
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_MISSING")
+    try:
+        raw = manifest_path.read_bytes()
+        if _sha(raw) != plan_hash:
+            raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_HASH_MISMATCH")
+        plan = json.loads(raw)
+    except NativeBronzeRejected:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_UNREADABLE") from exc
+    if (
+        not isinstance(plan, dict)
+        or plan.get("command") != SESSION_COMMAND
+        or plan.get("session_id") != session_id
+        or plan.get("actor") != attempt_row[3]
+        or plan.get("code_revision") != attempt_row[5]
+        or not isinstance(plan.get("target_db"), str)
+        or Path(plan["target_db"]).resolve() != database_path
+        or not isinstance(plan.get("segments"), list)
+    ):
+        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_IDENTITY_MISMATCH")
+    matches = [
+        item for item in plan["segments"]
+        if isinstance(item, dict) and item.get("file") == segment_name
+    ]
+    if len(matches) != 1 or matches[0] != {
+        "file": segment_name,
+        "sha256": segment_hash,
+        "records": segment_records,
+    }:
+        raise NativeBronzeRejected("NATIVE_BRONZE_SEGMENT_NOT_IN_ATTEMPT_MANIFEST")
+
+
 def _read_recording_bytes_unchecked(
     conn: Any,
     *,
@@ -569,6 +630,14 @@ def _read_recording_bytes_unchecked(
                 """,
                 [batch_key],
             ).fetchall()
+            _verify_attempt_manifest_segment(
+                conn,
+                attempt_row=segment_parent,
+                session_id=session_id,
+                segment_name=segment_name,
+                segment_hash=segment_hash,
+                segment_records=len(batch_events),
+            )
             artifacts = conn.execute(
                 """
                 SELECT artifact_bytes, first_job_id, recorded_at
