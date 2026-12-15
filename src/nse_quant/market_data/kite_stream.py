@@ -323,6 +323,34 @@ def atomic_write(
     atomic_write_json(path, payload, retries=retries)
 
 
+def _build_capture_shutdown_diagnostic(
+    *,
+    session_id: str,
+    recorded_at: datetime,
+    stream_status: str,
+    stream_exit_reason: str,
+    stream_fault_code: str | None,
+    stream_fault_occurred_at: str | None,
+    connected_at_shutdown: bool,
+    capture_intake: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a versioned diagnostic without conflating stream and writer state."""
+    return {
+        "diagnostic_version": 1,
+        "session_id": session_id,
+        "recorded_at": recorded_at.astimezone(UTC).isoformat(),
+        "stream": {
+            "status": stream_status.upper(),
+            "exit_reason": stream_exit_reason,
+            "fault_code": stream_fault_code,
+            "fault_occurred_at": stream_fault_occurred_at,
+            "connected_at_shutdown": connected_at_shutdown,
+        },
+        "capture_intake": dict(capture_intake),
+        "decision_eligibility_asserted": False,
+    }
+
+
 def _aware_datetime(value: Any) -> datetime | None:
     if value is None:
         return None
@@ -644,6 +672,7 @@ def main() -> int:
     stream_exit_reason = "UNEXPECTED_EXIT"
     stream_fault: dict[str, str | None] = {"code": None, "occurred_at": None}
     stream_stopping = threading.Event()
+    connected_at_shutdown = False
     status_path = data_root / "market_data" / "latest_stream.json"
     shutdown_diagnostic_root = data_root / "market_data" / "capture_shutdown"
     market_state_root = data_root / "market_state"
@@ -1501,6 +1530,7 @@ def main() -> int:
         stream_final_status = "stopped"
         stream_exit_reason = "KEYBOARD_INTERRUPT"
     finally:
+        connected_at_shutdown = connected.is_set() if "connected" in locals() else False
         stream_stopping.set()
         try:
             if decision_event_publisher is not None:
@@ -1576,51 +1606,48 @@ def main() -> int:
                                 )
                             except Exception as exc:  # noqa: BLE001
                                 print("Capture intake audit finalization failed:", type(exc).__name__)
-                    shutdown_diagnostic = {
-                        "diagnostic_version": 1,
-                        "session_id": run_id,
-                        "recorded_at": datetime.now(UTC).isoformat(),
-                        "stream": {
-                            "status": stream_final_status.upper(),
-                            "exit_reason": stream_exit_reason,
-                            "fault_code": stream_fault["code"],
-                            "fault_occurred_at": stream_fault["occurred_at"],
-                            "connected_at_shutdown": connected.is_set(),
-                        },
-                        "capture_intake": {
-                            **capture_intake_status,
-                            "submitted": (
-                                capture_intake_worker.submitted_count
-                                if capture_intake_worker is not None else None
-                            ),
-                            "durable": (
-                                capture_intake_worker.durable_count
-                                if capture_intake_worker is not None else None
-                            ),
-                            "pending": (
-                                capture_intake_worker.pending_count
-                                if capture_intake_worker is not None else None
-                            ),
-                            "rejected": (
-                                capture_intake_worker.rejected_count
-                                if capture_intake_worker is not None else None
-                            ),
-                            "last_error": (
-                                capture_intake_worker.last_error
-                                if capture_intake_worker is not None else capture_intake_status.get("reason")
-                            ),
-                            "worker_failed": (
-                                capture_intake_worker.failed if capture_intake_worker is not None else None
-                            ),
-                            "worker_closed": (
-                                capture_intake_worker.closed if capture_intake_worker is not None else None
-                            ),
-                            "close_succeeded": intake_clean if capture_intake_worker is not None else None,
-                            "close_error": intake_close_error,
-                            "audit_job_id": capture_audit_job_id,
-                        },
-                        "decision_eligibility_asserted": False,
+                    capture_intake_diagnostic = {
+                        **capture_intake_status,
+                        "submitted": (
+                            capture_intake_worker.submitted_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "durable": (
+                            capture_intake_worker.durable_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "pending": (
+                            capture_intake_worker.pending_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "rejected": (
+                            capture_intake_worker.rejected_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "last_error": (
+                            capture_intake_worker.last_error
+                            if capture_intake_worker is not None else capture_intake_status.get("reason")
+                        ),
+                        "worker_failed": (
+                            capture_intake_worker.failed if capture_intake_worker is not None else None
+                        ),
+                        "worker_closed": (
+                            capture_intake_worker.closed if capture_intake_worker is not None else None
+                        ),
+                        "close_succeeded": intake_clean if capture_intake_worker is not None else None,
+                        "close_error": intake_close_error,
+                        "audit_job_id": capture_audit_job_id,
                     }
+                    shutdown_diagnostic = _build_capture_shutdown_diagnostic(
+                        session_id=run_id,
+                        recorded_at=datetime.now(UTC),
+                        stream_status=stream_final_status,
+                        stream_exit_reason=stream_exit_reason,
+                        stream_fault_code=stream_fault["code"],
+                        stream_fault_occurred_at=stream_fault["occurred_at"],
+                        connected_at_shutdown=connected_at_shutdown,
+                        capture_intake=capture_intake_diagnostic,
+                    )
                     try:
                         shutdown_diagnostic_root.mkdir(parents=True, exist_ok=True)
                         atomic_write(
