@@ -3,6 +3,7 @@ from typing import Any
 
 from nse_quant.core.models import ChainSnapshot, Instrument, OptionQuote, OptionType
 from nse_quant.market_data.kite_stream import (
+    _build_capture_shutdown_diagnostic,
     _market_state_payload,
     _persist_option_feature_snapshot,
     _submit_capture_intake_native_option_chain,
@@ -369,3 +370,35 @@ def test_native_option_chain_capture_handoff_is_optional():
         ticks={},
     ) == 0
 
+
+
+def test_capture_shutdown_diagnostic_keeps_stream_and_writer_failures_distinct() -> None:
+    recorded_at = datetime(2026, 12, 15, 7, 0, tzinfo=UTC)
+    payload = _build_capture_shutdown_diagnostic(
+        session_id="capture-session",
+        recorded_at=recorded_at,
+        stream_status="failed",
+        stream_exit_reason="DISCONNECTED",
+        stream_fault_code="UNEXPECTED_DISCONNECT",
+        stream_fault_occurred_at="2026-12-15T06:59:59+00:00",
+        connected_at_shutdown=False,
+        capture_intake={
+            "status": "CLOSED",
+            "submitted": 100,
+            "durable": 100,
+            "pending": 0,
+            "rejected": 0,
+            "last_error": None,
+            "worker_failed": False,
+            "worker_closed": True,
+            "close_succeeded": True,
+        },
+    )
+
+    assert payload["diagnostic_version"] == 1
+    assert payload["stream"]["fault_code"] == "UNEXPECTED_DISCONNECT"
+    assert payload["stream"]["exit_reason"] == "DISCONNECTED"
+    assert payload["capture_intake"]["close_succeeded"] is True
+    assert payload["capture_intake"]["worker_failed"] is False
+    assert payload["capture_intake"]["durable"] == payload["capture_intake"]["submitted"]
+    assert payload["decision_eligibility_asserted"] is False
