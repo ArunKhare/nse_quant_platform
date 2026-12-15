@@ -371,7 +371,6 @@ def test_native_option_chain_capture_handoff_is_optional():
     ) == 0
 
 
-
 def test_capture_shutdown_diagnostic_keeps_stream_and_writer_failures_distinct() -> None:
     recorded_at = datetime(2026, 12, 15, 7, 0, tzinfo=UTC)
     payload = _build_capture_shutdown_diagnostic(
