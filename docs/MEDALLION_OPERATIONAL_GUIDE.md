@@ -131,6 +131,17 @@ unaudited capture sessions are not ingested. This owner currently performs
 Bronze intake only; it does not imply Silver/Gold readiness, publication,
 decision eligibility or production cutover.
 
+Native option-chain Bronze lineage validation also verifies every segment
+against the immutable plan manifest belonging to that segment's parent session
+attempt. The plan is loaded from
+`data/medallion/manifests/capture_ingestion` (resolved beside the active
+unified database), checked against its SHA-256 address, and matched on session,
+database, actor, code revision, segment filename, segment hash and record
+count. This check applies independently to successful, failed and cancelled
+recovery attempts. A missing, altered or mismatched attempt manifest rejects
+the lineage; the final successful session receipt is not used as a substitute
+for an earlier attempt's own plan.
+
 ### Run option-stream/native quote reconciliation
 
 The reconciliation command takes a consistent, temporary snapshot of the
