@@ -31,8 +31,8 @@ from nse_quant.data_platform.medallion_capture_consumer import (
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     NativeBronzeRejected,
-    _verify_session_attempt_job,
     _verify_attempt_manifest_segment,
+    _verify_session_attempt_job,
     latest_snapshot_cohort_pins_owner,
 )
 from nse_quant.data_platform.medallion_native_option_chain_bronze import (
@@ -1854,6 +1854,17 @@ def test_native_option_chain_attempt_manifest_membership_is_exact_and_fail_close
                 session_id=session_id,
                 segment_name=segment_name,
                 segment_hash="e" * 64,
+                segment_records=3,
+            )
+
+        manifest_path.write_bytes(raw + b" ")
+        with pytest.raises(ValueError, match="NATIVE_BRONZE_ATTEMPT_MANIFEST_HASH_MISMATCH"):
+            _verify_attempt_manifest_segment(
+                conn,
+                attempt_row=attempt_row,
+                session_id=session_id,
+                segment_name=segment_name,
+                segment_hash=segment_hash,
                 segment_records=3,
             )
 
