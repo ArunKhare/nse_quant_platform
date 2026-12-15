@@ -663,6 +663,7 @@ def main() -> int:
         process_lock.release()
         raise
     ws: KiteTicker | None = None
+    connected = threading.Event()
     aggregator = SpotMinuteBarAggregator()
     completed_spot_candles: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
@@ -920,7 +921,6 @@ def main() -> int:
         )
         state: dict[int, dict[str, Any]] = {}
         lock = threading.Lock()
-        connected = threading.Event()
 
         if historical_provider is not None and warmup_requested:
             warmup_ranges: dict[str, tuple[datetime, datetime]] = {}
@@ -1530,7 +1530,7 @@ def main() -> int:
         stream_final_status = "stopped"
         stream_exit_reason = "KEYBOARD_INTERRUPT"
     finally:
-        connected_at_shutdown = connected.is_set() if "connected" in locals() else False
+        connected_at_shutdown = connected.is_set()
         stream_stopping.set()
         try:
             if decision_event_publisher is not None:
