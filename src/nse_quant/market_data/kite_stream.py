@@ -1169,8 +1169,14 @@ def main() -> int:
             if decision_event_publisher is not None:
                 decision_event_publisher.latch_fault("KITE_STREAM_DISCONNECTED")
 
-        ws.on_error = lambda *args: on_stream_fault("SDK_ERROR", *args)
-        ws.on_close = lambda *args: on_stream_fault("UNEXPECTED_DISCONNECT", *args)
+        def on_stream_error(*args: Any) -> None:
+            on_stream_fault("SDK_ERROR", *args)
+
+        def on_stream_close(*args: Any) -> None:
+            on_stream_fault("UNEXPECTED_DISCONNECT", *args)
+
+        ws.on_error = on_stream_error
+        ws.on_close = on_stream_close
         ws.connect(threaded=True)
 
         end = time.monotonic() + args.seconds
