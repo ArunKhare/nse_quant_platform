@@ -38,7 +38,7 @@ def _hold_run_forever_lock(
 
     # Replace only the first operation inside run_forever. The real
     # run_forever context manager still acquires and owns the OS lock.
-    setattr(consumer, "_open_store", block_store_open)
+    consumer._open_store = block_store_open
     try:
         consumer.run_forever()
     except RuntimeError as exc:
@@ -79,9 +79,8 @@ def test_run_forever_holds_exclusive_process_lock_until_exit(tmp_path: Path) -> 
         assert ready_receiver.poll(30), "Continuous owner did not reach its locked store-open stage"
         assert ready_receiver.recv() == "RUN_FOREVER_LOCK_HELD"
 
-        with pytest.raises(MedallionOwnerAlreadyRunning):
-            with competitor._owner_lock():
-                pass
+        with pytest.raises(MedallionOwnerAlreadyRunning), competitor._owner_lock():
+            pass
 
         release.set()
         process.join(timeout=10)
