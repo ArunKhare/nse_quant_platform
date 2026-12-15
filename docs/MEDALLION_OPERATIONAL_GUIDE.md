@@ -106,8 +106,24 @@ uv run python scripts/run_medallion_store_owner.py --code-revision $revision
 
 The process polls `medallion.bronze.root_path/journals`, ingests only CLOSED,
 sealed and acknowledged sessions whose capture audit job is SUCCEEDED, and
-holds an exclusive OS-level owner lock for its lifetime. Stop it with Ctrl+C.
-Use `--once` for one discovery/import pass.
+holds an exclusive OS-level owner lock around the complete `run_forever()`
+lifecycle, including store initialization and every polling cycle. The lock is
+released when the continuous owner exits (including an unhandled failure).
+Stop it with Ctrl+C.
+
+Use `--once` for one discovery/import pass. In this mode, the owner lock is
+held for the bounded `run_once()` pass and released when that invocation
+finishes. Do not run a `--once` invocation alongside the continuous owner:
+the non-blocking OS lock makes the competing invocation fail with
+`MedallionOwnerAlreadyRunning`.
+
+The lock is an operating-system advisory lock on
+`data/medallion/.locks/medallion-store-owner.lock` (resolved from the
+configured Medallion database directory). The lock file may remain on disk
+after a process exits; its existence or modification time is not evidence that
+a process currently holds the lock. Process liveness telemetry and the OS lock
+serve different purposes: the lock is authoritative for writer exclusion,
+while process/Redis heartbeats are diagnostic only.
 
 Do not start a second Medallion owner. Do not point the transitional
 `drain_capture` utility at `medallion.duckdb`. Active, failed, empty or
