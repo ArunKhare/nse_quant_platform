@@ -674,11 +674,19 @@ def main() -> int:
         "reason": native_medallion_status.get("reason"),
         "decision_eligibility_asserted": False,
     }
+
     if medallion_capture_enabled and medallion_code_revision is not None:
         try:
             journal_root = settings.medallion.bronze.root_path / "journals"
             journal_root.mkdir(parents=True, exist_ok=True)
-            journal = RawFrameJournal(journal_root / run_id, run_id)
+            capture_max_session_bytes = 16 * 1024 * 1024 * 1024
+
+            journal = RawFrameJournal(
+                journal_root / run_id,
+                run_id,
+                max_session_bytes=capture_max_session_bytes,
+            )
+
             capture_intake_session_dir = journal.directory
             capture_audit_conn = duckdb.connect(str(journal.directory / "audit.duckdb"))
             capture_audit_ledger = AuditLedger(capture_audit_conn)
@@ -689,8 +697,11 @@ def main() -> int:
                 scope_ref="sha256:" + hashlib.sha256(run_id.encode()).hexdigest(),
                 code_revision=medallion_code_revision,
                 config_hash=hashlib.sha256(
-                    b"capture.kite_source_observations@1;decoded_tick_json@1;"
-                    b"native-option-chain-snapshot@1;bounded_queue=8192"
+                    (
+                        "capture.kite_source_observations@1;decoded_tick_json@1;"
+                        "native-option-chain-snapshot@1;bounded_queue=8192;"
+                        f"max_session_bytes={capture_max_session_bytes}"
+                    ).encode()
                 ).hexdigest(),
             )
             capture_audit_ledger.transition(capture_audit_job_id, JobState.RUNNING)
@@ -846,11 +857,7 @@ def main() -> int:
         option_tokens = set(option_token_rows)
         if not option_tokens or len(option_tokens) != len(option_token_rows):
             raise RuntimeError("KITE_OPTION_SUBSCRIPTION_TOKENS_EMPTY_OR_DUPLICATED")
-        if (
-            spot_tokens & future_tokens
-            or spot_tokens & option_tokens
-            or future_tokens & option_tokens
-        ):
+        if spot_tokens & future_tokens or spot_tokens & option_tokens or future_tokens & option_tokens:
             raise RuntimeError("KITE_SUBSCRIPTION_INSTRUMENT_TOKEN_COLLISION")
         tokens = sorted(option_tokens | spot_tokens | future_tokens)
         instrument_refs_by_token: dict[int, str] = {
