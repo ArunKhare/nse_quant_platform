@@ -134,6 +134,7 @@ _CAPTURE_COMMANDS = {
     "capture.kite_source_observations@1",
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
+_SEGMENT_RECEIPT_PRELOAD_BATCH_SIZE = 8
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
 
 
@@ -505,19 +506,8 @@ class MedallionCaptureConsumer:
             f"""
             SELECT b.batch_key, b.batch_fingerprint, b.input_file_hash, b.input_events,
                    b.inserted_variants, b.exact_retries, b.conflict_variants,
-                   b.last_sequence, b.job_id,
-                   sha256(a.artifact_bytes) AS artifact_sha256,
-                   j.command_name, j.scope_ref,
-                   (
-                       SELECT e.state
-                       FROM medallion_audit.job_events AS e
-                       WHERE e.job_id = j.job_id
-                       ORDER BY e.event_index DESC
-                       LIMIT 1
-                   ) AS audit_state
+                   b.last_sequence, b.job_id
             FROM {batches} AS b
-            LEFT JOIN {artifacts} AS a ON a.artifact_hash = b.input_file_hash
-            LEFT JOIN medallion_audit.jobs AS j ON j.job_id = b.job_id
             WHERE starts_with(b.batch_key, ?)
             ORDER BY b.batch_key
             """,
@@ -539,12 +529,56 @@ class MedallionCaptureConsumer:
             if row[0] is not None
         }
         grouped: dict[str, list[tuple[Any, ...]]] = {}
-        for row in batch_rows:
-            batch_key = str(row[0])
-            remainder = batch_key[len(session_prefix) :]
-            segment_name = remainder.split(":", 1)[0]
-            first_write_count = variant_counts.get(batch_key, 0)
-            grouped.setdefault(segment_name, []).append((*row, first_write_count))
+        for offset in range(0, len(batch_rows), _SEGMENT_RECEIPT_PRELOAD_BATCH_SIZE):
+            chunk = batch_rows[offset : offset + _SEGMENT_RECEIPT_PRELOAD_BATCH_SIZE]
+            artifact_hashes = list(dict.fromkeys(str(row[2]) for row in chunk if isinstance(row[2], str) and row[2]))
+            artifact_rows: list[tuple[Any, ...]] = []
+            if artifact_hashes:
+                artifact_placeholders = ", ".join("?" for _ in artifact_hashes)
+                artifact_rows = conn.execute(
+                    f"""
+                    SELECT artifact_hash, sha256(artifact_bytes)
+                    FROM {artifacts}
+                    WHERE artifact_hash IN ({artifact_placeholders})
+                    """,
+                    artifact_hashes,
+                ).fetchall()
+            artifact_hash_by_key = {str(row[0]): row[1] for row in artifact_rows}
+
+            job_ids = list(dict.fromkeys(str(row[8]) for row in chunk if isinstance(row[8], str) and row[8]))
+            job_rows: list[tuple[Any, ...]] = []
+            if job_ids:
+                job_placeholders = ", ".join("?" for _ in job_ids)
+                job_rows = conn.execute(
+                    f"""
+                    SELECT j.job_id, j.command_name, j.scope_ref,
+                           (
+                               SELECT e.state
+                               FROM medallion_audit.job_events AS e
+                               WHERE e.job_id = j.job_id
+                               ORDER BY e.event_index DESC
+                               LIMIT 1
+                           ) AS audit_state
+                    FROM medallion_audit.jobs AS j
+                    WHERE j.job_id IN ({job_placeholders})
+                    """,
+                    job_ids,
+                ).fetchall()
+            job_details = {str(row[0]): row[1:] for row in job_rows}
+
+            for row in chunk:
+                batch_key = str(row[0])
+                remainder = batch_key[len(session_prefix) :]
+                segment_name = remainder.split(":", 1)[0]
+                job_detail = job_details.get(str(row[8]), (None, None, None))
+                grouped.setdefault(segment_name, []).append(
+                    (
+                        *row,
+                        artifact_hash_by_key.get(str(row[2])),
+                        *job_detail,
+                        variant_counts.get(batch_key, 0),
+                    )
+                )
         return grouped
 
     @staticmethod
@@ -1426,6 +1460,13 @@ class MedallionCaptureConsumer:
         db_existed = self.medallion_db.exists()
         conn = duckdb.connect(str(self.medallion_db), config={"memory_limit": self.duckdb_memory_limit})
         try:
+            memory_setting = conn.execute("SELECT current_setting('memory_limit')").fetchone()
+            _emit_consumer_event(
+                "MEDALLION_DUCKDB_MEMORY_LIMIT",
+                process_id=os.getpid(),
+                configured_memory_limit=self.duckdb_memory_limit,
+                effective_memory_limit=str(memory_setting[0]) if memory_setting is not None else None,
+            )
             store = BronzeEventStore(conn)
             ledger = AuditLedger(conn)
             signature = (self.medallion_db, self.native_surface_underlyings)
