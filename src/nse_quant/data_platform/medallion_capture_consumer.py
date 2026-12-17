@@ -134,6 +134,8 @@ _CAPTURE_COMMANDS = {
     "capture.kite_source_observations@1",
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
+_RECEIPT_ARTIFACT_HASH_CHUNK = 64
+_SESSION_RETRY_BACKOFF_SECONDS = (30.0, 120.0, 600.0, 1800.0)
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
 
 
@@ -150,6 +152,18 @@ def _emit_consumer_event(event: str, **fields: Any) -> None:
         **fields,
     }
     print(_orjson_dumps_str(payload), flush=True)
+
+
+def _log_connection_settings(conn: duckdb.DuckDBPyConnection, *, label: str) -> None:
+    """Emit the effective DuckDB resource settings of an owner connection once."""
+    settings: dict[str, str] = {}
+    try:
+        for name in ("memory_limit", "threads", "temp_directory", "preserve_insertion_order"):
+            row = conn.execute("SELECT current_setting(?)", [name]).fetchone()
+            settings[name] = str(row[0]) if row is not None else "UNKNOWN"
+    except duckdb.Error as exc:
+        settings = {"error": type(exc).__name__}
+    _emit_consumer_event("DUCKDB_CONNECTION_SETTINGS", connection=label, **settings)
 
 
 def _summarize_outcome_statuses(outcomes: list[dict[str, object]]) -> dict[str, int]:
@@ -287,6 +301,7 @@ class MedallionCaptureConsumer:
         if self.manifest_root == self.medallion_db or self.medallion_db in self.manifest_root.parents:
             raise ValueError("Ingestion manifests must not overlap the Medallion database file")
         self._completed_session_ids: set[str] = set()
+        self._session_failures: dict[str, tuple[int, float]] = {}
         self._instrument_registry_initialized = False
         self._instrument_registry_session_date: str | None = None
         self._initialized_store_signature: tuple[Path, tuple[str, ...]] | None = None
@@ -490,6 +505,12 @@ class MedallionCaptureConsumer:
             )
         return preserved
 
+    def _note_session_preload_failure(self, session_id: str) -> tuple[int, float]:
+        attempts = self._session_failures.get(session_id, (0, 0.0))[0] + 1
+        delay = _SESSION_RETRY_BACKOFF_SECONDS[min(attempts, len(_SESSION_RETRY_BACKOFF_SECONDS)) - 1]
+        self._session_failures[session_id] = (attempts, time.monotonic() + delay)
+        return attempts, delay
+
     @staticmethod
     def _preload_session_segment_receipts(
         conn: duckdb.DuckDBPyConnection,
@@ -501,12 +522,12 @@ class MedallionCaptureConsumer:
         variants = qualified_bronze_name(conn, "event_variants")
         artifacts = qualified_bronze_name(conn, "input_artifacts")
         session_prefix = f"kite:{session_id}:"
-        batch_rows = conn.execute(
+        batch_rows_raw = conn.execute(
             f"""
             SELECT b.batch_key, b.batch_fingerprint, b.input_file_hash, b.input_events,
                    b.inserted_variants, b.exact_retries, b.conflict_variants,
                    b.last_sequence, b.job_id,
-                   sha256(a.artifact_bytes) AS artifact_sha256,
+                   CAST(NULL AS VARCHAR) AS artifact_sha256,
                    j.command_name, j.scope_ref,
                    (
                        SELECT e.state
@@ -516,15 +537,28 @@ class MedallionCaptureConsumer:
                        LIMIT 1
                    ) AS audit_state
             FROM {batches} AS b
-            LEFT JOIN {artifacts} AS a ON a.artifact_hash = b.input_file_hash
             LEFT JOIN medallion_audit.jobs AS j ON j.job_id = b.job_id
             WHERE starts_with(b.batch_key, ?)
             ORDER BY b.batch_key
             """,
             [session_prefix],
         ).fetchall()
-        if not batch_rows:
+        if not batch_rows_raw:
             return {}
+        input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
+        artifact_sha256_by_hash: dict[str, str] = {}
+        for start in range(0, len(input_hashes), _RECEIPT_ARTIFACT_HASH_CHUNK):
+            chunk = input_hashes[start : start + _RECEIPT_ARTIFACT_HASH_CHUNK]
+            for artifact_hash, digest in conn.execute(
+                f"""
+                SELECT artifact_hash, sha256(artifact_bytes)
+                FROM {artifacts}
+                WHERE artifact_hash IN (SELECT unnest(?))
+                """,
+                [chunk],
+            ).fetchall():
+                artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
+        batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])
             for row in conn.execute(
@@ -1111,10 +1145,70 @@ class MedallionCaptureConsumer:
                     if native_silver.get("status") != "FAILED":
                         self._completed_session_ids.add(session_id)
                     continue
-                preloaded_session_rows = self._preload_session_segment_receipts(
-                    conn,
+
+                backoff = self._session_failures.get(session_id)
+                if backoff is not None and time.monotonic() < backoff[1]:
+                    outcomes.append(
+                        {
+                            "status": "SESSION_RETRY_BACKOFF",
+                            "session": session_dir.name,
+                            "attempts": backoff[0],
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
+                preload_started = time.perf_counter()
+                try:
+                    preloaded_session_rows = self._preload_session_segment_receipts(
+                        conn,
+                        session_id=session_id,
+                    )
+                except duckdb.OutOfMemoryException as exc:
+                    attempts, delay = self._note_session_preload_failure(session_id)
+                    logger.error(
+                        "Session receipt preload out of memory session=%s attempts=%d retry_in=%.0fs",
+                        session_dir.name,
+                        attempts,
+                        delay,
+                    )
+                    first_line = (str(exc).splitlines() or [""])[0][:200]
+                    logger.debug("Full preload OOM detail session=%s: %s", session_id, exc)
+                    _emit_consumer_event(
+                        "CAPTURE_SESSION_PRELOAD_FAILED",
+                        session_id=session_id,
+                        error_type=type(exc).__name__,
+                        error_message=first_line,
+                        memory_limit=self.duckdb_memory_limit,
+                        attempts=attempts,
+                        retry_in_seconds=delay,
+                        decision_eligibility_asserted=False,
+                    )
+                    outcomes.append(
+                        {
+                            "status": "SESSION_PRELOAD_FAILED",
+                            "session": session_dir.name,
+                            "reason": "DUCKDB_OUT_OF_MEMORY",
+                            "attempts": attempts,
+                            "decision_eligibility_asserted": False,
+                        }
+                    )
+                    continue
+                preload_ms = round((time.perf_counter() - preload_started) * 1000, 2)
+                self._session_failures.pop(session_id, None)
+                _emit_consumer_event(
+                    "CAPTURE_SESSION_PRELOAD_COMPLETED",
                     session_id=session_id,
+                    batch_rows=sum(len(rows) for rows in preloaded_session_rows.values()),
+                    duration_ms=preload_ms,
                 )
+                if preload_ms > 10_000:
+                    logger.warning(
+                        "Slow session receipt preload session=%s duration_ms=%.0f",
+                        session_dir.name,
+                        preload_ms,
+                    )
+                self._session_failures.pop(session_id, None)
+
                 segments = verify_sealed_session(
                     session_dir,
                     trusted_segment_receipt=lambda segment, session_id=session_id, rows=preloaded_session_rows: (
@@ -1148,6 +1242,7 @@ class MedallionCaptureConsumer:
                     session_id=session_id,
                     segment_count=len(segments),
                     record_count=sum(item.records for item in segments),
+                    segment_bytes=sum(item.path.stat().st_size for item in segments),
                     preloaded_committed_segments=len(preloaded_session_rows),
                 )
             except (CaptureFailure, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -1425,6 +1520,7 @@ class MedallionCaptureConsumer:
         self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
         db_existed = self.medallion_db.exists()
         conn = duckdb.connect(str(self.medallion_db), config={"memory_limit": self.duckdb_memory_limit})
+        _log_connection_settings(conn, label="medallion_owner")
         try:
             store = BronzeEventStore(conn)
             ledger = AuditLedger(conn)

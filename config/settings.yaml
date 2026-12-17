@@ -511,15 +511,15 @@ medallion:
   root_path: data/medallion
   resources:
     # Aggregate DuckDB budget; historical source + target connections share 12 GB.
-    machine_budget_limit: 26GB
+    machine_budget_limit: 28GB
     historical:
-      memory_limit: 16GB
+      memory_limit: 12GB
       source_memory_limit: 4GB
     # Reserved independently so historical jobs cannot consume live capacity.
     live:
-      memory_limit: 6GB
-      market_data_memory_limit: 3GB
-      medallion_memory_limit: 3GB
+      memory_limit: 12GB
+      market_data_memory_limit: 2GB
+      medallion_memory_limit: 10GB
   ingestion:
     segment_prepare_workers: 6
   reconciliation:
