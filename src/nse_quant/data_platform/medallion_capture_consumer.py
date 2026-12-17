@@ -134,7 +134,6 @@ _CAPTURE_COMMANDS = {
     "capture.kite_source_observations@1",
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
-_RECEIPT_ARTIFACT_HASH_CHUNK = 64
 _SESSION_RETRY_BACKOFF_SECONDS = (30.0, 120.0, 600.0, 1800.0)
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
 
@@ -546,18 +545,21 @@ class MedallionCaptureConsumer:
         if not batch_rows_raw:
             return {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
-        artifact_sha256_by_hash: dict[str, str] = {}
-        for start in range(0, len(input_hashes), _RECEIPT_ARTIFACT_HASH_CHUNK):
-            chunk = input_hashes[start : start + _RECEIPT_ARTIFACT_HASH_CHUNK]
-            for artifact_hash, digest in conn.execute(
-                f"""
-                SELECT artifact_hash, sha256(artifact_bytes)
-                FROM {artifacts}
-                WHERE artifact_hash IN (SELECT unnest(?))
-                """,
-                [chunk],
-            ).fetchall():
-                artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
+        artifact_sha256_by_hash = (
+            {
+                str(artifact_hash): str(digest)
+                for artifact_hash, digest in conn.execute(
+                    f"""
+                    SELECT artifact_hash, sha256(artifact_bytes)
+                    FROM {artifacts}
+                    WHERE artifact_hash IN (SELECT unnest(?))
+                    """,
+                    [input_hashes],
+                ).fetchall()
+            }
+            if input_hashes
+            else {}
+        )
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])
@@ -927,12 +929,18 @@ class MedallionCaptureConsumer:
             status = "COMMITTED_WITH_CONFLICTS" if conflicts[0] else "INGESTED"
             silver_result: dict[str, object] | None = None
             if conflicts[0] == 0 and session_source == "kite_websocket":
+                segment_record_ends: list[tuple[int, str]] = []
+                last_record = 0
+                for segment in segments:
+                    last_record += segment.records
+                    segment_record_ends.append((last_record, segment.path.name))
                 silver_result = normalize_kite_session(
                     conn,
                     capture_session_id=session_id,
                     parent_job_id=parent,
                     actor_id=self.actor,
                     code_revision=self.code_revision,
+                    segment_record_ends=tuple(segment_record_ends),
                 )
             elif conflicts[0] == 0 and session_source == "kite_rest_historical":
                 interval_rows = conn.execute(

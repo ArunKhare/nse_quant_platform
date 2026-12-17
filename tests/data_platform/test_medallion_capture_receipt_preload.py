@@ -1,4 +1,4 @@
-"""Chunked session-receipt preload keeps artifact hashing bounded and exact."""
+"""Session-receipt preload hashes persisted artifacts exactly."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ SESSION = "sess-a"
 OTHER_SESSION = "sess-b"
 
 
-@pytest.fixture
 @pytest.fixture
 def conn(monkeypatch: pytest.MonkeyPatch) -> Iterator[duckdb.DuckDBPyConnection]:
     connection = duckdb.connect(":memory:")
@@ -66,12 +65,11 @@ def _flatten(grouped: dict[str, list[tuple[Any, ...]]]) -> dict[str, tuple[Any, 
     return {rows[0][0]: rows[0] for rows in grouped.values()}
 
 
-def test_digests_are_exact_across_multiple_chunks(
-    conn: duckdb.DuckDBPyConnection, monkeypatch: pytest.MonkeyPatch
+def test_digests_are_exact_for_many_artifacts(
+    conn: duckdb.DuckDBPyConnection,
 ) -> None:
-    monkeypatch.setattr(consumer_module, "_RECEIPT_ARTIFACT_HASH_CHUNK", 4)
     expected: dict[str, str] = {}
-    for index in range(11):  # 3 chunks of 4, last partial
+    for index in range(11):
         payload = f"segment-{SESSION}-{index}".encode() * 50
         batch_key, sha = _add_segment(conn, session=SESSION, index=index, stored_bytes=payload)
         expected[batch_key] = sha

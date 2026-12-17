@@ -27,7 +27,10 @@ from typing import Any, BinaryIO
 def file_hash(path: Path) -> str:
     checksum = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        # Sealed capture segments are capped at 8 MiB. A larger buffered read
+        # keeps verification streaming while avoiding multiple small reads per
+        # segment during full-session checksum passes.
+        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
             checksum.update(chunk)
     return checksum.hexdigest()
 
@@ -868,10 +871,7 @@ def verify_sealed_session(
                     ):
                         raise CaptureFailure("Envelope identity/order mismatch")
                     payload = base64.b64decode(envelope["payload_base64"], validate=True)
-                    if (
-                        instrument_manifest is not None
-                        and envelope.get("payload_format") == "kite_decoded_tick_json@1"
-                    ):
+                    if instrument_manifest is not None and envelope.get("payload_format") == "kite_decoded_tick_json@1":
                         try:
                             decoded_tick = json.loads(payload)
                         except (TypeError, ValueError) as exc:

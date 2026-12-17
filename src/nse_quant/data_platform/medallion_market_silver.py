@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
+import time
+from bisect import bisect_left
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -21,6 +24,7 @@ COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
 MAX_ROWS = 2_000_000
 MAX_PAYLOAD = 1_048_576
+logger = logging.getLogger(__name__)
 
 
 def _sha(raw: bytes) -> str:
@@ -29,6 +33,20 @@ def _sha(raw: bytes) -> str:
 
 def _canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _segment_for_record(
+    record_id: str,
+    segment_record_ends: tuple[tuple[int, str], ...],
+) -> str | None:
+    if not record_id.startswith("frame-") or not segment_record_ends:
+        return None
+    try:
+        sequence = int(record_id.removeprefix("frame-"))
+    except ValueError:
+        return None
+    index = bisect_left(tuple(end for end, _name in segment_record_ends), sequence)
+    return segment_record_ends[index][1] if index < len(segment_record_ends) else None
 
 
 def _aware(value: object) -> datetime | None:
@@ -100,6 +118,7 @@ def normalize_kite_session(
     parent_job_id: str,
     actor_id: str,
     code_revision: str,
+    segment_record_ends: tuple[tuple[int, str], ...] = (),
 ) -> dict[str, object]:
     """Normalize every supported decoded tick in one committed capture session."""
     if not all(
@@ -129,6 +148,8 @@ def normalize_kite_session(
             owner="medallion_market_silver",
         )
     )
+    fetch_started = time.perf_counter()
+    logger.info("Silver normalization stage started stage=bronze_fetch session=%s", capture_session_id)
     bronze = conn.execute(
         "SELECT capture_event_id, envelope_hash, payload, payload_hash, "
         "source_record_id, received_at, exchange_ts, payload_format, "
@@ -137,12 +158,24 @@ def normalize_kite_session(
         "AND source=? ORDER BY ingest_sequence",
         [capture_session_id, "kite_websocket"],
     ).fetchall()
+    logger.info(
+        "Silver normalization stage completed stage=bronze_fetch session=%s rows=%d duration_ms=%.2f",
+        capture_session_id,
+        len(bronze),
+        (time.perf_counter() - fetch_started) * 1000,
+    )
+    validation_started = time.perf_counter()
+    logger.info(
+        "Silver normalization stage started stage=python_validation session=%s python_workers=1",
+        capture_session_id,
+    )
     selected = [row for row in bronze if row[7] == PAYLOAD_FORMAT]
     if len(selected) > MAX_ROWS:
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
     rows: list[tuple[object, ...]] = []
     lineage: list[tuple[str, str, str]] = []
-    for (
+    next_validation_progress = validation_started + 10.0
+    for processed_count, (
         event_id,
         envelope_hash,
         payload_value,
@@ -154,7 +187,7 @@ def normalize_kite_session(
         envelope_json,
         source,
         origin_kind,
-    ) in selected:
+    ) in enumerate(selected, start=1):
         payload = bytes(payload_value)
         if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
@@ -286,7 +319,33 @@ def normalize_kite_session(
                 revision,
             )
         )
+        progress_now = time.perf_counter()
+        if processed_count == len(selected) or progress_now >= next_validation_progress:
+            logger.info(
+                "Silver normalization progress stage=python_validation session=%s processed=%d total=%d "
+                "segment=%s record=%s python_workers=1",
+                capture_session_id,
+                processed_count,
+                len(selected),
+                _segment_for_record(record_id, segment_record_ends) or "unknown",
+                record_id,
+            )
+            next_validation_progress = progress_now + 10.0
+    logger.info(
+        "Silver normalization stage completed stage=python_validation session=%s selected_rows=%d duration_ms=%.2f",
+        capture_session_id,
+        len(selected),
+        (time.perf_counter() - validation_started) * 1000,
+    )
+    lineage_started = time.perf_counter()
+    logger.info("Silver normalization stage started stage=lineage_hash session=%s", capture_session_id)
     lineage_hash = _sha(_canonical(lineage).encode())
+    logger.info(
+        "Silver normalization stage completed stage=lineage_hash session=%s rows=%d duration_ms=%.2f",
+        capture_session_id,
+        len(lineage),
+        (time.perf_counter() - lineage_started) * 1000,
+    )
     job = ledger.plan_job(
         command_name=COMMAND,
         actor_id=actor_id,
@@ -295,10 +354,19 @@ def normalize_kite_session(
         parent_job_id=parent_job_id,
         config_hash=lineage_hash,
     )
+    inserted_count = 0
+    existing_count = 0
     with ledger.execution(job):
+        write_started = time.perf_counter()
+        next_write_progress = write_started + 10.0
+        logger.info(
+            "Silver normalization stage started stage=silver_write session=%s rows=%d",
+            capture_session_id,
+            len(rows),
+        )
         conn.execute("BEGIN TRANSACTION")
         try:
-            for row in rows:
+            for processed_count, row in enumerate(rows, start=1):
                 existing = conn.execute(
                     "SELECT envelope_hash, payload_hash, source_revision, instrument_ref "
                     'FROM "silver"."market_observations" WHERE capture_event_id=?',
@@ -308,31 +376,56 @@ def normalize_kite_session(
                 if existing is not None:
                     if existing != expected:
                         raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
-                    continue
-                conn.execute(
-                    'INSERT INTO "silver"."market_observations" ('
-                    "capture_event_id, envelope_hash, payload_hash, capture_session_id, "
-                    "source_record_id, instrument_token, instrument_ref, exchange_ts, received_at, "
-                    "last_price, open_price, high_price, low_price, close_price, volume, oi, "
-                    "source_payload, source_revision, normalized_at, source_observation_id, "
-                    "revision_id, recorded_at, job_id, publication_asserted, "
-                    "decision_eligibility_asserted) VALUES "
-                    "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    [
-                        *row,
-                        datetime.now(UTC),
-                        row[0],
-                        row[17],
-                        datetime.now(UTC),
-                        job,
-                        False,
-                        False,
-                    ],
-                )
+                    existing_count += 1
+                else:
+                    conn.execute(
+                        'INSERT INTO "silver"."market_observations" ('
+                        "capture_event_id, envelope_hash, payload_hash, capture_session_id, "
+                        "source_record_id, instrument_token, instrument_ref, exchange_ts, received_at, "
+                        "last_price, open_price, high_price, low_price, close_price, volume, oi, "
+                        "source_payload, source_revision, normalized_at, source_observation_id, "
+                        "revision_id, recorded_at, job_id, publication_asserted, "
+                        "decision_eligibility_asserted) VALUES "
+                        "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        [
+                            *row,
+                            datetime.now(UTC),
+                            row[0],
+                            row[17],
+                            datetime.now(UTC),
+                            job,
+                            False,
+                            False,
+                        ],
+                    )
+                    inserted_count += 1
+                progress_now = time.perf_counter()
+                if processed_count == len(rows) or progress_now >= next_write_progress:
+                    logger.info(
+                        "Silver normalization progress stage=silver_write session=%s processed=%d total=%d "
+                        "inserted=%d existing=%d segment=%s record=%s python_workers=1",
+                        capture_session_id,
+                        processed_count,
+                        len(rows),
+                        inserted_count,
+                        existing_count,
+                        _segment_for_record(str(row[4]), segment_record_ends) or "unknown",
+                        row[4],
+                    )
+                    next_write_progress = progress_now + 10.0
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+        logger.info(
+            "Silver normalization stage completed stage=silver_write session=%s rows=%d inserted=%d "
+            "existing=%d duration_ms=%.2f",
+            capture_session_id,
+            len(rows),
+            inserted_count,
+            existing_count,
+            (time.perf_counter() - write_started) * 1000,
+        )
     return {
         "status": "NORMALIZED",
         "capture_session_id": capture_session_id,
