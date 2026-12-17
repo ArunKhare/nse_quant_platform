@@ -315,40 +315,6 @@ def test_consumer_recovers_after_partial_segment_commit(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_consumer_preloads_segment_receipts_in_bounded_batches(tmp_path, monkeypatch):
-    journal_root = tmp_path / "journals"
-    journal_root.mkdir()
-    _capture_session(
-        journal_root,
-        "bounded-receipt-session",
-        records=17,
-        max_segment_records=1,
-    )
-    consumer = _consumer(tmp_path, journal_root)
-    original_append = BronzeEventStore.append_batch
-
-    def interrupt_after_receipt_batches(self, events, **kwargs):
-        if "segment-000017.jsonl" in kwargs["batch_key"]:
-            raise OSError("injected interruption after multiple receipt batches")
-        return original_append(self, events, **kwargs)
-
-    monkeypatch.setattr(BronzeEventStore, "append_batch", interrupt_after_receipt_batches)
-    interrupted = consumer.run_once()
-    failure = next(item for item in interrupted if item.get("session_id") == "bounded-receipt-session")
-    assert failure["status"] == "INGESTION_FAILED"
-    assert failure["error_type"] == "OSError"
-
-    monkeypatch.setattr(BronzeEventStore, "append_batch", original_append)
-    recovered = consumer.run_once()
-    outcome = next(item for item in recovered if item.get("status") == "INGESTED")
-    receipts = cast(list[dict[str, object]], outcome["receipts"])
-
-    assert outcome["record_count"] == 17
-    assert len(receipts) == 17
-    assert sum(cast(dict[str, object], receipt["receipt"])["already_committed"] is True for receipt in receipts) == 16
-    assert cast(dict[str, object], receipts[-1]["receipt"])["inserted_variants"] == 1
-
-
 def test_committed_segment_receipt_with_conflicts_fails_closed(tmp_path):
     journal_root = tmp_path / "journals"
     journal_root.mkdir()

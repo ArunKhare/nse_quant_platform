@@ -517,9 +517,9 @@ medallion:
       source_memory_limit: 4GB
     # Reserved independently so historical jobs cannot consume live capacity.
     live:
-      memory_limit: 8GB
+      memory_limit: 6GB
       market_data_memory_limit: 3GB
-      medallion_memory_limit: 5GB
+      medallion_memory_limit: 3GB
   ingestion:
     segment_prepare_workers: 6
   reconciliation:
