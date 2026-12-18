@@ -135,6 +135,7 @@ _CAPTURE_COMMANDS = {
 }
 _INGEST_CONFIG_HASH = hashlib.sha256(b"medallion-kite-segment-ingest-v1").hexdigest()
 _SESSION_RETRY_BACKOFF_SECONDS = (30.0, 120.0, 600.0, 1800.0)
+_OPEN_CAPTURE_SESSION_LOG_INTERVAL_SECONDS = 30.0
 _SUCCESS_GOLD_STATES = frozenset({"PUBLISHED", "ALREADY_PUBLISHED", "EXACT_RETRY", "ALREADY_EXACT_RETRY"})
 
 
@@ -301,6 +302,7 @@ class MedallionCaptureConsumer:
             raise ValueError("Ingestion manifests must not overlap the Medallion database file")
         self._completed_session_ids: set[str] = set()
         self._session_failures: dict[str, tuple[int, float]] = {}
+        self._open_capture_session_last_log: dict[str, float] = {}
         self._instrument_registry_initialized = False
         self._instrument_registry_session_date: str | None = None
         self._initialized_store_signature: tuple[Path, tuple[str, ...]] | None = None
@@ -785,6 +787,10 @@ class MedallionCaptureConsumer:
         preloaded_session_rows: dict[str, list[tuple[Any, ...]]] | None = None,
     ) -> dict[str, object]:
         ingest_started = time.perf_counter()
+        logger.info(
+            "Capture session stage started stage=session_plan session_dir=%s",
+            session_dir.name,
+        )
         final = orjson.loads((session_dir / "session_final.json").read_bytes())
         start = orjson.loads((session_dir / "session_start.json").read_bytes())
         session_id = final["capture_session_id"]
@@ -811,6 +817,14 @@ class MedallionCaptureConsumer:
             config_hash=_INGEST_CONFIG_HASH,
         )
         total_records = sum(item.records for item in segments)
+        logger.info(
+            "Capture session stage completed stage=session_plan session=%s segments=%d "
+            "acknowledgements=%d duration_ms=%.2f",
+            session_id,
+            len(segments),
+            len(acknowledgement_refs),
+            (time.perf_counter() - ingest_started) * 1000,
+        )
         _emit_consumer_event(
             "CAPTURE_SESSION_INGESTION_STARTED",
             session_id=session_id,
@@ -834,6 +848,9 @@ class MedallionCaptureConsumer:
                 ]
             ] = deque()
             next_segment = 0
+            receipt_reconciliation_started = time.perf_counter()
+            receipt_lookup_seconds = 0.0
+            manifest_write_seconds = 0.0
             first_sequences: list[int] = []
             sequence = 1
             for item in segments:
@@ -846,12 +863,14 @@ class MedallionCaptureConsumer:
                 while next_segment < len(segments) or pending:
                     while next_segment < len(segments) and len(pending) < self.segment_prepare_workers:
                         segment = segments[next_segment]
+                        receipt_lookup_started = time.perf_counter()
                         committed = self._committed_segment_receipt(
                             conn,
                             session_id=session_id,
                             segment=segment,
                             preloaded_session_rows=preloaded_session_rows,
                         )
+                        receipt_lookup_seconds += time.perf_counter() - receipt_lookup_started
                         if committed is not None:
                             cached_segment_count += 1
                             pending.append((segment, None, committed))
@@ -873,7 +892,9 @@ class MedallionCaptureConsumer:
                         "sha256": segment.sha256,
                     }
                     segment_bytes = orjson.dumps(segment_plan, option=orjson.OPT_SORT_KEYS)
+                    manifest_started = time.perf_counter()
                     manifests.put(segment_bytes)
+                    manifest_write_seconds += time.perf_counter() - manifest_started
                     if committed is not None:
                         child, receipt = committed
                         logger.debug(
@@ -916,7 +937,26 @@ class MedallionCaptureConsumer:
                         "receipt": asdict(receipt),
                     }
                     receipts.append(session_item)
+                    manifest_started = time.perf_counter()
                     manifests.put(orjson.dumps(session_item, option=orjson.OPT_SORT_KEYS))
+                    manifest_write_seconds += time.perf_counter() - manifest_started
+            logger.info(
+                "Capture session stage completed stage=segment_receipt_reconciliation session=%s "
+                "segments=%d cached=%d ingested=%d receipt_lookup_ms=%.2f manifest_write_ms=%.2f "
+                "duration_ms=%.2f",
+                session_id,
+                len(segments),
+                cached_segment_count,
+                ingested_segment_count,
+                receipt_lookup_seconds * 1000,
+                manifest_write_seconds * 1000,
+                (time.perf_counter() - receipt_reconciliation_started) * 1000,
+            )
+            conflict_check_started = time.perf_counter()
+            logger.info(
+                "Capture session stage started stage=bronze_conflict_check session=%s",
+                session_id,
+            )
             table = qualified_bronze_name(conn, "event_variants")
             conflicts = conn.execute(
                 f"SELECT count(*) FROM (SELECT capture_event_id FROM {table} "
@@ -926,6 +966,12 @@ class MedallionCaptureConsumer:
             ).fetchone()
             if conflicts is None:
                 raise RuntimeError("Capture conflict reconciliation returned no result")
+            logger.info(
+                "Capture session stage completed stage=bronze_conflict_check session=%s conflicts=%d duration_ms=%.2f",
+                session_id,
+                int(conflicts[0]),
+                (time.perf_counter() - conflict_check_started) * 1000,
+            )
             status = "COMMITTED_WITH_CONFLICTS" if conflicts[0] else "INGESTED"
             silver_result: dict[str, object] | None = None
             if conflicts[0] == 0 and session_source == "kite_websocket":
@@ -1057,6 +1103,62 @@ class MedallionCaptureConsumer:
             is not None
         )
 
+    def _log_open_capture_session(self, session_dir: Path) -> None:
+        """Report progress for an active journal that is not ready for ingestion yet."""
+        now = time.monotonic()
+        previous = self._open_capture_session_last_log.get(session_dir.name, 0.0)
+        if now - previous < _OPEN_CAPTURE_SESSION_LOG_INTERVAL_SECONDS:
+            return
+        self._open_capture_session_last_log[session_dir.name] = now
+
+        try:
+            entries = list(session_dir.iterdir())
+            segment_paths = sorted(
+                path
+                for path in entries
+                if path.is_file() and path.name.startswith("segment-") and path.suffix == ".jsonl"
+            )
+            acknowledgement_paths = sorted(
+                path for path in entries if path.is_file() and path.name.startswith("ack-") and path.suffix == ".json"
+            )
+            sealed_segment_count = sum((session_dir / f"{path.name}.seal.json").is_file() for path in segment_paths)
+            current_segment = next(
+                (path for path in reversed(segment_paths) if not (session_dir / f"{path.name}.seal.json").exists()),
+                None,
+            )
+            latest_ack = acknowledgement_paths[-1] if acknowledgement_paths else None
+            last_durable_record_id: str | None = None
+            if latest_ack is not None and not latest_ack.is_symlink():
+                try:
+                    acknowledgement = orjson.loads(latest_ack.read_bytes())
+                    record_id = acknowledgement.get("last_record_id")
+                    if isinstance(record_id, str):
+                        last_durable_record_id = record_id
+                except (OSError, ValueError, TypeError):
+                    pass
+            activity_paths = [path for path in (current_segment, latest_ack) if path is not None]
+            last_activity = max((path.stat().st_mtime for path in activity_paths), default=session_dir.stat().st_mtime)
+            last_activity_utc = datetime.fromtimestamp(last_activity, UTC).isoformat(timespec="milliseconds")
+            _emit_consumer_event(
+                "CAPTURE_SESSION_WAITING_FOR_CLOSE",
+                session_id=session_dir.name,
+                state="OPEN_NOT_YET_INGESTED",
+                owner_action="WAITING_FOR_SESSION_FINAL",
+                sealed_segments=sealed_segment_count,
+                segment_files=len(segment_paths),
+                current_segment=current_segment.name if current_segment is not None else None,
+                current_segment_bytes=current_segment.stat().st_size if current_segment is not None else 0,
+                acknowledgements=len(acknowledgement_paths),
+                last_durable_record_id=last_durable_record_id,
+                last_capture_file_update=last_activity_utc,
+            )
+        except OSError as exc:
+            logger.debug(
+                "Could not report open capture session progress session=%s error=%s",
+                session_dir.name,
+                type(exc).__name__,
+            )
+
     def _consume_ready_sessions(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -1090,9 +1192,13 @@ class MedallionCaptureConsumer:
                 continue
             journal_dirs += 1
             final_path = session_dir / "session_final.json"
-            if final_path.is_symlink() or not final_path.is_file():
-                # Active/incomplete sessions are intentionally left untouched.
+            if final_path.is_symlink():
                 continue
+            if not final_path.is_file():
+                # Active/incomplete sessions are intentionally left untouched.
+                self._log_open_capture_session(session_dir)
+                continue
+            self._open_capture_session_last_log.pop(session_dir.name, None)
             try:
                 final = orjson.loads(final_path.read_bytes())
                 if final.get("status") != "CLOSED":
@@ -1217,25 +1323,55 @@ class MedallionCaptureConsumer:
                     )
                 self._session_failures.pop(session_id, None)
 
-                segments = verify_sealed_session(
-                    session_dir,
-                    trusted_segment_receipt=lambda segment, session_id=session_id, rows=preloaded_session_rows: (
-                        self._committed_segment_receipt(
-                            conn,
-                            session_id=session_id,
-                            segment=segment,
-                            preloaded_session_rows=rows,
-                        )
-                        is not None
-                    ),
-                    acknowledgement_manifest_root=manifests.root,
+                verify_started = time.perf_counter()
+                logger.info(
+                    "Capture session stage started stage=sealed_session_verification session=%s",
+                    session_id,
                 )
+                segments: tuple[VerifiedSegment, ...] = ()
+                try:
+                    segments = verify_sealed_session(
+                        session_dir,
+                        trusted_segment_receipt=lambda segment, session_id=session_id, rows=preloaded_session_rows: (
+                            self._committed_segment_receipt(
+                                conn,
+                                session_id=session_id,
+                                segment=segment,
+                                preloaded_session_rows=rows,
+                            )
+                            is not None
+                        ),
+                        acknowledgement_manifest_root=manifests.root,
+                    )
+                finally:
+                    logger.info(
+                        "Capture session stage completed stage=sealed_session_verification session=%s "
+                        "segments=%d duration_ms=%.2f",
+                        session_id,
+                        len(segments),
+                        (time.perf_counter() - verify_started) * 1000,
+                    )
                 if not segments:
                     logger.info("Skipping empty sealed capture session=%s", session_dir.name)
                     outcomes.append({"status": "EMPTY_SESSION", "session": session_dir.name})
                     continue
+                audit_started = time.perf_counter()
+                logger.info(
+                    "Capture session stage started stage=capture_audit_check session=%s",
+                    session_id,
+                )
                 audit_job_id = final.get("audit_job_id")
-                if not isinstance(audit_job_id, str) or not self._capture_audit_succeeded(session_dir, audit_job_id):
+                audit_succeeded = isinstance(audit_job_id, str) and self._capture_audit_succeeded(
+                    session_dir, audit_job_id
+                )
+                logger.info(
+                    "Capture session stage completed stage=capture_audit_check session=%s "
+                    "succeeded=%s duration_ms=%.2f",
+                    session_id,
+                    audit_succeeded,
+                    (time.perf_counter() - audit_started) * 1000,
+                )
+                if not audit_succeeded:
                     logger.warning(
                         "Capture audit not succeeded for session=%s audit_job_id=%s",
                         session_dir.name,

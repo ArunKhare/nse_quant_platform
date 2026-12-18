@@ -28,6 +28,7 @@ PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
 MAX_ROWS = 2_000_000
 MAX_PAYLOAD = 1_048_576
 _SILVER_WRITE_BATCH_ROWS = 10_000
+_VALIDATION_PROFILE_SAMPLE_INTERVAL = 997
 _SILVER_WRITE_STAGE = "_silver_market_observation_batch"
 _SILVER_WRITE_TEMP_TABLE = "_silver_market_observation_stage"
 _SILVER_WRITE_SCHEMA = pa.schema(
@@ -209,6 +210,15 @@ def normalize_kite_session(
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
     rows: deque[tuple[object, ...]] = deque()
     lineage: list[tuple[str, str, str]] = []
+    profile_seconds = {
+        "row_total": 0.0,
+        "payload_hash": 0.0,
+        "envelope_hash": 0.0,
+        "json_decode": 0.0,
+        "identity_hash": 0.0,
+        "revision_hash": 0.0,
+    }
+    profile_sampled_rows = 0
     next_validation_progress = validation_started + 10.0
     for processed_count, (
         event_id,
@@ -223,23 +233,43 @@ def normalize_kite_session(
         source,
         origin_kind,
     ) in enumerate(selected, start=1):
+        profile_row = processed_count % _VALIDATION_PROFILE_SAMPLE_INTERVAL == 0
+        profile_row_started = time.perf_counter() if profile_row else 0.0
+        if profile_row:
+            profile_sampled_rows += 1
         payload = bytes(payload_value)
-        if len(payload) > MAX_PAYLOAD or _sha(payload) != payload_hash or fmt != PAYLOAD_FORMAT:
+        if len(payload) > MAX_PAYLOAD:
+            raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
+        profile_started = time.perf_counter() if profile_row else 0.0
+        payload_digest = _sha(payload)
+        if profile_row:
+            profile_seconds["payload_hash"] += time.perf_counter() - profile_started
+        if payload_digest != payload_hash or fmt != PAYLOAD_FORMAT:
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
         if source != "kite_websocket" or origin_kind != "live_provider":
             raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
-        if _sha(envelope_json.encode("utf-8")) != envelope_hash:
+        profile_started = time.perf_counter() if profile_row else 0.0
+        actual_envelope_hash = _sha(envelope_json.encode("utf-8"))
+        if profile_row:
+            profile_seconds["envelope_hash"] += time.perf_counter() - profile_started
+        if actual_envelope_hash != envelope_hash:
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
+        profile_started = time.perf_counter() if profile_row else 0.0
         try:
             envelope = json_codec.loads(envelope_json)
         except (TypeError, json_codec.JSONDecodeError):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
+        if profile_row:
+            profile_seconds["json_decode"] += time.perf_counter() - profile_started
         if not isinstance(envelope, dict):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
         instrument_ref = envelope.get("instrument_ref")
         if instrument_ref is not None and not isinstance(instrument_ref, str):
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+        profile_started = time.perf_counter() if profile_row else 0.0
         expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
+        if profile_row:
+            profile_seconds["identity_hash"] += time.perf_counter() - profile_started
         if (
             not isinstance(envelope, dict)
             or envelope.get("capture_session_id") != capture_session_id
@@ -252,10 +282,13 @@ def normalize_kite_session(
             or event_id != expected_event_id
         ):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
+        profile_started = time.perf_counter() if profile_row else 0.0
         try:
             tick = json_codec.loads(payload)
         except (UnicodeDecodeError, json_codec.JSONDecodeError):
             raise ValueError("MEDALLION_MARKET_SILVER_TICK_JSON_INVALID") from None
+        if profile_row:
+            profile_seconds["json_decode"] += time.perf_counter() - profile_started
         if not isinstance(tick, dict):
             raise ValueError("MEDALLION_MARKET_SILVER_TICK_OBJECT_REQUIRED")
         token = tick.get("instrument_token")
@@ -326,11 +359,14 @@ def normalize_kite_session(
             raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
         if oi is not None and (type(oi) is not int or oi < 0):
             raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
+        profile_started = time.perf_counter() if profile_row else 0.0
         revision = (
             _sha(_canonical(["medallion-market-silver@2", event_id, envelope_hash, payload_hash]))
             if canonical_ref is None
             else _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]))
         )
+        if profile_row:
+            profile_seconds["revision_hash"] += time.perf_counter() - profile_started
         lineage.append((event_id, envelope_hash, payload_hash))
         rows.append(
             (
@@ -366,11 +402,34 @@ def normalize_kite_session(
                 record_id,
             )
             next_validation_progress = progress_now + 10.0
+        if profile_row:
+            profile_seconds["row_total"] += time.perf_counter() - profile_row_started
     logger.info(
         "Silver normalization stage completed stage=python_validation session=%s selected_rows=%d duration_ms=%.2f",
         capture_session_id,
         len(selected),
         (time.perf_counter() - validation_started) * 1000,
+    )
+    profile_scale = len(selected) / profile_sampled_rows if profile_sampled_rows else 0.0
+    estimated_profile_ms = {name: seconds * profile_scale * 1000 for name, seconds in profile_seconds.items()}
+    measured_substeps_ms = sum(
+        estimated_profile_ms[name]
+        for name in ("payload_hash", "envelope_hash", "json_decode", "identity_hash", "revision_hash")
+    )
+    logger.info(
+        "Silver normalization validation profile session=%s sampled_rows=%d sample_interval=%d "
+        "estimated_total_ms=%.2f payload_hash_ms=%.2f envelope_hash_ms=%.2f json_decode_ms=%.2f "
+        "identity_hash_ms=%.2f revision_hash_ms=%.2f other_validation_ms=%.2f",
+        capture_session_id,
+        profile_sampled_rows,
+        _VALIDATION_PROFILE_SAMPLE_INTERVAL,
+        estimated_profile_ms["row_total"],
+        estimated_profile_ms["payload_hash"],
+        estimated_profile_ms["envelope_hash"],
+        estimated_profile_ms["json_decode"],
+        estimated_profile_ms["identity_hash"],
+        estimated_profile_ms["revision_hash"],
+        max(0.0, estimated_profile_ms["row_total"] - measured_substeps_ms),
     )
     lineage_started = time.perf_counter()
     logger.info("Silver normalization stage started stage=lineage_hash session=%s", capture_session_id)
