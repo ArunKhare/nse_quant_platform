@@ -1321,7 +1321,6 @@ class MedallionCaptureConsumer:
                         session_dir.name,
                         preload_ms,
                     )
-                self._session_failures.pop(session_id, None)
 
                 verify_started = time.perf_counter()
                 logger.info(
@@ -3007,20 +3006,22 @@ class MedallionCaptureConsumer:
         ):
             raise ValueError("BLACK76_NATIVE_SILVER_SNAPSHOT_LINEAGE_MISMATCH")
 
-        quote_counts = conn.execute(
+        quote_rows = conn.execute(
             """
-            SELECT count(*), count(DISTINCT revision_id),
-                   sum(CASE WHEN publication_asserted OR decision_eligibility_asserted THEN 1 ELSE 0 END)
+            SELECT source_ordinal, revision_id, underlying, expiry, snapshot_ts,
+                   tradingsymbol, instrument_token, strike, option_type, lot_size,
+                   ltp, bid, ask, volume, oi, exchange_ts, trade_ts, quote_received_at,
+                   publication_asserted, decision_eligibility_asserted
             FROM silver.native_option_quotes
             WHERE capture_event_id=? AND envelope_hash=?
+            ORDER BY source_ordinal
             """,
             [pin["capture_event_id"], pin["envelope_hash"]],
-        ).fetchone()
+        ).fetchall()
         if (
-            quote_counts is None
-            or quote_counts[0] != len(snapshot["quotes"])
-            or quote_counts[1] != 1
-            or (quote_counts[2] or 0) != 0
+            len(quote_rows) != len(snapshot["quotes"])
+            or len({row[1] for row in quote_rows}) != 1
+            or any(row[18] or row[19] for row in quote_rows)
         ):
             raise ValueError("BLACK76_NATIVE_SILVER_QUOTES_INCOMPLETE_OR_UNSAFE")
 
@@ -3157,6 +3158,8 @@ class MedallionCaptureConsumer:
         if not isinstance(raw_pins, list) or not raw_pins:
             raise ValueError("BLACK76_NATIVE_SOURCE_PINS_REQUIRED")
 
+        started = time.perf_counter()
+        validation_cache: dict[str, Any] = {}
         observations: list[dict[str, Any]] = []
         retained_pins: list[dict[str, Any]] = []
         source_quote_count = 0
@@ -3171,6 +3174,7 @@ class MedallionCaptureConsumer:
                 snapshot_id=pin["snapshot_id"],
                 capture_event_id=pin["capture_event_id"],
                 envelope_hash=pin["envelope_hash"],
+                validation_cache=validation_cache,
             )
             if fingerprint != pin["expected_recording_fingerprint"]:
                 raise ValueError("BLACK76_NATIVE_SOURCE_RECORDING_FINGERPRINT_MISMATCH")
@@ -3282,6 +3286,16 @@ class MedallionCaptureConsumer:
             "decision_eligibility_asserted": False,
         }
         digest = research_gold_black76._sha(research_gold_black76._canonical(artifact))
+        logger.debug(
+            "Built native research source artifact underlying=%s pins=%d included_quotes=%d "
+            "excluded_quotes=%d cache_stats=%s duration_ms=%.2f",
+            underlying,
+            len(retained_pins),
+            len(observations),
+            excluded_quote_count,
+            validation_cache.get("stats"),
+            (time.perf_counter() - started) * 1000,
+        )
         return artifact, digest
 
     def _publish_native_research_gold_black76_on_connection(

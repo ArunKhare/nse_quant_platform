@@ -267,7 +267,6 @@ class DecisionLoop:
         # contexts are not decision-eligible, so receipt alone cannot enable entries.
         self.decision_context_provider = decision_context_provider
         self._persist_feature_snapshots = not split_store_mode
-
         plugins: list[EvidencePlugin] = []
         if not context_only_mode:
             if self.settings.evidence.enabled:
@@ -388,9 +387,7 @@ class DecisionLoop:
         )
         self._spot_instrument_token_resolver = spot_instrument_token_resolver or self._default_spot_token_resolver
         self.availability_checker = (
-            cast(FeatureAvailabilityChecker, None)
-            if context_only_mode
-            else FeatureAvailabilityChecker(store)
+            cast(FeatureAvailabilityChecker, None) if context_only_mode else FeatureAvailabilityChecker(store)
         )
         self._live_snapshot_path = live_snapshot_path
         self.eligibility_alerts = EligibilityAlertManager(self.decisions)
@@ -404,12 +401,15 @@ class DecisionLoop:
         # provider capabilities are preserved.
         self.chain_snapshot_provider = chain_snapshot_provider
         self._persist_fetched_snapshots = chain_snapshot_provider is None
-        # HAR-RV is based only on completed prior sessions; cache it for the
         # trading date so the 15-second decision loop does not refit it each cycle.
+        # HAR-RV and prior-session trailing RV depend only on completed prior
+        # sessions; cache both for the trading date so the 15-second loop does
+        # not refit or re-query DuckDB each cycle.
         self._har_rv_cache: dict[
-            tuple[int, date],
+            tuple[int, date, int],
             tuple[float | None, dict[str, Any], dict[str, Any]],
         ] = {}
+        self._cycle_regime_cache: tuple[str, datetime, dict[str, Any] | None, dict[str, Any] | None] | None = None
 
     def run_once(
         self,
@@ -450,12 +450,10 @@ class DecisionLoop:
             event_age_seconds = [(decision_ts - received_at).total_seconds() for received_at in event_times]
             continuity_ok = all(event.session_id == event_session for event in market_events)
             continuity_ok = continuity_ok and all(
-                event_sequences[index] == event_sequences[index - 1] + 1
-                for index in range(1, len(event_sequences))
+                event_sequences[index] == event_sequences[index - 1] + 1 for index in range(1, len(event_sequences))
             )
             freshness_ok = all(
-                age >= 0 and age <= float(self.settings.runtime.stale_seconds)
-                for age in event_age_seconds
+                age >= 0 and age <= float(self.settings.runtime.stale_seconds) for age in event_age_seconds
             )
             market_event_audit = {
                 "session_id": event_session,
@@ -481,9 +479,7 @@ class DecisionLoop:
             if not continuity_ok or not freshness_ok:
                 market_event_audit["status"] = "REJECTED"
                 market_event_audit["reason"] = (
-                    "event_batch_sequence_invalid"
-                    if not continuity_ok
-                    else "event_batch_stale_or_future"
+                    "event_batch_sequence_invalid" if not continuity_ok else "event_batch_stale_or_future"
                 )
                 self.decisions.save_system_event(
                     run_id=self.run_id,
@@ -497,12 +493,11 @@ class DecisionLoop:
                     "legacy_analytics_read": False,
                 }
             if self.context_only_mode:
-                spot_events = [
-                    event
-                    for event in (market_event_state or {}).values()
-                    if event.payload().get("event_kind") == "spot"
-                    and event.payload().get("underlying") == symbol
-                ]
+                spot_events: list[tuple[Any, dict[str, Any]]] = []
+                for event in (market_event_state or {}).values():
+                    payload = event.payload()
+                    if payload.get("event_kind") == "spot" and payload.get("underlying") == symbol:
+                        spot_events.append((event, payload))
                 if not spot_events:
                     market_event_audit["status"] = "BLOCKED"
                     market_event_audit["reason"] = "live_spot_hot_state_unavailable"
@@ -517,16 +512,16 @@ class DecisionLoop:
                         "market_event_batch": market_event_audit,
                         "legacy_analytics_read": False,
                     }
-                latest_spot_event = max(spot_events, key=lambda event: event.received_at)
-                spot_payload = latest_spot_event.payload()
-                spot_age_seconds = (
-                    decision_ts - latest_spot_event.received_at.astimezone(UTC)
-                ).total_seconds()
+                latest_spot_event, spot_payload = max(spot_events, key=lambda item: item[0].received_at)
+                spot_age_seconds = (decision_ts - latest_spot_event.received_at.astimezone(UTC)).total_seconds()
                 spot_ltp = spot_payload.get("ltp")
-                try:
-                    spot_price = float(spot_ltp)
-                except (TypeError, ValueError):
+                if spot_ltp is None:
                     spot_price = 0.0
+                else:
+                    try:
+                        spot_price = float(spot_ltp)
+                    except (TypeError, ValueError):
+                        spot_price = 0.0
                 spot_state_valid = (
                     math.isfinite(spot_price)
                     and spot_price > 0
@@ -563,7 +558,10 @@ class DecisionLoop:
         # The live context-only consumer must establish the published context
         # before any legacy feature/evidence read. Open positions are monitored
         # only from complete, fresh Gold leg quotes; there is no legacy fallback.
-        if self.decision_context_provider is not None and not self.positions.get_open_strategy_positions():
+        open_positions: list[StrategyPosition] | None = None
+        if self.decision_context_provider is not None:
+            open_positions = self.positions.get_open_strategy_positions()
+        if self.decision_context_provider is not None and not open_positions:
             try:
                 decision_context = self.decision_context_provider(symbol, decision_ts)
             except Exception as exc:  # noqa: BLE001
@@ -579,7 +577,6 @@ class DecisionLoop:
                     not isinstance(decision_context, dict)
                     or context_payload.get("publication_asserted") is not True
                     or context_payload.get("decision_eligibility_asserted") is not True
-                    or not isinstance(decision_context, dict)
                     or decision_context.get("decision_eligibility_asserted") is not True
                 ):
                     context_status = "decision_context_not_eligible"
@@ -613,11 +610,7 @@ class DecisionLoop:
                 monitoring_context = self.decision_context_provider(symbol, decision_ts)
             except Exception:  # noqa: BLE001
                 monitoring_context = None
-            monitoring_payload = (
-                monitoring_context.get("payload")
-                if isinstance(monitoring_context, dict)
-                else None
-            )
+            monitoring_payload = monitoring_context.get("payload") if isinstance(monitoring_context, dict) else None
             if (
                 isinstance(monitoring_context, dict)
                 and isinstance(monitoring_payload, dict)
@@ -625,7 +618,7 @@ class DecisionLoop:
                 and monitoring_payload.get("decision_eligibility_asserted") is False
                 and monitoring_context.get("decision_eligibility_asserted") is False
             ):
-                open_positions = self.positions.get_open_strategy_positions()
+                assert open_positions is not None
                 try:
                     gold_snapshots = build_chain_snapshots_from_medallion_context(monitoring_payload)
                     outcomes: list[dict[str, Any]] = []
@@ -633,7 +626,8 @@ class DecisionLoop:
                     monitored_position_ids: set[str] = set()
                     for gold_snapshot in gold_snapshots:
                         expiry_positions = [
-                            position for position in open_positions
+                            position
+                            for position in open_positions
                             if position.underlying == symbol and position.expiry == gold_snapshot.expiry
                         ]
                         if not expiry_positions:
@@ -642,20 +636,17 @@ class DecisionLoop:
                             (quote.instrument.option_type.value, quote.instrument.strike)
                             for quote in gold_snapshot.quotes
                         }
+                        leg_positions_by_id: dict[str, list[LegPosition]] = {}
                         coverage_complete = True
                         for position in expiry_positions:
-                            leg_positions = self.positions.get_leg_positions(
-                                position.strategy_position_id
-                            )
-                            if (
-                                not leg_positions
-                                or any(
-                                    (leg.instrument.option_type.value, leg.instrument.strike) not in quote_keys
-                                    for leg in leg_positions
-                                )
+                            leg_positions = self.positions.get_leg_positions(position.strategy_position_id)
+                            if not leg_positions or any(
+                                (leg.instrument.option_type.value, leg.instrument.strike) not in quote_keys
+                                for leg in leg_positions
                             ):
                                 coverage_complete = False
                                 break
+                            leg_positions_by_id[position.strategy_position_id] = leg_positions
                         if not coverage_complete:
                             continue
                         gold_features = build_market_features_from_medallion_context(
@@ -670,12 +661,11 @@ class DecisionLoop:
                             features=gold_features,
                             quality=gold_quality,
                             strategy_positions=expiry_positions,
+                            leg_positions_by_id=leg_positions_by_id,
                         )
                         outcomes.extend(expiry_outcomes)
                         stale_marks += expiry_stale_marks
-                        monitored_position_ids.update(
-                            position.strategy_position_id for position in expiry_positions
-                        )
+                        monitored_position_ids.update(position.strategy_position_id for position in expiry_positions)
                 except MedallionStrategyContextRejected:
                     outcomes = []
                     monitored_position_ids = set()
@@ -702,7 +692,8 @@ class DecisionLoop:
                     }
 
         if getattr(self, "context_only_mode", False):
-            open_positions = self.positions.get_open_strategy_positions()
+            if open_positions is None:
+                open_positions = self.positions.get_open_strategy_positions()
             context_status = (
                 "decision_context_unavailable"
                 if monitoring_context is None
@@ -1048,12 +1039,20 @@ class DecisionLoop:
                     "evidence": evidence,
                 },
             )
-
         if self.settings.research.enforce_strategy_eligibility:
-            market_regime = self.store.get_market_regime_as_of(
-                symbol=symbol,
-                ts=features.ts,
-            )
+            cached_regime = self._cycle_regime_cache
+            if cached_regime is not None and cached_regime[0] == symbol and cached_regime[1] == features.ts:
+                market_regime, regime_policy = cached_regime[2], cached_regime[3]
+            else:
+                market_regime = self.store.get_market_regime_as_of(
+                    symbol=symbol,
+                    ts=features.ts,
+                )
+                regime_policy = self.store.latest_regime_policy(
+                    symbol=symbol,
+                    as_of=features.ts,
+                )
+
             trend_regime = market_regime.get("trend_regime") if market_regime else None
             volatility_regime = market_regime.get("volatility_regime") if market_regime else None
             market_context_daily_trend_vol = (
@@ -1061,11 +1060,6 @@ class DecisionLoop:
             )
             market_context_source = "daily_market_regime" if market_context_daily_trend_vol else "unavailable"
             market_context_vocabulary = market_regime.get("regime_vocabulary") if market_regime else None
-
-            regime_policy = self.store.latest_regime_policy(
-                symbol=symbol,
-                as_of=features.ts,
-            )
 
             strategy_id = "iron_condor_monitor"
             profile = self.settings.get_strategy_profile(strategy_id)
@@ -1100,13 +1094,14 @@ class DecisionLoop:
                 classifier_version=institutional["classifier_version"],
                 institutional_regime_audit=institutional,
             )
-            self._current_strategy_eligibility = eligibility.model_dump(mode="json")
+            eligibility_payload = eligibility.model_dump(mode="json")
+            self._current_strategy_eligibility = eligibility_payload
 
             self.decisions.save_decision(
                 self.run_id,
                 "strategy_eligibility",
                 None,
-                {"gate": eligibility.model_dump(mode="json")},
+                {"gate": eligibility_payload},
             )
             self.decisions.save_gate_result(
                 self.run_id,
@@ -1116,7 +1111,7 @@ class DecisionLoop:
 
             self.eligibility_alerts.evaluate(
                 run_id=self.run_id,
-                eligibility=eligibility.model_dump(mode="json"),
+                eligibility=eligibility_payload,
                 notify=self._send_eligibility_alert,
             )
             if not eligibility.passed:
@@ -1297,9 +1292,7 @@ class DecisionLoop:
         )
         diagnostics = dict(features.diagnostics or {})
         diagnostics["option_leg_deltas"] = {
-            str(quote.instrument_token): float(quote.delta)
-            for quote in snapshot.quotes
-            if quote.delta is not None
+            str(quote.instrument_token): float(quote.delta) for quote in snapshot.quotes if quote.delta is not None
         }
         diagnostics.setdefault(
             "expected_shortfall",
@@ -1323,7 +1316,7 @@ class DecisionLoop:
             symbol=snapshot.underlying,
             as_of=snapshot.ts,
         )
-
+        self._cycle_regime_cache = (snapshot.underlying, snapshot.ts, market_regime, regime_policy)
         profile = cast(
             IronCondorProfileSettings,
             self.settings.get_strategy_profile("iron_condor_monitor"),
@@ -1454,17 +1447,17 @@ class DecisionLoop:
             if eligibility_gate is not None
             else getattr(self, "_current_strategy_eligibility", None)
         )
+        serialized_gates = [gate.model_dump(mode="json") for gate in (gates or [])]
         self.decisions.save_decision(
             self.run_id,
             status,
             proposal,
             {
-                "gates": [gate.model_dump(mode="json") for gate in (gates or [])],
+                "gates": serialized_gates,
                 "proposal": (proposal.model_dump(mode="json") if proposal is not None else None),
                 **(extra or {}),
             },
         )
-
         write_live_snapshot(
             build_snapshot(
                 features=features,
@@ -1481,7 +1474,7 @@ class DecisionLoop:
         return {
             "status": status,
             **(extra or {}),
-            "gates": [gate.model_dump(mode="json") for gate in (gates or [])],
+            "gates": serialized_gates,
         }
 
     @staticmethod
@@ -1595,16 +1588,17 @@ class DecisionLoop:
         strategy_position: StrategyPosition,
         leg_positions: list[LegPosition],
         snapshot: ChainSnapshot,
+        quote_lookup: dict[tuple[str, float], OptionQuote] | None = None,
     ) -> int:
         """Update all leg marks and the parent position atomically."""
-        quote_lookup = self._quote_lookup(snapshot)
+        lookup = quote_lookup if quote_lookup is not None else self._quote_lookup(snapshot)
         remaining_credit = 0.0
         unrealized_pnl = 0.0
         stale_marks = 0
 
         for leg_position in leg_positions:
             leg_position.mark_stale = False
-            quote = quote_lookup.get(
+            quote = lookup.get(
                 (
                     leg_position.instrument.option_type.value,
                     leg_position.instrument.strike,
@@ -1744,18 +1738,23 @@ class DecisionLoop:
         features: MarketFeatures,
         quality: DataQualityReport,
         strategy_positions: list[StrategyPosition] | None = None,
+        leg_positions_by_id: dict[str, list[LegPosition]] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         kill_switch_active = self.kill_switch.is_active()
         outcomes: list[dict[str, Any]] = []
         total_stale_marks = 0
         positions = (
-            strategy_positions
-            if strategy_positions is not None
-            else self.positions.get_open_strategy_positions()
+            strategy_positions if strategy_positions is not None else self.positions.get_open_strategy_positions()
         )
+        if not positions:
+            return outcomes, total_stale_marks
+        quote_lookup = self._quote_lookup(snapshot)
         for strategy_position in positions:
-            leg_positions = self.positions.get_leg_positions(strategy_position.strategy_position_id)
-
+            leg_positions = (
+                leg_positions_by_id[strategy_position.strategy_position_id]
+                if leg_positions_by_id is not None and strategy_position.strategy_position_id in leg_positions_by_id
+                else self.positions.get_leg_positions(strategy_position.strategy_position_id)
+            )
             if not leg_positions:
                 continue
 
@@ -1763,6 +1762,7 @@ class DecisionLoop:
                 strategy_position=strategy_position,
                 leg_positions=leg_positions,
                 snapshot=snapshot,
+                quote_lookup=quote_lookup,
             )
             total_stale_marks += stale_marks
 
@@ -1770,7 +1770,6 @@ class DecisionLoop:
                 stale_legs = [
                     leg_position.instrument.tradingsymbol for leg_position in leg_positions if leg_position.mark_stale
                 ]
-
                 self.decisions.save_system_event(
                     run_id=self.run_id,
                     event_type="stale_position_marks",
@@ -1785,17 +1784,6 @@ class DecisionLoop:
                     },
                     proposal=None,
                 )
-
-                outcome = {
-                    "strategy_position_id": strategy_position.strategy_position_id,
-                    "status": "monitored",
-                    "stale_marks": stale_marks,
-                    "stale_legs": [
-                        leg_position.instrument.tradingsymbol
-                        for leg_position in leg_positions
-                        if leg_position.mark_stale
-                    ],
-                }
 
             logger.info(
                 "position_marks_completed",
@@ -2264,7 +2252,7 @@ class DecisionLoop:
         gate = profile.vrp_gate
         snapshot_ts = snapshot.ts if snapshot.ts.tzinfo else snapshot.ts.replace(tzinfo=UTC)
         session_start = datetime.combine(snapshot_ts.astimezone(IST).date(), dt_time.min, tzinfo=IST)
-        cache_key = (instrument_token, session_start.date())
+        cache_key = (instrument_token, session_start.date(), gate.rv_window_days)
         expected_rv: float | None
         rv_details: dict[str, Any]
         calibration: dict[str, Any]
@@ -2362,25 +2350,25 @@ class DecisionLoop:
                     rv_details["reason"] = "stale_or_missing_complete_intraday_sessions"
             except (ValueError, TypeError) as exc:
                 rv_details["reason"] = f"intraday_rv_input_rejected:{exc}"
-            self._har_rv_cache[cache_key] = (expected_rv, rv_details, calibration)
 
-        # Preserve the former close-to-close series strictly as an auditable
-        # fallback diagnostic. It is never supplied to the VRP evaluator.
-        daily = self.store.completed_daily_closes(
-            instrument_token=instrument_token,
-            before=session_start,
-            limit=gate.rv_window_days + 1,
-        )
-        trailing_rv, trailing_details = trailing_daily_realized_volatility(
-            [close for _ts, close in daily],
-            window_days=gate.rv_window_days,
-        )
-        trailing_details["last_close_ts"] = _isoformat_utc(daily[-1][0]) if daily else None
-        rv_details["trailing_close_to_close_fallback"] = {
-            **trailing_details,
-            "value": trailing_rv,
-            "used_for_gate": False,
-        }
+            # Preserve the former close-to-close series strictly as an auditable
+            # fallback diagnostic. It is never supplied to the VRP evaluator.
+            daily = self.store.completed_daily_closes(
+                instrument_token=instrument_token,
+                before=session_start,
+                limit=gate.rv_window_days + 1,
+            )
+            trailing_rv, trailing_details = trailing_daily_realized_volatility(
+                [close for _ts, close in daily],
+                window_days=gate.rv_window_days,
+            )
+            trailing_details["last_close_ts"] = _isoformat_utc(daily[-1][0]) if daily else None
+            rv_details["trailing_close_to_close_fallback"] = {
+                **trailing_details,
+                "value": trailing_rv,
+                "used_for_gate": False,
+            }
+            self._har_rv_cache[cache_key] = (expected_rv, rv_details, calibration)
 
         calibration_margin_value = calibration.get("absolute_error_p90")
         calibration_margin = (
@@ -2506,9 +2494,7 @@ class DecisionLoop:
             },
             "expected_shortfall": evidence.get("expected_shortfall"),
             "expected_shortfall_evidence_id": (
-                evidence_pins.get("expected_shortfall")
-                if isinstance(evidence_pins, dict)
-                else None
+                evidence_pins.get("expected_shortfall") if isinstance(evidence_pins, dict) else None
             ),
             "timing_filter": {
                 "filter_name": timing.get("filter_name"),

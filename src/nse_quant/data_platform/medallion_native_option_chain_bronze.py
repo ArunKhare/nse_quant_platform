@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as CODEC_VERSION,
 )
@@ -46,7 +46,7 @@ def _is_hex64(value: object) -> bool:
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return json_codec.canonical_hash_bytes(value)
 
 
 def _sha(raw: bytes | bytearray | memoryview) -> str:
@@ -207,9 +207,9 @@ def _read_migrated_sidecar_recording(
     if _sha(payload) != payload_hash:
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_CONTRACT_INVALID")
     try:
-        envelope = json.loads(envelope_json)
+        envelope = json_codec.loads(envelope_json)
         document = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+    except (ValueError, TypeError, json_codec.JSONDecodeError) as exc:
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_CODEC_REJECTED") from exc
     snapshot = document.get("snapshot")
     if not isinstance(snapshot, dict):
@@ -310,50 +310,71 @@ def _verify_attempt_manifest_segment(
     segment_name: str,
     segment_hash: str,
     segment_records: int,
+    validation_cache: dict[str, Any] | None = None,
 ) -> None:
     """Prove that a committed segment is an exact member of its attempt plan."""
     scope_ref = attempt_row[4]
     if not isinstance(scope_ref, str) or _SHA256_REF_RE.fullmatch(scope_ref) is None:
         raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_PIN_INVALID")
     plan_hash = scope_ref.removeprefix("sha256:")
-    database_rows = conn.execute(
-        "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
-    ).fetchall()
-    if len(database_rows) != 1 or not isinstance(database_rows[0][0], str) or not database_rows[0][0]:
-        raise NativeBronzeRejected("NATIVE_BRONZE_DATABASE_PATH_UNAVAILABLE")
-    database_path = Path(database_rows[0][0]).resolve()
-    manifest_root = database_path.parent / "manifests" / "capture_ingestion"
-    manifest_path = manifest_root / f"{plan_hash}.json"
-    if (
-        manifest_root.is_symlink()
-        or manifest_path.is_symlink()
-        or not manifest_path.is_file()
-    ):
-        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_MISSING")
-    try:
-        raw = manifest_path.read_bytes()
-        if _sha(raw) != plan_hash:
-            raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_HASH_MISMATCH")
-        plan = json.loads(raw)
-    except NativeBronzeRejected:
-        raise
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_UNREADABLE") from exc
-    if (
-        not isinstance(plan, dict)
-        or plan.get("command") != SESSION_COMMAND
-        or plan.get("session_id") != session_id
-        or plan.get("actor") != attempt_row[3]
-        or plan.get("code_revision") != attempt_row[5]
-        or not isinstance(plan.get("target_db"), str)
-        or Path(plan["target_db"]).resolve() != database_path
-        or not isinstance(plan.get("segments"), list)
-    ):
-        raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_IDENTITY_MISMATCH")
-    matches = [
-        item for item in plan["segments"]
-        if isinstance(item, dict) and item.get("file") == segment_name
-    ]
+
+    cache = validation_cache if validation_cache is not None else {}
+    attempt_manifests = cache.setdefault("attempt_manifests", {})
+    manifest_key = (plan_hash, session_id, attempt_row[3], attempt_row[5])
+    segments_by_file = attempt_manifests.get(manifest_key)
+
+    if segments_by_file is None:
+        try:
+            database_path = cache.get("database_path")
+            if database_path is None:
+                database_rows = conn.execute(
+                    "SELECT path FROM duckdb_databases() WHERE database_name=current_database()"
+                ).fetchall()
+                if len(database_rows) != 1 or not isinstance(database_rows[0][0], str) or not database_rows[0][0]:
+                    raise NativeBronzeRejected("NATIVE_BRONZE_DATABASE_PATH_UNAVAILABLE")
+                database_path = Path(database_rows[0][0]).resolve()
+                cache["database_path"] = database_path
+
+            manifest_root = database_path.parent / "manifests" / "capture_ingestion"
+            manifest_path = manifest_root / f"{plan_hash}.json"
+            if manifest_root.is_symlink() or manifest_path.is_symlink() or not manifest_path.is_file():
+                raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_MISSING")
+            try:
+                raw = manifest_path.read_bytes()
+                if _sha(raw) != plan_hash:
+                    raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_HASH_MISMATCH")
+                plan = json_codec.loads(raw)
+            except NativeBronzeRejected:
+                raise
+            except (OSError, UnicodeDecodeError, json_codec.JSONDecodeError) as exc:
+                raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_UNREADABLE") from exc
+
+            if (
+                not isinstance(plan, dict)
+                or plan.get("command") != SESSION_COMMAND
+                or plan.get("session_id") != session_id
+                or plan.get("actor") != attempt_row[3]
+                or plan.get("code_revision") != attempt_row[5]
+                or not isinstance(plan.get("target_db"), str)
+                or Path(plan["target_db"]).resolve() != database_path
+                or not isinstance(plan.get("segments"), list)
+            ):
+                raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_IDENTITY_MISMATCH")
+
+            segments_by_file = {}
+            for item in plan["segments"]:
+                if isinstance(item, dict):
+                    file_name = item.get("file")
+                    if isinstance(file_name, str):
+                        segments_by_file.setdefault(file_name, []).append(item)
+            attempt_manifests[manifest_key] = segments_by_file
+        except NativeBronzeRejected as exc:
+            attempt_manifests[manifest_key] = str(exc)
+            raise
+    elif isinstance(segments_by_file, str):
+        raise NativeBronzeRejected(segments_by_file)
+
+    matches = segments_by_file.get(segment_name, [])
     if len(matches) != 1 or matches[0] != {
         "file": segment_name,
         "sha256": segment_hash,
@@ -441,9 +462,9 @@ def _read_recording_bytes_unchecked(
     if not payload or _sha(payload) != payload_hash:
         raise NativeBronzeRejected("NATIVE_BRONZE_PAYLOAD_HASH_MISMATCH")
     try:
-        envelope = json.loads(envelope_json)
+        envelope = json_codec.loads(envelope_json)
         snapshot_doc = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+    except (UnicodeDecodeError, json_codec.JSONDecodeError, ValueError, TypeError) as exc:
         raise NativeBronzeRejected("NATIVE_BRONZE_NATIVE_CODEC_REJECTED") from exc
     if not isinstance(envelope, dict) or _canonical(envelope).decode("utf-8") != envelope_json:
         raise NativeBronzeRejected("NATIVE_BRONZE_ENVELOPE_NOT_CANONICAL")
@@ -637,6 +658,7 @@ def _read_recording_bytes_unchecked(
                 segment_name=segment_name,
                 segment_hash=segment_hash,
                 segment_records=len(batch_events),
+                validation_cache=cache,
             )
             artifacts = conn.execute(
                 """

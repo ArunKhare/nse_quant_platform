@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
+import math
 import os
 import tempfile
 from datetime import UTC, date, datetime, time, timedelta
@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from nse_quant.core.constants import IST
 from nse_quant.core.settings import Settings, get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.market_data.candle_resampler import CANDLE_RESAMPLER_VERSION
 from nse_quant.market_data.market_state_publication import atomic_write_json
 
@@ -21,6 +22,20 @@ _OPTION_HISTORY_SNAPSHOT_LIMIT = 252
 _HAR_RV_SOURCE_DAYS = 550
 _HAR_RV_SOURCE_LIMIT = 210_000
 _DAILY_PRICE_ACTION_LIMIT = 300
+_REQUIRED_HISTORY_DATASETS = frozenset(
+    {
+        "spot_candles_1m",
+        "spot_candles_day",
+        "option_iv_history",
+        "option_stream_prior",
+        "feature_snapshots_prior",
+        "underlying_iv_observations",
+        "daily_rv_observations",
+        "spot_features",
+        "market_regimes",
+        "regime_policies",
+    }
+)
 
 
 class MarketStateHistoryError(ValueError):
@@ -39,39 +54,36 @@ def _utc_timestamp(value: Any, field: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def _relative_path(root: Path, path: Path) -> str:
-    return path.resolve().relative_to(root.resolve()).as_posix()
+def _relative_path(resolved_root: Path, path: Path) -> str:
+    return path.resolve().relative_to(resolved_root).as_posix()
 
 
-def _resolve_manifest_path(root: Path, relative_path: Any) -> Path:
+def _resolve_manifest_path(root: Path, relative_path: Any, *, resolved_root: Path | None = None) -> Path:
     if not isinstance(relative_path, str) or not relative_path:
         raise MarketStateHistoryError("manifest_path_missing")
-    candidate = (root / relative_path).resolve()
-    resolved_root = root.resolve()
-    if resolved_root not in candidate.parents:
+    base = resolved_root if resolved_root is not None else root.resolve()
+    candidate = (base / relative_path).resolve()
+    if base not in candidate.parents:
         raise MarketStateHistoryError("artifact_path_outside_root")
     return candidate
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _safe_sql_path(path: Path) -> str:
     return str(path.resolve()).replace("\\", "/").replace("'", "''")
 
 
-def _load_previous_manifest(root: Path) -> dict[str, Any] | None:
-    pointer_path = _resolve_manifest_path(root, "history/latest.json")
+def _load_previous_manifest(root: Path, *, resolved_root: Path) -> dict[str, Any] | None:
+    pointer_path = _resolve_manifest_path(root, "history/latest.json", resolved_root=resolved_root)
     if not pointer_path.exists():
         return None
     try:
-        pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        pointer = json_codec.loads(pointer_path.read_bytes())
+    except (OSError, json_codec.JSONDecodeError) as exc:
         raise MarketStateHistoryError("previous_history_pointer_invalid") from exc
     if not isinstance(pointer, dict):
         raise MarketStateHistoryError("previous_history_pointer_invalid")
@@ -79,12 +91,18 @@ def _load_previous_manifest(root: Path) -> dict[str, Any] | None:
         raise MarketStateHistoryError("previous_history_pointer_schema_unsupported")
     if pointer.get("complete") is not True:
         raise MarketStateHistoryError("previous_history_pointer_incomplete")
-    manifest_path = _resolve_manifest_path(root, pointer.get("manifest_path"))
-    if not manifest_path.is_file() or _sha256(manifest_path) != pointer.get("manifest_sha256"):
+    manifest_path = _resolve_manifest_path(root, pointer.get("manifest_path"), resolved_root=resolved_root)
+    if not manifest_path.is_file():
         raise MarketStateHistoryError("previous_history_manifest_hash_mismatch")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        manifest_bytes = manifest_path.read_bytes()
+    except OSError as exc:
+        raise MarketStateHistoryError("previous_history_manifest_invalid") from exc
+    if hashlib.sha256(manifest_bytes).hexdigest() != pointer.get("manifest_sha256"):
+        raise MarketStateHistoryError("previous_history_manifest_hash_mismatch")
+    try:
+        manifest = json_codec.loads(manifest_bytes)
+    except json_codec.JSONDecodeError as exc:
         raise MarketStateHistoryError("previous_history_manifest_invalid") from exc
     if (
         not isinstance(manifest, dict)
@@ -101,6 +119,7 @@ def _publish_dataset(
     *,
     conn: Any,
     root: Path,
+    resolved_root: Path,
     dataset_name: str,
     query: str,
     params: list[Any],
@@ -119,39 +138,32 @@ def _publish_dataset(
             f"{name}:{column_type}" for name, column_type in zip(columns, column_types, strict=True)
         )
         schema_digest = hashlib.sha256(schema_descriptor.encode("utf-8")).hexdigest()
+        min_expr = f"MIN({min_column})" if min_column is not None else "NULL"
+        max_expr = f"MAX({max_column})" if max_column is not None else "NULL"
+
         if partition_expression is None:
-            partition_keys = ["all"]
-        else:
-            partition_rows = conn.execute(
-                f"SELECT DISTINCT {partition_expression} FROM {temp_table} ORDER BY 1"
+            agg_rows = conn.execute(
+                f"SELECT 'all', COUNT(*), {min_expr}, {max_expr}, BIT_XOR(HASH(TO_JSON(t))) FROM {temp_table} AS t"
             ).fetchall()
-            partition_keys = [str(row[0]) for row in partition_rows] or ["empty"]
+        else:
+            agg_rows = conn.execute(
+                f"SELECT {partition_expression}, COUNT(*), {min_expr}, {max_expr}, BIT_XOR(HASH(TO_JSON(t))) "
+                f"FROM {temp_table} AS t GROUP BY 1 ORDER BY 1"
+            ).fetchall()
+            if not agg_rows:
+                agg_rows = [("empty", 0, None, None, 0)]
 
         previous_files = {
             str(item.get("partition_key")): item for item in (previous or {}).get("files", []) if isinstance(item, dict)
         }
         files: list[dict[str, Any]] = []
+        artifact_dir = root / "history" / "artifacts" / dataset_name
+        artifact_dir_created = False
 
-        for partition_key in partition_keys:
-            if partition_expression is None or partition_key == "empty":
-                where = "TRUE"
-            else:
-                where = f"{partition_expression} = '{partition_key}'"
-
-            aggregate_columns = "COUNT(*)"
-            if min_column is not None:
-                aggregate_columns += f", MIN({min_column})"
-            else:
-                aggregate_columns += ", NULL"
-            if max_column is not None:
-                aggregate_columns += f", MAX({max_column})"
-            else:
-                aggregate_columns += ", NULL"
-            aggregate_columns += ", BIT_XOR(HASH(TO_JSON(t)))"
-
-            aggregate = conn.execute(f"SELECT {aggregate_columns} FROM {temp_table} AS t WHERE {where}").fetchone()
-            row_count = int(aggregate[0] or 0)
-            fingerprint = f"{row_count}-{int(aggregate[3] or 0)}-{schema_digest[:12]}"
+        for raw_key, raw_count, min_value, max_value, raw_xor in agg_rows:
+            partition_key = str(raw_key)
+            row_count = int(raw_count or 0)
+            fingerprint = f"{row_count}-{int(raw_xor or 0)}-{schema_digest[:12]}"
 
             prior_file = previous_files.get(partition_key)
             if (
@@ -159,7 +171,7 @@ def _publish_dataset(
                 and prior_file.get("fingerprint") == fingerprint
                 and prior_file.get("schema_sha256") == schema_digest
             ):
-                prior_path = _resolve_manifest_path(root, prior_file.get("path"))
+                prior_path = _resolve_manifest_path(root, prior_file.get("path"), resolved_root=resolved_root)
                 if (
                     prior_path.is_file()
                     and prior_path.stat().st_size == prior_file.get("size_bytes")
@@ -168,9 +180,15 @@ def _publish_dataset(
                     files.append(dict(prior_file))
                     continue
 
+            where = (
+                "TRUE"
+                if partition_expression is None or partition_key == "empty"
+                else f"{partition_expression} = '{partition_key}'"
+            )
             safe_partition = partition_key.replace(":", "-").replace("/", "-")
-            artifact_dir = root / "history" / "artifacts" / dataset_name
-            artifact_dir.mkdir(parents=True, exist_ok=True)
+            if not artifact_dir_created:
+                artifact_dir.mkdir(parents=True, exist_ok=True)
+                artifact_dir_created = True
             artifact_path = artifact_dir / f"{safe_partition}-{fingerprint}.parquet"
             descriptor, temporary_name = tempfile.mkstemp(
                 prefix=f".{safe_partition}.",
@@ -190,12 +208,10 @@ def _publish_dataset(
             finally:
                 temporary_path.unlink(missing_ok=True)
 
-            min_value = aggregate[1]
-            max_value = aggregate[2]
             file_metadata = {
                 "partition_key": partition_key,
                 "fingerprint": fingerprint,
-                "path": _relative_path(root, artifact_path),
+                "path": _relative_path(resolved_root, artifact_path),
                 "sha256": _sha256(artifact_path),
                 "size_bytes": artifact_path.stat().st_size,
                 "row_count": row_count,
@@ -238,7 +254,8 @@ def publish_market_state_history(
         raise ValueError("market_state_history_source_ts_must_be_timezone_aware")
     source_ts = source_ts.astimezone(UTC)
     settings = settings or get_settings()
-    previous_manifest = _load_previous_manifest(root)
+    resolved_root = root.resolve()
+    previous_manifest = _load_previous_manifest(root, resolved_root=resolved_root)
     if previous_manifest is not None:
         previous_source_ts = _utc_timestamp(previous_manifest.get("source_ts"), "previous_source_ts")
         if source_ts < previous_source_ts:
@@ -506,6 +523,7 @@ def publish_market_state_history(
         dataset = _publish_dataset(
             conn=store.conn,
             root=root,
+            resolved_root=resolved_root,
             dataset_name=name,
             query=query,
             params=params,
@@ -534,117 +552,56 @@ def publish_market_state_history(
             dataset["cutoff"] = {"source_ts_inclusive": source_ts.isoformat()}
         datasets[name] = dataset
 
-    option_iv_count = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM (
-                SELECT ts
-                FROM option_stream
-                WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
-                GROUP BY ts
-            )
-            """,
-            [symbol, source_ts],
-        ).fetchone()[0]
-    )
-    option_iv_count_exclusive = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM (
-                SELECT ts
-                FROM option_stream
-                WHERE underlying = ? AND ts < ? AND iv IS NOT NULL
-                GROUP BY ts
-            )
-            """,
-            [symbol, source_ts],
-        ).fetchone()[0]
-    )
-    option_iv_days = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(DISTINCT CAST(ts AS DATE))
-            FROM option_stream
-            WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
-            """,
-            [symbol, source_ts],
-        ).fetchone()[0]
-    )
-    option_iv_days_exclusive = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(DISTINCT CAST(ts AS DATE))
-            FROM option_stream
-            WHERE underlying = ? AND ts < ? AND iv IS NOT NULL
-            """,
-            [symbol, source_ts],
-        ).fetchone()[0]
-    )
-    aligned_iv_rv_count = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM (
-                SELECT CAST(iv.ts AS DATE) AS trading_date
-                FROM underlying_iv_observations AS iv
-                INNER JOIN daily_rv_observations AS rv
-                    ON rv.symbol = ?
-                   AND rv.trading_date = CAST(iv.ts AS DATE)
-                WHERE iv.underlying = ?
-                  AND iv.ts <= ?
-                  AND rv.trading_date < ?
-                GROUP BY CAST(iv.ts AS DATE)
-            )
-            """,
-            [symbol, symbol, source_ts, daily_cutoff],
-        ).fetchone()[0]
-    )
+    option_iv_stats = store.conn.execute(
+        """
+        SELECT
+            COUNT(DISTINCT ts),
+            COUNT(DISTINCT ts) FILTER (WHERE ts < ?),
+            COUNT(DISTINCT CAST(ts AS DATE)),
+            COUNT(DISTINCT CAST(ts AS DATE)) FILTER (WHERE ts < ?)
+        FROM option_stream
+        WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
+        """,
+        [source_ts, source_ts, symbol, source_ts],
+    ).fetchone()
+    option_iv_count = int(option_iv_stats[0] or 0)
+    option_iv_count_exclusive = int(option_iv_stats[1] or 0)
+    option_iv_days = int(option_iv_stats[2] or 0)
+    option_iv_days_exclusive = int(option_iv_stats[3] or 0)
 
-    aligned_iv_rv_count_exclusive = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM (
-                SELECT CAST(iv.ts AS DATE) AS trading_date
-                FROM underlying_iv_observations AS iv
-                INNER JOIN daily_rv_observations AS rv
-                    ON rv.symbol = ?
-                   AND rv.trading_date = CAST(iv.ts AS DATE)
-                WHERE iv.underlying = ?
-                  AND iv.ts < ?
-                  AND rv.trading_date < ?
-                GROUP BY CAST(iv.ts AS DATE)
-            )
-            """,
-            [symbol, symbol, source_ts, daily_cutoff],
-        ).fetchone()[0]
-    )
+    aligned_stats = store.conn.execute(
+        """
+        SELECT
+            COUNT(DISTINCT CAST(iv.ts AS DATE)),
+            COUNT(DISTINCT CAST(iv.ts AS DATE)) FILTER (WHERE iv.ts < ?)
+        FROM underlying_iv_observations AS iv
+        INNER JOIN daily_rv_observations AS rv
+            ON rv.symbol = ?
+           AND rv.trading_date = CAST(iv.ts AS DATE)
+        WHERE iv.underlying = ?
+          AND iv.ts <= ?
+          AND rv.trading_date < ?
+        """,
+        [source_ts, symbol, symbol, source_ts, daily_cutoff],
+    ).fetchone()
+    aligned_iv_rv_count = int(aligned_stats[0] or 0)
+    aligned_iv_rv_count_exclusive = int(aligned_stats[1] or 0)
 
-    one_minute_available_count = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM spot_candles
-            WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
-              AND ts >= ?
-              AND ts + INTERVAL '1 minute' <= ?
-            """,
-            [symbol, spot_instrument_token, source_start, source_ts],
-        ).fetchone()[0]
-    )
-    har_source_rows_available = int(
-        store.conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM spot_candles
-            WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
-              AND ts >= ? AND ts + INTERVAL '1 minute' <= ?
-            """,
-            [symbol, spot_instrument_token, source_start, session_start],
-        ).fetchone()[0]
-    )
+    spot_1m_stats = store.conn.execute(
+        """
+        SELECT
+            COUNT(*),
+            COUNT(*) FILTER (WHERE ts + INTERVAL '1 minute' <= ?)
+        FROM spot_candles
+        WHERE symbol = ? AND instrument_token = ? AND interval = '1m'
+          AND ts >= ?
+          AND ts + INTERVAL '1 minute' <= ?
+        """,
+        [session_start, symbol, spot_instrument_token, source_start, source_ts],
+    ).fetchone()
+    one_minute_available_count = int(spot_1m_stats[0] or 0)
+    har_source_rows_available = int(spot_1m_stats[1] or 0)
+
     daily_available_count = int(
         store.conn.execute(
             """
@@ -771,7 +728,7 @@ def publish_market_state_history(
     pointer = {
         "schema_version": MARKET_STATE_HISTORY_SCHEMA_VERSION,
         "manifest_id": manifest_id,
-        "manifest_path": _relative_path(root, manifest_path),
+        "manifest_path": _relative_path(resolved_root, manifest_path),
         "manifest_sha256": manifest_sha256,
         "source_ts": source_ts.isoformat(),
         "published_at": published_at.isoformat(),
@@ -797,8 +754,6 @@ def read_market_state_history_manifest(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Validate the exact immutable history manifest referenced by a market snapshot."""
-    import math
-
     if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
         raise ValueError("max_age_seconds_must_be_finite_and_positive")
     if not isinstance(reference, dict):
@@ -807,16 +762,21 @@ def read_market_state_history_manifest(
         raise MarketStateHistoryError("unsupported_history_reference_schema")
     if reference.get("complete") is not True:
         raise MarketStateHistoryError("history_manifest_reference_incomplete")
-    manifest_path = _resolve_manifest_path(root, reference.get("manifest_path"))
+    resolved_root = root.resolve()
+    manifest_path = _resolve_manifest_path(root, reference.get("manifest_path"), resolved_root=resolved_root)
     if not manifest_path.is_file():
         raise MarketStateHistoryError("history_manifest_missing")
-    if _sha256(manifest_path) != reference.get("manifest_sha256"):
-        raise MarketStateHistoryError("history_manifest_hash_mismatch")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_bytes = manifest_path.read_bytes()
     except FileNotFoundError as exc:
         raise MarketStateHistoryError("history_manifest_missing") from exc
-    except (OSError, json.JSONDecodeError) as exc:
+    except OSError as exc:
+        raise MarketStateHistoryError("history_manifest_invalid") from exc
+    if hashlib.sha256(manifest_bytes).hexdigest() != reference.get("manifest_sha256"):
+        raise MarketStateHistoryError("history_manifest_hash_mismatch")
+    try:
+        manifest = json_codec.loads(manifest_bytes)
+    except json_codec.JSONDecodeError as exc:
         raise MarketStateHistoryError("history_manifest_invalid") from exc
     if not isinstance(manifest, dict):
         raise MarketStateHistoryError("history_manifest_invalid")
@@ -850,22 +810,10 @@ def read_market_state_history_manifest(
     datasets = manifest.get("datasets")
     if not isinstance(datasets, dict):
         raise MarketStateHistoryError("history_datasets_missing")
-    required = {
-        "spot_candles_1m",
-        "spot_candles_day",
-        "option_iv_history",
-        "option_stream_prior",
-        "feature_snapshots_prior",
-        "underlying_iv_observations",
-        "daily_rv_observations",
-        "spot_features",
-        "market_regimes",
-        "regime_policies",
-    }
-    if not required.issubset(datasets):
+    if not _REQUIRED_HISTORY_DATASETS.issubset(datasets):
         raise MarketStateHistoryError("required_history_dataset_missing")
 
-    for name in required:
+    for name in _REQUIRED_HISTORY_DATASETS:
         dataset = datasets[name]
         if not isinstance(dataset, dict) or dataset.get("complete") is not True:
             raise MarketStateHistoryError(f"history_dataset_incomplete:{name}")
@@ -878,7 +826,7 @@ def read_market_state_history_manifest(
         for item in files:
             if not isinstance(item, dict):
                 raise MarketStateHistoryError(f"invalid_history_file_metadata:{name}")
-            artifact_path = _resolve_manifest_path(root, item.get("path"))
+            artifact_path = _resolve_manifest_path(root, item.get("path"), resolved_root=resolved_root)
             if not artifact_path.is_file():
                 raise MarketStateHistoryError(f"history_artifact_missing:{name}")
             if artifact_path.stat().st_size != item.get("size_bytes"):
