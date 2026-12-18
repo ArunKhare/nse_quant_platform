@@ -37,7 +37,7 @@ redis:
   health_max_records: 1000
 
 decision_event_transport:
-  enabled: false
+  enabled: true
   host: 127.0.0.1
   port: 8767
   max_queue_size: 8192
@@ -490,7 +490,7 @@ evidence:
       price_action_confidence_floor: 0.0
 quack:
   # Disabled until platform-specific Quack acceptance is complete.
-  enabled: false
+  enabled: true
   port: 8765
   memory_limit: 1024MB
   threads: 2
@@ -499,7 +499,7 @@ quack:
 native_surface_quack:
   # Separate authenticated endpoint owned by the Medallion writer process.
   # Keep disabled until its production opt-in is explicitly accepted.
-  enabled: false
+  enabled: true
   port: 8766
   memory_limit: 1024MB
   threads: 2
@@ -513,13 +513,13 @@ medallion:
     # Aggregate DuckDB budget; historical source + target connections share 12 GB.
     machine_budget_limit: 30GB
     historical:
-      memory_limit: 12GB
+      memory_limit: 10GB
       source_memory_limit: 4GB
     # Reserved independently so historical jobs cannot consume live capacity.
     live:
-      memory_limit: 14GB
-      market_data_memory_limit: 2GB
-      medallion_memory_limit: 12GB
+      memory_limit: 20GB
+      market_data_memory_limit: 10GB
+      medallion_memory_limit: 10GB
   ingestion:
     segment_prepare_workers: 6
   reconciliation:
