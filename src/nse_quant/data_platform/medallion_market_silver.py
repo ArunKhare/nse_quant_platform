@@ -8,14 +8,17 @@ writer and invokes this after the sealed session has been committed to Bronze.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import math
 import time
 from bisect import bisect_left
+from collections import deque
 from datetime import UTC, date, datetime
 from typing import Any
 
+import pyarrow as pa
+
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
 
@@ -24,6 +27,31 @@ COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
 MAX_ROWS = 2_000_000
 MAX_PAYLOAD = 1_048_576
+_SILVER_WRITE_BATCH_ROWS = 10_000
+_SILVER_WRITE_STAGE = "_silver_market_observation_batch"
+_SILVER_WRITE_TEMP_TABLE = "_silver_market_observation_stage"
+_SILVER_WRITE_SCHEMA = pa.schema(
+    [
+        ("capture_event_id", pa.string()),
+        ("envelope_hash", pa.string()),
+        ("payload_hash", pa.string()),
+        ("capture_session_id", pa.string()),
+        ("source_record_id", pa.string()),
+        ("instrument_token", pa.int64()),
+        ("instrument_ref", pa.string()),
+        ("exchange_ts", pa.timestamp("us", tz="UTC")),
+        ("received_at", pa.timestamp("us", tz="UTC")),
+        ("last_price", pa.float64()),
+        ("open_price", pa.float64()),
+        ("high_price", pa.float64()),
+        ("low_price", pa.float64()),
+        ("close_price", pa.float64()),
+        ("volume", pa.int64()),
+        ("oi", pa.int64()),
+        ("source_payload", pa.binary()),
+        ("source_revision", pa.string()),
+    ]
+)
 logger = logging.getLogger(__name__)
 
 
@@ -31,8 +59,8 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+def _canonical(value: object) -> bytes:
+    return json_codec.canonical_hash_bytes(value)
 
 
 def _segment_for_record(
@@ -47,6 +75,13 @@ def _segment_for_record(
         return None
     index = bisect_left(tuple(end for end, _name in segment_record_ends), sequence)
     return segment_record_ends[index][1] if index < len(segment_record_ends) else None
+
+
+def _silver_write_batch(rows: list[tuple[object, ...]]) -> pa.RecordBatch:
+    arrays = [
+        pa.array([row[index] for row in rows], type=field.type) for index, field in enumerate(_SILVER_WRITE_SCHEMA)
+    ]
+    return pa.RecordBatch.from_arrays(arrays, schema=_SILVER_WRITE_SCHEMA)
 
 
 def _aware(value: object) -> datetime | None:
@@ -172,7 +207,7 @@ def normalize_kite_session(
     selected = [row for row in bronze if row[7] == PAYLOAD_FORMAT]
     if len(selected) > MAX_ROWS:
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
-    rows: list[tuple[object, ...]] = []
+    rows: deque[tuple[object, ...]] = deque()
     lineage: list[tuple[str, str, str]] = []
     next_validation_progress = validation_started + 10.0
     for processed_count, (
@@ -193,18 +228,18 @@ def normalize_kite_session(
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
         if source != "kite_websocket" or origin_kind != "live_provider":
             raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
-        if _sha(envelope_json.encode()) != envelope_hash:
+        if _sha(envelope_json.encode("utf-8")) != envelope_hash:
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_HASH_MISMATCH")
         try:
-            envelope = json.loads(envelope_json)
-        except (TypeError, json.JSONDecodeError):
+            envelope = json_codec.loads(envelope_json)
+        except (TypeError, json_codec.JSONDecodeError):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID") from None
         if not isinstance(envelope, dict):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_INVALID")
         instrument_ref = envelope.get("instrument_ref")
         if instrument_ref is not None and not isinstance(instrument_ref, str):
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
-        expected_event_id = _sha(_canonical([source, capture_session_id, record_id]).encode())
+        expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
         if (
             not isinstance(envelope, dict)
             or envelope.get("capture_session_id") != capture_session_id
@@ -218,8 +253,8 @@ def normalize_kite_session(
         ):
             raise ValueError("MEDALLION_MARKET_SILVER_ENVELOPE_IDENTITY_MISMATCH")
         try:
-            tick = json.loads(payload)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            tick = json_codec.loads(payload)
+        except (UnicodeDecodeError, json_codec.JSONDecodeError):
             raise ValueError("MEDALLION_MARKET_SILVER_TICK_JSON_INVALID") from None
         if not isinstance(tick, dict):
             raise ValueError("MEDALLION_MARKET_SILVER_TICK_OBJECT_REQUIRED")
@@ -292,9 +327,9 @@ def normalize_kite_session(
         if oi is not None and (type(oi) is not int or oi < 0):
             raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
         revision = (
-            _sha(_canonical(["medallion-market-silver@2", event_id, envelope_hash, payload_hash]).encode())
+            _sha(_canonical(["medallion-market-silver@2", event_id, envelope_hash, payload_hash]))
             if canonical_ref is None
-            else _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]).encode())
+            else _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]))
         )
         lineage.append((event_id, envelope_hash, payload_hash))
         rows.append(
@@ -339,7 +374,7 @@ def normalize_kite_session(
     )
     lineage_started = time.perf_counter()
     logger.info("Silver normalization stage started stage=lineage_hash session=%s", capture_session_id)
-    lineage_hash = _sha(_canonical(lineage).encode())
+    lineage_hash = _sha(_canonical(lineage))
     logger.info(
         "Silver normalization stage completed stage=lineage_hash session=%s rows=%d duration_ms=%.2f",
         capture_session_id,
@@ -354,82 +389,175 @@ def normalize_kite_session(
         parent_job_id=parent_job_id,
         config_hash=lineage_hash,
     )
+    staged_rows = len(rows)
+    del bronze, selected, lineage
     inserted_count = 0
     existing_count = 0
-    with ledger.execution(job):
-        write_started = time.perf_counter()
-        next_write_progress = write_started + 10.0
-        logger.info(
-            "Silver normalization stage started stage=silver_write session=%s rows=%d",
-            capture_session_id,
-            len(rows),
-        )
-        conn.execute("BEGIN TRANSACTION")
-        try:
-            for processed_count, row in enumerate(rows, start=1):
-                existing = conn.execute(
-                    "SELECT envelope_hash, payload_hash, source_revision, instrument_ref "
-                    'FROM "silver"."market_observations" WHERE capture_event_id=?',
-                    [row[0]],
-                ).fetchone()
-                expected = (row[1], row[2], row[17], row[6])
-                if existing is not None:
-                    if existing != expected:
-                        raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
-                    existing_count += 1
-                else:
-                    conn.execute(
-                        'INSERT INTO "silver"."market_observations" ('
-                        "capture_event_id, envelope_hash, payload_hash, capture_session_id, "
-                        "source_record_id, instrument_token, instrument_ref, exchange_ts, received_at, "
-                        "last_price, open_price, high_price, low_price, close_price, volume, oi, "
-                        "source_payload, source_revision, normalized_at, source_observation_id, "
-                        "revision_id, recorded_at, job_id, publication_asserted, "
-                        "decision_eligibility_asserted) VALUES "
-                        "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        [
-                            *row,
-                            datetime.now(UTC),
-                            row[0],
-                            row[17],
-                            datetime.now(UTC),
-                            job,
-                            False,
-                            False,
-                        ],
-                    )
-                    inserted_count += 1
+    try:
+        with ledger.execution(job):
+            conn.execute(
+                f"""
+                CREATE TEMP TABLE "{_SILVER_WRITE_TEMP_TABLE}" (
+                    capture_event_id VARCHAR,
+                    envelope_hash VARCHAR,
+                    payload_hash VARCHAR,
+                    capture_session_id VARCHAR,
+                    source_record_id VARCHAR,
+                    instrument_token BIGINT,
+                    instrument_ref VARCHAR,
+                    exchange_ts TIMESTAMPTZ,
+                    received_at TIMESTAMPTZ,
+                    last_price DOUBLE,
+                    open_price DOUBLE,
+                    high_price DOUBLE,
+                    low_price DOUBLE,
+                    close_price DOUBLE,
+                    volume BIGINT,
+                    oi BIGINT,
+                    source_payload BLOB,
+                    source_revision VARCHAR
+                )
+                """
+            )
+            stage_load_started = time.perf_counter()
+            next_stage_progress = stage_load_started + 10.0
+            logger.info(
+                "Silver normalization stage started stage=silver_stage_load session=%s rows=%d "
+                "batch_rows=%d python_workers=1",
+                capture_session_id,
+                staged_rows,
+                _SILVER_WRITE_BATCH_ROWS,
+            )
+            staged_count = 0
+            while rows:
+                chunk_size = min(_SILVER_WRITE_BATCH_ROWS, len(rows))
+                chunk = [rows.popleft() for _ in range(chunk_size)]
+                arrow_batch = _silver_write_batch(chunk)
+                registered = False
+                try:
+                    conn.register(_SILVER_WRITE_STAGE, arrow_batch)
+                    registered = True
+                    conn.execute(f'INSERT INTO "{_SILVER_WRITE_TEMP_TABLE}" SELECT * FROM "{_SILVER_WRITE_STAGE}"')
+                finally:
+                    if registered:
+                        conn.unregister(_SILVER_WRITE_STAGE)
+                staged_count += len(chunk)
                 progress_now = time.perf_counter()
-                if processed_count == len(rows) or progress_now >= next_write_progress:
+                if staged_count == staged_rows or progress_now >= next_stage_progress:
+                    last_record_id = str(chunk[-1][4])
                     logger.info(
-                        "Silver normalization progress stage=silver_write session=%s processed=%d total=%d "
-                        "inserted=%d existing=%d segment=%s record=%s python_workers=1",
+                        "Silver normalization progress stage=silver_stage_load session=%s processed=%d "
+                        "total=%d segment=%s record=%s batch_rows=%d python_workers=1",
                         capture_session_id,
-                        processed_count,
-                        len(rows),
-                        inserted_count,
-                        existing_count,
-                        _segment_for_record(str(row[4]), segment_record_ends) or "unknown",
-                        row[4],
+                        staged_count,
+                        staged_rows,
+                        _segment_for_record(last_record_id, segment_record_ends) or "unknown",
+                        last_record_id,
+                        len(chunk),
                     )
-                    next_write_progress = progress_now + 10.0
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-        logger.info(
-            "Silver normalization stage completed stage=silver_write session=%s rows=%d inserted=%d "
-            "existing=%d duration_ms=%.2f",
-            capture_session_id,
-            len(rows),
-            inserted_count,
-            existing_count,
-            (time.perf_counter() - write_started) * 1000,
-        )
+                    next_stage_progress = progress_now + 10.0
+                del arrow_batch, chunk
+            logger.info(
+                "Silver normalization stage completed stage=silver_stage_load session=%s rows=%d duration_ms=%.2f",
+                capture_session_id,
+                staged_count,
+                (time.perf_counter() - stage_load_started) * 1000,
+            )
+
+            write_started = time.perf_counter()
+            logger.info(
+                "Silver normalization stage started stage=silver_write session=%s rows=%d python_workers=1",
+                capture_session_id,
+                staged_rows,
+            )
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                conflict_row = conn.execute(
+                    f"""
+                    SELECT
+                        count(*) FILTER (
+                            WHERE target.capture_event_id IS NOT NULL
+                              AND (
+                                  target.envelope_hash IS DISTINCT FROM stage.envelope_hash
+                                  OR target.payload_hash IS DISTINCT FROM stage.payload_hash
+                                  OR target.source_revision IS DISTINCT FROM stage.source_revision
+                                  OR target.instrument_ref IS DISTINCT FROM stage.instrument_ref
+                              )
+                        ),
+                        count(target.capture_event_id)
+                    FROM "{_SILVER_WRITE_TEMP_TABLE}" AS stage
+                    LEFT JOIN "silver"."market_observations" AS target
+                        ON target.capture_event_id = stage.capture_event_id
+                    """
+                ).fetchone()
+                if conflict_row is None:
+                    raise RuntimeError("MEDALLION_MARKET_SILVER_CONFLICT_CHECK_FAILED")
+                conflict_count, existing_count = map(int, conflict_row)
+                if conflict_count:
+                    raise ValueError("MEDALLION_MARKET_SILVER_IMMUTABLE_CONFLICT")
+                inserted_count = staged_rows - existing_count
+                inserted_at = datetime.now(UTC)
+                logger.info(
+                    "Silver normalization stage started stage=silver_bulk_insert session=%s rows=%d "
+                    "inserted=%d existing=%d",
+                    capture_session_id,
+                    staged_rows,
+                    inserted_count,
+                    existing_count,
+                )
+                conn.execute(
+                    f"""
+                    INSERT INTO "silver"."market_observations" (
+                        capture_event_id, envelope_hash, payload_hash, capture_session_id,
+                        source_record_id, instrument_token, instrument_ref, exchange_ts, received_at,
+                        last_price, open_price, high_price, low_price, close_price, volume, oi,
+                        source_payload, source_revision, normalized_at, source_observation_id,
+                        revision_id, recorded_at, job_id, publication_asserted,
+                        decision_eligibility_asserted
+                    )
+                    SELECT
+                        stage.capture_event_id, stage.envelope_hash, stage.payload_hash,
+                        stage.capture_session_id, stage.source_record_id, stage.instrument_token,
+                        stage.instrument_ref, stage.exchange_ts, stage.received_at,
+                        stage.last_price, stage.open_price, stage.high_price, stage.low_price,
+                        stage.close_price, stage.volume, stage.oi, stage.source_payload,
+                        stage.source_revision, ?, stage.capture_event_id,
+                        stage.source_revision, ?, ?, FALSE, FALSE
+                    FROM "{_SILVER_WRITE_TEMP_TABLE}" AS stage
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM "silver"."market_observations" AS target
+                        WHERE target.capture_event_id = stage.capture_event_id
+                    )
+                    """,
+                    [inserted_at, inserted_at, job],
+                )
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            logger.info(
+                "Silver normalization stage completed stage=silver_bulk_insert session=%s rows=%d "
+                "inserted=%d existing=%d",
+                capture_session_id,
+                staged_rows,
+                inserted_count,
+                existing_count,
+            )
+            logger.info(
+                "Silver normalization stage completed stage=silver_write session=%s rows=%d inserted=%d "
+                "existing=%d duration_ms=%.2f",
+                capture_session_id,
+                staged_rows,
+                inserted_count,
+                existing_count,
+                (time.perf_counter() - write_started) * 1000,
+            )
+    finally:
+        conn.execute(f'DROP TABLE IF EXISTS "{_SILVER_WRITE_TEMP_TABLE}"')
     return {
         "status": "NORMALIZED",
         "capture_session_id": capture_session_id,
-        "source_observations": len(rows),
+        "source_observations": staged_rows,
         "lineage_sha256": lineage_hash,
         "job_id": job,
         "decision_eligible": False,

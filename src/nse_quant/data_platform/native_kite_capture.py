@@ -23,6 +23,9 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, BinaryIO
 
+_HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
+_SEGMENT_FILENAME_RE = re.compile(r"^segment-[0-9]{6}\.jsonl\Z")
+
 
 def file_hash(path: Path) -> str:
     checksum = hashlib.sha256()
@@ -39,11 +42,24 @@ def _json_bytes(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
-def _new_json(path: Path, value: object) -> None:
+def _write_new_bytes(path: Path, raw: bytes) -> None:
     with path.open("xb") as handle:
-        handle.write(_json_bytes(value))
+        handle.write(raw)
         handle.flush()
         os.fsync(handle.fileno())
+
+
+def _new_json(path: Path, value: object) -> None:
+    _write_new_bytes(path, _json_bytes(value))
+
+
+def _write_all(handle: BinaryIO, data: bytes) -> None:
+    pending = memoryview(data)
+    while pending:
+        written = handle.write(pending)
+        if written is None or written <= 0:
+            raise OSError("Short journal write")
+        pending = pending[written:]
 
 
 class CaptureFailure(RuntimeError):
@@ -89,6 +105,7 @@ class RawFrameJournal:
         self._lock = Lock()
         self._handle: BinaryIO | None = None
         self._path: Path | None = None
+        self._segment_hasher: Any = None
         self._segment_records = 0
         self._segment_bytes = 0
         self._segment_index = 0
@@ -142,7 +159,7 @@ class RawFrameJournal:
                     "instruments": normalized,
                 }
             )
-            _new_json(self.directory / "instrument_manifest.json", json.loads(payload))
+            _write_new_bytes(self.directory / "instrument_manifest.json", payload)
             self._instrument_manifest_sha256 = hashlib.sha256(payload).hexdigest()
             return self._instrument_manifest_sha256
 
@@ -152,6 +169,7 @@ class RawFrameJournal:
             raise CaptureFailure("Segment sequence exhausted")
         self._path = self.directory / f"segment-{self._segment_index:06d}.jsonl"
         self._handle = self._path.open("xb", buffering=0)
+        self._segment_hasher = hashlib.sha256()
         self._segment_records = 0
         self._segment_bytes = 0
 
@@ -162,6 +180,8 @@ class RawFrameJournal:
         os.fsync(self._handle.fileno())
         self._handle.close()
         self._handle = None
+        segment_sha256 = self._segment_hasher.hexdigest() if self._segment_hasher is not None else file_hash(self._path)
+        self._segment_hasher = None
         seal_name = self._path.name + ".seal.json"
         _new_json(
             self.directory / seal_name,
@@ -169,12 +189,23 @@ class RawFrameJournal:
                 "journal_version": 1,
                 "capture_session_id": self.session_id,
                 "file": self._path.name,
-                "sha256": file_hash(self._path),
+                "sha256": segment_sha256,
                 "bytes": self._segment_bytes,
                 "records": self._segment_records,
             },
         )
         self._seals.append(seal_name)
+
+    def _flush_segment_buffer(self, segment_buffer: list[bytes]) -> None:
+        if not segment_buffer:
+            return
+        if self._handle is None:
+            raise CaptureFailure("Journal handle unavailable")
+        chunk = segment_buffer[0] if len(segment_buffer) == 1 else b"".join(segment_buffer)
+        _write_all(self._handle, chunk)
+        if self._segment_hasher is not None:
+            self._segment_hasher.update(chunk)
+        segment_buffer.clear()
 
     def append(
         self,
@@ -235,6 +266,7 @@ class RawFrameJournal:
             record_ids: list[str] = []
             payload_hashes: list[str] = []
             touched_segments: list[str] = []
+            segment_buffer: list[bytes] = []
             try:
                 for (
                     payload,
@@ -267,33 +299,29 @@ class RawFrameJournal:
                         )
                         + b"\n"
                     )
-                    if self._total_bytes + len(line) > self.max_session_bytes:
+                    line_len = len(line)
+                    if self._total_bytes + line_len > self.max_session_bytes:
                         raise CaptureFailure("Session byte budget exhausted")
-                    if len(line) > self.max_segment_bytes:
+                    if line_len > self.max_segment_bytes:
                         raise CaptureFailure("Frame envelope exceeds segment capacity")
                     if self._handle is not None and (
-                        self._segment_bytes + len(line) > self.max_segment_bytes
+                        self._segment_bytes + line_len > self.max_segment_bytes
                         or self._segment_records >= self.max_segment_records
                     ):
+                        self._flush_segment_buffer(segment_buffer)
                         self._seal_segment()
                     if self._handle is None:
                         self._open_segment()
-                    if self._path is not None and self._path.name not in touched_segments:
+                    if self._path is not None and (not touched_segments or touched_segments[-1] != self._path.name):
                         touched_segments.append(self._path.name)
-                    if self._handle is None:
-                        raise CaptureFailure("Journal handle unavailable")
-                    pending = memoryview(line)
-                    while pending:
-                        written = self._handle.write(pending)
-                        if written is None or written <= 0:
-                            raise OSError("Short journal write")
-                        pending = pending[written:]
+                    segment_buffer.append(line)
                     self._segment_records += 1
-                    self._segment_bytes += len(line)
+                    self._segment_bytes += line_len
                     self._total_records += 1
-                    self._total_bytes += len(line)
+                    self._total_bytes += line_len
                     record_ids.append(record_id)
                     payload_hashes.append(payload_hash)
+                self._flush_segment_buffer(segment_buffer)
                 if self._handle is not None:
                     self._handle.flush()
                     os.fsync(self._handle.fileno())
@@ -331,6 +359,7 @@ class RawFrameJournal:
             elif self._handle is not None:
                 self._handle.close()
                 self._handle = None
+                self._segment_hasher = None
             status = "CLOSED" if clean and not self._failed else "FAILED"
             _new_json(
                 self.directory / "session_final.json",
@@ -748,13 +777,15 @@ def verify_sealed_session(
     else:
         if (
             not isinstance(manifest_hash, str)
-            or re.fullmatch(r"[a-f0-9]{64}", manifest_hash) is None
+            or _HEX64_RE.match(manifest_hash) is None
             or manifest_path.is_symlink()
             or not manifest_path.is_file()
-            or file_hash(manifest_path) != manifest_hash
         ):
             raise CaptureFailure("Instrument subscription manifest hash mismatch")
-        manifest_document = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_bytes = manifest_path.read_bytes()
+        if hashlib.sha256(manifest_bytes).hexdigest() != manifest_hash:
+            raise CaptureFailure("Instrument subscription manifest hash mismatch")
+        manifest_document = json.loads(manifest_bytes)
         if not isinstance(manifest_document, dict):
             raise CaptureFailure("Instrument subscription manifest document invalid")
         instruments = manifest_document.get("instruments")
@@ -785,12 +816,13 @@ def verify_sealed_session(
         or (instrument_manifest is not None and session_source != "kite_websocket")
     ):
         raise CaptureFailure("Unsupported capture session source/origin")
-    paths = []
+    paths: list[VerifiedSegment] = []
     observed_payload_hashes: list[str | None] = []
     observed_record_segments: list[str] = []
     # A segment receipt can bypass repeated JSONL decoding only when the
     # acknowledgement bytes were preserved by an earlier verified attempt.
     acknowledgement_files = sorted(session_dir.glob("ack-*.json"))
+    ack_bytes_cache: dict[Path, bytes] = {}
     if start.get("acknowledgement_version") == 1:
         acknowledgements_preserved = (
             acknowledgement_manifest_root is not None
@@ -804,6 +836,7 @@ def verify_sealed_session(
                     acknowledgements_preserved = False
                     break
                 ack_bytes = ack_path.read_bytes()
+                ack_bytes_cache[ack_path] = ack_bytes
                 ack_digest = hashlib.sha256(ack_bytes).hexdigest()
                 if acknowledgement_manifest_root is None:
                     acknowledgements_preserved = False
@@ -820,6 +853,8 @@ def verify_sealed_session(
         acknowledgements_preserved = not acknowledgement_files
     total = 0
     expected = 1
+    session_id = final["capture_session_id"]
+    ack_v1 = start.get("acknowledgement_version") == 1
     for seal_name in final["seals"]:
         wanted = f"segment-{expected:06d}.jsonl.seal.json"
         if seal_name != wanted:
@@ -828,17 +863,24 @@ def verify_sealed_session(
         if seal_path.is_symlink():
             raise CaptureFailure("Symlinked seal is not accepted")
         seal = json.loads(seal_path.read_text(encoding="utf-8"))
-        if seal["capture_session_id"] != final["capture_session_id"]:
+        if seal["capture_session_id"] != session_id:
             raise CaptureFailure("Seal belongs to another capture session")
         filename = seal["file"]
-        if re.fullmatch(r"segment-[0-9]{6}\.jsonl", filename) is None:
+        if _SEGMENT_FILENAME_RE.match(filename) is None:
             raise CaptureFailure("Invalid segment path")
         if filename + ".seal.json" != seal_name:
             raise CaptureFailure("Segment name mismatch")
         path = session_dir / filename
-        if path.is_symlink() or path.stat().st_size != seal["bytes"]:
+        if path.is_symlink():
             raise CaptureFailure("Segment file/size mismatch")
-        if path.stat().st_size > 8_388_608 or file_hash(path) != seal["sha256"]:
+        segment_size = path.stat().st_size
+        if segment_size != seal["bytes"]:
+            raise CaptureFailure("Segment file/size mismatch")
+        if segment_size > 8_388_608:
+            raise CaptureFailure("Segment capacity/checksum mismatch")
+        # Single disk read (bounded to 8 MiB) covers both checksum and JSONL decoding.
+        segment_bytes = path.read_bytes()
+        if hashlib.sha256(segment_bytes).hexdigest() != seal["sha256"]:
             raise CaptureFailure("Segment capacity/checksum mismatch")
         records = seal["records"]
         if type(records) is not int or not 1 <= records <= 1000:
@@ -858,41 +900,40 @@ def verify_sealed_session(
             observed_record_segments.extend([filename] * records)
         else:
             observed_records = 0
-            with path.open("rb") as handle:
-                for line in handle:
-                    envelope = json.loads(line)
-                    observed_records += 1
-                    wanted_record = f"frame-{total + observed_records:012d}"
-                    if (
-                        envelope["source_record_id"] != wanted_record
-                        or envelope["capture_session_id"] != final["capture_session_id"]
-                        or envelope["source"] != session_source
-                        or envelope["origin_kind"] != session_origin
-                    ):
-                        raise CaptureFailure("Envelope identity/order mismatch")
-                    payload = base64.b64decode(envelope["payload_base64"], validate=True)
-                    if instrument_manifest is not None and envelope.get("payload_format") == "kite_decoded_tick_json@1":
-                        try:
-                            decoded_tick = json.loads(payload)
-                        except (TypeError, ValueError) as exc:
-                            raise CaptureFailure("Manifest-bound decoded tick payload invalid") from exc
-                        token = decoded_tick.get("instrument_token") if isinstance(decoded_tick, dict) else None
-                        expected_ref = instrument_manifest.get(str(token)) if type(token) is int else None
-                        if expected_ref is None or envelope.get("instrument_ref") != expected_ref:
-                            raise CaptureFailure("Decoded tick does not match pinned instrument manifest")
-                    payload_hash = hashlib.sha256(payload).hexdigest()
-                    declared_payload_hash = envelope.get("payload_sha256")
-                    if start.get("acknowledgement_version") == 1:
-                        if declared_payload_hash != payload_hash:
-                            raise CaptureFailure("Envelope payload checksum missing or mismatched")
-                    elif declared_payload_hash not in (None, payload_hash):
-                        raise CaptureFailure("Envelope payload checksum mismatch")
-                    observed_payload_hashes.append(payload_hash)
-                    observed_record_segments.append(filename)
+            for line in segment_bytes.splitlines(keepends=True):
+                envelope = json.loads(line)
+                observed_records += 1
+                wanted_record = f"frame-{total + observed_records:012d}"
+                if (
+                    envelope["source_record_id"] != wanted_record
+                    or envelope["capture_session_id"] != session_id
+                    or envelope["source"] != session_source
+                    or envelope["origin_kind"] != session_origin
+                ):
+                    raise CaptureFailure("Envelope identity/order mismatch")
+                payload = base64.b64decode(envelope["payload_base64"], validate=True)
+                if instrument_manifest is not None and envelope.get("payload_format") == "kite_decoded_tick_json@1":
+                    try:
+                        decoded_tick = json.loads(payload)
+                    except (TypeError, ValueError) as exc:
+                        raise CaptureFailure("Manifest-bound decoded tick payload invalid") from exc
+                    token = decoded_tick.get("instrument_token") if isinstance(decoded_tick, dict) else None
+                    expected_ref = instrument_manifest.get(str(token)) if type(token) is int else None
+                    if expected_ref is None or envelope.get("instrument_ref") != expected_ref:
+                        raise CaptureFailure("Decoded tick does not match pinned instrument manifest")
+                payload_hash = hashlib.sha256(payload).hexdigest()
+                declared_payload_hash = envelope.get("payload_sha256")
+                if ack_v1:
+                    if declared_payload_hash != payload_hash:
+                        raise CaptureFailure("Envelope payload checksum missing or mismatched")
+                elif declared_payload_hash not in (None, payload_hash):
+                    raise CaptureFailure("Envelope payload checksum mismatch")
+                observed_payload_hashes.append(payload_hash)
+                observed_record_segments.append(filename)
             if observed_records != records:
                 raise CaptureFailure("Segment record count mismatch")
         total += records
-        paths.append(VerifiedSegment(path, seal["sha256"], records))
+        paths.append(verified_segment)
         expected += 1
     if total != final["records"]:
         raise CaptureFailure("Session record total mismatch")
@@ -901,7 +942,7 @@ def verify_sealed_session(
     if actual != declared:
         raise CaptureFailure("Unsealed or unlisted segment remains")
 
-    if start.get("acknowledgement_version") == 1:
+    if ack_v1:
         ack_files = acknowledgement_files
         ack_count = final.get("acknowledgement_count")
         if type(ack_count) is not int or len(ack_files) != ack_count:
@@ -911,7 +952,8 @@ def verify_sealed_session(
         for sequence, ack_path in enumerate(ack_files, start=1):
             if ack_path.is_symlink() or ack_path.name != f"ack-{sequence:012d}.json":
                 raise CaptureFailure("Missing, reordered or symlinked acknowledgement")
-            ack = json.loads(ack_path.read_text(encoding="utf-8"))
+            cached_bytes = ack_bytes_cache.get(ack_path)
+            ack = json.loads(cached_bytes if cached_bytes is not None else ack_path.read_bytes())
             record_count = ack.get("record_count")
             hashes = ack.get("payload_sha256")
             ack_segments = ack.get("segments")
@@ -932,7 +974,7 @@ def verify_sealed_session(
             if (
                 ack.get("journal_version") != 1
                 or ack.get("acknowledgement_version") != 1
-                or ack.get("capture_session_id") != final["capture_session_id"]
+                or ack.get("capture_session_id") != session_id
                 or ack.get("ack_sequence") != sequence
                 or ack.get("first_record_id") != first_record
                 or ack.get("last_record_id") != last_record
@@ -944,7 +986,7 @@ def verify_sealed_session(
                 or not ack_segments
                 or ack_segments != expected_segments
                 or any(not isinstance(name, str) or name not in declared for name in ack_segments)
-                or any(not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None for value in hashes)
+                or any(not isinstance(value, str) or _HEX64_RE.match(value) is None for value in hashes)
                 or parsed_durable_at.tzinfo is None
                 or parsed_durable_at.utcoffset() is None
             ):
