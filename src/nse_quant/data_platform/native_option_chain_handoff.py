@@ -159,6 +159,7 @@ def import_native_option_chain_handoff(
     _ensure_provenance_table(conn)
     imported = 0
     exact_retries = 0
+    silver_exact_retries = 0
     silver_snapshots = 0
     silver_quotes = 0
     for entry, raw, source_label, imported_at in prepared:
@@ -222,7 +223,7 @@ def import_native_option_chain_handoff(
             silver_snapshots += int(silver_result.get("inserted_snapshots", 0))
             silver_quotes += int(silver_result.get("inserted_observations", 0))
         else:
-            exact_retries += 1
+            silver_exact_retries += 1
         source_values = (
             digest,
             source_label,
@@ -260,6 +261,7 @@ def import_native_option_chain_handoff(
         "manifest_artifact_count": len(prepared),
         "bronze_inserted": imported,
         "bronze_exact_retries": exact_retries,
+        "silver_exact_retries": silver_exact_retries,
         "silver_snapshots_inserted": silver_snapshots,
         "silver_quotes_inserted": silver_quotes,
         "provenance_rows_verified": len(prepared),
