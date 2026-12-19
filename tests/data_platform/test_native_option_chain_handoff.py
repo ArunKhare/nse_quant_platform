@@ -156,6 +156,7 @@ def test_historical_native_option_chain_handoff_is_owner_ingested_and_restartabl
     assert second["status"] == "PASS"
     assert second["bronze_inserted"] == 0
     assert second["bronze_exact_retries"] == 1
+    assert second["silver_exact_retries"] == 1
     assert second["silver_snapshots_inserted"] == 0
     assert second["silver_quotes_inserted"] == 0
 
