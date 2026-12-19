@@ -23,6 +23,10 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
     derive_records,
     replay_snapshot,
 )
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
+    SOURCE as NATIVE_ARTIFACT_SOURCE,
+    read_recording_bytes as read_native_artifact_recording_owner,
+)
 
 VERSION = "medallion-native-option-chain-silver@2"
 PREVIOUS_VERSION = "medallion-native-option-chain-silver@1"
@@ -179,17 +183,20 @@ def normalize_native_option_chain_session(
     parent_job_id: str,
     actor_id: str,
     code_revision: str,
+    origin_kind: str = "live_provider",
 ) -> dict[str, object]:
-    """Normalize all native snapshots from one committed, audited capture session.
+    """Normalize native snapshots from one live capture session or import scope.
 
-    All Bronze snapshots are fully re-verified against their immutable session,
-    segment, batch and audit lineage before any Silver write is attempted.
+    All Bronze snapshots are fully re-verified against their immutable recording,
+    batch and audit lineage before any Silver write is attempted.
     """
     if not all(
         isinstance(value, str) and value.strip()
         for value in (capture_session_id, parent_job_id, actor_id, code_revision)
     ):
         raise ValueError("NATIVE_OPTION_SILVER_IDENTITY_REQUIRED")
+    if origin_kind not in {"live_provider", "historical_import"}:
+        raise ValueError("NATIVE_OPTION_SILVER_ORIGIN_KIND_INVALID")
     initialize_native_option_chain_silver(conn)
     receipt_rows = conn.execute(
         """
@@ -199,8 +206,12 @@ def normalize_native_option_chain_session(
         """,
         [capture_session_id],
     ).fetchall()
-    if len(receipt_rows) != 1 or receipt_rows[0][0] != parent_job_id:
-        raise ValueError("NATIVE_OPTION_SILVER_SESSION_RECEIPT_PARENT_MISMATCH")
+    if origin_kind == "live_provider":
+        if len(receipt_rows) != 1 or receipt_rows[0][0] != parent_job_id:
+            raise ValueError("NATIVE_OPTION_SILVER_SESSION_RECEIPT_PARENT_MISMATCH")
+    elif receipt_rows:
+        raise ValueError("NATIVE_OPTION_SILVER_HISTORICAL_SCOPE_HAS_LIVE_RECEIPT")
+    event_source = SOURCE if origin_kind == "live_provider" else NATIVE_ARTIFACT_SOURCE
     ledger = AuditLedger(conn)
     ledger.register_contract(
         DatasetContract(
@@ -252,10 +263,10 @@ def normalize_native_option_chain_session(
                source_record_id, received_at, capture_session_id
         FROM bronze.event_variants
         WHERE capture_session_id=? AND source=? AND payload_format=?
-          AND origin_kind='live_provider'
+          AND origin_kind=?
         ORDER BY ingest_sequence, capture_event_id
         """,
-        [capture_session_id, SOURCE, PAYLOAD_FORMAT],
+        [capture_session_id, event_source, PAYLOAD_FORMAT, origin_kind],
     ).fetchall()
     if not events:
         return {
@@ -294,13 +305,22 @@ def normalize_native_option_chain_session(
         except (TypeError, ValueError) as exc:
             raise ValueError("NATIVE_OPTION_SILVER_NATIVE_CODEC_REJECTED") from exc
         source_label = decoded["source_label"]
-        recording_fingerprint, verified_payload = read_recording_owner(
-            conn,
-            source_label=source_label,
-            snapshot_id=payload_hash,
-            capture_event_id=str(event_id),
-            envelope_hash=str(envelope_hash),
-        )
+        if origin_kind == "live_provider":
+            recording_fingerprint, verified_payload = read_recording_owner(
+                conn,
+                source_label=source_label,
+                snapshot_id=payload_hash,
+                capture_event_id=str(event_id),
+                envelope_hash=str(envelope_hash),
+            )
+        else:
+            recording_fingerprint, verified_payload = read_native_artifact_recording_owner(
+                conn,
+                source_label=source_label,
+                snapshot_id=payload_hash,
+                capture_event_id=str(event_id),
+                envelope_hash=str(envelope_hash),
+            )
         if verified_payload != payload:
             raise ValueError("NATIVE_OPTION_SILVER_VERIFIED_PAYLOAD_CHANGED")
         snapshot = decoded["snapshot"]
@@ -541,6 +561,7 @@ def normalize_native_option_chain_session(
         "exact_snapshot_retries": exact_snapshot_retries,
         "lineage_sha256": lineage_hash,
         "job_id": job_id,
+        "origin_kind": origin_kind,
         "publication_asserted": False,
         "decision_eligibility_asserted": False,
     }
