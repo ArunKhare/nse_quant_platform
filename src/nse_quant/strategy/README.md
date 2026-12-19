@@ -1,4 +1,4 @@
-# fast_decision_engine
+# SCAFFOLD `fast_decision_engine`
 
 Wiring It Into Your Loop
 1. Background thread (every 60s): Read the latest Medallion decision_context bundle and call engine.update_permission(PermissionEnvelope(...)).
@@ -53,3 +53,24 @@ Run these checks in strict short-circuit order so 95% of ticks exit in microseco
      - `volume >= min_volume`
      - `net_credit >= min_credit`
    - **Action:** If all pass $\rightarrow$ submit to `PaperBroker` (or live broker) and enqueue the audit record asynchronously.
+
+# `decision_event_transport`
+
+`decision_event_transport` is the backbone of the **Fast Path** in the Two-Speed Architecture: it streams live ticks directly from `kite_stream` to `run_paper_loop` over local loopback, completely bypassing DuckDB, Bronze journals, and `run_owner` batch cycles.
+
+## Parameter-by-Parameter Impact
+
+| Setting | Role in Two-Speed Architecture | Practical Impact |
+| :--- | :--- | :--- |
+| `enabled: true` | Activates the direct tick-to-runtime hot path | Decouples `FastDecisionEngine` from DuckDB; exits and entries react in milliseconds even if `run_owner` is mid-checkpoint or normalizing Silver |
+| `host: 127.0.0.1` / `port: 8767` | Local loopback IPC endpoint | Sub-millisecond transport latency with no network overhead; stays isolated from `quack` (`8765`) and `native_surface_quack` (`8766`) |
+| `max_queue_size: 8192` | In-memory burst buffer between producer and consumer | Absorbs market-open / volatility tick spikes (at ~100–200 ticks/sec, holds ~40–80s of burst traffic) without blocking `kite_stream` |
+
+## Three Operational Watchouts
+
+1. **Shared Token Required:** Both `kite_stream` and `run_paper_loop` must share the exact same 43-character URL-safe `DECISION_EVENT_TRANSPORT__TOKEN` in `.env`. If they mismatch, the transport rejects frames and the Fast Path starves.
+2. **Queue Lag vs. Freshness:** A large `8192` queue prevents drops, but if the consumer ever falls behind, draining old ticks can introduce lag. In `FastDecisionEngine`, either coalesce queued ticks by `instrument_token` (keep latest only) or rely on the `spot_age <= stale_seconds` gate to ignore stale frames.
+3. **No Impact on Slow Path:** `decision_event_transport` only feeds live quotes (`LTP`, `bid`, `ask`, `OI`, `volume`). Your Slow Path (`PermissionEnvelope`: regime, HAR-RV, VRP) still comes from Medallion Gold, so `run_owner` and `decision_event_transport` complement each other without contending for the same locks.
+
+`Linked docs`
+[Persistence Documentation](src/nse_quant/persistence/README.md)

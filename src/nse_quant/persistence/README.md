@@ -1,4 +1,4 @@
-# `async_audit_writer`
+# SCAFFOLD `async_audit_writer`
 
 ## Wiring It With `FastDecisionEngine`
 
@@ -74,3 +74,6 @@ For your current **NIFTY Iron Condor** setup (trading **25–40 DTE** options on
 
 - **Keep In-Memory & Async:** Run `FastDecisionEngine` for fast in-memory entry/exit evaluation and async MTM/`HOLD` logging.
 - **Keep Fills Synchronous:** Persist actual fills and position opens/closes synchronously—they occur rarely (only a few times a week), so a **10–20 ms** commit cost is negligible and eliminates any risk of losing trade state on a crash.
+
+`linked docs`
+[strategy Documentation](src\nse_quant\strategy\README.md)
