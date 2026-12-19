@@ -323,6 +323,34 @@ def atomic_write(
     atomic_write_json(path, payload, retries=retries)
 
 
+def _build_capture_shutdown_diagnostic(
+    *,
+    session_id: str,
+    recorded_at: datetime,
+    stream_status: str,
+    stream_exit_reason: str,
+    stream_fault_code: str | None,
+    stream_fault_occurred_at: str | None,
+    connected_at_shutdown: bool,
+    capture_intake: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a versioned diagnostic without conflating stream and writer state."""
+    return {
+        "diagnostic_version": 1,
+        "session_id": session_id,
+        "recorded_at": recorded_at.astimezone(UTC).isoformat(),
+        "stream": {
+            "status": stream_status.upper(),
+            "exit_reason": stream_exit_reason,
+            "fault_code": stream_fault_code,
+            "fault_occurred_at": stream_fault_occurred_at,
+            "connected_at_shutdown": connected_at_shutdown,
+        },
+        "capture_intake": dict(capture_intake),
+        "decision_eligibility_asserted": False,
+    }
+
+
 def _aware_datetime(value: Any) -> datetime | None:
     if value is None:
         return None
@@ -635,13 +663,19 @@ def main() -> int:
         process_lock.release()
         raise
     ws: KiteTicker | None = None
+    connected = threading.Event()
     aggregator = SpotMinuteBarAggregator()
     completed_spot_candles: list[dict[str, Any]] = []
     run_id = uuid.uuid4().hex
     decision_event_publisher: DecisionEventPublisher | None = None
     heartbeat: RedisProcessHeartbeatWorker | None = None
     stream_final_status = "failed"
+    stream_exit_reason = "UNEXPECTED_EXIT"
+    stream_fault: dict[str, str | None] = {"code": None, "occurred_at": None}
+    stream_stopping = threading.Event()
+    connected_at_shutdown = False
     status_path = data_root / "market_data" / "latest_stream.json"
+    shutdown_diagnostic_root = data_root / "market_data" / "capture_shutdown"
     market_state_root = data_root / "market_state"
     medallion_capture_enabled = settings.medallion.enabled is True and settings.medallion.bronze.enabled is True
     medallion_code_revision: str | None = None
@@ -894,7 +928,6 @@ def main() -> int:
         )
         state: dict[int, dict[str, Any]] = {}
         lock = threading.Lock()
-        connected = threading.Event()
 
         if historical_provider is not None and warmup_requested:
             warmup_ranges: dict[str, tuple[datetime, datetime]] = {}
@@ -1135,13 +1168,22 @@ def main() -> int:
         ws.on_connect = on_connect
         ws.on_ticks = on_ticks
 
-        def on_stream_fault(*args: Any) -> None:
+        def on_stream_fault(event_code: str, *args: Any) -> None:
+            if not stream_stopping.is_set() and stream_fault["code"] is None:
+                stream_fault["code"] = event_code
+                stream_fault["occurred_at"] = datetime.now(UTC).isoformat()
             connected.clear()
             if decision_event_publisher is not None:
                 decision_event_publisher.latch_fault("KITE_STREAM_DISCONNECTED")
 
-        ws.on_error = on_stream_fault
-        ws.on_close = on_stream_fault
+        def on_stream_error(*args: Any) -> None:
+            on_stream_fault("SDK_ERROR", *args)
+
+        def on_stream_close(*args: Any) -> None:
+            on_stream_fault("UNEXPECTED_DISCONNECT", *args)
+
+        ws.on_error = on_stream_error
+        ws.on_close = on_stream_close
         ws.connect(threaded=True)
 
         end = time.monotonic() + args.seconds
@@ -1496,9 +1538,13 @@ def main() -> int:
                     )
 
         stream_final_status = "stopped" if connected.is_set() else "failed"
+        stream_exit_reason = "DURATION_ELAPSED" if connected.is_set() else "DISCONNECTED"
     except KeyboardInterrupt:
         stream_final_status = "stopped"
+        stream_exit_reason = "KEYBOARD_INTERRUPT"
     finally:
+        connected_at_shutdown = connected.is_set()
+        stream_stopping.set()
         try:
             if decision_event_publisher is not None:
                 decision_event_publisher.close()
@@ -1540,12 +1586,15 @@ def main() -> int:
                     }
             finally:
                 try:
+                    intake_close_error: str | None = None
+                    intake_clean = False
                     if capture_intake_worker is not None:
                         try:
                             intake_clean = capture_intake_worker.close(clean=stream_final_status == "stopped")
                         except Exception as exc:  # noqa: BLE001
+                            intake_close_error = type(exc).__name__
                             intake_clean = False
-                            print("Capture intake shutdown failed:", type(exc).__name__)
+                            print("Capture intake shutdown failed:", intake_close_error)
                         capture_intake_status = {
                             "status": "CLOSED" if intake_clean else "FAILED",
                             "session_id": run_id,
@@ -1555,6 +1604,10 @@ def main() -> int:
                             "pending": capture_intake_worker.pending_count,
                             "rejected": capture_intake_worker.rejected_count,
                             "last_error": capture_intake_worker.last_error,
+                            "worker_failed": capture_intake_worker.failed,
+                            "worker_closed": capture_intake_worker.closed,
+                            "close_succeeded": intake_clean,
+                            "close_error": intake_close_error,
                             "decision_eligibility_asserted": False,
                         }
                         if capture_audit_ledger is not None and capture_audit_job_id is not None:
@@ -1566,6 +1619,56 @@ def main() -> int:
                                 )
                             except Exception as exc:  # noqa: BLE001
                                 print("Capture intake audit finalization failed:", type(exc).__name__)
+                    capture_intake_diagnostic = {
+                        **capture_intake_status,
+                        "submitted": (
+                            capture_intake_worker.submitted_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "durable": (
+                            capture_intake_worker.durable_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "pending": (
+                            capture_intake_worker.pending_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "rejected": (
+                            capture_intake_worker.rejected_count
+                            if capture_intake_worker is not None else None
+                        ),
+                        "last_error": (
+                            capture_intake_worker.last_error
+                            if capture_intake_worker is not None else capture_intake_status.get("reason")
+                        ),
+                        "worker_failed": (
+                            capture_intake_worker.failed if capture_intake_worker is not None else None
+                        ),
+                        "worker_closed": (
+                            capture_intake_worker.closed if capture_intake_worker is not None else None
+                        ),
+                        "close_succeeded": intake_clean if capture_intake_worker is not None else None,
+                        "close_error": intake_close_error,
+                        "audit_job_id": capture_audit_job_id,
+                    }
+                    shutdown_diagnostic = _build_capture_shutdown_diagnostic(
+                        session_id=run_id,
+                        recorded_at=datetime.now(UTC),
+                        stream_status=stream_final_status,
+                        stream_exit_reason=stream_exit_reason,
+                        stream_fault_code=stream_fault["code"],
+                        stream_fault_occurred_at=stream_fault["occurred_at"],
+                        connected_at_shutdown=connected_at_shutdown,
+                        capture_intake=capture_intake_diagnostic,
+                    )
+                    try:
+                        shutdown_diagnostic_root.mkdir(parents=True, exist_ok=True)
+                        atomic_write(
+                            shutdown_diagnostic_root / f"{run_id}.json",
+                            shutdown_diagnostic,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        print("Capture shutdown diagnostic persistence failed:", type(exc).__name__)
                 finally:
                     try:
                         if capture_audit_conn is not None:
