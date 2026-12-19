@@ -11,6 +11,8 @@ database and does not import source-side derived tables or operational state.
 
 - The complete manifest and every artifact are preflighted before the first
   destination write.
+- Existing destination scopes are also preflighted as a complete set before
+  the first write. Partial or conflicting first-write lineage fails closed.
 - Each payload must match its manifest SHA-256 and the native snapshot codec's
   canonical byte representation.
 - Bronze ingestion uses the native snapshot artifact writer with
@@ -35,7 +37,7 @@ running; the existing owner lock is acquired by this operation.
 
 ```powershell
 $revision = (git rev-parse HEAD).Trim()
-@'
+$code = @'
 from pathlib import Path
 from nse_quant.data_platform.medallion_capture_consumer import configured_consumer
 
@@ -49,7 +51,8 @@ consumer = configured_consumer(
 print(consumer.import_native_option_chain_handoff(
     Path(r"C:\Projects\kite_raw_handoff\native_iv30_option_chain\handoff_manifest.json")
 ))
-'@.Replace("REVISION", $revision) | python -
+'@
+$code.Replace("REVISION", $revision) | python -
 ```
 
 The operation opens the configured unified Medallion database through the
