@@ -1352,16 +1352,6 @@ class MedallionCaptureConsumer:
                     session_id,
                 )
                 audit_job_id = final.get("audit_job_id")
-                audit_succeeded = isinstance(audit_job_id, str) and self._capture_audit_succeeded(
-                    session_dir, audit_job_id
-                )
-                logger.info(
-                    "Capture session stage completed stage=capture_audit_check session=%s "
-                    "succeeded=%s duration_ms=%.2f",
-                    session_id,
-                    audit_succeeded,
-                    (time.perf_counter() - audit_started) * 1000,
-                )
                 audit_status = (
                     self._capture_audit_status(session_dir, audit_job_id)
                     if isinstance(audit_job_id, str) and audit_job_id.strip()
@@ -1369,11 +1359,12 @@ class MedallionCaptureConsumer:
                 )
                 audit_succeeded = audit_status == "SUCCEEDED"
                 logger.info(
-                    "Capture audit check session=%s audit_job_id=%s state=%s succeeded=%s",
+                    "Capture session stage completed stage=capture_audit_check session=%s "
+                    "state=%s succeeded=%s duration_ms=%.2f",
                     session_id,
-                    audit_job_id,
                     audit_status,
                     audit_succeeded,
+                    (time.perf_counter() - audit_started) * 1000,
                 )
                 if not audit_succeeded:
                     pending = audit_status in {"PLANNED", "RUNNING"}
