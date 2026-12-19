@@ -4449,6 +4449,24 @@ class MedallionCaptureConsumer:
                 silver.close()
         return outcomes
 
+    def import_native_option_chain_handoff(self, manifest_path: Path) -> dict[str, object]:
+        """Import immutable native option-chain artifacts under the exclusive Medallion owner lock."""
+        from nse_quant.data_platform.native_option_chain_handoff import (
+            import_native_option_chain_handoff,
+        )
+
+        with self._owner_lock():
+            conn, _store, _ledger = self._open_store()
+            try:
+                return import_native_option_chain_handoff(
+                    conn,
+                    manifest_path=manifest_path,
+                    actor_id=self.actor,
+                    code_revision=self.code_revision,
+                )
+            finally:
+                conn.close()
+
     def run_once(self) -> list[dict[str, object]]:
         """Run one bounded owner pass, isolating family failures and always reconciling outputs."""
         pass_started = time.perf_counter()
