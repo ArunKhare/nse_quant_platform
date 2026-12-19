@@ -11,6 +11,8 @@ from typing import Any
 from nse_quant.data_platform import medallion_native_option_chain_silver
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot, snapshot_id
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
+    COMMAND as NATIVE_ARTIFACT_COMMAND,
+    SOURCE as NATIVE_ARTIFACT_SOURCE,
     capture_option_chain_snapshot,
     preserve_option_chain_snapshot,
     read_recording_bytes,
@@ -55,6 +57,7 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         or manifest.get("destination_database_modified") is not False
         or not isinstance(manifest.get("artifacts"), list)
         or type(manifest.get("artifact_count")) is not int
+        or manifest["artifact_count"] < 1
         or manifest["artifact_count"] != len(manifest["artifacts"])
     ):
         raise ValueError("NATIVE_HANDOFF_MANIFEST_CONTRACT_INVALID")
@@ -145,6 +148,89 @@ def _ensure_provenance_table(conn: Any) -> None:
     )
 
 
+def _preflight_destination(
+    conn: Any,
+    prepared: list[tuple[dict[str, Any], bytes, str, datetime]],
+) -> dict[str, tuple[str, str, str, str]]:
+    """Validate every pre-existing destination scope before the first write."""
+    existing_by_hash: dict[str, tuple[str, str, str, str]] = {}
+    for entry, raw, source_label, _imported_at in prepared:
+        digest = entry["artifact_hash"]
+        scope = scope_id(source_label)
+        events = conn.execute(
+            """
+            SELECT capture_event_id, envelope_hash, payload_hash, first_job_id, origin_kind
+            FROM bronze.event_variants
+            WHERE capture_session_id=? AND source=? AND payload_format=?
+            """,
+            [scope, NATIVE_ARTIFACT_SOURCE, "native-option-chain-snapshot@1"],
+        ).fetchall()
+        jobs = conn.execute(
+            """
+            SELECT job_id, parent_job_id, command_name
+            FROM medallion_audit.jobs
+            WHERE scope_ref=?
+            """,
+            ["sha256:" + scope],
+        ).fetchall()
+        batches = conn.execute(
+            """
+            SELECT batch_key, input_file_hash, input_events, inserted_variants,
+                   exact_retries, conflict_variants, last_sequence, job_id
+            FROM bronze.ingest_batches WHERE batch_key=?
+            """,
+            [scope],
+        ).fetchall()
+        artifacts = conn.execute(
+            """
+            SELECT artifact_hash, artifact_bytes, first_job_id
+            FROM bronze.input_artifacts WHERE artifact_hash=?
+            """,
+            [digest],
+        ).fetchall()
+        present = bool(events or jobs or batches or artifacts)
+        if not present:
+            continue
+        if len(events) != 1 or len(jobs) != 1 or len(batches) != 1 or len(artifacts) != 1:
+            raise ValueError("NATIVE_HANDOFF_DESTINATION_PARTIAL_FIRST_WRITE")
+        event_id, envelope_hash, payload_hash, event_job_id, origin_kind = events[0]
+        job_id, parent_job_id, command_name = jobs[0]
+        batch_key, input_hash, input_events, inserted, retries, conflicts, last_sequence, batch_job_id = batches[0]
+        artifact_hash, artifact_bytes, artifact_job_id = artifacts[0]
+        if (
+            payload_hash != digest
+            or origin_kind != "historical_import"
+            or not isinstance(event_job_id, str)
+            or job_id != event_job_id
+            or parent_job_id is not None
+            or command_name != NATIVE_ARTIFACT_COMMAND
+            or batch_key != scope
+            or input_hash != digest
+            or input_events != 1
+            or inserted != 1
+            or retries != 0
+            or conflicts != 0
+            or type(last_sequence) is not int
+            or last_sequence <= 0
+            or batch_job_id != job_id
+            or artifact_hash != digest
+            or bytes(artifact_bytes) != raw
+            or artifact_job_id != job_id
+        ):
+            raise ValueError("NATIVE_HANDOFF_DESTINATION_SCOPE_CONFLICT")
+        fingerprint, stored = read_recording_bytes(
+            conn,
+            source_label=source_label,
+            snapshot_id=digest,
+            capture_event_id=str(event_id),
+            envelope_hash=str(envelope_hash),
+        )
+        if stored != raw:
+            raise ValueError("NATIVE_HANDOFF_DESTINATION_PAYLOAD_CONFLICT")
+        existing_by_hash[digest] = (str(event_id), str(envelope_hash), str(job_id), fingerprint)
+    return existing_by_hash
+
+
 def import_native_option_chain_handoff(
     conn: Any,
     *,
@@ -156,6 +242,7 @@ def import_native_option_chain_handoff(
     if not actor_id.strip() or not code_revision.strip():
         raise ValueError("NATIVE_HANDOFF_OWNER_IDENTITY_REQUIRED")
     _manifest_entries, prepared = _preflight(manifest_path)
+    existing_by_hash = _preflight_destination(conn, prepared)
     _ensure_provenance_table(conn)
     imported = 0
     exact_retries = 0
@@ -165,15 +252,8 @@ def import_native_option_chain_handoff(
     for entry, raw, source_label, imported_at in prepared:
         digest = entry["artifact_hash"]
         scope = scope_id(source_label)
-        existing = conn.execute(
-            """
-            SELECT capture_event_id, envelope_hash, payload_hash, first_job_id, origin_kind
-            FROM bronze.event_variants
-            WHERE capture_session_id=? AND source='native_option_chain_snapshot_artifact'
-            """,
-            [scope],
-        ).fetchall()
-        if not existing:
+        existing_recording = existing_by_hash.get(digest)
+        if existing_recording is None:
             bronze_result = preserve_option_chain_snapshot(
                 conn,
                 source_label=source_label,
@@ -190,20 +270,7 @@ def import_native_option_chain_handoff(
             fingerprint = str(bronze_result["recording_fingerprint"])
             imported += 1
         else:
-            if len(existing) != 1:
-                raise ValueError("NATIVE_HANDOFF_DESTINATION_SCOPE_AMBIGUOUS")
-            event_id, envelope_hash, payload_hash, bronze_job_id, origin_kind = existing[0]
-            if payload_hash != digest or origin_kind != "historical_import" or not isinstance(bronze_job_id, str):
-                raise ValueError("NATIVE_HANDOFF_DESTINATION_SCOPE_CONFLICT")
-            fingerprint, stored = read_recording_bytes(
-                conn,
-                source_label=source_label,
-                snapshot_id=digest,
-                capture_event_id=str(event_id),
-                envelope_hash=str(envelope_hash),
-            )
-            if stored != raw:
-                raise ValueError("NATIVE_HANDOFF_DESTINATION_PAYLOAD_CONFLICT")
+            event_id, envelope_hash, bronze_job_id, fingerprint = existing_recording
             exact_retries += 1
         if not medallion_native_option_chain_silver.native_option_chain_session_normalized(
             conn,
