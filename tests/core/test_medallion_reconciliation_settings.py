@@ -18,7 +18,7 @@ def test_reconciliation_settings_load_from_governed_yaml(monkeypatch: pytest.Mon
     configured = load_settings(settings_path).medallion.reconciliation
 
     assert configured.duckdb_threads == 4
-    assert configured.duckdb_memory_limit == "2GB"
+    assert configured.duckdb_memory_limit == "6GB"
     assert configured.workers == 1
     assert configured.progress_interval == 1_000
 
