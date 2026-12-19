@@ -490,7 +490,7 @@ evidence:
       price_action_confidence_floor: 0.0
 quack:
   # Disabled until platform-specific Quack acceptance is complete.
-  enabled: true
+  enabled: false
   port: 8765
   memory_limit: 8192MB
   threads: 4
@@ -499,7 +499,7 @@ quack:
 native_surface_quack:
   # Separate authenticated endpoint owned by the Medallion writer process.
   # Keep disabled until its production opt-in is explicitly accepted.
-  enabled: true
+  enabled: false
   port: 8766
   memory_limit: 16384MB
   threads: 6
