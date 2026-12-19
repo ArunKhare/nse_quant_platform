@@ -243,6 +243,48 @@ def _preflight_destination(
     return existing_by_hash
 
 
+def _preflight_provenance(
+    conn: Any,
+    prepared: list[tuple[dict[str, Any], bytes, str, datetime]],
+    existing_by_hash: dict[str, tuple[str, str, str, str]],
+) -> None:
+    """Reject orphaned or mismatched provenance before any Bronze/Silver write."""
+    for entry, _raw, source_label, imported_at in prepared:
+        digest = entry["artifact_hash"]
+        existing = conn.execute(
+            f"SELECT * FROM {PROVENANCE_TABLE} WHERE artifact_hash=?",
+            [digest],
+        ).fetchone()
+        if existing is None:
+            continue
+        destination = existing_by_hash.get(digest)
+        if destination is None:
+            raise ValueError("NATIVE_HANDOFF_ORPHANED_PROVENANCE")
+        event_id, envelope_hash, bronze_job_id, fingerprint = destination
+        expected = (
+            digest,
+            source_label,
+            entry["recorded_at"],
+            entry["first_job_id"],
+            entry["source_batch_key"],
+            entry["source_input_file_hash"],
+            entry["source_input_events"],
+            entry["source_inserted_variants"],
+            entry["source_exact_retries"],
+            entry["source_conflict_variants"],
+            entry["source_last_sequence"],
+            entry["source_job_id"],
+            entry["source_batch_committed_at"],
+            event_id,
+            envelope_hash,
+            bronze_job_id,
+            fingerprint,
+            imported_at,
+        )
+        if existing != expected:
+            raise ValueError("NATIVE_HANDOFF_PROVENANCE_CONFLICT")
+
+
 def import_native_option_chain_handoff(
     conn: Any,
     *,
@@ -256,6 +298,7 @@ def import_native_option_chain_handoff(
     _manifest_entries, prepared = _preflight(manifest_path)
     existing_by_hash = _preflight_destination(conn, prepared)
     _ensure_provenance_table(conn)
+    _preflight_provenance(conn, prepared, existing_by_hash)
     imported = 0
     exact_retries = 0
     silver_exact_retries = 0
