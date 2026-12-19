@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+import nse_quant.data_platform.runtime_settings as runtime_settings
 from nse_quant.core.settings import (
     load_settings,
 )
@@ -16,7 +17,8 @@ from nse_quant.data_platform.runtime_settings import (
 )
 
 
-def test_medallion_settings_load_from_yaml():
+def test_medallion_settings_load_from_yaml(monkeypatch):
+    monkeypatch.delenv("TRADING_DATA_ROOT", raising=False)
     settings = load_settings()
 
     assert settings.medallion.enabled is True
@@ -26,7 +28,10 @@ def test_medallion_settings_load_from_yaml():
     assert settings.medallion.gold.root_path == Path("data/medallion/gold")
 
 
-def test_runtime_accessors_use_medallion_settings():
+def test_runtime_accessors_use_medallion_settings(monkeypatch):
+    monkeypatch.delenv("TRADING_DATA_ROOT", raising=False)
+    monkeypatch.setattr(runtime_settings, "get_settings", lambda: load_settings())
+
     assert medallion_enabled() is True
     assert medallion_root_path() == Path("data/medallion")
     assert layer_root_path("bronze") == Path("data/medallion/bronze")
@@ -53,7 +58,6 @@ def test_invalid_live_medallion_execution_is_rejected(execution):
         MedallionSettings(execution=MedallionExecutionSettings(**execution))
 
 
-
 def test_medallion_evidence_policy_defaults_and_rejects_incomplete_roles() -> None:
     from nse_quant.core.settings import MedallionEvidencePolicySettings
 
@@ -75,6 +79,7 @@ def test_medallion_evidence_policy_defaults_and_rejects_incomplete_roles() -> No
                 "option_chain": "observation",
             }
         )
+
 
 def test_decision_context_relay_retention_defaults_to_disabled_and_is_configurable():
     from nse_quant.core.settings import MedallionDecisionContextRelayRetentionSettings

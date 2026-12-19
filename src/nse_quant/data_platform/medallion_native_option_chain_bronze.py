@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nse_quant.data_platform import json_codec
 from nse_quant.data_platform.native_option_chain_snapshot import (
     VERSION as CODEC_VERSION,
 )
@@ -46,7 +46,7 @@ def _is_hex64(value: object) -> bool:
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return json_codec.canonical_hash_bytes(value)
 
 
 def _sha(raw: bytes | bytearray | memoryview) -> str:
@@ -207,9 +207,9 @@ def _read_migrated_sidecar_recording(
     if _sha(payload) != payload_hash:
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_SOURCE_CONTRACT_INVALID")
     try:
-        envelope = json.loads(envelope_json)
+        envelope = json_codec.loads(envelope_json)
         document = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+    except (ValueError, TypeError, json_codec.JSONDecodeError) as exc:
         raise NativeBronzeRejected("NATIVE_BRONZE_MIGRATED_CODEC_REJECTED") from exc
     snapshot = document.get("snapshot")
     if not isinstance(snapshot, dict):
@@ -441,9 +441,9 @@ def _read_recording_bytes_unchecked(
     if not payload or _sha(payload) != payload_hash:
         raise NativeBronzeRejected("NATIVE_BRONZE_PAYLOAD_HASH_MISMATCH")
     try:
-        envelope = json.loads(envelope_json)
+        envelope = json_codec.loads(envelope_json)
         snapshot_doc = replay_snapshot(payload, expected_snapshot_id=snapshot_id)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError) as exc:
+    except (UnicodeDecodeError, json_codec.JSONDecodeError, ValueError, TypeError) as exc:
         raise NativeBronzeRejected("NATIVE_BRONZE_NATIVE_CODEC_REJECTED") from exc
     if not isinstance(envelope, dict) or _canonical(envelope).decode("utf-8") != envelope_json:
         raise NativeBronzeRejected("NATIVE_BRONZE_ENVELOPE_NOT_CANONICAL")

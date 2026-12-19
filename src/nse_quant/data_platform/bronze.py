@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cached_property
@@ -15,6 +17,8 @@ import pyarrow as pa
 
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform.json_codec import canonical_hash_bytes
+
+logger = logging.getLogger(__name__)
 
 _EVENT_VARIANTS_SCHEMA = pa.schema(
     [
@@ -61,13 +65,21 @@ def _instant(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
-def qualified_bronze_name(conn: duckdb.DuckDBPyConnection, name: str) -> str:
-    """Quote a table/sequence name in the connection's current catalog and Bronze schema."""
+def _quote_bronze_object(catalog: str, name: str) -> str:
+    parts = (catalog, "bronze", name)
+    return ".".join('"' + part.replace('"', '""') + '"' for part in parts)
+
+
+def _current_catalog(conn: duckdb.DuckDBPyConnection) -> str:
     row = conn.execute("SELECT current_database()").fetchone()
     if row is None:
         raise RuntimeError("Current database is unavailable")
-    parts = (str(row[0]), "bronze", name)
-    return ".".join('"' + part.replace('"', '""') + '"' for part in parts)
+    return str(row[0])
+
+
+def qualified_bronze_name(conn: duckdb.DuckDBPyConnection, name: str) -> str:
+    """Quote a table/sequence name in the connection's current catalog and Bronze schema."""
+    return _quote_bronze_object(_current_catalog(conn), name)
 
 
 @dataclass(frozen=True)
@@ -186,8 +198,9 @@ class BronzeEventStore:
         """Explicit initialization; never rename a catalog/schema to resolve ambiguity."""
         with self._lock:
             self.verify_target(require_initialized=False)
+            catalog = _current_catalog(self.conn)
             names = {
-                name: self.object_name(name)
+                name: _quote_bronze_object(catalog, name)
                 for name in (
                     "schema_versions",
                     "ingest_sequence",
@@ -196,7 +209,7 @@ class BronzeEventStore:
                     "ingest_batches",
                 )
             }
-            schema = self.object_name("placeholder").rsplit(".", 1)[0]
+            schema = _quote_bronze_object(catalog, "placeholder").rsplit(".", 1)[0]
             sequence_literal = names["ingest_sequence"].replace("'", "''")
             self.conn.execute("BEGIN TRANSACTION")
             try:
@@ -256,6 +269,7 @@ class BronzeEventStore:
                 if not versions:
                     self.conn.execute(f"INSERT INTO {names['schema_versions']} VALUES (1)")
                 self.conn.execute("COMMIT")
+                logger.debug("Initialized Bronze schema catalog=%s", catalog)
             except BaseException:
                 self.conn.execute("ROLLBACK")
                 raise
@@ -271,6 +285,7 @@ class BronzeEventStore:
         max_payload_bytes: int | None = None,
         max_batch_payload_bytes: int | None = None,
     ) -> BronzeReceipt:
+        started = time.perf_counter()
         if max_payload_bytes is None:
             max_payload_bytes = configured_bronze_max_payload_bytes()
         if max_batch_payload_bytes is None:
@@ -304,10 +319,11 @@ class BronzeEventStore:
             ).encode()
         )
         with self._lock:
-            variants_table = self.object_name("event_variants")
-            batches_table = self.object_name("ingest_batches")
-            artifacts_table = self.object_name("input_artifacts")
-            sequence_literal = self.object_name("ingest_sequence").replace("'", "''")
+            catalog = _current_catalog(self.conn)
+            variants_table = _quote_bronze_object(catalog, "event_variants")
+            batches_table = _quote_bronze_object(catalog, "ingest_batches")
+            artifacts_table = _quote_bronze_object(catalog, "input_artifacts")
+            sequence_literal = _quote_bronze_object(catalog, "ingest_sequence").replace("'", "''")
             self.conn.execute("BEGIN TRANSACTION")
             try:
                 previous = self.conn.execute(
@@ -318,6 +334,13 @@ class BronzeEventStore:
                     if previous[0] != fingerprint:
                         raise ValueError("Batch identity reused with different content")
                     self.conn.execute("COMMIT")
+                    logger.debug(
+                        "Bronze batch exact retry batch_key=%s events=%d last_sequence=%s duration_ms=%.2f",
+                        batch_key,
+                        len(events),
+                        previous[1],
+                        (time.perf_counter() - started) * 1000,
+                    )
                     return BronzeReceipt(
                         batch_key,
                         fingerprint,
@@ -336,7 +359,7 @@ class BronzeEventStore:
                         f"INSERT INTO {artifacts_table} VALUES (?, ?, ?, ?)",
                         [input_file_hash, input_artifact, datetime.now(UTC), job_id],
                     )
-                elif bytes(artifact[0]) != input_artifact:
+                elif memoryview(artifact[0]) != input_artifact:
                     raise ValueError("Stored input artifact does not match its hash")
                 event_ids = list(dict.fromkeys(event.capture_event_id for event in events))
                 existing_rows = self.conn.execute(
@@ -401,8 +424,10 @@ class BronzeEventStore:
                     finally:
                         with contextlib.suppress(Exception):
                             self.conn.unregister("_tmp_bronze_event_variants")
+                    sequence = self.conn.execute(f"SELECT currval('{sequence_literal}')").fetchone()
+                else:
+                    sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {variants_table}").fetchone()
 
-                sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {variants_table}").fetchone()
                 last = sequence[0] if sequence is not None else None
                 self.conn.execute(
                     f"INSERT INTO {batches_table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -420,6 +445,30 @@ class BronzeEventStore:
                     ],
                 )
                 self.conn.execute("COMMIT")
+                duration_ms = (time.perf_counter() - started) * 1000
+                if conflicts:
+                    logger.warning(
+                        "Bronze batch committed with conflicts batch_key=%s events=%d inserted=%d "
+                        "retries=%d conflicts=%d last_sequence=%s duration_ms=%.2f",
+                        batch_key,
+                        len(events),
+                        inserted,
+                        retries,
+                        conflicts,
+                        last,
+                        duration_ms,
+                    )
+                else:
+                    logger.debug(
+                        "Bronze batch committed batch_key=%s events=%d inserted=%d retries=%d "
+                        "last_sequence=%s duration_ms=%.2f",
+                        batch_key,
+                        len(events),
+                        inserted,
+                        retries,
+                        last,
+                        duration_ms,
+                    )
                 return BronzeReceipt(batch_key, fingerprint, inserted, retries, conflicts, last)
             except BaseException:
                 self.conn.execute("ROLLBACK")
