@@ -54,7 +54,7 @@ from nse_quant.data_platform.analytics_warmup_store import (
     get_analytics_warmup_checkpoint_head_sha256,
     initialize_analytics_warmup_store,
 )
-from nse_quant.data_platform.audit import AuditLedger, JobState
+from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore, BronzeReceipt, qualified_bronze_name
 from nse_quant.data_platform.bronze_import import parse_events
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
@@ -362,11 +362,10 @@ class MedallionCaptureConsumer:
             handle.close()
 
     @staticmethod
-    def _capture_audit_status(session_dir: Path, audit_job_id: str) -> str:
-        """Return the latest capture-audit state without conflating pending and failed."""
+    def _capture_audit_succeeded(session_dir: Path, audit_job_id: str) -> bool:
         audit_path = session_dir / "audit.duckdb"
         if audit_path.is_symlink() or not audit_path.is_file():
-            return "AUDIT_STORE_MISSING"
+            return False
         conn: duckdb.DuckDBPyConnection | None = None
         try:
             conn = duckdb.connect(str(audit_path), read_only=True)
@@ -381,57 +380,12 @@ class MedallionCaptureConsumer:
                 """,
                 [audit_job_id],
             ).fetchone()
-            if row is None:
-                return "AUDIT_JOB_MISSING"
-            if row[0] not in _CAPTURE_COMMANDS:
-                return "AUDIT_COMMAND_INVALID"
-            return str(row[1])
+            return row is not None and row[0] in _CAPTURE_COMMANDS and row[1] == "SUCCEEDED"
         except duckdb.Error:
-            return "AUDIT_READ_FAILED"
+            return False
         finally:
             if conn is not None:
                 conn.close()
-
-    @staticmethod
-    def _capture_audit_succeeded(session_dir: Path, audit_job_id: str) -> bool:
-        return MedallionCaptureConsumer._capture_audit_status(session_dir, audit_job_id) == "SUCCEEDED"
-
-    @staticmethod
-    def _reconcile_abandoned_session_attempts(conn: duckdb.DuckDBPyConnection, ledger: AuditLedger) -> int:
-        """Terminalize stale RUNNING ingestion attempts after this process owns the writer lock.
-
-        The exclusive Medallion owner lock proves that a RUNNING session-attempt
-        audit row cannot belong to a live previous owner. Preserve its history by
-        appending CANCELLED/INTERRUPTED; never rewrite prior events or mark it
-        successful. Segment receipts from this attempt remain replayable.
-        """
-        rows = conn.execute(
-            """
-            SELECT j.job_id
-            FROM medallion_audit.jobs AS j
-            JOIN medallion_audit.job_events AS e ON e.job_id = j.job_id
-            WHERE j.command_name = 'medallion.ingest_kite_session@1'
-              AND e.event_index = (
-                  SELECT max(latest.event_index)
-                  FROM medallion_audit.job_events AS latest
-                  WHERE latest.job_id = j.job_id
-              )
-              AND e.state = 'RUNNING'
-            ORDER BY j.created_at, j.job_id
-            """
-        ).fetchall()
-        for (job_id,) in rows:
-            ledger.transition(str(job_id), JobState.CANCELLED, "INTERRUPTED")
-        if rows:
-            _emit_consumer_event(
-                "ABANDONED_SESSION_ATTEMPTS_RECONCILED",
-                count=len(rows),
-                job_ids=[str(row[0]) for row in rows],
-                terminal_state="CANCELLED",
-                reason_code="INTERRUPTED",
-                decision_eligibility_asserted=False,
-            )
-        return len(rows)
 
     @staticmethod
     def _validate_segment_events(
@@ -575,7 +529,6 @@ class MedallionCaptureConsumer:
         variants = qualified_bronze_name(conn, "event_variants")
         artifacts = qualified_bronze_name(conn, "input_artifacts")
         session_prefix = f"kite:{session_id}:"
-        batch_query_started = time.perf_counter()
         batch_rows_raw = conn.execute(
             f"""
             SELECT b.batch_key, b.batch_fingerprint, b.input_file_hash, b.input_events,
@@ -597,41 +550,23 @@ class MedallionCaptureConsumer:
             """,
             [session_prefix],
         ).fetchall()
-        batch_query_ms = (time.perf_counter() - batch_query_started) * 1000
         if not batch_rows_raw:
-            _emit_consumer_event(
-                "CAPTURE_SESSION_RECEIPT_PRELOAD_DETAIL",
-                session_id=session_id,
-                batch_count=0,
-                input_hash_count=0,
-                artifact_count=0,
-                artifact_bytes=0,
-                batch_query_ms=round(batch_query_ms, 2),
-                artifact_hash_ms=0.0,
-                variant_count_ms=0.0,
-                grouping_ms=0.0,
-            )
             return {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
         artifact_sha256_by_hash: dict[str, str] = {}
-        artifact_bytes = 0
-        artifact_hash_started = time.perf_counter()
         chunk_size = 100
         for offset in range(0, len(input_hashes), chunk_size):
             chunk = input_hashes[offset : offset + chunk_size]
-            for artifact_hash, digest, byte_count in conn.execute(
+            for artifact_hash, digest in conn.execute(
                 f"""
-                SELECT artifact_hash, sha256(artifact_bytes), length(artifact_bytes)
+                SELECT artifact_hash, sha256(artifact_bytes)
                 FROM {artifacts}
                 WHERE artifact_hash IN (SELECT unnest(?))
                 """,
                 [chunk],
             ).fetchall():
                 artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
-                artifact_bytes += int(byte_count)
-        artifact_hash_ms = (time.perf_counter() - artifact_hash_started) * 1000
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
-        variant_count_started = time.perf_counter()
         variant_counts = {
             str(row[0]): int(row[1])
             for row in conn.execute(
@@ -645,8 +580,6 @@ class MedallionCaptureConsumer:
             ).fetchall()
             if row[0] is not None
         }
-        variant_count_ms = (time.perf_counter() - variant_count_started) * 1000
-        grouping_started = time.perf_counter()
         grouped: dict[str, list[tuple[Any, ...]]] = {}
         for row in batch_rows:
             batch_key = str(row[0])
@@ -654,19 +587,6 @@ class MedallionCaptureConsumer:
             segment_name = remainder.split(":", 1)[0]
             first_write_count = variant_counts.get(batch_key, 0)
             grouped.setdefault(segment_name, []).append((*row, first_write_count))
-        grouping_ms = (time.perf_counter() - grouping_started) * 1000
-        _emit_consumer_event(
-            "CAPTURE_SESSION_RECEIPT_PRELOAD_DETAIL",
-            session_id=session_id,
-            batch_count=len(batch_rows_raw),
-            input_hash_count=len(input_hashes),
-            artifact_count=len(artifact_sha256_by_hash),
-            artifact_bytes=artifact_bytes,
-            batch_query_ms=round(batch_query_ms, 2),
-            artifact_hash_ms=round(artifact_hash_ms, 2),
-            variant_count_ms=round(variant_count_ms, 2),
-            grouping_ms=round(grouping_ms, 2),
-        )
         return grouped
 
     @staticmethod
@@ -1352,44 +1272,25 @@ class MedallionCaptureConsumer:
                     session_id,
                 )
                 audit_job_id = final.get("audit_job_id")
-                audit_status = (
-                    self._capture_audit_status(session_dir, audit_job_id)
-                    if isinstance(audit_job_id, str) and audit_job_id.strip()
-                    else "AUDIT_JOB_ID_MISSING"
+                audit_succeeded = isinstance(audit_job_id, str) and self._capture_audit_succeeded(
+                    session_dir, audit_job_id
                 )
-                audit_succeeded = audit_status == "SUCCEEDED"
                 logger.info(
                     "Capture session stage completed stage=capture_audit_check session=%s "
-                    "state=%s succeeded=%s duration_ms=%.2f",
+                    "succeeded=%s duration_ms=%.2f",
                     session_id,
-                    audit_status,
                     audit_succeeded,
                     (time.perf_counter() - audit_started) * 1000,
                 )
                 if not audit_succeeded:
-                    pending = audit_status in {"PLANNED", "RUNNING"}
                     logger.warning(
-                        "Capture audit not succeeded for session=%s audit_job_id=%s state=%s pending=%s",
+                        "Capture audit not succeeded for session=%s audit_job_id=%s",
                         session_dir.name,
                         audit_job_id,
-                        audit_status,
-                        pending,
                     )
-                    # session_final.json can become visible just before the
-                    # capture audit's terminal event. Keep PLANNED/RUNNING
-                    # sessions eligible for a later scan instead of caching
-                    # them as completed for the lifetime of this owner.
-                    if not pending:
-                        self._completed_session_ids.add(session_id)
+                    self._completed_session_ids.add(session_id)
                     outcomes.append(
-                        {
-                            "status": "CAPTURE_AUDIT_PENDING" if pending else "CAPTURE_AUDIT_TERMINAL_FAILURE",
-                            "session": session_dir.name,
-                            "audit_job_id": audit_job_id,
-                            "audit_state": audit_status,
-                            "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED",
-                            "decision_eligibility_asserted": False,
-                        }
+                        {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
                     )
                     continue
 
@@ -4571,11 +4472,6 @@ class MedallionCaptureConsumer:
         pass_started = time.perf_counter()
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            try:
-                self._reconcile_abandoned_session_attempts(conn, ledger)
-            except BaseException:
-                conn.close()
-                raise
             outcomes: list[dict[str, object]] = []
             stage_timings: dict[str, dict[str, object]] = {}
 
@@ -4721,11 +4617,6 @@ class MedallionCaptureConsumer:
         """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            try:
-                self._reconcile_abandoned_session_attempts(conn, ledger)
-            except BaseException:
-                conn.close()
-                raise
             silver: duckdb.DuckDBPyConnection | None = None
             quack_publisher: NativeSurfaceSnapshotPublisher | None = None
             try:
