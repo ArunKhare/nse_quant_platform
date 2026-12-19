@@ -4571,7 +4571,11 @@ class MedallionCaptureConsumer:
         pass_started = time.perf_counter()
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            self._reconcile_abandoned_session_attempts(conn, ledger)
+            try:
+                self._reconcile_abandoned_session_attempts(conn, ledger)
+            except BaseException:
+                conn.close()
+                raise
             outcomes: list[dict[str, object]] = []
             stage_timings: dict[str, dict[str, object]] = {}
 
@@ -4717,7 +4721,11 @@ class MedallionCaptureConsumer:
         """Hold both governed stores under the exclusive owner process lock."""
         with self._owner_lock():
             conn, store, ledger = self._open_store()
-            self._reconcile_abandoned_session_attempts(conn, ledger)
+            try:
+                self._reconcile_abandoned_session_attempts(conn, ledger)
+            except BaseException:
+                conn.close()
+                raise
             silver: duckdb.DuckDBPyConnection | None = None
             quack_publisher: NativeSurfaceSnapshotPublisher | None = None
             try:
