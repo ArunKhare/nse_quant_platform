@@ -19,13 +19,13 @@ from nse_quant.data_platform.medallion_native_option_chain_bronze import (
     SOURCE,
     read_recording_owner,
 )
-from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
-    SOURCE as NATIVE_ARTIFACT_SOURCE,
-    read_recording_bytes as read_native_artifact_recording_owner,
-)
 from nse_quant.data_platform.native_option_chain_snapshot import (
     derive_records,
     replay_snapshot,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
+    SOURCE as NATIVE_ARTIFACT_SOURCE,
+    read_recording_bytes as read_native_artifact_recording_owner,
 )
 
 VERSION = "medallion-native-option-chain-silver@2"
@@ -185,10 +185,10 @@ def normalize_native_option_chain_session(
     code_revision: str,
     origin_kind: str = "live_provider",
 ) -> dict[str, object]:
-    """Normalize all native snapshots from one committed, audited capture session.
+    """Normalize native snapshots from one live capture session or import scope.
 
-    All Bronze snapshots are fully re-verified against their immutable session,
-    segment, batch and audit lineage before any Silver write is attempted.
+    All Bronze snapshots are fully re-verified against their immutable recording,
+    batch and audit lineage before any Silver write is attempted.
     """
     if not all(
         isinstance(value, str) and value.strip()
