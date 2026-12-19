@@ -100,7 +100,7 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         decoded = replay_snapshot(raw, expected_snapshot_id=digest)
         snapshot = decoded["snapshot"]
         imported_at = _aware(snapshot.get("ts"), field="SNAPSHOT")
-        for required in ("source_batch_key", "source_input_file_hash", "source_job_id"):
+        for required in ("first_job_id", "source_batch_key", "source_input_file_hash", "source_job_id"):
             if not isinstance(entry.get(required), str) or not entry[required]:
                 raise ValueError(f"NATIVE_HANDOFF_{required.upper()}_MISSING")
         if entry["source_input_file_hash"] != digest:
@@ -143,36 +143,6 @@ def _ensure_provenance_table(conn: Any) -> None:
         )
         """
     )
-
-
-def _destination_recording(conn: Any, source_label: str, digest: str) -> tuple[str, str, str, str]:
-    scope = scope_id(source_label)
-    rows = conn.execute(
-        """
-        SELECT capture_event_id, envelope_hash, payload_hash, first_job_id, origin_kind
-        FROM bronze.event_variants
-        WHERE capture_session_id=? AND source='native_option_chain_snapshot_artifact'
-          AND payload_format=(SELECT payload_format FROM bronze.event_variants
-                              WHERE capture_session_id=? AND source='native_option_chain_snapshot_artifact'
-                              LIMIT 1)
-        """,
-        [scope, scope],
-    ).fetchall()
-    if len(rows) != 1:
-        raise ValueError("NATIVE_HANDOFF_DESTINATION_SCOPE_MISSING_OR_AMBIGUOUS")
-    event_id, envelope_hash, payload_hash, job_id, origin_kind = rows[0]
-    if payload_hash != digest or origin_kind != "historical_import" or not isinstance(job_id, str):
-        raise ValueError("NATIVE_HANDOFF_DESTINATION_SCOPE_CONFLICT")
-    fingerprint, raw = read_recording_bytes(
-        conn,
-        source_label=source_label,
-        snapshot_id=digest,
-        capture_event_id=str(event_id),
-        envelope_hash=str(envelope_hash),
-    )
-    if _sha(raw) != digest:
-        raise ValueError("NATIVE_HANDOFF_DESTINATION_PAYLOAD_MISMATCH")
-    return str(event_id), str(envelope_hash), str(job_id), fingerprint
 
 
 def import_native_option_chain_handoff(
