@@ -1387,6 +1387,7 @@ class MedallionCaptureConsumer:
                             "session": session_dir.name,
                             "audit_job_id": audit_job_id,
                             "audit_state": audit_status,
+                            "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED",
                             "decision_eligibility_asserted": False,
                         }
                     )
