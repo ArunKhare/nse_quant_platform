@@ -65,7 +65,7 @@ def _capture_session(
     journal_root: Path,
     name: str,
     *,
-    audit_success: bool = True,
+    audit_success: bool | None = True,
     clean: bool = True,
     records: int = 2,
     max_segment_records: int = 1000,
@@ -92,9 +92,9 @@ def _capture_session(
                 received_at=received_at,
             )
         assert worker.close(clean=clean) is clean
-        if audit_success:
+        if audit_success is True:
             ledger.transition(job, JobState.SUCCEEDED)
-        else:
+        elif audit_success is False:
             ledger.transition(job, JobState.FAILED, "CAPTURE_FAILED")
     finally:
         audit_conn.close()
@@ -2024,3 +2024,58 @@ def test_native_option_chain_replay_accepts_segments_from_successful_recovery_at
             )
             assert fingerprint
             assert retained == payloads[index]
+
+
+
+def test_consumer_retries_session_when_capture_audit_is_still_running(tmp_path: Path) -> None:
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir(parents=True)
+    session_dir = _capture_session(journal_root, "audit-race-session", audit_success=None)
+    consumer = _consumer(tmp_path, journal_root)
+
+    first = consumer.run_once()
+    pending = next(item for item in first if item.get("session") == session_dir.name)
+    assert pending["status"] == "CAPTURE_AUDIT_PENDING"
+    assert pending["audit_state"] == "RUNNING"
+
+    audit_path = session_dir / "audit.duckdb"
+    with duckdb.connect(str(audit_path)) as audit_conn:
+        job_id = audit_conn.execute(
+            "SELECT job_id FROM medallion_audit.jobs WHERE command_name IN "
+            "('capture.kite_raw@1', 'capture.kite_decoded_ticks@1', 'capture.kite_source_observations@1')"
+        ).fetchone()[0]
+        AuditLedger(audit_conn).transition(job_id, JobState.SUCCEEDED)
+
+    second = consumer.run_once()
+    ingested = next(item for item in second if item.get("session_id") == session_dir.name)
+    assert ingested["status"] == "INGESTED"
+
+
+def test_consumer_reconciles_abandoned_running_session_attempt_after_lock_acquisition(tmp_path: Path) -> None:
+    journal_root = tmp_path / "journals"
+    journal_root.mkdir(parents=True)
+    consumer = _consumer(tmp_path, journal_root)
+
+    # Initialize the database through the owner before simulating a prior
+    # process that exited while its session-attempt audit was RUNNING.
+    consumer.run_once()
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    with duckdb.connect(str(db_path)) as conn:
+        ledger = AuditLedger(conn)
+        job_id = ledger.plan_job(
+            command_name="medallion.ingest_kite_session@1",
+            actor_id="medallion_store_owner",
+            scope_ref="sha256:" + "a" * 64,
+            code_revision="interrupted-owner-test",
+            config_hash="b" * 64,
+        )
+        ledger.transition(job_id, JobState.RUNNING)
+
+    consumer.run_once()
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        history = conn.execute(
+            "SELECT state, reason_code FROM medallion_audit.job_events "
+            "WHERE job_id=? ORDER BY event_index",
+            [job_id],
+        ).fetchall()
+    assert history == [("PLANNED", None), ("RUNNING", None), ("CANCELLED", "INTERRUPTED")]
