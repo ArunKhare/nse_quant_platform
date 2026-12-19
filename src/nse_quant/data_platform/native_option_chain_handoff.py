@@ -11,6 +11,7 @@ from typing import Any
 from nse_quant.data_platform import medallion_native_option_chain_silver
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot, snapshot_id
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
+    CODEC_VERSION as NATIVE_ARTIFACT_PAYLOAD_FORMAT,
     COMMAND as NATIVE_ARTIFACT_COMMAND,
     SOURCE as NATIVE_ARTIFACT_SOURCE,
     capture_option_chain_snapshot,
@@ -41,7 +42,7 @@ def _aware(value: object, *, field: str) -> datetime:
 
 
 def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], bytes, str, datetime]]]:
-    if manifest_path.is_symlink():
+    if manifest_path.is_symlink() or manifest_path.parent.is_symlink():
         raise ValueError("NATIVE_HANDOFF_MANIFEST_SYMLINK_REJECTED")
     resolved_manifest = manifest_path.resolve(strict=True)
     root = resolved_manifest.parent
@@ -159,11 +160,12 @@ def _preflight_destination(
         scope = scope_id(source_label)
         events = conn.execute(
             """
-            SELECT capture_event_id, envelope_hash, payload_hash, first_job_id, origin_kind
+            SELECT capture_event_id, envelope_hash, payload_hash, first_job_id, origin_kind,
+                   source, payload_format
             FROM bronze.event_variants
-            WHERE capture_session_id=? AND source=? AND payload_format=?
+            WHERE capture_session_id=?
             """,
-            [scope, NATIVE_ARTIFACT_SOURCE, "native-option-chain-snapshot@1"],
+            [scope],
         ).fetchall()
         jobs = conn.execute(
             """
@@ -193,13 +195,15 @@ def _preflight_destination(
             continue
         if len(events) != 1 or len(jobs) != 1 or len(batches) != 1 or len(artifacts) != 1:
             raise ValueError("NATIVE_HANDOFF_DESTINATION_PARTIAL_FIRST_WRITE")
-        event_id, envelope_hash, payload_hash, event_job_id, origin_kind = events[0]
+        event_id, envelope_hash, payload_hash, event_job_id, origin_kind, event_source, payload_format = events[0]
         job_id, parent_job_id, command_name = jobs[0]
         batch_key, input_hash, input_events, inserted, retries, conflicts, last_sequence, batch_job_id = batches[0]
         artifact_hash, artifact_bytes, artifact_job_id = artifacts[0]
         if (
             payload_hash != digest
             or origin_kind != "historical_import"
+            or event_source != NATIVE_ARTIFACT_SOURCE
+            or payload_format != NATIVE_ARTIFACT_PAYLOAD_FORMAT
             or not isinstance(event_job_id, str)
             or job_id != event_job_id
             or parent_job_id is not None
