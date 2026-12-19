@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from nse_quant.data_platform.medallion_capture_consumer import MedallionCaptureConsumer
 from nse_quant.data_platform.medallion_native_option_chain_bronze import latest_snapshot_cohort_pins_owner
@@ -168,3 +169,19 @@ def test_historical_native_option_chain_handoff_is_owner_ingested_and_restartabl
         assert conn.execute(
             "SELECT count(*) FROM medallion_audit.native_option_chain_handoff_provenance"
         ).fetchone() == (1,)
+
+
+
+def test_handoff_preflight_rejects_tampered_payload_before_bronze_write(tmp_path: Path) -> None:
+    manifest = _handoff(tmp_path)
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    artifact_path = manifest.parent / document["artifacts"][0]["relative_path"]
+    artifact_path.write_bytes(artifact_path.read_bytes() + b" ")
+
+    consumer = _consumer(tmp_path)
+    with pytest.raises(ValueError, match="NATIVE_HANDOFF_ARTIFACT_INTEGRITY_FAILED"):
+        consumer.import_native_option_chain_handoff(manifest)
+
+    db_path = tmp_path / "medallion" / "medallion.duckdb"
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        assert conn.execute("SELECT count(*) FROM bronze.event_variants").fetchone() == (0,)
