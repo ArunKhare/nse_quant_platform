@@ -60,11 +60,14 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         or type(manifest.get("artifact_count")) is not int
         or manifest["artifact_count"] < 1
         or manifest["artifact_count"] != len(manifest["artifacts"])
+        or type(manifest.get("total_bytes")) is not int
+        or manifest["total_bytes"] < 0
     ):
         raise ValueError("NATIVE_HANDOFF_MANIFEST_CONTRACT_INVALID")
     prepared: list[tuple[dict[str, Any], bytes, str, datetime]] = []
     seen_hashes: set[str] = set()
     seen_labels: set[str] = set()
+    seen_batch_keys: set[str] = set()
     total_bytes = 0
     for entry in manifest["artifacts"]:
         if not isinstance(entry, dict):
@@ -87,8 +90,10 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         resolved_artifact = artifact_path.resolve(strict=True)
         if resolved_artifact.parent != root:
             raise ValueError("NATIVE_HANDOFF_PATH_ESCAPE_REJECTED")
+        if type(entry.get("bytes")) is not int or entry["bytes"] < 0:
+            raise ValueError("NATIVE_HANDOFF_ARTIFACT_BYTE_COUNT_INVALID")
         raw = resolved_artifact.read_bytes()
-        if len(raw) != entry.get("bytes") or _sha(raw) != digest:
+        if len(raw) != entry["bytes"] or _sha(raw) != digest:
             raise ValueError("NATIVE_HANDOFF_ARTIFACT_INTEGRITY_FAILED")
         try:
             document = json.loads(raw)
@@ -107,6 +112,9 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         for required in ("first_job_id", "source_batch_key", "source_input_file_hash", "source_job_id"):
             if not isinstance(entry.get(required), str) or not entry[required]:
                 raise ValueError(f"NATIVE_HANDOFF_{required.upper()}_MISSING")
+        if entry["source_batch_key"] in seen_batch_keys:
+            raise ValueError("NATIVE_HANDOFF_DUPLICATE_SOURCE_BATCH_KEY")
+        seen_batch_keys.add(entry["source_batch_key"])
         if entry["source_input_file_hash"] != digest:
             raise ValueError("NATIVE_HANDOFF_SOURCE_INPUT_HASH_MISMATCH")
         for field in ("source_input_events", "source_inserted_variants", "source_exact_retries",
