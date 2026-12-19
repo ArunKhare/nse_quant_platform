@@ -158,7 +158,13 @@ def _log_connection_settings(conn: duckdb.DuckDBPyConnection, *, label: str) -> 
     """Emit the effective DuckDB resource settings of an owner connection once."""
     settings: dict[str, str] = {}
     try:
-        for name in ("memory_limit", "threads", "temp_directory", "preserve_insertion_order"):
+        for name in (
+            "memory_limit",
+            "threads",
+            "temp_directory",
+            "preserve_insertion_order",
+            "checkpoint_threshold",
+        ):
             row = conn.execute("SELECT current_setting(?)", [name]).fetchone()
             settings[name] = str(row[0]) if row is not None else "UNKNOWN"
     except duckdb.Error as exc:
@@ -547,21 +553,19 @@ class MedallionCaptureConsumer:
         if not batch_rows_raw:
             return {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
-        artifact_sha256_by_hash = (
-            {
-                str(artifact_hash): str(digest)
-                for artifact_hash, digest in conn.execute(
-                    f"""
-                    SELECT artifact_hash, sha256(artifact_bytes)
-                    FROM {artifacts}
-                    WHERE artifact_hash IN (SELECT unnest(?))
-                    """,
-                    [input_hashes],
-                ).fetchall()
-            }
-            if input_hashes
-            else {}
-        )
+        artifact_sha256_by_hash: dict[str, str] = {}
+        chunk_size = 100
+        for offset in range(0, len(input_hashes), chunk_size):
+            chunk = input_hashes[offset : offset + chunk_size]
+            for artifact_hash, digest in conn.execute(
+                f"""
+                SELECT artifact_hash, sha256(artifact_bytes)
+                FROM {artifacts}
+                WHERE artifact_hash IN (SELECT unnest(?))
+                """,
+                [chunk],
+            ).fetchall():
+                artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])
@@ -1044,6 +1048,8 @@ class MedallionCaptureConsumer:
         except BaseException:
             conn.execute("ROLLBACK")
             raise
+        conn.execute("CHECKPOINT")
+
         _emit_consumer_event(
             "CAPTURE_SESSION_INGESTION_COMPLETED",
             session_id=session_id,
@@ -1260,6 +1266,34 @@ class MedallionCaptureConsumer:
                         self._completed_session_ids.add(session_id)
                     continue
 
+                audit_started = time.perf_counter()
+                logger.info(
+                    "Capture session stage started stage=capture_audit_check session=%s",
+                    session_id,
+                )
+                audit_job_id = final.get("audit_job_id")
+                audit_succeeded = isinstance(audit_job_id, str) and self._capture_audit_succeeded(
+                    session_dir, audit_job_id
+                )
+                logger.info(
+                    "Capture session stage completed stage=capture_audit_check session=%s "
+                    "succeeded=%s duration_ms=%.2f",
+                    session_id,
+                    audit_succeeded,
+                    (time.perf_counter() - audit_started) * 1000,
+                )
+                if not audit_succeeded:
+                    logger.warning(
+                        "Capture audit not succeeded for session=%s audit_job_id=%s",
+                        session_dir.name,
+                        audit_job_id,
+                    )
+                    self._completed_session_ids.add(session_id)
+                    outcomes.append(
+                        {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
+                    )
+                    continue
+
                 backoff = self._session_failures.get(session_id)
                 if backoff is not None and time.monotonic() < backoff[1]:
                     outcomes.append(
@@ -1352,33 +1386,8 @@ class MedallionCaptureConsumer:
                     )
                 if not segments:
                     logger.info("Skipping empty sealed capture session=%s", session_dir.name)
+                    self._completed_session_ids.add(session_id)
                     outcomes.append({"status": "EMPTY_SESSION", "session": session_dir.name})
-                    continue
-                audit_started = time.perf_counter()
-                logger.info(
-                    "Capture session stage started stage=capture_audit_check session=%s",
-                    session_id,
-                )
-                audit_job_id = final.get("audit_job_id")
-                audit_succeeded = isinstance(audit_job_id, str) and self._capture_audit_succeeded(
-                    session_dir, audit_job_id
-                )
-                logger.info(
-                    "Capture session stage completed stage=capture_audit_check session=%s "
-                    "succeeded=%s duration_ms=%.2f",
-                    session_id,
-                    audit_succeeded,
-                    (time.perf_counter() - audit_started) * 1000,
-                )
-                if not audit_succeeded:
-                    logger.warning(
-                        "Capture audit not succeeded for session=%s audit_job_id=%s",
-                        session_dir.name,
-                        audit_job_id,
-                    )
-                    outcomes.append(
-                        {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "CAPTURE_AUDIT_NOT_SUCCEEDED"}
-                    )
                     continue
                 _emit_consumer_event(
                     "CAPTURE_SESSION_DISCOVERED",
@@ -1662,7 +1671,14 @@ class MedallionCaptureConsumer:
         open_started = time.perf_counter()
         self.medallion_db.parent.mkdir(parents=True, exist_ok=True)
         db_existed = self.medallion_db.exists()
-        conn = duckdb.connect(str(self.medallion_db), config={"memory_limit": self.duckdb_memory_limit})
+        conn = duckdb.connect(
+            str(self.medallion_db),
+            config={
+                "memory_limit": self.duckdb_memory_limit,
+                "checkpoint_threshold": "512MB",
+                "enable_object_cache": "true",
+            },
+        )
         _log_connection_settings(conn, label="medallion_owner")
         try:
             store = BronzeEventStore(conn)
@@ -3025,20 +3041,6 @@ class MedallionCaptureConsumer:
         ):
             raise ValueError("BLACK76_NATIVE_SILVER_QUOTES_INCOMPLETE_OR_UNSAFE")
 
-        quote_rows = conn.execute(
-            """
-            SELECT source_ordinal, revision_id, underlying, expiry, snapshot_ts,
-                   tradingsymbol, instrument_token, strike, option_type, lot_size,
-                   ltp, bid, ask, volume, oi, exchange_ts, trade_ts, quote_received_at,
-                   publication_asserted, decision_eligibility_asserted
-            FROM silver.native_option_quotes
-            WHERE capture_event_id=? AND envelope_hash=?
-            ORDER BY source_ordinal
-            """,
-            [pin["capture_event_id"], pin["envelope_hash"]],
-        ).fetchall()
-        if len(quote_rows) != len(snapshot["quotes"]):
-            raise ValueError("BLACK76_NATIVE_SILVER_QUOTE_ROWS_MISSING")
         for ordinal, (row, quote) in enumerate(zip(quote_rows, snapshot["quotes"], strict=True)):
             instrument = quote["instrument"]
             exchange_ts = (
