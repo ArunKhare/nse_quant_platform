@@ -7,6 +7,7 @@ the persistent kill switch.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import tempfile
 import threading
@@ -71,6 +72,45 @@ from nse_quant.strategy.decision_loop import DecisionLoop
 IST = ZoneInfo("Asia/Kolkata")
 
 
+def _write_json_atomic(path: Path, payload: str, *, retries: int = 3) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid4().hex[:8]}")
+    try:
+        with tmp_path.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+
+        for attempt in range(retries):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except PermissionError:
+                if attempt == retries - 1:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _should_notify_status(
+    *,
+    status: str | None,
+    reasons: list[str],
+    last_signature: tuple[str, tuple[str, ...]] | None,
+    last_sent_mono: float,
+    now_mono: float,
+    cooldown_seconds: float = 900.0,
+) -> bool:
+    if status not in {"risk_rejected", "dry_run"}:
+        return False
+    sig = (status, tuple(reasons))
+    if sig != last_signature:
+        return True
+    return (now_mono - last_sent_mono) >= cooldown_seconds
+
+
 def to_ist(value: datetime) -> datetime:
     """Return an IST-rendered datetime for logs and status artifacts."""
     if value.tzinfo is None:
@@ -120,12 +160,7 @@ def read_received_decision_context(
         market_clock = market_as_of.astimezone(UTC)
         knowledge_clock = knowledge_cutoff.astimezone(UTC)
         age_seconds = (cutoff - market_clock).total_seconds()
-        if (
-            market_clock > cutoff
-            or knowledge_clock > cutoff
-            or age_seconds < 0
-            or age_seconds > max_age_seconds
-        ):
+        if market_clock > cutoff or knowledge_clock > cutoff or age_seconds < 0 or age_seconds > max_age_seconds:
             continue
         return record
     return None
@@ -567,9 +602,7 @@ def main() -> int:
         )
 
         feature_snapshot = (
-            loop.feature_service.latest(primary_symbol)
-            if replay_mode and loop.feature_service is not None
-            else None
+            loop.feature_service.latest(primary_symbol) if replay_mode and loop.feature_service is not None else None
         )
 
         if feature_snapshot is not None:
@@ -669,6 +702,8 @@ def main() -> int:
         end_time = time.monotonic() + args.seconds
         result: dict[str, Any] = {}
         last_decision_snapshot_id: str | None = "__UNSEEN__"
+        last_notify_sig: tuple[str, tuple[str, ...]] | None = None
+        last_notify_mono = float("-inf")
         candle_minute: datetime | None = None
         spot_price: float | None = None
 
@@ -801,10 +836,7 @@ def main() -> int:
             }
             decision_artifact_path = Path("logs/paper_loop_last_decision.json")
             decision_artifact_path.parent.mkdir(parents=True, exist_ok=True)
-            decision_artifact_path.write_text(
-                dumps_str_legacy(decision_artifact, indent=2),
-                encoding="utf-8",
-            )
+            _write_json_atomic(decision_artifact_path, dumps_str_legacy(decision_artifact, indent=2))
 
             status_path = Path("logs/live_status.json")
             status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -815,6 +847,21 @@ def main() -> int:
                     current_status = loads(status_path.read_text(encoding="utf-8"))
                 except (JSONDecodeError, OSError):
                     current_status = {}
+            status = result.get("status")
+            reasons: list[str] = [str(item) for item in result.get("reasons", [])]
+            now_mono = time.monotonic()
+            if _should_notify_status(
+                status=status,
+                reasons=reasons,
+                last_signature=last_notify_sig,
+                last_sent_mono=last_notify_mono,
+                now_mono=now_mono,
+            ):
+                summary = ", ".join(reasons)
+                notifier.send(f"NSE Quant: {status} {summary}".strip())
+                if status is not None:
+                    last_notify_sig = (status, tuple(reasons))
+                last_notify_mono = now_mono
             eligibility = result.get("strategy_eligibility", {})
             features = result.get("features", {})
 
@@ -839,14 +886,11 @@ def main() -> int:
                     }
                 )
 
-            status_path.write_text(
-                dumps_str_legacy(current_status, indent=2),
-                encoding="utf-8",
-            )
+            _write_json_atomic(status_path, dumps_str_legacy(current_status, indent=2))
 
             if result.get("status") in {"risk_rejected", "dry_run"}:
-                reasons = ", ".join(result.get("reasons", []))
-                notifier.send(f"NSE Quant: {result.get('status')} {reasons}".strip())
+                reason_summary = ", ".join(result.get("reasons", []))
+                notifier.send(f"NSE Quant: {result.get('status')} {reason_summary}".strip())
 
             if replay_mode:
                 time.sleep(settings.runtime.loop_interval_seconds)
