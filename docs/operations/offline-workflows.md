@@ -89,23 +89,13 @@ is a future native-builder requirement. Notifications are intentionally disabled
 
 From repository root, using an existing source database and explicit dates:
 
-    uv run python scripts/eod_maintenance.py --source-db data/nse_quant.duckdb --trade-date 2026-10-30
     uv run python scripts/run_daily_research.py --source-db data/nse_quant.duckdb --date 2026-10-30 --walk-forward-start 2026-10-20
 
 Only after local validation and stopping source writers:
 
-    uv run python scripts/eod_maintenance.py --source-db data/nse_quant.duckdb --trade-date 2026-10-30 --execute --source-offline --code-revision YOUR_COMMIT
-
 These are local commands, not instructions to execute an unreviewed package on live data.
 Start with a disposable database fixture. No automatic promotion into live tables occurs.
 
-PowerShell launcher:
-
-    ./scripts/start_eod_maintenance.ps1 -SourceDb data/nse_quant.duckdb -TradeDate 2026-10-30
-
-Execute adds -Execute -SourceOffline -CodeRevision YOUR_COMMIT. Old InstrumentToken,
-shared export/output directory and run-id flags are removed. Existing scheduled jobs
-must be updated; do not assume old launch commands remain compatible.
 
 ## Artifacts
 

@@ -14,9 +14,9 @@
 > requirements; migration and operational acceptance remain separate gates.
 
 
-**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; legacy `core.loop.py` / `run_platform.py` compatibility entry points quarantined 2026-12-04; Stage E operational acceptance pending  
-**Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5  
-**Inspected branch:** `feat/medallion-feature-store`  
+**Status:** Stage D runtime cutover implemented; live option-stream Bronze/Silver/Gold handoff implemented; Quack market-state integration QA accepted by user on 2026-11-29; legacy `core.loop.py` compatibility entry points quarantined 2026-12-04; Stage E operational acceptance pending
+**Applies to:** `docs/IMPLEMENTATION_CHARTER.md`, Section 5
+**Inspected branch:** `feat/medallion-feature-store`
 **Initial ownership-inventory baseline HEAD:** `3320e36b284ea8504984456287f6a4085d0a7e63`
 
 ## 1. Purpose

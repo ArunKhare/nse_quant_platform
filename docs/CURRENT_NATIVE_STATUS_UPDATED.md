@@ -3,7 +3,7 @@
 ## Reconciled state
 
 - All 8 evidence plugins implemented in src/nse_quant/research/evidence_plugins/ (event_risk, technical_indicators, volume_flow, option_positioning, institutional_regime, market_structure, market_context, execution_quality).
-- GATERESULTS SILVER implemented (legacy_gate_results_silver_store.py + test_legacy_gate_results_silver.py).
+
 - Walk-forward implemented (scripts/run_walk_forward_backtest.py, src/nse_quant/research/walk_forward.py, tests/research/test_walk_forward*.py).
 - positions Silver and strategy_positions Silver now added (legacy_positions_silver_store.py, legacy_strategy_positions_silver_store.py + tests + docs).
 

@@ -1,8 +1,8 @@
 # Legacy analytics retirement audit
 
-**Audit date:** 2026-12-11  
-**Inspected branch:** `chore/legacy-analytics-retirement-20261210`  
-**Inspected code head before warmup configuration correction:** `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`  
+**Audit date:** 2026-12-11
+**Inspected branch:** `chore/legacy-analytics-retirement-20261210`
+**Inspected code head before warmup configuration correction:** `d19f71d9421ccc52778dc1cf1fc8b4008bf8b691`
 **Disposition:** Retirement record. Legacy-derived daily-RV/underlying-IV adapters and legacy spot projections are retired; the legacy price-geometry Gold, candle-return, return-window, and research-publication chain is retired in section 12. Provider-source rows, captured-RV evidence, source databases and operational history remain preserved.
 
 ## 1. Retirement rule
@@ -24,7 +24,7 @@ The retirement scope does not include legacy operational decision/order/position
 | `scripts/run_option_stream_medallion.py` | Standalone sidecar Silver/Gold worker. | Retain only for rollback/diagnostics until unified-owner parity and backup/restore acceptance; do not run concurrently with the unified owner. |
 | `src/nse_quant/market_data/market_state_publication.py`, `market_state_history.py`, `market_state_consumer.py` | Immutable market-state snapshots, history manifests and consumer handoff; snapshots also contain the candidate captured-RV lineage. | Captured-RV migration is reported complete; retain immutable market-state history until every operational snapshot consumer and rollback/restore acceptance are complete. |
 
-The legacy paper-loop entrypoints `src/nse_quant/core/loop.py` and `scripts/run_platform.py` are quarantined fail-closed stubs. Keep the stubs until callers and external runbooks have been migrated; do not restore the old runner.
+The legacy paper-loop entrypoints `src/nse_quant/core/loop.py` are quarantined fail-closed stubs. Keep the stubs until callers and external runbooks have been migrated; do not restore the old runner.
 
 ## 3. Retirement inventory — legacy-derived analytics
 
@@ -871,7 +871,7 @@ deletion or operational writer change is authorized by this audit entry.
 ## Enriched option-stream producer retirement — 2026-12-12
 
 Following explicit operator authorization, the live enriched option-stream producer was removed from the Kite runtime and the Medallion owner no longer discovers or imports the enriched option-stream Bronze sidecar. No historical reconciliation/backfill into unified Medallion is required. Existing enriched sidecars and legacy Silver/Gold outputs are archival only and are not deleted by repository changes. Native provider option-chain capture remains the supported path; raw capture journals and captured RV lineage remain preserved. Derived IV/Greeks, features and regimes are recalculated through the native Medallion analytical architecture rather than migrated from legacy enriched outputs.
- 
+
 ## 20. Native snapshot envelope validation and enriched producer retirement status — 2026-12-12
 
 The enriched `kite_live_option_stream:` producer and automatic enriched-sidecar import into the unified Medallion owner are retired under the explicit operator waiver recorded in section 19. No historical reconciliation or backfill of the enriched lineage is required. Existing enriched sidecars and legacy Silver/Gold databases remain archival files; repository changes do not delete operator-local data.
