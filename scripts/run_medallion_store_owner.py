@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -26,18 +27,66 @@ from nse_quant.data_platform.medallion_owner_run_report import (
 )
 from nse_quant.ops.redis_heartbeat import RedisProcessHeartbeatWorker
 
+_PLAIN_LOG_RE = re.compile(
+    r"^(?P<logged_at>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+"
+    r"\[(?P<level>[A-Z]+)\]\s+(?P<logger>[^:]+):\s?(?P<message>.*)$"
+)
+
 
 def _dumps(payload: dict[str, Any], *, pretty: bool = False) -> str:
     option = orjson.OPT_SORT_KEYS | (orjson.OPT_INDENT_2 if pretty else 0)
     return orjson.dumps(payload, option=option).decode("utf-8")
 
 
-class _Tee:
-    """Thread-safe stream splitter writing console output to a rotating log."""
+def _line_to_jsonl(line: str, *, stream_name: str, pid: int) -> str:
+    """Normalize a console line into a single-line JSONL record for file logs."""
+    stripped = line.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        with suppress(orjson.JSONDecodeError):
+            parsed = orjson.loads(stripped)
+            if isinstance(parsed, dict):
+                parsed.setdefault("timestamp", _utc_now())
+                parsed.setdefault("pid", pid)
+                parsed.setdefault("stream", stream_name)
+                return _dumps(parsed, pretty=False)
 
-    def __init__(self, console: TextIO, handler: RotatingFileHandler) -> None:
+    match = _PLAIN_LOG_RE.match(line)
+    if match:
+        payload: dict[str, Any] = {
+            "event": "LOG_MESSAGE",
+            "timestamp": _utc_now(),
+            "logged_at": match.group("logged_at"),
+            "level": match.group("level"),
+            "logger": match.group("logger").strip(),
+            "message": match.group("message"),
+            "pid": pid,
+            "stream": stream_name,
+        }
+        return _dumps(payload, pretty=False)
+
+    payload = {
+        "event": "CONSOLE_LINE",
+        "timestamp": _utc_now(),
+        "message": line,
+        "pid": pid,
+        "stream": stream_name,
+    }
+    return _dumps(payload, pretty=False)
+
+
+class _Tee:
+    """Thread-safe stream splitter writing console output to a JSONL rotating log."""
+
+    def __init__(
+        self,
+        console: TextIO,
+        handler: RotatingFileHandler,
+        *,
+        stream_name: str = "stdout",
+    ) -> None:
         self.console = console
         self.handler = handler
+        self.stream_name = stream_name
         self.pending = ""
         self._lock = threading.Lock()
 
@@ -51,12 +100,19 @@ class _Tee:
             return console_written
 
     def _write_log_line(self, line: str) -> None:
+        if not line.strip():
+            return
+        jsonl_line = _line_to_jsonl(
+            line,
+            stream_name=self.stream_name,
+            pid=os.getpid(),
+        )
         record = logging.LogRecord(
             name="medallion_store_owner",
             level=logging.INFO,
             pathname="",
             lineno=0,
-            msg=line,
+            msg=jsonl_line,
             args=(),
             exc_info=None,
         )
@@ -97,12 +153,12 @@ def _emit(
     print(_dumps(payload, pretty=pretty), file=stream or sys.stdout, flush=True)
 
 
-def _configure_internal_logging(log_level: str) -> None:
-    """Surface internal nse_quant and structlog output to stdout (captured by _Tee)."""
+def _configure_internal_logging(log_level: str, console_stream: _Tee | None = None) -> None:
+    """Surface internal nse_quant and structlog output to console (JSONL-wrapped by _Tee)."""
     level = getattr(logging, log_level.upper(), logging.INFO)
     root = logging.getLogger()
     if not root.handlers:
-        stream_handler = logging.StreamHandler(sys.stdout)
+        stream_handler = logging.StreamHandler(console_stream or sys.stdout)
         stream_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
         root.addHandler(stream_handler)
     root.setLevel(level)
@@ -202,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
         "--log-file",
         type=Path,
         default=Path("logs/medallion-store-owner.log"),
-        help="Append console output to this rotating log (default: logs/medallion-store-owner.log)",
+        help="Append JSONL console output to this rotating log (default: logs/medallion-store-owner.log)",
     )
     parser.add_argument(
         "--report-dir",
@@ -233,10 +289,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     handler.setFormatter(logging.Formatter("%(message)s"))
     original_stdout, original_stderr = sys.stdout, sys.stderr
-    sys.stdout = _Tee(original_stdout, handler)
-    sys.stderr = _Tee(original_stderr, handler)
+    sys.stdout = _Tee(original_stdout, handler, stream_name="stdout")
+    sys.stderr = _Tee(original_stderr, handler, stream_name="stderr")
 
-    _configure_internal_logging(args.log_level)
+    _configure_internal_logging(args.log_level, console_stream=sys.stdout)
 
     run_id = new_run_id()
     started_at = datetime.now(UTC)

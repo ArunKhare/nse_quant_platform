@@ -12,8 +12,14 @@ from nse_quant.data_platform import medallion_native_option_chain_silver
 from nse_quant.data_platform.native_option_chain_snapshot import replay_snapshot, snapshot_id
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     CODEC_VERSION as NATIVE_ARTIFACT_PAYLOAD_FORMAT,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     COMMAND as NATIVE_ARTIFACT_COMMAND,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     SOURCE as NATIVE_ARTIFACT_SOURCE,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     capture_option_chain_snapshot,
     preserve_option_chain_snapshot,
     read_recording_bytes,
@@ -117,8 +123,13 @@ def _preflight(manifest_path: Path) -> tuple[list[dict[str, Any]], list[tuple[di
         seen_batch_keys.add(entry["source_batch_key"])
         if entry["source_input_file_hash"] != digest:
             raise ValueError("NATIVE_HANDOFF_SOURCE_INPUT_HASH_MISMATCH")
-        for field in ("source_input_events", "source_inserted_variants", "source_exact_retries",
-                      "source_conflict_variants", "source_last_sequence"):
+        for field in (
+            "source_input_events",
+            "source_inserted_variants",
+            "source_exact_retries",
+            "source_conflict_variants",
+            "source_last_sequence",
+        ):
             if type(entry.get(field)) is not int or entry[field] < 0:
                 raise ValueError(f"NATIVE_HANDOFF_{field.upper()}_INVALID")
         _aware(entry.get("recorded_at"), field="RECORDED_AT")

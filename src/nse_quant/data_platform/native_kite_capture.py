@@ -346,11 +346,12 @@ class RawFrameJournal:
                 self._failed = True
                 raise
 
-    def close(self, *, clean: bool, audit_job_id: str) -> None:
+    def close(self, *, clean: bool, audit_job_id: str, interrupted: bool = False) -> None:
         with self._lock:
             if self._closed:
                 raise CaptureFailure("Session already closed")
-            if clean and not self._failed:
+            can_seal = not self._failed and (clean or (interrupted and self._total_records > 0))
+            if can_seal:
                 try:
                     self._seal_segment()
                 except BaseException:
@@ -360,7 +361,14 @@ class RawFrameJournal:
                 self._handle.close()
                 self._handle = None
                 self._segment_hasher = None
-            status = "CLOSED" if clean and not self._failed else "FAILED"
+
+            if clean and not self._failed:
+                status = "CLOSED"
+            elif interrupted and not self._failed and self._total_records > 0:
+                status = "INTERRUPTED"
+            else:
+                status = "FAILED"
+
             _new_json(
                 self.directory / "session_final.json",
                 {
@@ -760,8 +768,8 @@ def verify_sealed_session(
         raise CaptureFailure("Symlinked session metadata is not accepted")
     final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
     start = json.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
-    if final["status"] != "CLOSED" or final["journal_version"] != 1:
-        raise CaptureFailure("Only cleanly closed version-1 sessions can be drained")
+    if final["status"] not in ("CLOSED", "INTERRUPTED") or final["journal_version"] != 1:
+        raise CaptureFailure("Only cleanly closed or interrupted version-1 sessions can be drained")
     if final["capture_session_id"] != start["capture_session_id"]:
         raise CaptureFailure("Session identities disagree")
     if start.get("acknowledgement_version") not in (None, 1):

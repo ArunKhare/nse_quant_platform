@@ -362,10 +362,16 @@ class MedallionCaptureConsumer:
             handle.close()
 
     @staticmethod
-    def _capture_audit_succeeded(session_dir: Path, audit_job_id: str) -> bool:
+    def _capture_audit_succeeded(
+        session_dir: Path,
+        audit_job_id: str,
+        *,
+        session_status: str = "CLOSED",
+    ) -> bool:
         audit_path = session_dir / "audit.duckdb"
         if audit_path.is_symlink() or not audit_path.is_file():
             return False
+        allowed_states = ("SUCCEEDED", "FAILED", "CANCELLED") if session_status == "INTERRUPTED" else ("SUCCEEDED",)
         conn: duckdb.DuckDBPyConnection | None = None
         try:
             conn = duckdb.connect(str(audit_path), read_only=True)
@@ -380,7 +386,7 @@ class MedallionCaptureConsumer:
                 """,
                 [audit_job_id],
             ).fetchone()
-            return row is not None and row[0] in _CAPTURE_COMMANDS and row[1] == "SUCCEEDED"
+            return row is not None and row[0] in _CAPTURE_COMMANDS and row[1] in allowed_states
         except duckdb.Error:
             return False
         finally:
@@ -1197,6 +1203,9 @@ class MedallionCaptureConsumer:
             if session_dir.is_symlink() or not session_dir.is_dir():
                 continue
             journal_dirs += 1
+            if session_dir.name in self._completed_session_ids:
+                already_completed_count += 1
+                continue
             final_path = session_dir / "session_final.json"
             if final_path.is_symlink():
                 continue
@@ -1207,12 +1216,15 @@ class MedallionCaptureConsumer:
             self._open_capture_session_last_log.pop(session_dir.name, None)
             try:
                 final = orjson.loads(final_path.read_bytes())
-                if final.get("status") != "CLOSED":
+                status = final.get("status")
+                if status not in ("CLOSED", "INTERRUPTED"):
                     logger.debug(
                         "Skipping unclosed capture session dir=%s status=%s",
                         session_dir.name,
-                        final.get("status"),
+                        status,
                     )
+                    if status == "FAILED":
+                        self._completed_session_ids.add(session_dir.name)
                     outcomes.append(
                         {"status": "NOT_INGESTED", "session": session_dir.name, "reason": "SESSION_NOT_CLOSED"}
                     )
@@ -1273,7 +1285,9 @@ class MedallionCaptureConsumer:
                 )
                 audit_job_id = final.get("audit_job_id")
                 audit_succeeded = isinstance(audit_job_id, str) and self._capture_audit_succeeded(
-                    session_dir, audit_job_id
+                    session_dir,
+                    audit_job_id,
+                    session_status=str(final.get("status") or "CLOSED"),
                 )
                 logger.info(
                     "Capture session stage completed stage=capture_audit_check session=%s "

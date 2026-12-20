@@ -25,6 +25,8 @@ from nse_quant.data_platform.native_option_chain_snapshot import (
 )
 from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     SOURCE as NATIVE_ARTIFACT_SOURCE,
+)
+from nse_quant.data_platform.native_option_chain_snapshot_bronze import (
     read_recording_bytes as read_native_artifact_recording_owner,
 )
 
@@ -47,9 +49,7 @@ def _validate_revision_payload(payload: bytes) -> None:
     """Enforce the configured per-revision size limit before Silver preparation."""
     limit = get_settings().medallion.silver.max_revision_bytes
     if len(payload) > limit:
-        raise ValueError(
-            f"NATIVE_OPTION_SILVER_REVISION_SIZE_LIMIT:{len(payload)}>{limit}"
-        )
+        raise ValueError(f"NATIVE_OPTION_SILVER_REVISION_SIZE_LIMIT:{len(payload)}>{limit}")
 
 
 def _aware(value: object) -> datetime:
@@ -78,9 +78,7 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         'CREATE TABLE IF NOT EXISTS "silver"."native_option_chain_schema_versions" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
-    versions = conn.execute(
-        'SELECT version, definition FROM "silver"."native_option_chain_schema_versions"'
-    ).fetchall()
+    versions = conn.execute('SELECT version, definition FROM "silver"."native_option_chain_schema_versions"').fetchall()
     if versions not in ([], [(1, PREVIOUS_VERSION)], [(2, VERSION)]):
         raise ValueError("NATIVE_OPTION_SILVER_SCHEMA_UNSUPPORTED")
     conn.execute(
@@ -129,34 +127,32 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
         # Migrate legacy snapshots using immutable Bronze identity/content pins.
         conn.execute(
             'ALTER TABLE "silver"."native_option_chain_snapshots" '
-            'ADD COLUMN IF NOT EXISTS source_observation_id VARCHAR'
+            "ADD COLUMN IF NOT EXISTS source_observation_id VARCHAR"
         )
         conn.execute(
-            'ALTER TABLE "silver"."native_option_chain_snapshots" '
-            'ADD COLUMN IF NOT EXISTS revision_id VARCHAR'
+            'ALTER TABLE "silver"."native_option_chain_snapshots" ADD COLUMN IF NOT EXISTS revision_id VARCHAR'
         )
         legacy_rows = conn.execute(
-            'SELECT capture_event_id, envelope_hash, payload_hash '
+            "SELECT capture_event_id, envelope_hash, payload_hash "
             'FROM "silver"."native_option_chain_snapshots" '
-            'WHERE source_observation_id IS NULL OR revision_id IS NULL'
+            "WHERE source_observation_id IS NULL OR revision_id IS NULL"
         ).fetchall()
         for event_id, envelope_hash, payload_hash in legacy_rows:
             source_id = _sha(_canonical([PREVIOUS_VERSION, event_id]))
             revision_id = _sha(_canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash]))
             conn.execute(
                 'UPDATE "silver"."native_option_chain_snapshots" '
-                'SET source_observation_id=?, revision_id=? WHERE capture_event_id=?',
+                "SET source_observation_id=?, revision_id=? WHERE capture_event_id=?",
                 [source_id, revision_id, event_id],
             )
         remaining = conn.execute(
             'SELECT count(*) FROM "silver"."native_option_chain_snapshots" '
-            'WHERE source_observation_id IS NULL OR revision_id IS NULL'
+            "WHERE source_observation_id IS NULL OR revision_id IS NULL"
         ).fetchone()
         if remaining is None or remaining[0] != 0:
             raise ValueError("NATIVE_OPTION_SILVER_SNAPSHOT_ID_MIGRATION_INCOMPLETE")
         conn.execute(
-            'UPDATE "silver"."native_option_chain_schema_versions" '
-            'SET version=2, definition=? WHERE version=1',
+            'UPDATE "silver"."native_option_chain_schema_versions" SET version=2, definition=? WHERE version=1',
             [VERSION],
         )
     elif not versions:
@@ -171,7 +167,7 @@ def initialize_native_option_chain_silver(conn: Any) -> None:
             [VERSION],
         )
     conn.execute(
-        'CREATE UNIQUE INDEX IF NOT EXISTS native_option_chain_snapshot_observation_id '
+        "CREATE UNIQUE INDEX IF NOT EXISTS native_option_chain_snapshot_observation_id "
         'ON "silver"."native_option_chain_snapshots"(source_observation_id)'
     )
 
@@ -329,9 +325,7 @@ def normalize_native_option_chain_session(
         if snapshot_clock != capture_clock:
             raise ValueError("NATIVE_OPTION_SILVER_CAPTURE_CLOCK_MISMATCH")
         snapshot_source_observation_id = _sha(_canonical([PREVIOUS_VERSION, event_id]))
-        snapshot_revision_id = _sha(
-            _canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash])
-        )
+        snapshot_revision_id = _sha(_canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash]))
         prepared_snapshots.append(
             (
                 event_id,
@@ -367,9 +361,7 @@ def normalize_native_option_chain_session(
             instrument = quote["instrument"]
             ordinal = record["source_ordinal"]
             source_observation_id = _sha(_canonical([PREVIOUS_VERSION, event_id, ordinal]))
-            revision_id = _sha(
-                _canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash, ordinal])
-            )
+            revision_id = _sha(_canonical([PREVIOUS_VERSION, event_id, envelope_hash, payload_hash, ordinal]))
             prepared.append(
                 (
                     source_observation_id,
@@ -567,9 +559,7 @@ def normalize_native_option_chain_session(
     }
 
 
-def native_option_chain_session_normalized(
-    conn: Any, *, capture_session_id: str, parent_job_id: str
-) -> bool:
+def native_option_chain_session_normalized(conn: Any, *, capture_session_id: str, parent_job_id: str) -> bool:
     """Return whether this exact committed capture session has a durable Silver receipt."""
     row = conn.execute(
         """
