@@ -169,10 +169,9 @@ These targets remain open; none is invented by the initial patch.
 
 ## Sources and baseline
 
-Repository evidence: persistence/duckdb_store.py, backfill_option_iv.py,
-backfill_option_greeks.py, backfill_iv.py, bootstrap_nse_eod_iv.py,
-build_daily_rv.py, features/spot_features.py, research/iv_surface.py,
-research/iv_regimes.py, market_data/replay_exporter.py and eod_maintenance.py.
+Repository evidence: persistence/duckdb_store.py,
+build_daily_rv.py,, research/iv_surface.py,
+research/iv_regimes.py, market_data/replay_exporter.py.
 The inspected snapshots may predate local cleanup commits. Reconcile local HEAD first.
 
 Public background:
