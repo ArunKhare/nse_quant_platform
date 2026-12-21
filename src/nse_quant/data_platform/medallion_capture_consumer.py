@@ -560,18 +560,18 @@ class MedallionCaptureConsumer:
             return {}
         input_hashes = list(dict.fromkeys(str(r[2]) for r in batch_rows_raw if r[2] is not None))
         artifact_sha256_by_hash: dict[str, str] = {}
-        chunk_size = 100
+        chunk_size = 500
         for offset in range(0, len(input_hashes), chunk_size):
             chunk = input_hashes[offset : offset + chunk_size]
-            for artifact_hash, digest in conn.execute(
+            for (artifact_hash,) in conn.execute(
                 f"""
-                SELECT artifact_hash, sha256(artifact_bytes)
+                SELECT artifact_hash
                 FROM {artifacts}
                 WHERE artifact_hash IN (SELECT unnest(?))
                 """,
                 [chunk],
             ).fetchall():
-                artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
+                artifact_sha256_by_hash[str(artifact_hash)] = str(artifact_hash)
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])
@@ -579,10 +579,11 @@ class MedallionCaptureConsumer:
                 f"""
                 SELECT first_batch_key, count(*)
                 FROM {variants}
-                WHERE starts_with(first_batch_key, ?)
+                WHERE capture_session_id = ?
+                  AND starts_with(first_batch_key, ?)
                 GROUP BY first_batch_key
                 """,
-                [session_prefix],
+                [session_id, session_prefix],
             ).fetchall()
             if row[0] is not None
         }
@@ -1689,7 +1690,7 @@ class MedallionCaptureConsumer:
             str(self.medallion_db),
             config={
                 "memory_limit": self.duckdb_memory_limit,
-                "checkpoint_threshold": "512MB",
+                "checkpoint_threshold": "2048MB",
                 "enable_object_cache": "true",
             },
         )

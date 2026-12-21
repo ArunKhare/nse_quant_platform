@@ -25,12 +25,15 @@ from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolic
 VERSION = "medallion-market-silver@3"
 COMMAND = "medallion.normalize_market_ticks@1"
 PAYLOAD_FORMAT = "kite_decoded_tick_json@1"
-MAX_ROWS = 2_000_000
+MAX_ROWS = 10_000_000
 MAX_PAYLOAD = 1_048_576
-_SILVER_WRITE_BATCH_ROWS = 10_000
+_SILVER_WRITE_BATCH_ROWS = 100_000
 _VALIDATION_PROFILE_SAMPLE_INTERVAL = 997
 _SILVER_WRITE_STAGE = "_silver_market_observation_batch"
 _SILVER_WRITE_TEMP_TABLE = "_silver_market_observation_stage"
+_EVENT_ID_SOURCE_BYTES = b"kite_websocket"
+_V2_REVISION_PREFIX = b'["medallion-market-silver@2","'
+_V3_REVISION_PREFIX = b'["medallion-market-silver@3","'
 _SILVER_WRITE_SCHEMA = pa.schema(
     [
         ("capture_event_id", pa.string()),
@@ -62,6 +65,10 @@ def _sha(raw: bytes) -> str:
 
 def _canonical(value: object) -> bytes:
     return json_codec.canonical_hash_bytes(value)
+
+
+def _is_plain_ascii_json(value: str) -> bool:
+    return value.isascii() and all(ord(char) >= 0x20 and char not in {'"', "\\"} for char in value)
 
 
 def _segment_for_record(
@@ -205,11 +212,18 @@ def normalize_kite_session(
         "Silver normalization stage started stage=python_validation session=%s python_workers=1",
         capture_session_id,
     )
-    selected = [row for row in bronze if row[7] == PAYLOAD_FORMAT]
-    if len(selected) > MAX_ROWS:
+    total_selected = sum(1 for row in bronze if row[7] == PAYLOAD_FORMAT)
+    if total_selected > MAX_ROWS:
         raise ValueError("MEDALLION_MARKET_SILVER_SESSION_ROW_BOUND")
     rows: deque[tuple[object, ...]] = deque()
-    lineage: list[tuple[str, str, str]] = []
+    lineage_count = 0
+    lineage_hasher = hashlib.sha256()
+    validated_canonical_refs: dict[str, str] = {}
+    event_id_prefix = (
+        b'["' + _EVENT_ID_SOURCE_BYTES + b'","' + capture_session_id.encode("ascii") + b'","'
+        if _is_plain_ascii_json(capture_session_id)
+        else None
+    )
     profile_seconds = {
         "row_total": 0.0,
         "payload_hash": 0.0,
@@ -220,7 +234,9 @@ def normalize_kite_session(
     }
     profile_sampled_rows = 0
     next_validation_progress = validation_started + 10.0
-    for processed_count, (
+    processed_count = 0
+    next_validation_progress = validation_started + 10.0
+    for (
         event_id,
         envelope_hash,
         payload_value,
@@ -232,19 +248,22 @@ def normalize_kite_session(
         envelope_json,
         source,
         origin_kind,
-    ) in enumerate(selected, start=1):
+    ) in bronze:
+        if fmt != PAYLOAD_FORMAT:
+            continue
+        processed_count += 1
         profile_row = processed_count % _VALIDATION_PROFILE_SAMPLE_INTERVAL == 0
         profile_row_started = time.perf_counter() if profile_row else 0.0
         if profile_row:
             profile_sampled_rows += 1
-        payload = bytes(payload_value)
+        payload = payload_value if type(payload_value) is bytes else bytes(payload_value)
         if len(payload) > MAX_PAYLOAD:
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
         profile_started = time.perf_counter() if profile_row else 0.0
         payload_digest = _sha(payload)
         if profile_row:
             profile_seconds["payload_hash"] += time.perf_counter() - profile_started
-        if payload_digest != payload_hash or fmt != PAYLOAD_FORMAT:
+        if payload_digest != payload_hash:
             raise ValueError("MEDALLION_MARKET_SILVER_BRONZE_INTEGRITY_FAILURE")
         if source != "kite_websocket" or origin_kind != "live_provider":
             raise ValueError("MEDALLION_MARKET_SILVER_SOURCE_ORIGIN_INVALID")
@@ -267,12 +286,14 @@ def normalize_kite_session(
         if instrument_ref is not None and not isinstance(instrument_ref, str):
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
         profile_started = time.perf_counter() if profile_row else 0.0
-        expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
+        if event_id_prefix is not None and _is_plain_ascii_json(record_id):
+            expected_event_id = _sha(event_id_prefix + record_id.encode("ascii") + b'"]')
+        else:
+            expected_event_id = _sha(_canonical([source, capture_session_id, record_id]))
         if profile_row:
             profile_seconds["identity_hash"] += time.perf_counter() - profile_started
         if (
-            not isinstance(envelope, dict)
-            or envelope.get("capture_session_id") != capture_session_id
+            envelope.get("capture_session_id") != capture_session_id
             or envelope.get("source_record_id") != record_id
             or envelope.get("source") != source
             or envelope.get("payload_hash") != payload_hash
@@ -294,80 +315,110 @@ def normalize_kite_session(
         token = tick.get("instrument_token")
         if type(token) is not int or token <= 0:
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_TOKEN_INVALID")
-        canonical_ref = None if instrument_ref == str(token) else instrument_ref
+        token_str = str(token)
+        canonical_ref = None if instrument_ref == token_str else instrument_ref
         if canonical_ref is not None:
-            parts = canonical_ref.split(":")
-            valid_spot = (
-                len(parts) == 4
-                and parts[0] == "NSE"
-                and parts[2] == "SPOT"
-                and parts[1] == parts[1].upper()
-                and bool(parts[1])
-            )
-            valid_future = (
-                len(parts) == 5
-                and parts[0] == "NFO"
-                and parts[2] == "FUT"
-                and parts[1] == parts[1].upper()
-                and bool(parts[1])
-            )
-            valid_option = (
-                len(parts) == 7
-                and parts[0] == "NFO"
-                and parts[1] == parts[1].upper()
-                and bool(parts[1])
-                and parts[2] == "OPT"
-                and parts[5] in {"CE", "PE"}
-            )
-            if not (valid_spot or valid_future or valid_option) or parts[-1] != str(token):
-                raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
-            if valid_future:
-                try:
-                    date.fromisoformat(parts[3])
-                except ValueError as exc:
-                    raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
-            if valid_option:
-                try:
-                    date.fromisoformat(parts[3])
-                    strike = float(parts[4])
-                except ValueError as exc:
-                    raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
-                if not math.isfinite(strike) or strike <= 0:
+            cached_token = validated_canonical_refs.get(canonical_ref)
+            if cached_token is not None:
+                if cached_token != token_str:
                     raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
-        elif instrument_ref != str(token):
+            else:
+                parts = canonical_ref.split(":")
+                valid_spot = (
+                    len(parts) == 4
+                    and parts[0] == "NSE"
+                    and parts[2] == "SPOT"
+                    and parts[1] == parts[1].upper()
+                    and bool(parts[1])
+                )
+                valid_future = (
+                    len(parts) == 5
+                    and parts[0] == "NFO"
+                    and parts[2] == "FUT"
+                    and parts[1] == parts[1].upper()
+                    and bool(parts[1])
+                )
+                valid_option = (
+                    len(parts) == 7
+                    and parts[0] == "NFO"
+                    and parts[1] == parts[1].upper()
+                    and bool(parts[1])
+                    and parts[2] == "OPT"
+                    and parts[5] in {"CE", "PE"}
+                )
+                if not (valid_spot or valid_future or valid_option) or parts[-1] != token_str:
+                    raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+                if valid_future:
+                    try:
+                        date.fromisoformat(parts[3])
+                    except ValueError as exc:
+                        raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
+                if valid_option:
+                    try:
+                        date.fromisoformat(parts[3])
+                        strike = float(parts[4])
+                    except ValueError as exc:
+                        raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID") from exc
+                    if not math.isfinite(strike) or strike <= 0:
+                        raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_INVALID")
+                validated_canonical_refs[canonical_ref] = token_str
+        elif instrument_ref != token_str:
             raise ValueError("MEDALLION_MARKET_SILVER_INSTRUMENT_REFERENCE_MISSING")
         receipt = _aware(received)
         if receipt is None:
             raise ValueError("MEDALLION_MARKET_SILVER_RECEIPT_CLOCK_INVALID")
         event_clock = _aware(tick.get("exchange_timestamp")) or _aware(exchange)
         last = _price(tick.get("last_price"))
-        values: dict[str, float | None] = {}
         ohlc = tick.get("ohlc")
         if ohlc is not None and not isinstance(ohlc, dict):
             raise ValueError("MEDALLION_MARKET_SILVER_OHLC_OBJECT_INVALID")
-        for source_name, target_name in (
-            ("open", "open"),
-            ("high", "high"),
-            ("low", "low"),
-            ("close", "close"),
-        ):
-            value = ohlc.get(source_name) if isinstance(ohlc, dict) else None
-            values[target_name] = _price(value)
+        if isinstance(ohlc, dict):
+            open_price = _price(ohlc.get("open"))
+            high_price = _price(ohlc.get("high"))
+            low_price = _price(ohlc.get("low"))
+            close_price = _price(ohlc.get("close"))
+        else:
+            open_price = high_price = low_price = close_price = None
         volume = tick.get("volume")
         oi = tick.get("oi")
         if volume is not None and (type(volume) is not int or volume < 0):
             raise ValueError("MEDALLION_MARKET_SILVER_VOLUME_INVALID")
         if oi is not None and (type(oi) is not int or oi < 0):
             raise ValueError("MEDALLION_MARKET_SILVER_OI_INVALID")
+        event_id_b = event_id.encode("ascii")
+        envelope_hash_b = envelope_hash.encode("ascii")
+        payload_hash_b = payload_hash.encode("ascii")
         profile_started = time.perf_counter() if profile_row else 0.0
-        revision = (
-            _sha(_canonical(["medallion-market-silver@2", event_id, envelope_hash, payload_hash]))
-            if canonical_ref is None
-            else _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]))
-        )
+        if canonical_ref is None:
+            revision = _sha(
+                _V2_REVISION_PREFIX + event_id_b + b'","' + envelope_hash_b + b'","' + payload_hash_b + b'"]'
+            )
+        elif _is_plain_ascii_json(canonical_ref):
+            revision = _sha(
+                _V3_REVISION_PREFIX
+                + event_id_b
+                + b'","'
+                + envelope_hash_b
+                + b'","'
+                + payload_hash_b
+                + b'","'
+                + canonical_ref.encode("ascii")
+                + b'"]'
+            )
+        else:
+            revision = _sha(_canonical([VERSION, event_id, envelope_hash, payload_hash, canonical_ref]))
         if profile_row:
             profile_seconds["revision_hash"] += time.perf_counter() - profile_started
-        lineage.append((event_id, envelope_hash, payload_hash))
+        lineage_hasher.update(
+            (b',["' if lineage_count else b'["')
+            + event_id_b
+            + b'","'
+            + envelope_hash_b
+            + b'","'
+            + payload_hash_b
+            + b'"]'
+        )
+        lineage_count += 1
         rows.append(
             (
                 event_id,
@@ -376,14 +427,14 @@ def normalize_kite_session(
                 capture_session_id,
                 record_id,
                 token,
-                canonical_ref if canonical_ref != str(token) else None,
+                canonical_ref,
                 event_clock,
                 receipt,
                 last,
-                values["open"],
-                values["high"],
-                values["low"],
-                values["close"],
+                open_price,
+                high_price,
+                low_price,
+                close_price,
                 volume,
                 oi,
                 payload,
@@ -391,13 +442,13 @@ def normalize_kite_session(
             )
         )
         progress_now = time.perf_counter()
-        if processed_count == len(selected) or progress_now >= next_validation_progress:
+        if processed_count == total_selected or progress_now >= next_validation_progress:
             logger.info(
                 "Silver normalization progress stage=python_validation session=%s processed=%d total=%d "
                 "segment=%s record=%s python_workers=1",
                 capture_session_id,
                 processed_count,
-                len(selected),
+                total_selected,
                 _segment_for_record(record_id, segment_record_ends) or "unknown",
                 record_id,
             )
@@ -407,10 +458,10 @@ def normalize_kite_session(
     logger.info(
         "Silver normalization stage completed stage=python_validation session=%s selected_rows=%d duration_ms=%.2f",
         capture_session_id,
-        len(selected),
+        total_selected,
         (time.perf_counter() - validation_started) * 1000,
     )
-    profile_scale = len(selected) / profile_sampled_rows if profile_sampled_rows else 0.0
+    profile_scale = total_selected / profile_sampled_rows if profile_sampled_rows else 0.0
     estimated_profile_ms = {name: seconds * profile_scale * 1000 for name, seconds in profile_seconds.items()}
     measured_substeps_ms = sum(
         estimated_profile_ms[name]
@@ -433,11 +484,12 @@ def normalize_kite_session(
     )
     lineage_started = time.perf_counter()
     logger.info("Silver normalization stage started stage=lineage_hash session=%s", capture_session_id)
-    lineage_hash = _sha(_canonical(lineage))
+    lineage_hasher.update(b"]")
+    lineage_hash = lineage_hasher.hexdigest()
     logger.info(
         "Silver normalization stage completed stage=lineage_hash session=%s rows=%d duration_ms=%.2f",
         capture_session_id,
-        len(lineage),
+        lineage_count,
         (time.perf_counter() - lineage_started) * 1000,
     )
     job = ledger.plan_job(
@@ -449,7 +501,7 @@ def normalize_kite_session(
         config_hash=lineage_hash,
     )
     staged_rows = len(rows)
-    del bronze, selected, lineage
+    del bronze
     inserted_count = 0
     existing_count = 0
     try:

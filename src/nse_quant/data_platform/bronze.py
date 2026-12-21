@@ -362,11 +362,13 @@ class BronzeEventStore:
                 elif memoryview(artifact[0]) != input_artifact:
                     raise ValueError("Stored input artifact does not match its hash")
                 event_ids = list(dict.fromkeys(event.capture_event_id for event in events))
+                session_ids = list(dict.fromkeys(event.capture_session_id for event in events))
                 existing_rows = self.conn.execute(
                     f"""SELECT capture_event_id, envelope_hash
                     FROM {variants_table}
-                    WHERE capture_event_id IN (SELECT unnest(?))""",
-                    [event_ids],
+                    WHERE capture_session_id IN (SELECT unnest(?))
+                      AND capture_event_id IN (SELECT unnest(?))""",
+                    [session_ids, event_ids],
                 ).fetchall()
                 variants_by_event: dict[str, set[str]] = {}
                 for capture_event_id, envelope_hash in existing_rows:
@@ -426,7 +428,7 @@ class BronzeEventStore:
                             self.conn.unregister("_tmp_bronze_event_variants")
                     sequence = self.conn.execute(f"SELECT currval('{sequence_literal}')").fetchone()
                 else:
-                    sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {variants_table}").fetchone()
+                    sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {batches_table}").fetchone()
 
                 last = sequence[0] if sequence is not None else None
                 self.conn.execute(
