@@ -3,14 +3,16 @@
 This process-local queue is decision-runtime ingress, not a durable journal.
 It must not replace native Kite capture.
 """
+
 from __future__ import annotations
 
-import json
 import queue
 import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from nse_quant.dataplatform.json_codec import JSONDecodeError, dumps_bytes, dumps_str, loads
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,11 +33,9 @@ class MarketEventEnvelope:
             raise ValueError("market_event_identity_invalid")
         if self.received_at.tzinfo is None or self.received_at.utcoffset() is None:
             raise ValueError("market_event_received_at_must_be_aware")
-        if self.exchange_ts is not None and (
-            self.exchange_ts.tzinfo is None or self.exchange_ts.utcoffset() is None
-        ):
+        if self.exchange_ts is not None and (self.exchange_ts.tzinfo is None or self.exchange_ts.utcoffset() is None):
             raise ValueError("market_event_exchange_ts_must_be_aware")
-        if not isinstance(json.loads(self.payload_json), dict):
+        if not isinstance(loads(self.payload_json), dict):
             raise ValueError("market_event_payload_must_be_object")
 
     @property
@@ -44,7 +44,7 @@ class MarketEventEnvelope:
 
     def payload(self) -> dict[str, Any]:
         """Return a fresh decoded object; callers cannot mutate the envelope."""
-        return json.loads(self.payload_json)
+        return loads(self.payload_json)
 
     @classmethod
     def build(
@@ -66,7 +66,7 @@ class MarketEventEnvelope:
             raise ValueError("market_event_exchange_ts_invalid")
         if exchange_ts is not None and (exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None):
             raise ValueError("market_event_exchange_ts_must_be_aware")
-        payload_json = json.dumps(
+        payload_json = dumps_str(
             normalized_tick,
             sort_keys=True,
             separators=(",", ":"),
@@ -255,7 +255,10 @@ class DecisionEventInbox:
                 self._fault = reason
 
     def wait_and_drain(
-        self, *, max_events: int = 256, timeout_seconds: float = 1.0,
+        self,
+        *,
+        max_events: int = 256,
+        timeout_seconds: float = 1.0,
     ) -> list[MarketEventEnvelope]:
         """Wait for one event, then drain a bounded ordered batch."""
         if max_events < 1 or timeout_seconds < 0:
@@ -320,7 +323,7 @@ def _event_to_wire(event: MarketEventEnvelope) -> bytes:
         "exchange_ts": event.exchange_ts.isoformat() if event.exchange_ts else None,
         "payload_json": event.payload_json,
     }
-    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+    return dumps_bytes(value, separators=(",", ":"), allow_nan=False) + b"\n"
 
 
 def _socket_readline(sock: Any, *, limit: int) -> bytes:
@@ -337,7 +340,7 @@ def _socket_readline(sock: Any, *, limit: int) -> bytes:
 
 
 def _event_from_wire(raw: bytes) -> MarketEventEnvelope:
-    value = json.loads(raw)
+    value = loads(raw)
     received_at = datetime.fromisoformat(str(value["received_at"]))
     exchange_value = value.get("exchange_ts")
     exchange_ts = datetime.fromisoformat(str(exchange_value)) if exchange_value else None
@@ -355,8 +358,14 @@ class DecisionEventPublisher:
     """Background TCP publisher; provider callbacks only enqueue bounded events."""
 
     def __init__(
-        self, *, host: str, port: int, token: str, session_id: str,
-        maxsize: int = 8192, connect_retry_seconds: float = 0.5,
+        self,
+        *,
+        host: str,
+        port: int,
+        token: str,
+        session_id: str,
+        maxsize: int = 8192,
+        connect_retry_seconds: float = 0.5,
     ) -> None:
         import socket
 
@@ -380,7 +389,11 @@ class DecisionEventPublisher:
         self._thread.start()
 
     def publish(
-        self, instrument_token: int, normalized_tick: dict[str, Any], *, received_at: datetime,
+        self,
+        instrument_token: int,
+        normalized_tick: dict[str, Any],
+        *,
+        received_at: datetime,
     ) -> MarketEventEnvelope | None:
         if self.fault is not None:
             return None
@@ -407,7 +420,7 @@ class DecisionEventPublisher:
                     try:
                         sock = self._socket.create_connection((self.host, self.port), timeout=1.0)
                         sock.settimeout(2.0)
-                        sock.sendall(json.dumps({"token": self.token}).encode("utf-8") + b"\n")
+                        sock.sendall(dumps_bytes({"token": self.token}) + b"\n")
                         if _socket_readline(sock, limit=128) != b'{"status":"ok"}\n':
                             raise OSError("decision_event_authentication_rejected")
                         self._connected.set()
@@ -458,7 +471,12 @@ class DecisionEventServer:
     """Authenticated loopback receiver with session sequence continuity checks."""
 
     def __init__(
-        self, *, host: str, port: int, token: str, on_event: Any,
+        self,
+        *,
+        host: str,
+        port: int,
+        token: str,
+        on_event: Any,
         on_fault: Any | None = None,
     ) -> None:
         import hmac
@@ -487,8 +505,8 @@ class DecisionEventServer:
                     owner._set_fault("DECISION_EVENT_AUTH_FRAME_INVALID")
                     return
                 try:
-                    auth = json.loads(auth_line)
-                except (json.JSONDecodeError, UnicodeDecodeError):
+                    auth = loads(auth_line)
+                except (JSONDecodeError, UnicodeDecodeError):
                     owner._set_fault("DECISION_EVENT_AUTH_FRAME_INVALID")
                     return
                 supplied = auth.get("token") if isinstance(auth, dict) else None
@@ -550,8 +568,10 @@ class DecisionEventServer:
         if self._thread is not None:
             raise RuntimeError("decision_event_server_already_started")
         self._thread = threading.Thread(
-            target=self._server.serve_forever, kwargs={"poll_interval": 0.1},
-            name="decision-event-server", daemon=True,
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            name="decision-event-server",
+            daemon=True,
         )
         self._thread.start()
 
