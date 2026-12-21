@@ -69,7 +69,7 @@ def collect_db_metrics(label: str, db_path: Path, sample_limit: int = 2) -> dict
             samples: list[dict[str, Any]] = []
             if sample_limit > 0 and row_count > 0:
                 raw_samples = conn.execute(f"SELECT * FROM {fqn} LIMIT {int(sample_limit)}").fetchall()
-                col_names = [c["name"] for c in columns]
+                col_names = [str(c["name"]) for c in columns]
                 for sr in raw_samples:
                     item: dict[str, Any] = {}
                     for k, v in zip(col_names, sr, strict=False):

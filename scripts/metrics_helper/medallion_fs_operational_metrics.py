@@ -208,7 +208,8 @@ def collect_operational_db_metrics(db_path: Path) -> dict[str, Any]:
             "total_rows": 0,
         }
 
-    size_bytes = _safe_stat(db_path).st_size if _safe_stat(db_path) else 0
+    stat = _safe_stat(db_path)
+    size_bytes = stat.st_size if stat is not None else 0
     conn: duckdb.DuckDBPyConnection | None = None
     try:
         conn = duckdb.connect(str(db_path), read_only=True)
@@ -225,7 +226,8 @@ def collect_operational_db_metrics(db_path: Path) -> dict[str, Any]:
         total_rows = 0
         for schema, table in table_rows:
             fqn = f"{_quote_ident(str(schema))}.{_quote_ident(str(table))}"
-            cnt = int(conn.execute(f"SELECT count(*) FROM {fqn}").fetchone()[0])
+            row = conn.execute(f"SELECT count(*) FROM {fqn}").fetchone()
+            cnt = int(row[0]) if row is not None and len(row) > 0 else 0
             total_rows += cnt
             tables.append({"schema": str(schema), "table": str(table), "row_count": cnt})
         return {

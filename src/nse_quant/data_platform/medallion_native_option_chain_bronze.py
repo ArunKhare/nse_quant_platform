@@ -324,20 +324,16 @@ def _verify_attempt_manifest_segment(
     database_path = Path(database_rows[0][0]).resolve()
     manifest_root = database_path.parent / "manifests" / "capture_ingestion"
     manifest_path = manifest_root / f"{plan_hash}.json"
-    if (
-        manifest_root.is_symlink()
-        or manifest_path.is_symlink()
-        or not manifest_path.is_file()
-    ):
+    if manifest_root.is_symlink() or manifest_path.is_symlink() or not manifest_path.is_file():
         raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_MISSING")
     try:
         raw = manifest_path.read_bytes()
         if _sha(raw) != plan_hash:
             raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_HASH_MISMATCH")
-        plan = json.loads(raw)
+        plan = json_codec.loads(raw)
     except NativeBronzeRejected:
         raise
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json_codec.JSONDecodeError) as exc:
         raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_UNREADABLE") from exc
     if (
         not isinstance(plan, dict)
@@ -350,10 +346,7 @@ def _verify_attempt_manifest_segment(
         or not isinstance(plan.get("segments"), list)
     ):
         raise NativeBronzeRejected("NATIVE_BRONZE_ATTEMPT_MANIFEST_IDENTITY_MISMATCH")
-    matches = [
-        item for item in plan["segments"]
-        if isinstance(item, dict) and item.get("file") == segment_name
-    ]
+    matches = [item for item in plan["segments"] if isinstance(item, dict) and item.get("file") == segment_name]
     if len(matches) != 1 or matches[0] != {
         "file": segment_name,
         "sha256": segment_hash,
