@@ -1,0 +1,1 @@
+scripts\migration\inventory_medallion_sources.py	Scans settings.medallion.bronze.root_path / "journals" for migration inventory	Generally only needed during migration audits, not routine archival
