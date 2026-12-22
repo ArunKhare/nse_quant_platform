@@ -7,15 +7,18 @@ the persistent kill switch.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
 import traceback
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -70,6 +73,64 @@ from nse_quant.persistence.store_paths import (
 from nse_quant.strategy.decision_loop import DecisionLoop
 
 IST = ZoneInfo("Asia/Kolkata")
+CHAIN_CAPTURE_INTERVAL_SECONDS = 30
+HEARTBEAT_LOG_INTERVAL_SECONDS = 30.0
+DEFAULT_LOG_PATH = Path("logs/paper-loop.log")
+
+
+def _configure_logging(log_path: Path = DEFAULT_LOG_PATH) -> logging.Logger:
+    """Configure rotating JSON-lines file logging plus stdout console logging."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    app_logger = logging.getLogger("nse_quant.paper_loop")
+    app_logger.setLevel(logging.INFO)
+    app_logger.propagate = False
+
+    if not app_logger.handlers:
+        file_handler = RotatingFileHandler(
+            log_path,
+            maxBytes=10 * 1024 * 1024,
+            backupCount=5,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(logging.Formatter("%(message)s"))
+
+        stream_handler = logging.StreamHandler(sys.stdout)
+        stream_handler.setFormatter(logging.Formatter("%(message)s"))
+
+        app_logger.addHandler(file_handler)
+        app_logger.addHandler(stream_handler)
+
+    lock_logger = logging.getLogger("nse_quant.ops.paper_loop_lock")
+    lock_logger.setLevel(logging.INFO)
+    if not lock_logger.handlers:
+        for handler in app_logger.handlers:
+            lock_logger.addHandler(handler)
+        lock_logger.propagate = False
+
+    return app_logger
+
+
+def _log_event(
+    log: logging.Logger,
+    event: str,
+    *,
+    level: int = logging.INFO,
+    run_id: str | None = None,
+    start_perf: float | None = None,
+    **fields: Any,
+) -> None:
+    record: dict[str, Any] = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "level": logging.getLevelName(level),
+        "event": event,
+        "pid": os.getpid(),
+    }
+    if run_id is not None:
+        record["run_id"] = run_id
+    if start_perf is not None:
+        record["elapsed_seconds"] = round(time.perf_counter() - start_perf, 3)
+    record.update(fields)
+    log.log(level, dumps_str_legacy(record, separators=(",", ":")))
 
 
 def _write_json_atomic(path: Path, payload: str, *, retries: int = 3) -> None:
@@ -166,9 +227,6 @@ def read_received_decision_context(
     return None
 
 
-CHAIN_CAPTURE_INTERVAL_SECONDS = 30
-
-
 class ChainSnapshotProvider(Protocol):
     def get_chain_snapshots(self) -> list[Any]: ...
 
@@ -183,17 +241,12 @@ def capture_chain_snapshots(
 ) -> int:
     """Capture, enrich, persist, and summarize the current option chains."""
     snapshots = provider.get_chain_snapshots()
-
     if not snapshots:
-        print("No chain snapshots returned by provider")
         return 0
 
     snapshot_ts = datetime.now(UTC)
-
     for snapshot in snapshots:
         snapshot.ts = snapshot_ts
-
-    for snapshot in snapshots:
         for quote in snapshot.quotes:
             enrich_quote(
                 quote=quote,
@@ -205,21 +258,8 @@ def capture_chain_snapshots(
 
     with db_lock:
         for snapshot in snapshots:
-            store.write_option_stream(
-                run_id,
-                snapshot,
-                {},
-            )
-
-        store.write_chain_snapshot_summary(
-            run_id=run_id,
-            snapshots=snapshots,
-        )
-
-    print(
-        "Captured chain snapshots:",
-        [(str(snapshot.expiry), len(snapshot.quotes)) for snapshot in snapshots],
-    )
+            store.write_option_stream(run_id, snapshot, {})
+        store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
 
     return len(snapshots)
 
@@ -237,17 +277,8 @@ def _reject_legacy_replay_mode(replay_file: str | None) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the NSE Quant paper loop")
-    parser.add_argument(
-        "--seconds",
-        type=int,
-        default=120,
-        help="Duration to run the loop",
-    )
-    parser.add_argument(
-        "--config",
-        default=None,
-        help="Optional path to settings YAML",
-    )
+    parser.add_argument("--seconds", type=int, default=120, help="Duration to run the loop")
+    parser.add_argument("--config", default=None, help="Optional path to settings YAML")
     parser.add_argument(
         "--allow-out-of-hours",
         action="store_true",
@@ -268,7 +299,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--replay-file",
         default=None,
-        help=("Run against a saved chain-snapshot replay JSON instead of live Kite data"),
+        help="Run against a saved chain-snapshot replay JSON instead of live Kite data",
     )
     parser.add_argument(
         "--symbol",
@@ -280,7 +311,7 @@ def parse_args() -> argparse.Namespace:
         "--warmup-from",
         dest="warmup_from",
         default=None,
-        help=("Optional ISO start datetime for explicit historical candle warm-up; no default lookback is applied"),
+        help="Optional ISO start datetime for explicit historical candle warm-up; no default lookback is applied",
     )
     parser.add_argument(
         "--warmup-to",
@@ -293,13 +324,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--allow-stale-features",
         action="store_true",
-        help=("Allow stale historical spot features during out-of-hours testing. Never use for live decision-making."),
+        help="Allow stale historical spot features during out-of-hours testing. Never use for live decision-making.",
     )
     parser.add_argument(
         "--spot-token",
         type=int,
         default=None,
-        help=("Spot instrument token used in replay mode; required when --replay-file is supplied"),
+        help="Spot instrument token used in replay mode; required when --replay-file is supplied",
     )
     parser.add_argument(
         "--replay-market-data-db",
@@ -309,11 +340,20 @@ def parse_args() -> argparse.Namespace:
             "the source file must not be open by a writer"
         ),
     )
+    parser.add_argument(
+        "--log-file",
+        default=str(DEFAULT_LOG_PATH),
+        help="Path to the rotating JSON-lines log file",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    log = _configure_logging(Path(args.log_file))
+    start_perf = time.perf_counter()
+    run_id = uuid4().hex
+
     _reject_legacy_replay_mode(args.replay_file)
     settings = get_settings(args.config)
 
@@ -338,6 +378,20 @@ def main() -> int:
         raise ValueError("--context-warmup-seconds must be non-negative")
     if args.context_poll_seconds <= 0:
         raise ValueError("--context-poll-seconds must be positive")
+
+    _log_event(
+        log,
+        "PAPER_LOOP_START",
+        run_id=run_id,
+        start_perf=start_perf,
+        ppid=os.getppid(),
+        symbol=symbols[0],
+        seconds=args.seconds,
+        replay_mode=replay_mode,
+        transport_enabled=settings.decision_event_transport.enabled,
+        transport_host=settings.decision_event_transport.host,
+        transport_port=settings.decision_event_transport.port,
+    )
 
     heartbeat: RedisProcessHeartbeatWorker | None = None
     process_lock = None if replay_mode else PaperLoopProcessLock(paper_orders_store_path().with_suffix(".lock"))
@@ -410,21 +464,24 @@ def main() -> int:
                 )
             else:
                 surface_iv30_provider = None
-            native_iv30_provider_status = (
-                "authenticated owner Quack snapshot"
-                if surface_iv30_provider is not None
-                else "unconfigured; VRP gate remains fail-closed"
+
+            _log_event(
+                log,
+                "NATIVE_IV30_PROVIDER_CONFIGURED",
+                run_id=run_id,
+                start_perf=start_perf,
+                status=(
+                    "authenticated_owner_quack_snapshot"
+                    if surface_iv30_provider is not None
+                    else "unconfigured_fail_closed"
+                ),
             )
-            print("Native Black-76 IV30 provider:", native_iv30_provider_status)
             if settings.universe.underlying != settings.market_data.default_symbol:
                 raise ValueError("universe underlying and market-data capture symbol must match")
             if symbols[0] != settings.market_data.default_symbol:
                 raise ValueError("requested symbol does not match the configured Medallion underlying")
-            # Live analytics come only from receipt-confirmed published Medallion
-            # context. Do not open market-state snapshots or the transitional DB.
             provider = None
             spot_token = None
-            print("Analytical input: receipt-confirmed six-family Medallion Gold context")
 
         stale_seconds = int(getattr(settings.runtime, "stale_seconds", 50 * 60 * 60))
         stale_feature_max_age_seconds = 7 * 24 * 60 * 60
@@ -435,9 +492,8 @@ def main() -> int:
                 index_symbols=tuple(settings.market_data.index_symbols),
             )
 
-        feature_gate = build_feature_gate(
-            allow_stale=args.allow_stale_features,
-        )
+        last_allow_stale_features = args.allow_stale_features
+        feature_gate = build_feature_gate(allow_stale=last_allow_stale_features)
         db_lock = threading.RLock()
         decisions_store = (
             open_decisions_store(base_path=Path(replay_directory.name) / "decisions.duckdb")
@@ -451,9 +507,11 @@ def main() -> int:
         )
         if (replay_mode and market_store is None) or decisions_store is None or paper_orders_store is None:
             raise RuntimeError("paper_loop_operational_store_initialization_incomplete")
+
         lifecycle_errors = PositionRepository(paper_orders_store.conn).validate_lifecycle_consistency()
         if lifecycle_errors:
             raise RuntimeError("paper_orders_startup_reconciliation_failed: " + ";".join(lifecycle_errors))
+
         if not replay_mode:
             relay_root = settings.medallion.root_path / "decision_context_relay"
             decision_context_cache = MedallionDecisionContextCache(
@@ -470,6 +528,7 @@ def main() -> int:
                 event_wakeup_enabled=True,
             )
             decision_context_relay_worker.start()
+
             if settings.decision_event_transport.enabled:
                 decision_event_inbox = DecisionEventInbox(
                     maxsize=settings.decision_event_transport.max_queue_size,
@@ -482,70 +541,64 @@ def main() -> int:
                     on_fault=decision_event_inbox.latch_fault,
                 )
                 decision_event_server.start()
-                print(
-                    "Authenticated live decision-event receiver:",
-                    {
-                        "host": settings.decision_event_transport.host,
-                        "port": decision_event_server.port,
-                        "queue_capacity": settings.decision_event_transport.max_queue_size,
-                        "recovery_contract": (
-                            "stop_both_processes_restart_paper_loop_then_kite_stream; "
-                            "new_session_sequence_1_and_fresh_spot_event_required"
-                        ),
-                        "initial_hot_state_ready": False,
-                        "strategy_eligibility_granted": False,
-                    },
-                    flush=True,
+                _log_event(
+                    log,
+                    "TRANSPORT_SERVER_BOUND",
+                    run_id=run_id,
+                    start_perf=start_perf,
+                    host=settings.decision_event_transport.host,
+                    port=decision_event_server.port,
+                    queue_capacity=settings.decision_event_transport.max_queue_size,
+                    recovery_contract=(
+                        "stop_both_processes_restart_paper_loop_then_kite_stream; "
+                        "new_session_sequence_1_and_fresh_spot_event_required"
+                    ),
                 )
+            else:
+                _log_event(
+                    log,
+                    "TRANSPORT_SERVER_DISABLED",
+                    run_id=run_id,
+                    start_perf=start_perf,
+                )
+
             warmup_started = time.perf_counter()
             warm_context = warmup_decision_context(
                 cache=decision_context_cache,
                 symbol=settings.market_data.default_symbol,
                 timeout_seconds=float(args.context_warmup_seconds),
             )
-            print(
-                "Medallion decision-context warmup:",
-                {
-                    "status": "READY" if warm_context is not None else "WAITING_FAIL_CLOSED",
-                    "elapsed_seconds": round(time.perf_counter() - warmup_started, 3),
-                    "cache": decision_context_cache.diagnostics(),
-                    "relay_worker": decision_context_relay_worker.diagnostics(),
-                    "decision_eligibility_granted": False,
-                },
-                flush=True,
+            _log_event(
+                log,
+                "CONTEXT_WARMUP_COMPLETE",
+                run_id=run_id,
+                start_perf=start_perf,
+                status="READY" if warm_context is not None else "WAITING_FAIL_CLOSED",
+                warmup_elapsed_seconds=round(time.perf_counter() - warmup_started, 3),
+                cache=decision_context_cache.diagnostics(),
+                relay_worker=decision_context_relay_worker.diagnostics(),
             )
+
         broker = PaperBroker()
         kill_switch = KillSwitch()
         notifier = Notifier() if settings.notifier.enabled else NullNotifier()
-        run_id = uuid4().hex
         decision = DecisionRepository(decisions_store.conn)
-
-        if provider is None:
-            print("provider: receipt-confirmed Medallion decision context")
-        else:
-            print(
-                "provider:",
-                type(provider).__module__,
-                type(provider).__name__,
-                "has_resolver:",
-                hasattr(provider, "resolve_spot_instrument_token"),
-            )
 
         def resolve_spot_token(symbol: str) -> int:
             if symbol != settings.market_data.default_symbol or spot_token is None:
                 raise ValueError("spot instrument token is unavailable for the requested symbol")
             return int(spot_token)
 
-        if replay_mode:
-            if market_store is None:
-                raise RuntimeError("replay_market_data_store_unavailable")
-            chain_snapshot_provider = PersistedChainSnapshotProvider(
+        chain_snapshot_provider = (
+            PersistedChainSnapshotProvider(
                 store=market_store,
                 underlying=settings.universe.underlying,
                 required_expiries=settings.analytics.expiries_per_snapshot,
             )
-        else:
-            chain_snapshot_provider = None
+            if replay_mode and market_store is not None
+            else None
+        )
+
         loop = DecisionLoop(
             store=market_store,
             provider=provider,
@@ -583,15 +636,26 @@ def main() -> int:
                 )
             heartbeat = candidate_heartbeat
         except Exception as exc:  # noqa: BLE001
-            print(
-                "Optional Redis heartbeat worker unavailable; paper loop continues without telemetry:",
-                type(exc).__name__,
+            _log_event(
+                log,
+                "REDIS_HEARTBEAT_UNAVAILABLE",
+                level=logging.WARNING,
+                run_id=run_id,
+                start_perf=start_perf,
+                error_type=type(exc).__name__,
             )
             if candidate_heartbeat is not None:
                 try:
                     candidate_heartbeat.close(final_status="failed")
                 except Exception:  # noqa: BLE001
-                    traceback.print_exc()
+                    _log_event(
+                        log,
+                        "REDIS_HEARTBEAT_CLOSE_ERROR",
+                        level=logging.WARNING,
+                        run_id=run_id,
+                        start_perf=start_perf,
+                        traceback=traceback.format_exc(),
+                    )
 
         notifier.send(
             "NSE Quant paper loop started\n"
@@ -601,47 +665,30 @@ def main() -> int:
             f"Mode: {'isolated-replay' if replay_mode else 'medallion-context-paper'}",
         )
 
-        feature_snapshot = (
-            loop.feature_service.latest(primary_symbol) if replay_mode and loop.feature_service is not None else None
+    except BaseException as exc:
+        _log_event(
+            log,
+            "PAPER_LOOP_STARTUP_FAILED",
+            level=logging.ERROR,
+            run_id=run_id,
+            start_perf=start_perf,
+            error_type=type(exc).__name__,
+            error=str(exc),
+            traceback=traceback.format_exc(),
         )
-
-        if feature_snapshot is not None:
-            feature_age = datetime.now(UTC) - feature_snapshot.ts.tz_convert(UTC)
-
-            print(
-                "Latest feature:",
-                to_ist(feature_snapshot.ts).isoformat(),
-                "age_seconds:",
-                feature_age.total_seconds(),
-            )
-
-        print(
-            "Gate max age seconds:",
-            (stale_feature_max_age_seconds if args.allow_stale_features else stale_seconds),
-        )
-
-    except BaseException:
         if decision_event_server is not None:
-            try:
+            with suppress(Exception):
                 decision_event_server.close()
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         if decision_context_relay_worker is not None:
-            try:
+            with suppress(Exception):
                 decision_context_relay_worker.stop()
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         if heartbeat is not None:
-            try:
+            with suppress(Exception):
                 heartbeat.close(final_status="failed")
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         for owned_store in (paper_orders_store, decisions_store, market_store):
             if owned_store is not None:
-                try:
+                with suppress(Exception):
                     owned_store.close()
-                except Exception:  # noqa: BLE001
-                    traceback.print_exc()
         try:
             if replay_directory is not None:
                 replay_directory.cleanup()
@@ -658,18 +705,25 @@ def main() -> int:
     stop_capture = threading.Event()
     capture_thread: threading.Thread | None = None
 
+    decision_artifact_path = Path("logs/paper_loop_last_decision.json")
+    status_path = Path("logs/live_status.json")
+    current_status: dict[str, Any] = {}
+    if status_path.exists():
+        try:
+            loaded_status = loads(status_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_status, dict):
+                current_status = loaded_status
+        except (JSONDecodeError, OSError):
+            current_status = {}
+
     try:
-        if replay_mode:
-            print("Replay mode uses isolated temporary market-data storage.")
 
         def chain_capture_worker() -> None:
             next_capture = 0.0
-
             while not stop_capture.is_set():
                 if time.monotonic() < next_capture:
                     time.sleep(0.25)
                     continue
-
                 capture_started = time.perf_counter()
                 try:
                     if provider is None or market_store is None:
@@ -681,15 +735,25 @@ def main() -> int:
                         settings=settings,
                         db_lock=db_lock,
                     )
-                    print(
-                        "Replay chain capture elapsed seconds:",
-                        f"{time.perf_counter() - capture_started:.3f}",
-                        "expiries:",
-                        captured_expiries,
+                    _log_event(
+                        log,
+                        "REPLAY_CHAIN_CAPTURE_COMPLETE",
+                        run_id=run_id,
+                        start_perf=start_perf,
+                        capture_seconds=round(time.perf_counter() - capture_started, 3),
+                        expiries=captured_expiries,
                     )
-                except Exception:  # noqa: BLE001
-                    print("Replay chain capture failed:")
-                    traceback.print_exc()
+                except Exception as exc:  # noqa: BLE001
+                    _log_event(
+                        log,
+                        "REPLAY_CHAIN_CAPTURE_FAILED",
+                        level=logging.ERROR,
+                        run_id=run_id,
+                        start_perf=start_perf,
+                        error_type=type(exc).__name__,
+                        error=str(exc),
+                        traceback=traceback.format_exc(),
+                    )
                 next_capture = time.monotonic() + CHAIN_CAPTURE_INTERVAL_SECONDS
 
         if replay_mode:
@@ -699,32 +763,36 @@ def main() -> int:
                 daemon=True,
             )
             capture_thread.start()
+
         end_time = time.monotonic() + args.seconds
         result: dict[str, Any] = {}
         last_decision_snapshot_id: str | None = "__UNSEEN__"
         last_notify_sig: tuple[str, tuple[str, ...]] | None = None
         last_notify_mono = float("-inf")
-        candle_minute: datetime | None = None
-        spot_price: float | None = None
+        last_heartbeat_log_mono = time.monotonic()
+        idle_polls = 0
 
         while time.monotonic() < end_time:
+            now_mono = time.monotonic()
             if heartbeat is not None:
                 try:
                     heartbeat.publish("running")
                 except Exception as exc:  # noqa: BLE001
-                    print(
-                        "Optional Redis heartbeat worker unavailable; paper loop continues without telemetry:",
-                        type(exc).__name__,
+                    _log_event(
+                        log,
+                        "REDIS_HEARTBEAT_LOST",
+                        level=logging.WARNING,
+                        run_id=run_id,
+                        start_perf=start_perf,
+                        error_type=type(exc).__name__,
                     )
-                    try:
+                    with suppress(Exception):
                         heartbeat.close()
-                    except Exception:  # noqa: BLE001
-                        traceback.print_exc()
                     heartbeat = None
 
             if kill_switch.is_active():
                 loop.handle_kill_switch()
-                print("Kill switch active. Paper loop stopped.")
+                _log_event(log, "KILL_SWITCH_ACTIVE", level=logging.WARNING, run_id=run_id, start_perf=start_perf)
                 notifier.send("NSE Quant: kill switch active; loop stopped.")
                 break
 
@@ -735,27 +803,22 @@ def main() -> int:
                 if transport_fault is not None:
                     raise RuntimeError(f"DECISION_EVENT_RUNTIME_FAIL_CLOSED:{transport_fault}")
 
-            if not is_market_open_now() and not settings.runtime.allow_out_of_hours_testing:
-                print("NSE Market is closed. Waiting...")
+            market_open = is_market_open_now()
+            if not market_open and not settings.runtime.allow_out_of_hours_testing:
+                _log_event(
+                    log,
+                    "MARKET_CLOSED_WAITING",
+                    run_id=run_id,
+                    start_perf=start_perf,
+                    wait_seconds=settings.runtime.market_closed_wait_seconds,
+                )
                 time.sleep(settings.runtime.market_closed_wait_seconds)
                 continue
 
-            if not is_market_open_now() and settings.runtime.allow_out_of_hours_testing:
-                print("NSE Market is closed. Out-of-hours strategy testing enabled.")
-
-            market_open = is_market_open_now()
             allow_stale_features = replay_mode and (args.allow_stale_features or not market_open)
-
-            loop.feature_gate = build_feature_gate(
-                allow_stale=allow_stale_features,
-            )
-
-            if not market_open:
-                print(
-                    "NSE Market is closed. Using allow-stale feature gate:",
-                    "max_age_seconds=",
-                    (stale_feature_max_age_seconds if allow_stale_features else stale_seconds),
-                )
+            if allow_stale_features != last_allow_stale_features:
+                loop.feature_gate = build_feature_gate(allow_stale=allow_stale_features)
+                last_allow_stale_features = allow_stale_features
 
             try:
                 snapshot_id: str | None = None
@@ -779,43 +842,83 @@ def main() -> int:
                     )
                     if transport_fault is not None:
                         raise RuntimeError(f"DECISION_EVENT_RUNTIME_FAIL_CLOSED:{transport_fault}")
+
                 context_changed = not replay_mode and context_key != last_decision_snapshot_id
                 if not replay_mode and not context_changed and not market_event_batch:
+                    idle_polls += 1
+                    if (time.monotonic() - last_heartbeat_log_mono) >= HEARTBEAT_LOG_INTERVAL_SECONDS:
+                        _log_event(
+                            log,
+                            "PAPER_LOOP_HEARTBEAT",
+                            run_id=run_id,
+                            start_perf=start_perf,
+                            state="idle_waiting_for_context_or_events",
+                            idle_polls=idle_polls,
+                            last_snapshot_id=last_decision_snapshot_id,
+                            transport_connected=(
+                                decision_event_server.connected if decision_event_server is not None else False
+                            ),
+                            inbox=(decision_event_inbox.diagnostics() if decision_event_inbox is not None else None),
+                        )
+                        last_heartbeat_log_mono = time.monotonic()
                     if decision_event_inbox is None:
                         time.sleep(args.context_poll_seconds)
                     continue
+
+                idle_polls = 0
+                cycle_started = time.perf_counter()
                 with db_lock:
                     if market_event_batch:
                         result = loop.run_once(
                             market_events=market_event_batch,
-                            market_event_state=decision_event_inbox.latest_state()
-                            if decision_event_inbox is not None
-                            else None,
+                            market_event_state=(
+                                decision_event_inbox.latest_state() if decision_event_inbox is not None else None
+                            ),
                         )
                     else:
                         result = loop.run_once()
+                cycle_ms = round((time.perf_counter() - cycle_started) * 1000.0, 2)
+
                 if not replay_mode and context_changed:
                     last_decision_snapshot_id = context_key
                 if market_event_batch:
                     result["decision_trigger"] = "live_market_event"
                     result["event_runtime"] = decision_event_inbox.diagnostics() if decision_event_inbox else {}
-                print(result)
+
+                _log_event(
+                    log,
+                    "DECISION_CYCLE_COMPLETE",
+                    run_id=run_id,
+                    start_perf=start_perf,
+                    cycle_ms=cycle_ms,
+                    status=result.get("status"),
+                    trigger=result.get("decision_trigger", "context_poll"),
+                    events_processed=len(market_event_batch),
+                    snapshot_id=context_key,
+                )
+                last_heartbeat_log_mono = time.monotonic()
 
             except ReplayExhaustedError:
-                print("Replay exhausted. Paper loop stopped.")
+                _log_event(log, "REPLAY_EXHAUSTED", run_id=run_id, start_perf=start_perf)
                 break
 
             except Exception as exc:  # noqa: BLE001
-                traceback.print_exc()
-
+                _log_event(
+                    log,
+                    "DECISION_CYCLE_ERROR",
+                    level=logging.ERROR,
+                    run_id=run_id,
+                    start_perf=start_perf,
+                    error_type=type(exc).__name__,
+                    error=str(exc),
+                    traceback=traceback.format_exc(),
+                )
                 result = {
                     "status": "loop_error",
                     "error": str(exc),
                     "error_type": type(exc).__name__,
                 }
-
                 notifier.send(f"NSE Quant loop error: {exc}")
-
                 decision.save_system_event(
                     run_id,
                     event_type="loop_error",
@@ -825,31 +928,18 @@ def main() -> int:
                     },
                 )
 
-            # Retain the latest structured evidence for the read-only readiness CLI.
-            # This artifact is diagnostic only and is replaced by the next loop cycle.
+            now_utc = datetime.now(UTC)
             decision_artifact = {
                 "run_id": run_id,
-                "captured_at": datetime.now(UTC).isoformat(),
+                "captured_at": now_utc.isoformat(),
                 "paper_trading": settings.safety.paper_trading,
                 "dry_run": settings.safety.dry_run,
                 "result": result,
             }
-            decision_artifact_path = Path("logs/paper_loop_last_decision.json")
-            decision_artifact_path.parent.mkdir(parents=True, exist_ok=True)
             _write_json_atomic(decision_artifact_path, dumps_str_legacy(decision_artifact, indent=2))
 
-            status_path = Path("logs/live_status.json")
-            status_path.parent.mkdir(parents=True, exist_ok=True)
-
-            current_status: dict[str, Any] = {}
-            if status_path.exists():
-                try:
-                    current_status = loads(status_path.read_text(encoding="utf-8"))
-                except (JSONDecodeError, OSError):
-                    current_status = {}
             status = result.get("status")
             reasons: list[str] = [str(item) for item in result.get("reasons", [])]
-            now_mono = time.monotonic()
             if _should_notify_status(
                 status=status,
                 reasons=reasons,
@@ -862,35 +952,29 @@ def main() -> int:
                 if status is not None:
                     last_notify_sig = (status, tuple(reasons))
                 last_notify_mono = now_mono
+
             eligibility = result.get("strategy_eligibility", {})
             features = result.get("features", {})
-
-            if candle_minute is not None and spot_price is not None:
-                current_status.update(
-                    {
-                        "updated_at": to_ist(datetime.now(UTC)).isoformat(),
-                        "symbol": primary_symbol,
-                        "loop_status": result.get("status"),
-                        "latest_candle": to_ist(candle_minute).isoformat(),
-                        "latest_close": spot_price,
-                        "regime": features.get("regime"),
-                        "realized_vol": features.get("realized_vol"),
-                        "iv_rank": features.get("iv_rank"),
-                        "strategy_eligibility": {
-                            "passed": eligibility.get("passed"),
-                            "reason": eligibility.get("reason"),
-                        },
-                        "open_positions": result.get("open_positions", []),
-                        "latest_orders": result.get("latest_orders", []),
-                        "latest_exits": result.get("latest_exits", []),
-                    }
-                )
-
+            current_status.update(
+                {
+                    "run_id": run_id,
+                    "updated_at": to_ist(now_utc).isoformat(),
+                    "symbol": primary_symbol,
+                    "loop_status": status,
+                    "decision_trigger": result.get("decision_trigger", "context_poll"),
+                    "regime": features.get("regime"),
+                    "realized_vol": features.get("realized_vol"),
+                    "iv_rank": features.get("iv_rank"),
+                    "strategy_eligibility": {
+                        "passed": eligibility.get("passed"),
+                        "reason": eligibility.get("reason"),
+                    },
+                    "open_positions": result.get("open_positions", []),
+                    "latest_orders": result.get("latest_orders", []),
+                    "latest_exits": result.get("latest_exits", []),
+                }
+            )
             _write_json_atomic(status_path, dumps_str_legacy(current_status, indent=2))
-
-            if result.get("status") in {"risk_rejected", "dry_run"}:
-                reason_summary = ", ".join(result.get("reasons", []))
-                notifier.send(f"NSE Quant: {result.get('status')} {reason_summary}".strip())
 
             if replay_mode:
                 time.sleep(settings.runtime.loop_interval_seconds)
@@ -898,15 +982,21 @@ def main() -> int:
                 time.sleep(args.context_poll_seconds)
 
     except KeyboardInterrupt:
-        print("Paper loop interrupted.")
-        notifier.send(
-            f"NSE Quant paper loop interrupted by user.\nRun ID: {run_id}",
-        )
+        _log_event(log, "PAPER_LOOP_INTERRUPTED", level=logging.WARNING, run_id=run_id, start_perf=start_perf)
+        notifier.send(f"NSE Quant paper loop interrupted by user.\nRun ID: {run_id}")
     except Exception as exc:  # noqa: BLE001
         loop_failed = True
         failure_error = exc
-        traceback.print_exc()
-
+        _log_event(
+            log,
+            "PAPER_LOOP_FAILED",
+            level=logging.ERROR,
+            run_id=run_id,
+            start_perf=start_perf,
+            error_type=type(exc).__name__,
+            error=str(exc),
+            traceback=traceback.format_exc(),
+        )
         notifier.send(
             "NSE Quant paper loop FAILED\n"
             f"Run ID: {run_id}\n"
@@ -914,30 +1004,28 @@ def main() -> int:
             f"Error type: {type(exc).__name__}\n"
             f"Error: {exc}",
         )
-
     finally:
         if decision_event_server is not None:
-            try:
+            with suppress(Exception):
                 decision_event_server.close()
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         if decision_context_relay_worker is not None:
-            try:
+            with suppress(Exception):
                 decision_context_relay_worker.stop()
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         if heartbeat is not None:
-            try:
+            with suppress(Exception):
                 heartbeat.close(final_status="failed" if loop_failed else "stopped")
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
         stop_capture.set()
         if capture_thread is not None:
-            # Do not close the market-data connection while its owner thread
-            # may still be writing to it.
             capture_thread.join()
-        end_status = "failed" if loop_failed and failure_error is not None else "completed"
 
+        end_status = "failed" if loop_failed and failure_error is not None else "completed"
+        _log_event(
+            log,
+            "PAPER_LOOP_SHUTDOWN",
+            run_id=run_id,
+            start_perf=start_perf,
+            status=end_status,
+        )
         try:
             notifier.send(
                 f"NSE Quant paper loop {end_status}\n"

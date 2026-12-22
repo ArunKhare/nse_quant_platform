@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import socket
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Protocol, cast
+from typing import IO, Any, Protocol, cast
 from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 
 class _PosixFileLocking(Protocol):
@@ -31,6 +34,18 @@ def _unlock_posix(handle: IO[bytes]) -> None:
 
     locking = cast(_PosixFileLocking, fcntl)
     locking.flock(handle.fileno(), locking.LOCK_UN)
+
+
+def _read_holder_metadata(path: Path) -> dict[str, Any] | None:
+    """Best-effort read of the current lock holder metadata for diagnostics."""
+    try:
+        raw = path.read_bytes()
+        if len(raw) <= 1:
+            return None
+        parsed = json.loads(raw[1:].decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
 
 
 class OperationalProcessLock:
@@ -63,25 +78,30 @@ class OperationalProcessLock:
                 handle.flush()
             handle.seek(0)
 
-            if os.name == "nt":
-                import msvcrt
+            try:
+                if os.name == "nt":
+                    import msvcrt
 
-                try:
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    locked = True
-                except OSError as exc:
-                    raise RuntimeError(f"{self.role}_already_running") from exc
-            else:
-                try:
+                else:
                     _lock_posix(handle)
-                    locked = True
-                except OSError as exc:
-                    raise RuntimeError(f"{self.role}_already_running") from exc
+                locked = True
+            except OSError as exc:
+                holder = _read_holder_metadata(self.path)
+                logger.warning(
+                    "Operational lock contention role=%s path=%s pid=%s holder=%s",
+                    self.role,
+                    self.path,
+                    os.getpid(),
+                    holder,
+                )
+                raise RuntimeError(f"{self.role}_already_running") from exc
 
             metadata = {
                 "role": self.role,
                 "owner_id": self.owner_id,
                 "pid": os.getpid(),
+                "ppid": os.getppid(),
                 "hostname": socket.gethostname(),
                 "acquired_at": datetime.now(UTC).isoformat(),
             }
@@ -90,6 +110,14 @@ class OperationalProcessLock:
             handle.write(json.dumps(metadata, sort_keys=True).encode("utf-8"))
             handle.flush()
             self._handle = handle
+            logger.info(
+                "Operational lock acquired role=%s path=%s pid=%s ppid=%s owner_id=%s",
+                self.role,
+                self.path,
+                metadata["pid"],
+                metadata["ppid"],
+                self.owner_id,
+            )
         except BaseException:
             if locked:
                 try:
@@ -119,6 +147,21 @@ class OperationalProcessLock:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 _unlock_posix(handle)
+            logger.info(
+                "Operational lock released role=%s path=%s pid=%s owner_id=%s",
+                self.role,
+                self.path,
+                os.getpid(),
+                self.owner_id,
+            )
+        except OSError:
+            logger.exception(
+                "Operational lock release failed role=%s path=%s pid=%s",
+                self.role,
+                self.path,
+                os.getpid(),
+            )
+            raise
         finally:
             handle.close()
 
