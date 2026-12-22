@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from nse_quant.data_platform.json_codec import canonical_hash_str
 from nse_quant.data_platform.kite_decoder import DECODER_VERSION, DecodedFrame, decode
 
 READER_VERSION = "kite-frame-consumer@1"
@@ -17,19 +18,17 @@ MAX_RESULT_BYTES = 16_777_216
 MAX_ENVELOPE_BYTES = 32_768
 
 
-def _hash(value: object) -> str:
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
-
-
 def _canonical(value: object) -> str:
     def timestamp(item: object) -> str:
         if not isinstance(item, datetime) or item.tzinfo is None or item.utcoffset() is None:
             raise ValueError("AWARE_TIME_REQUIRED")
         return item.astimezone(UTC).isoformat()
 
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), default=timestamp, allow_nan=False
-    )
+    return canonical_hash_str(value, default=timestamp)
+
+
+def _hash(value: object) -> str:
+    return hashlib.sha256(_canonical(value).encode()).hexdigest()
 
 
 def _valid_hash(value: object) -> bool:
@@ -157,8 +156,7 @@ def read_kite_frame(
     bronze.execute("BEGIN TRANSACTION")
     try:
         variants = bronze.execute(
-            f"SELECT envelope_hash FROM {table} WHERE capture_event_id=? "
-            "ORDER BY envelope_hash LIMIT 2",
+            f"SELECT envelope_hash FROM {table} WHERE capture_event_id=? ORDER BY envelope_hash LIMIT 2",
             [event_id],
         ).fetchall()
         source = bronze.execute(
@@ -205,10 +203,7 @@ def read_kite_frame(
             or hashlib.sha256(payload).hexdigest() != payload_hash
             or source[1] != payload_hash
             or envelope["payload_hash"] != payload_hash
-            or _hash(
-                [envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]
-            )
-            != event_id
+            or _hash([envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]) != event_id
             or [
                 envelope[k]
                 for k in (

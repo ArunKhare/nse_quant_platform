@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import socket
@@ -10,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Protocol, cast
 from uuid import uuid4
+
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_bytes, loads
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +43,9 @@ def _read_holder_metadata(path: Path) -> dict[str, Any] | None:
         raw = path.read_bytes()
         if len(raw) <= 1:
             return None
-        parsed = json.loads(raw[1:].decode("utf-8"))
+        parsed = loads(raw[1:])
         return parsed if isinstance(parsed, dict) else None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, ValueError, JSONDecodeError):
         return None
 
 
@@ -107,7 +108,7 @@ class OperationalProcessLock:
             }
             handle.seek(1)
             handle.truncate()
-            handle.write(json.dumps(metadata, sort_keys=True).encode("utf-8"))
+            handle.write(dumps_bytes(metadata, sort_keys=True))
             handle.flush()
             self._handle = handle
             logger.info(

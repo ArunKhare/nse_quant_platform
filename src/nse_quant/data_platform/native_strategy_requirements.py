@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
+
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
 
 VERSION = "iron-condor-proposal-input-requirements@1"
 STRATEGY = "iron_condor_monitor"
+AUTHORITATIVE_IDENTITY_REQUIREMENT = "authoritative_identity_and_time"
+
 # Direct proposal/evaluator scope only. This is NOT complete paper-loop/risk input coverage.
 REQUIREMENTS: tuple[tuple[str, str, str], ...] = (
     (
@@ -42,14 +45,17 @@ REQUIREMENTS: tuple[tuple[str, str, str], ...] = (
         "wing distance,minimum credit,analytics thresholds/history/cold-start and liquidity limits",
     ),
     (
-        "authoritative_identity_and_time",
+        AUTHORITATIVE_IDENTITY_REQUIREMENT,
         "native medallion acceptance boundary",
         "canonical instrument binding and independently evidenced knowledge/economic validity",
     ),
 )
-DEFINITION_SHA256 = hashlib.sha256(
-    json.dumps([VERSION, STRATEGY, REQUIREMENTS], separators=(",", ":")).encode()
-).hexdigest()
+
+REQUIREMENT_IDS: frozenset[str] = frozenset(req_id for req_id, _source, _need in REQUIREMENTS)
+AUTO_COVERABLE_REQUIREMENT_IDS: frozenset[str] = REQUIREMENT_IDS - {AUTHORITATIVE_IDENTITY_REQUIREMENT}
+
+DEFINITION_SHA256 = hashlib.sha256(canonical_hash_bytes([VERSION, STRATEGY, REQUIREMENTS])).hexdigest()
+
 STAGES = (
     "kill_switch",
     "safety_boundary",

@@ -28,7 +28,12 @@ from nse_quant.analytics.option_analytics import enrich_quote
 from nse_quant.core.market_calendar import is_market_open_now
 from nse_quant.core.settings import get_settings
 from nse_quant.data_platform import medallion_decision_context_relay
-from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_str_legacy, loads
+from nse_quant.data_platform.json_codec import (
+    JSONDecodeError,
+    dumps_bytes,
+    dumps_str,
+    loads,
+)
 from nse_quant.data_platform.medallion_decision_context_cache import (
     MedallionDecisionContextCache,
     warmup_decision_context,
@@ -130,15 +135,16 @@ def _log_event(
     if start_perf is not None:
         record["elapsed_seconds"] = round(time.perf_counter() - start_perf, 3)
     record.update(fields)
-    log.log(level, dumps_str_legacy(record, separators=(",", ":")))
+    log.log(level, dumps_str(record, default=str, non_str_keys=True))
 
 
-def _write_json_atomic(path: Path, payload: str, *, retries: int = 3) -> None:
+def _write_json_atomic(path: Path, payload: str | bytes, *, retries: int = 3) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid4().hex[:8]}")
+    raw = payload.encode("utf-8") if isinstance(payload, str) else payload
     try:
-        with tmp_path.open("w", encoding="utf-8", newline="\n") as fh:
-            fh.write(payload)
+        with tmp_path.open("wb") as fh:
+            fh.write(raw)
             fh.flush()
             os.fsync(fh.fileno())
 
@@ -710,7 +716,7 @@ def main() -> int:
     current_status: dict[str, Any] = {}
     if status_path.exists():
         try:
-            loaded_status = loads(status_path.read_text(encoding="utf-8"))
+            loaded_status = loads(status_path.read_bytes())
             if isinstance(loaded_status, dict):
                 current_status = loaded_status
         except (JSONDecodeError, OSError):
@@ -936,7 +942,10 @@ def main() -> int:
                 "dry_run": settings.safety.dry_run,
                 "result": result,
             }
-            _write_json_atomic(decision_artifact_path, dumps_str_legacy(decision_artifact, indent=2))
+            _write_json_atomic(
+                decision_artifact_path,
+                dumps_bytes(decision_artifact, default=str, indent_2=True, non_str_keys=True),
+            )
 
             status = result.get("status")
             reasons: list[str] = [str(item) for item in result.get("reasons", [])]
@@ -974,7 +983,10 @@ def main() -> int:
                     "latest_exits": result.get("latest_exits", []),
                 }
             )
-            _write_json_atomic(status_path, dumps_str_legacy(current_status, indent=2))
+            _write_json_atomic(
+                status_path,
+                dumps_bytes(current_status, default=str, indent_2=True, non_str_keys=True),
+            )
 
             if replay_mode:
                 time.sleep(settings.runtime.loop_interval_seconds)

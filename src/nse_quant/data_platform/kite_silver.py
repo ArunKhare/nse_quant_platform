@@ -3,22 +3,22 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
 from nse_quant.data_platform.audit import AuditLedger
+from nse_quant.data_platform.json_codec import canonical_hash_str, loads
 from nse_quant.data_platform.kite_decoder import DECODER_VERSION, decode
 
 
 def canonical(value: object) -> str:
     def timestamp(item: object) -> str:
-        if isinstance(item, datetime):
+        if isinstance(item, datetime) and item.tzinfo is not None and item.utcoffset() is not None:
             return item.astimezone(UTC).isoformat()
         raise TypeError("Unsupported canonical value")
 
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=timestamp)
+    return canonical_hash_str(value, default=timestamp)
 
 
 def digest(value: bytes) -> str:
@@ -56,7 +56,7 @@ def normalize_variant(
         raise ValueError("PINNED_BRONZE_VARIANT_NOT_FOUND")
     payload, ph, ej, received, recorded, source, fmt = row
     payload = bytes(payload)
-    envelope = json.loads(ej)
+    envelope = loads(ej)
     identity = [envelope["source"], envelope["capture_session_id"], envelope["source_record_id"]]
     if (
         digest(payload) != ph
@@ -93,9 +93,7 @@ def normalize_variant(
         if initialize:
             schema = target.rsplit(".", 1)[0]
             silver.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-            silver.execute(
-                f"CREATE TABLE IF NOT EXISTS {versions_table} (version INTEGER PRIMARY KEY)"
-            )
+            silver.execute(f"CREATE TABLE IF NOT EXISTS {versions_table} (version INTEGER PRIMARY KEY)")
             versions = silver.execute(f"SELECT version FROM {versions_table}").fetchall()
             if versions and versions != [(1,)]:
                 raise ValueError("UNSUPPORTED_SILVER_SCHEMA_VERSION")
@@ -129,9 +127,7 @@ def normalize_variant(
         encoded = canonical(asdict(result))
         silver.execute("BEGIN TRANSACTION")
         try:
-            previous = silver.execute(
-                f"SELECT result_json FROM {target} WHERE revision_id=?", [revision]
-            ).fetchone()
+            previous = silver.execute(f"SELECT result_json FROM {target} WHERE revision_id=?", [revision]).fetchone()
             if previous is not None:
                 if previous[0] != encoded:
                     raise ValueError("DECODER_VERSION_CONTENT_MISMATCH")

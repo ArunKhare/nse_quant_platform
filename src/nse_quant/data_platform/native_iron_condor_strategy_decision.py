@@ -1,99 +1,93 @@
-"""Native iron-condor strategy decision evaluation; observational only.
-
-Evaluates a strategy-stage decision solely from an evidence-linked native input
-bundle. It never grants eligibility, enables live trading, heals a coverage gap,
-or authorizes execution. POINT_IN_TIME_DECISION remains rejected.
-"""
+"""Native iron-condor strategy decision evaluation; observational only."""
 
 from __future__ import annotations
 
 import hashlib
-import json
+import logging
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from nse_quant.data_platform.native_strategy_input_coverage import Rejected
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
+from nse_quant.data_platform.native_strategy_input_coverage import (
+    Rejected,
+    is_sha256_hex,
+    parse_evidence_ref,
+)
+from nse_quant.data_platform.native_strategy_requirements import (
+    AUTHORITATIVE_IDENTITY_REQUIREMENT,
+    AUTO_COVERABLE_REQUIREMENT_IDS,
+)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class NativeStrategyDecisionInputBundle:
     coverage_revision_id: str
     coverage_recording_fingerprint: str
-    evidence_refs: dict[str, str]
-    market_session: dict[str, Any]
-    iv_rank_and_history: dict[str, Any]
-    iv_rv_spread: dict[str, Any]
-    expected_move: dict[str, Any]
-    effective_proposal_configuration: dict[str, Any]
-    chain_time_expiry_spot: dict[str, Any]
-    option_chain_and_contract_terms: dict[str, Any]
-    candidate_liquidity: dict[str, Any]
+    evidence_refs: Mapping[str, str]
+    market_session: Mapping[str, Any]
+    iv_rank_and_history: Mapping[str, Any]
+    iv_rv_spread: Mapping[str, Any]
+    expected_move: Mapping[str, Any]
+    effective_proposal_configuration: Mapping[str, Any]
+    chain_time_expiry_spot: Mapping[str, Any]
+    option_chain_and_contract_terms: Mapping[str, Any]
+    candidate_liquidity: Mapping[str, Any]
 
 
-_REQUIRED_REQUIREMENTS = frozenset(
-    {
-        "market_session",
-        "iv_rank_and_history",
-        "iv_rv_spread",
-        "expected_move",
-        "effective_proposal_configuration",
-        "chain_time_expiry_spot",
-        "option_chain_and_contract_terms",
-        "candidate_liquidity",
-    }
-)
-
-
-def _pin(value: object) -> bool:
-    return type(value) is str and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _require_mapping(value: object, label: str) -> dict[str, Any]:
-    if type(value) is not dict:
+def _require_mapping(value: object, label: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
         raise Rejected(f"{label}_MAPPING_REQUIRED")
     return value
+
+
+def _require_finite_number(value: object, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise Rejected(f"{label}_NUMBER_REQUIRED")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise Rejected(f"{label}_NUMBER_REQUIRED") from exc
+    if not math.isfinite(number):
+        raise Rejected(f"{label}_NUMBER_REQUIRED")
+    return number
 
 
 def _require_positive_number(value: object, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise Rejected(f"{label}_POSITIVE_NUMBER_REQUIRED")
-    number = float(value)
-    if number <= 0 or number != number or number in (float("inf"), float("-inf")):
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise Rejected(f"{label}_POSITIVE_NUMBER_REQUIRED") from exc
+    if not math.isfinite(number) or number <= 0.0:
         raise Rejected(f"{label}_POSITIVE_NUMBER_REQUIRED")
     return number
 
 
 def validate_native_strategy_decision_input_bundle(
     bundle: NativeStrategyDecisionInputBundle,
-) -> None:
-    """Validate exact evidence-linked inputs for the strategy stage."""
+) -> tuple[float, float]:
+    """Validate exact evidence-linked inputs and return (expected_move, spot)."""
     if type(bundle) is not NativeStrategyDecisionInputBundle:
         raise Rejected("TYPED_NATIVE_STRATEGY_INPUT_BUNDLE_REQUIRED")
-    if not _pin(bundle.coverage_revision_id):
+    if not is_sha256_hex(bundle.coverage_revision_id):
         raise Rejected("EXACT_COVERAGE_REVISION_PIN_REQUIRED")
-    if not _pin(bundle.coverage_recording_fingerprint):
+    if not is_sha256_hex(bundle.coverage_recording_fingerprint):
         raise Rejected("EXACT_COVERAGE_RECORDING_FINGERPRINT_REQUIRED")
-    if type(bundle.evidence_refs) is not dict:
+    if not isinstance(bundle.evidence_refs, Mapping):
         raise Rejected("EXACT_EVIDENCE_REFS_REQUIRED")
-    missing = sorted(_REQUIRED_REQUIREMENTS - set(bundle.evidence_refs))
-    if missing:
-        raise Rejected("REQUIRED_NATIVE_INPUT_COVERAGE_MISSING")
-    if "authoritative_identity_and_time" in bundle.evidence_refs:
+    if AUTHORITATIVE_IDENTITY_REQUIREMENT in bundle.evidence_refs:
         raise Rejected("AUTHORITATIVE_IDENTITY_NOT_AUTO_COVERABLE")
+    if AUTO_COVERABLE_REQUIREMENT_IDS - set(bundle.evidence_refs):
+        raise Rejected("REQUIRED_NATIVE_INPUT_COVERAGE_MISSING")
+    if set(bundle.evidence_refs) - AUTO_COVERABLE_REQUIREMENT_IDS:
+        raise Rejected("UNKNOWN_REQUIREMENT_ID")
+    for req_id, ref in bundle.evidence_refs.items():
+        parse_evidence_ref(req_id, ref)
 
     for label, value in (
         ("MARKET_SESSION", bundle.market_session),
@@ -109,29 +103,6 @@ def validate_native_strategy_decision_input_bundle(
 
     if bundle.market_session.get("is_market_open") is not True:
         raise Rejected("MARKET_SESSION_NOT_OPEN")
-
-    _require_positive_number(
-        bundle.expected_move.get("expected_move_points"),
-        "EXPECTED_MOVE_POINTS",
-    )
-    _require_positive_number(
-        bundle.chain_time_expiry_spot.get("spot"),
-        "CHAIN_SPOT",
-    )
-
-    liquidity = bundle.candidate_liquidity
-    if liquidity.get("tradable") is not True:
-        raise Rejected("CANDIDATE_LIQUIDITY_NOT_TRADABLE")
-
-
-def evaluate_native_strategy_decision(
-    bundle: NativeStrategyDecisionInputBundle,
-) -> dict[str, Any]:
-    """Evaluate an observational native strategy-stage decision."""
-    validate_native_strategy_decision_input_bundle(bundle)
-
-    iv = bundle.iv_rank_and_history
-    spread = bundle.iv_rv_spread
     expected_move = _require_positive_number(
         bundle.expected_move.get("expected_move_points"),
         "EXPECTED_MOVE_POINTS",
@@ -140,28 +111,38 @@ def evaluate_native_strategy_decision(
         bundle.chain_time_expiry_spot.get("spot"),
         "CHAIN_SPOT",
     )
-    configuration = bundle.effective_proposal_configuration
+    if bundle.candidate_liquidity.get("tradable") is not True:
+        raise Rejected("CANDIDATE_LIQUIDITY_NOT_TRADABLE")
+    return expected_move, spot
 
-    minimum_credit = configuration.get("minimum_credit")
-    if isinstance(minimum_credit, bool) or not isinstance(minimum_credit, (int, float)):
-        raise Rejected("MINIMUM_CREDIT_NUMBER_REQUIRED")
-    minimum_credit = float(minimum_credit)
 
-    iv_rank = iv.get("iv_rank")
-    iv_rv_spread = spread.get("iv_rv_spread")
-    if isinstance(iv_rank, bool) or not isinstance(iv_rank, (int, float)):
-        raise Rejected("IV_RANK_NUMBER_REQUIRED")
-    if isinstance(iv_rv_spread, bool) or not isinstance(iv_rv_spread, (int, float)):
-        raise Rejected("IV_RV_SPREAD_NUMBER_REQUIRED")
+def evaluate_native_strategy_decision(
+    bundle: NativeStrategyDecisionInputBundle,
+) -> dict[str, Any]:
+    """Evaluate an observational native strategy-stage decision."""
+    expected_move, spot = validate_native_strategy_decision_input_bundle(bundle)
+
+    minimum_credit = _require_finite_number(
+        bundle.effective_proposal_configuration.get("minimum_credit"),
+        "MINIMUM_CREDIT",
+    )
+    iv_rank = _require_finite_number(
+        bundle.iv_rank_and_history.get("iv_rank"),
+        "IV_RANK",
+    )
+    iv_rv_spread = _require_finite_number(
+        bundle.iv_rv_spread.get("iv_rv_spread"),
+        "IV_RV_SPREAD",
+    )
 
     expected_move_percent = expected_move / spot
     action = "monitor"
     reasons: list[str] = []
 
-    if float(iv_rank) < 25.0:
+    if iv_rank < 25.0:
         action = "no_trade"
         reasons.append("IV_RANK_BELOW_MONITOR_THRESHOLD")
-    if float(iv_rv_spread) <= 0.0:
+    if iv_rv_spread <= 0.0:
         action = "no_trade"
         reasons.append("IV_RV_SPREAD_NOT_POSITIVE")
     if expected_move_percent > 0.05:
@@ -171,20 +152,28 @@ def evaluate_native_strategy_decision(
         action = "no_trade"
         reasons.append("MINIMUM_CREDIT_NOT_POSITIVE")
 
-    outcome = {
+    logger.info(
+        "Evaluated native iron-condor decision action=%s reasons=%s iv_rank=%.2f \
+            iv_rv_spread=%.4f expected_move_pct=%.4f",
+        action,
+        reasons,
+        iv_rank,
+        iv_rv_spread,
+        expected_move_percent,
+    )
+    return {
         "decision_type": "NATIVE_STRATEGY_DECISION",
         "action": action,
         "reasons": reasons,
         "diagnostics": {
-            "iv_rank": float(iv_rank),
-            "iv_rv_spread": float(iv_rv_spread),
+            "iv_rank": iv_rank,
+            "iv_rv_spread": iv_rv_spread,
             "expected_move_points": expected_move,
             "expected_move_percent": expected_move_percent,
             "minimum_credit": minimum_credit,
         },
         "decision_eligibility_asserted": False,
     }
-    return outcome
 
 
 def native_strategy_decision_fingerprint(
@@ -193,12 +182,4 @@ def native_strategy_decision_fingerprint(
     outcome: dict[str, Any],
 ) -> str:
     """Return the deterministic strategy-stage decision fingerprint."""
-    return _sha(
-        _canonical(
-            [
-                "strategy",
-                inputs,
-                outcome,
-            ]
-        )
-    )
+    return hashlib.sha256(canonical_hash_bytes(["strategy", inputs, outcome], ensure_ascii=False)).hexdigest()

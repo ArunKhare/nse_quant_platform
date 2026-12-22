@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -12,6 +11,7 @@ from typing import Any
 from nse_quant.data_platform.audit import AuditLedger
 from nse_quant.data_platform.bronze import BronzeEvent, BronzeEventStore
 from nse_quant.data_platform.contracts import DatasetContract, Layer, WritePolicy
+from nse_quant.data_platform.json_codec import canonical_hash_bytes
 from nse_quant.data_platform.kite_instrument_http import (
     CAPTURE_VERSION,
     DEFAULT_HTTP_POLICY,
@@ -27,7 +27,7 @@ COMMAND = "ingest.kite_instruments_http@1"
 
 
 def canonical(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return canonical_hash_bytes(value)
 
 
 def fingerprint(value: object) -> str:
@@ -82,8 +82,7 @@ def acquire_instrument_reference(
         [COMMAND, "sha256:" + scope],
     ).fetchone()
     existing = conn.execute(
-        f"SELECT 1 FROM {store.object_name('event_variants')} "
-        "WHERE source=? AND capture_session_id=? LIMIT 1",
+        f"SELECT 1 FROM {store.object_name('event_variants')} WHERE source=? AND capture_session_id=? LIMIT 1",
         [SOURCE, capture_session_id],
     ).fetchone()
     if attempted is not None or existing is not None:
@@ -119,9 +118,7 @@ def acquire_instrument_reference(
         if capture.path != path or len(capture.raw_body) > policy.max_body_bytes + 1:
             raise ValueError("CAPTURE_ADAPTER_CONTRACT_VIOLATION")
         representation = (
-            "http_entity_body_content_coded"
-            if capture.body_complete
-            else "http_entity_body_incomplete_prefix"
+            "http_entity_body_content_coded" if capture.body_complete else "http_entity_body_incomplete_prefix"
         )
         body = BronzeEvent(
             SOURCE,

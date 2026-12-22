@@ -5,11 +5,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
-import json
+import logging
+import os
+import sys
 import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -26,6 +29,7 @@ from nse_quant.data_platform.historical_candle_capture import (
     encode_historical_candle,
     iter_historical_candle_ranges,
 )
+from nse_quant.data_platform.json_codec import dumps_str, loads
 from nse_quant.data_platform.live_native_option_chain_bronze import (
     build_live_native_option_chain_capture_records,
     preserve_live_native_option_chain_snapshots,
@@ -57,6 +61,43 @@ from ..market_data.quack_snapshot_boundary import MarketStateSnapshotPublisher, 
 from ..ops.paper_loop_lock import OperationalProcessLock
 from ..ops.redis_heartbeat import RedisProcessHeartbeatWorker
 from ..persistence.store_factory import open_market_data_store
+
+DEFAULT_STREAM_LOG_PATH = Path("logs/kite-stream.log")
+
+
+def _configure_stream_logging(log_path: Path = DEFAULT_STREAM_LOG_PATH) -> logging.Logger:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    stream_logger = logging.getLogger("nse_quant.kite_stream")
+    stream_logger.setLevel(logging.INFO)
+    stream_logger.propagate = False
+    if not stream_logger.handlers:
+        file_handler = RotatingFileHandler(log_path, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8")
+        file_handler.setFormatter(logging.Formatter("%(message)s"))
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setFormatter(logging.Formatter("%(message)s"))
+        stream_logger.addHandler(file_handler)
+        stream_logger.addHandler(console_handler)
+    return stream_logger
+
+
+def _log_stream_event(
+    log: logging.Logger,
+    event: str,
+    *,
+    level: int = logging.INFO,
+    run_id: str | None = None,
+    **fields: Any,
+) -> None:
+    record: dict[str, Any] = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "level": logging.getLevelName(level),
+        "event": event,
+        "pid": os.getpid(),
+    }
+    if run_id is not None:
+        record["run_id"] = run_id
+    record.update(fields)
+    log.log(level, dumps_str(record, default=str, non_str_keys=True))
 
 
 class _CaptureIntakeSubmitter(Protocol):
@@ -600,6 +641,7 @@ def main() -> int:
         help="Capture provider observations to durable journals/Medallion without the transitional operational DB",
     )
     args = parser.parse_args()
+    log = _configure_stream_logging()
     settings = get_settings()
     candle_poll_seconds = (
         settings.market_data.kite.candle_poll_seconds if args.candle_poll_seconds is None else args.candle_poll_seconds
@@ -1169,10 +1211,18 @@ def main() -> int:
         ws.on_ticks = on_ticks
 
         def on_stream_fault(event_code: str, *args: Any) -> None:
-            if not stream_stopping.is_set() and stream_fault["code"] is None:
-                stream_fault["code"] = event_code
-                stream_fault["occurred_at"] = datetime.now(UTC).isoformat()
+            with lock:
+                if not stream_stopping.is_set() and stream_fault["code"] is None:
+                    stream_fault["code"] = event_code
+                    stream_fault["occurred_at"] = datetime.now(UTC).isoformat()
             connected.clear()
+            _log_stream_event(
+                log,
+                "KITE_STREAM_FAULT",
+                level=logging.WARNING,
+                run_id=run_id,
+                fault_code=event_code,
+            )
             if decision_event_publisher is not None:
                 decision_event_publisher.latch_fault("KITE_STREAM_DISCONNECTED")
 
@@ -1189,9 +1239,19 @@ def main() -> int:
         end = time.monotonic() + args.seconds
         next_publication = 0.0
         next_historical_candle_poll = 0.0
+        last_logged_transport_fault: str | None = None
         while time.monotonic() < end:
-            if decision_event_publisher is not None and decision_event_publisher.fault is not None:
-                print("Decision event channel degraded; durable capture continues:", decision_event_publisher.fault)
+            if decision_event_publisher is not None:
+                current_fault = decision_event_publisher.fault
+                if current_fault is not None and current_fault != last_logged_transport_fault:
+                    _log_stream_event(
+                        log,
+                        "DECISION_EVENT_CHANNEL_DEGRADED",
+                        level=logging.WARNING,
+                        run_id=run_id,
+                        fault=current_fault,
+                    )
+                    last_logged_transport_fault = current_fault
             time.sleep(1)
             heartbeat = _publish_optional_redis_heartbeat(heartbeat, "running")
             with lock:
@@ -1524,7 +1584,7 @@ def main() -> int:
                         published_at=datetime.now(UTC),
                     )
                     if quack_publisher is not None:
-                        published_payload = json.loads(published_path.read_text(encoding="utf-8"))
+                        published_payload = loads(published_path.read_bytes())
                         quack_publisher.publish(
                             published_payload,
                             max_age_seconds=settings.quack.max_age_seconds,
@@ -1622,31 +1682,20 @@ def main() -> int:
                     capture_intake_diagnostic = {
                         **capture_intake_status,
                         "submitted": (
-                            capture_intake_worker.submitted_count
-                            if capture_intake_worker is not None else None
+                            capture_intake_worker.submitted_count if capture_intake_worker is not None else None
                         ),
-                        "durable": (
-                            capture_intake_worker.durable_count
-                            if capture_intake_worker is not None else None
-                        ),
-                        "pending": (
-                            capture_intake_worker.pending_count
-                            if capture_intake_worker is not None else None
-                        ),
+                        "durable": (capture_intake_worker.durable_count if capture_intake_worker is not None else None),
+                        "pending": (capture_intake_worker.pending_count if capture_intake_worker is not None else None),
                         "rejected": (
-                            capture_intake_worker.rejected_count
-                            if capture_intake_worker is not None else None
+                            capture_intake_worker.rejected_count if capture_intake_worker is not None else None
                         ),
                         "last_error": (
                             capture_intake_worker.last_error
-                            if capture_intake_worker is not None else capture_intake_status.get("reason")
+                            if capture_intake_worker is not None
+                            else capture_intake_status.get("reason")
                         ),
-                        "worker_failed": (
-                            capture_intake_worker.failed if capture_intake_worker is not None else None
-                        ),
-                        "worker_closed": (
-                            capture_intake_worker.closed if capture_intake_worker is not None else None
-                        ),
+                        "worker_failed": (capture_intake_worker.failed if capture_intake_worker is not None else None),
+                        "worker_closed": (capture_intake_worker.closed if capture_intake_worker is not None else None),
                         "close_succeeded": intake_clean if capture_intake_worker is not None else None,
                         "close_error": intake_close_error,
                         "audit_job_id": capture_audit_job_id,

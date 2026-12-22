@@ -40,16 +40,28 @@ def dumps_bytes(
     sort_keys: bool = False,
     default: Callable[[Any], Any] | None = None,
     allow_nan: bool = True,
+    indent_2: bool = False,
+    append_newline: bool = False,
+    non_str_keys: bool = False,
 ) -> bytes:
-    """Encode JSON to UTF-8 bytes for IPC, stream and BLOB paths.
+    """Encode JSON to UTF-8 bytes for IPC, stream, log, and BLOB paths.
 
-    Dict keys must be strings, matching the safe default of orjson. Callers that
-    need stdlib key coercion must use canonical_hash_bytes instead.
+    Dict keys must be strings unless non_str_keys=True. Callers that need
+    stdlib key coercion or hash-stable canonical bytes must use
+    canonical_hash_bytes instead.
     """
     if not allow_nan:
         _assert_finite(obj)
-    option = orjson.OPT_SORT_KEYS if sort_keys else 0
-    return orjson.dumps(obj, option=option)
+    option = 0
+    if sort_keys:
+        option |= orjson.OPT_SORT_KEYS
+    if indent_2:
+        option |= orjson.OPT_INDENT_2
+    if append_newline:
+        option |= orjson.OPT_APPEND_NEWLINE
+    if non_str_keys:
+        option |= orjson.OPT_NON_STR_KEYS
+    return orjson.dumps(obj, default=default, option=option)
 
 
 def dumps_str(
@@ -58,9 +70,20 @@ def dumps_str(
     sort_keys: bool = False,
     default: Callable[[Any], Any] | None = None,
     allow_nan: bool = True,
+    indent_2: bool = False,
+    append_newline: bool = False,
+    non_str_keys: bool = False,
 ) -> str:
     """Encode JSON to a UTF-8 string for VARCHAR and text interfaces."""
-    return dumps_bytes(obj, sort_keys=sort_keys, default=default, allow_nan=allow_nan).decode("utf-8")
+    return dumps_bytes(
+        obj,
+        sort_keys=sort_keys,
+        default=default,
+        allow_nan=allow_nan,
+        indent_2=indent_2,
+        append_newline=append_newline,
+        non_str_keys=non_str_keys,
+    ).decode("utf-8")
 
 
 def canonical_hash_bytes(
@@ -68,6 +91,7 @@ def canonical_hash_bytes(
     *,
     sort_keys: bool = True,
     ensure_ascii: bool = True,
+    default: Callable[[Any], Any] | None = None,
 ) -> bytes:
     """Return compact stdlib JSON bytes for SHA-256 lineage compatibility.
 
@@ -81,7 +105,24 @@ def canonical_hash_bytes(
         separators=(",", ":"),
         ensure_ascii=ensure_ascii,
         allow_nan=False,
+        default=default,
     ).encode("utf-8")
+
+
+def canonical_hash_str(
+    obj: Any,
+    *,
+    sort_keys: bool = True,
+    ensure_ascii: bool = True,
+    default: Callable[[Any], Any] | None = None,
+) -> str:
+    """Return compact stdlib JSON text for SHA-256 lineage compatibility."""
+    return canonical_hash_bytes(
+        obj,
+        sort_keys=sort_keys,
+        ensure_ascii=ensure_ascii,
+        default=default,
+    ).decode("utf-8")
 
 
 def dumps_str_legacy(

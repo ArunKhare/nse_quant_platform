@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import os
 import queue
 import re
@@ -22,6 +21,12 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, BinaryIO
+
+from nse_quant.data_platform.json_codec import (
+    canonical_hash_bytes,
+    dumps_bytes,
+    loads,
+)
 
 _HEX64_RE = re.compile(r"^[a-f0-9]{64}\Z")
 _SEGMENT_FILENAME_RE = re.compile(r"^segment-[0-9]{6}\.jsonl\Z")
@@ -38,10 +43,6 @@ def file_hash(path: Path) -> str:
     return checksum.hexdigest()
 
 
-def _json_bytes(value: object) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
 def _write_new_bytes(path: Path, raw: bytes) -> None:
     with path.open("xb") as handle:
         handle.write(raw)
@@ -50,7 +51,11 @@ def _write_new_bytes(path: Path, raw: bytes) -> None:
 
 
 def _new_json(path: Path, value: object) -> None:
-    _write_new_bytes(path, _json_bytes(value))
+    _write_new_bytes(path, canonical_hash_bytes(value))
+
+
+def _new_canonical_json(path: Path, value: object) -> None:
+    _write_new_bytes(path, canonical_hash_bytes(value))
 
 
 def _write_all(handle: BinaryIO, data: bytes) -> None:
@@ -152,7 +157,7 @@ class RawFrameJournal:
         with self._lock:
             if self._closed or self._failed or self._total_records or self._instrument_manifest_sha256 is not None:
                 raise CaptureFailure("Instrument manifest must be pinned once before capture begins")
-            payload = _json_bytes(
+            payload = canonical_hash_bytes(
                 {
                     "manifest_version": 1,
                     "capture_session_id": self.session_id,
@@ -278,27 +283,28 @@ class RawFrameJournal:
                 ) in records:
                     record_id = f"frame-{self._total_records + 1:012d}"
                     payload_hash = hashlib.sha256(payload).hexdigest()
-                    line = (
-                        _json_bytes(
-                            {
-                                "envelope_version": 1,
-                                "source": self.source,
-                                "capture_session_id": self.session_id,
-                                "source_record_id": record_id,
-                                "received_at": received_at.astimezone(UTC).isoformat(),
-                                "payload_base64": base64.b64encode(payload).decode("ascii"),
-                                "payload_sha256": payload_hash,
-                                "payload_format": payload_format,
-                                "origin_kind": self.origin_kind,
-                                "exchange_ts": (
-                                    exchange_ts.astimezone(UTC).isoformat() if exchange_ts is not None else None
-                                ),
-                                "provider_event_id": provider_event_id,
-                                "instrument_ref": instrument_ref,
-                            }
-                        )
-                        + b"\n"
+                    line = dumps_bytes(
+                        {
+                            "envelope_version": 1,
+                            "source": self.source,
+                            "capture_session_id": self.session_id,
+                            "source_record_id": record_id,
+                            "received_at": received_at.astimezone(UTC).isoformat(),
+                            "payload_base64": base64.b64encode(payload).decode("ascii"),
+                            "payload_sha256": payload_hash,
+                            "payload_format": payload_format,
+                            "origin_kind": self.origin_kind,
+                            "exchange_ts": (
+                                exchange_ts.astimezone(UTC).isoformat() if exchange_ts is not None else None
+                            ),
+                            "provider_event_id": provider_event_id,
+                            "instrument_ref": instrument_ref,
+                        },
+                        sort_keys=True,
+                        allow_nan=False,
+                        append_newline=True,
                     )
+
                     line_len = len(line)
                     if self._total_bytes + line_len > self.max_session_bytes:
                         raise CaptureFailure("Session byte budget exhausted")
@@ -506,13 +512,12 @@ class RawFrameJournalWorker:
         received_at: datetime,
         instrument_ref: str | None = None,
     ) -> tuple[bytes, datetime, str, datetime | None, str | None, str | None]:
-        raw = json.dumps(
+        raw = dumps_bytes(
             tick,
             sort_keys=True,
-            separators=(",", ":"),
             allow_nan=False,
             default=cls._json_default,
-        ).encode("utf-8")
+        )
         exchange_ts = tick.get("exchange_timestamp")
         if exchange_ts is not None and (
             not isinstance(exchange_ts, datetime) or exchange_ts.tzinfo is None or exchange_ts.utcoffset() is None
@@ -766,8 +771,8 @@ def verify_sealed_session(
         (session_dir / name).is_symlink() for name in ("session_start.json", "session_final.json")
     ):
         raise CaptureFailure("Symlinked session metadata is not accepted")
-    final = json.loads((session_dir / "session_final.json").read_text(encoding="utf-8"))
-    start = json.loads((session_dir / "session_start.json").read_text(encoding="utf-8"))
+    final = loads((session_dir / "session_final.json").read_bytes())
+    start = loads((session_dir / "session_start.json").read_bytes())
     if final["status"] not in ("CLOSED", "INTERRUPTED") or final["journal_version"] != 1:
         raise CaptureFailure("Only cleanly closed or interrupted version-1 sessions can be drained")
     if final["capture_session_id"] != start["capture_session_id"]:
@@ -793,7 +798,7 @@ def verify_sealed_session(
         manifest_bytes = manifest_path.read_bytes()
         if hashlib.sha256(manifest_bytes).hexdigest() != manifest_hash:
             raise CaptureFailure("Instrument subscription manifest hash mismatch")
-        manifest_document = json.loads(manifest_bytes)
+        manifest_document = loads(manifest_bytes)
         if not isinstance(manifest_document, dict):
             raise CaptureFailure("Instrument subscription manifest document invalid")
         instruments = manifest_document.get("instruments")
@@ -870,7 +875,7 @@ def verify_sealed_session(
         seal_path = session_dir / seal_name
         if seal_path.is_symlink():
             raise CaptureFailure("Symlinked seal is not accepted")
-        seal = json.loads(seal_path.read_text(encoding="utf-8"))
+        seal = loads(seal_path.read_bytes())
         if seal["capture_session_id"] != session_id:
             raise CaptureFailure("Seal belongs to another capture session")
         filename = seal["file"]
@@ -909,7 +914,7 @@ def verify_sealed_session(
         else:
             observed_records = 0
             for line in segment_bytes.splitlines(keepends=True):
-                envelope = json.loads(line)
+                envelope = loads(line)
                 observed_records += 1
                 wanted_record = f"frame-{total + observed_records:012d}"
                 if (
@@ -922,7 +927,7 @@ def verify_sealed_session(
                 payload = base64.b64decode(envelope["payload_base64"], validate=True)
                 if instrument_manifest is not None and envelope.get("payload_format") == "kite_decoded_tick_json@1":
                     try:
-                        decoded_tick = json.loads(payload)
+                        decoded_tick = loads(payload)
                     except (TypeError, ValueError) as exc:
                         raise CaptureFailure("Manifest-bound decoded tick payload invalid") from exc
                     token = decoded_tick.get("instrument_token") if isinstance(decoded_tick, dict) else None
@@ -961,7 +966,7 @@ def verify_sealed_session(
             if ack_path.is_symlink() or ack_path.name != f"ack-{sequence:012d}.json":
                 raise CaptureFailure("Missing, reordered or symlinked acknowledgement")
             cached_bytes = ack_bytes_cache.get(ack_path)
-            ack = json.loads(cached_bytes if cached_bytes is not None else ack_path.read_bytes())
+            ack = loads(cached_bytes if cached_bytes is not None else ack_path.read_bytes())
             record_count = ack.get("record_count")
             hashes = ack.get("payload_sha256")
             ack_segments = ack.get("segments")

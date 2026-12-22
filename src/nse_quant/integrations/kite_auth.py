@@ -5,6 +5,7 @@ import base64
 import binascii
 import json
 import logging
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import cast
@@ -86,9 +87,7 @@ def normalize_totp_secret(raw):
     try:
         decoded = base64.b32decode(secret + "=" * ((8 - len(secret) % 8) % 8))
     except (binascii.Error, ValueError) as exc:
-        raise AuthError(
-            "KITE_TOTP_SECRET is not valid Base32; use the setup seed, not an OTP or URI"
-        ) from exc
+        raise AuthError("KITE_TOTP_SECRET is not valid Base32; use the setup seed, not an OTP or URI") from exc
     if not decoded:
         raise AuthError("KITE_TOTP_SECRET is empty")
     return secret
@@ -118,14 +117,10 @@ def follow_authorization_redirects(session, login_url, timeout_seconds: int):
             or parsed.username
             or parsed.password
         ):
-            raise AuthError(
-                "Authorization left Kite without a request_token; check app redirect settings"
-            )
+            raise AuthError("Authorization left Kite without a request_token; check app redirect settings")
         response = session.get(current_url, allow_redirects=False, timeout=timeout_seconds)
         response.raise_for_status()
-        logger.info(
-            "Authorization hop %d: HTTP %d, path=%s", hop + 1, response.status_code, parsed.path
-        )
+        logger.info("Authorization hop %d: HTTP %d, path=%s", hop + 1, response.status_code, parsed.path)
         location = response.headers.get("Location")
         if response.status_code in (301, 302, 303, 307, 308) and location:
             current_url = urljoin(current_url, location)
@@ -209,9 +204,7 @@ def manual_request_token(kite, settings: Settings | None = None):
             if parsed_target.port:
                 port = parsed_target.port
     except Exception as e:  # noqa:BLE001
-        logger.warning(
-            "Could not parse custom settings port configuration (%s). Using port 8000.", e
-        )
+        logger.warning("Could not parse custom settings port configuration (%s). Using port 8000.", e)
 
     url = kite.login_url()
 
@@ -224,8 +217,11 @@ def manual_request_token(kite, settings: Settings | None = None):
     webbrowser.open(url)
 
     # Bound the callback wait; authentication must fail closed on timeout.
+    deadline = time.monotonic() + settings.market_data.kite.authentication_timeout_seconds
     try:
-        httpd.handle_request()
+        while httpd.captured_token is None and time.monotonic() < deadline:
+            httpd.timeout = max(0.1, deadline - time.monotonic())
+            httpd.handle_request()
         token = httpd.captured_token
     finally:
         httpd.server_close()
@@ -253,11 +249,7 @@ def get_authenticated_kite(mode=None, settings: Settings | None = None):
     mode = mode or secrets.kite_auth_mode
     if mode not in {"manual", "headless"}:
         raise AuthError("KITE_AUTH_MODE must be manual or headless")
-    request_token = (
-        manual_request_token(kite, settings)
-        if mode == "manual"
-        else headless_request_token(kite, settings)
-    )
+    request_token = manual_request_token(kite, settings) if mode == "manual" else headless_request_token(kite, settings)
     payload = kite.generate_session(request_token, api_secret=secrets.kite_api_secret)
     token = payload.get("access_token")
     if not token:
