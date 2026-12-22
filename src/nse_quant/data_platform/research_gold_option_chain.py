@@ -23,10 +23,16 @@ MAX_ARTIFACT_BYTES = 64 * 1024 * 1024
 BUILD_COMMAND = "publish.research_option_chain_gold@1"
 _SOURCE_REVISION_KEYS = frozenset(
     {
-        "revision_id", "bronze_snapshot_id", "bronze_capture_event_id",
-        "bronze_envelope_hash", "bronze_recording_fingerprint",
-        "bronze_source_label", "silver_context_sha256", "observation_count",
-        "quarantined_count", "recorded_at",
+        "revision_id",
+        "bronze_snapshot_id",
+        "bronze_capture_event_id",
+        "bronze_envelope_hash",
+        "bronze_recording_fingerprint",
+        "bronze_source_label",
+        "silver_context_sha256",
+        "observation_count",
+        "quarantined_count",
+        "recorded_at",
     }
 )
 _ARTIFACT_KEYS = frozenset(
@@ -98,11 +104,7 @@ def _sha(raw: bytes) -> str:
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _aware(value: object) -> datetime:
@@ -131,9 +133,7 @@ def _catalog_name(conn: duckdb.DuckDBPyConnection) -> str:
     return catalog
 
 
-def _qualified_table(
-    conn: duckdb.DuckDBPyConnection, schema: str, table: str
-) -> str:
+def _qualified_table(conn: duckdb.DuckDBPyConnection, schema: str, table: str) -> str:
     """Return an unambiguous catalog.schema.table identifier."""
     catalog = _catalog_name(conn)
     for identifier in (schema, table):
@@ -154,8 +154,7 @@ def _iso(value: object) -> str:
 
 def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
     rows = conn.execute(
-        "SELECT path, readonly FROM duckdb_databases() "
-        "WHERE database_name=current_database()"
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     if len(rows) != 1 or not rows[0][0]:
         raise ResearchGoldRejected("FILE_BACKED_SILVER_REQUIRED")
@@ -165,8 +164,7 @@ def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
 
 def _readonly_gold(conn: duckdb.DuckDBPyConnection) -> None:
     rows = conn.execute(
-        "SELECT path, readonly FROM duckdb_databases() "
-        "WHERE database_name=current_database()"
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
     if len(rows) != 1 or not rows[0][0]:
         raise ResearchGoldRejected("FILE_BACKED_GOLD_REQUIRED")
@@ -181,12 +179,7 @@ def _same_store(left: duckdb.DuckDBPyConnection, right: duckdb.DuckDBPyConnectio
     right_rows = right.execute(
         "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
     ).fetchall()
-    if (
-        len(left_rows) != 1
-        or len(right_rows) != 1
-        or not left_rows[0][0]
-        or not right_rows[0][0]
-    ):
+    if len(left_rows) != 1 or len(right_rows) != 1 or not left_rows[0][0] or not right_rows[0][0]:
         raise ResearchGoldRejected("FILE_BACKED_SILVER_AND_GOLD_REQUIRED")
     left_path = Path(str(left_rows[0][0])).resolve()
     right_path = Path(str(right_rows[0][0])).resolve()
@@ -203,9 +196,7 @@ def initialize_research_gold(gold: duckdb.DuckDBPyConnection) -> None:
     AuditLedger(gold).initialize()
     catalog = _catalog_name(gold)
     gold.execute(f'CREATE SCHEMA IF NOT EXISTS "{catalog}"."gold"')
-    artifact_table = _qualified_table(
-        gold, "gold", "research_option_chain_artifacts"
-    )
+    artifact_table = _qualified_table(gold, "gold", "research_option_chain_artifacts")
     gold.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {artifact_table} (
@@ -234,6 +225,8 @@ def _build_payload(
     if end_date < start_date:
         raise ResearchGoldRejected("DATE_RANGE_INVALID")
 
+    obs_table = _qualified_table(silver, "silver", "option_stream_observations")
+    rev_table = _qualified_table(silver, "silver", "option_stream_revisions")
     if source_revision_ids is not None:
         if (
             not isinstance(source_revision_ids, list)
@@ -247,7 +240,7 @@ def _build_payload(
     else:
         revision_filter = (
             "revision_id IN (SELECT DISTINCT revision_id "
-            "FROM silver.silver.option_stream_observations WHERE underlying = ? "
+            f"FROM {obs_table} WHERE underlying = ? "
             "AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?)"
         )
         revision_parameters = [underlying, start_date, end_date]
@@ -257,15 +250,13 @@ def _build_payload(
                bronze_envelope_hash, bronze_recording_fingerprint,
                bronze_source_label, context_sha256, observation_count,
                quarantined_count, recorded_at
-        FROM silver.silver.option_stream_revisions
+        FROM {rev_table}
         WHERE bronze_source_label IS NOT NULL AND {revision_filter}
         ORDER BY revision_id
         """,
         revision_parameters,
     ).fetchall()
-    if source_revision_ids is not None and {
-        str(row[0]) for row in revision_rows
-    } != set(source_revision_ids):
+    if source_revision_ids is not None and {str(row[0]) for row in revision_rows} != set(source_revision_ids):
         raise ResearchGoldRejected("PINNED_SILVER_REVISION_UNAVAILABLE")
     if not revision_rows:
         raise ResearchGoldRejected("SILVER_OBSERVATIONS_NOT_AVAILABLE")
@@ -280,11 +271,7 @@ def _build_payload(
         revision_id = str(row[0])
         pins = [str(value) for value in row[1:5]]
         source_label = row[5]
-        if (
-            not all(_pin(value) for value in pins)
-            or not isinstance(source_label, str)
-            or not source_label.strip()
-        ):
+        if not all(_pin(value) for value in pins) or not isinstance(source_label, str) or not source_label.strip():
             raise ResearchGoldRejected("SILVER_BRONZE_LINEAGE_INVALID")
         if not _pin(row[6]):
             raise ResearchGoldRejected("SILVER_CONTEXT_HASH_INVALID")
@@ -320,18 +307,13 @@ def _build_payload(
                sum(CASE WHEN underlying = ?
                    AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
                    THEN 1 ELSE 0 END)
-        FROM silver.silver.option_stream_observations
+        FROM {obs_table}
         WHERE revision_id IN ({placeholders})
         GROUP BY revision_id
         """,
         [underlying, start_date, end_date, *revision_ids],
     ).fetchall()
-    observed_quality = {
-        str(row[0]): (
-            int(row[1]), int(row[2]), int(row[3]), int(row[4])
-        )
-        for row in quality_rows
-    }
+    observed_quality = {str(row[0]): (int(row[1]), int(row[2]), int(row[3]), int(row[4])) for row in quality_rows}
     if set(observed_quality) != set(revision_ids) or any(
         observed_quality[item["revision_id"]]
         != (
@@ -346,7 +328,7 @@ def _build_payload(
     latest_source_row_time = silver.execute(
         f"""
         SELECT max(recorded_at)
-        FROM silver.silver.option_stream_observations
+        FROM {obs_table}
         WHERE revision_id IN ({placeholders})
           AND underlying = ?
           AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
@@ -364,7 +346,7 @@ def _build_payload(
     rows = silver.execute(
         f"""
         SELECT {columns}
-        FROM silver.silver.option_stream_observations
+        FROM {obs_table}
         WHERE revision_id IN ({placeholders})
           AND underlying = ?
           AND CAST(ts AT TIME ZONE 'UTC' AS DATE) BETWEEN ? AND ?
@@ -396,8 +378,7 @@ def _build_payload(
             record["bronze_snapshot_id"] != source_revision["bronze_snapshot_id"]
             or record["bronze_capture_event_id"] != source_revision["bronze_capture_event_id"]
             or record["bronze_envelope_hash"] != source_revision["bronze_envelope_hash"]
-            or record["bronze_recording_fingerprint"]
-            != source_revision["bronze_recording_fingerprint"]
+            or record["bronze_recording_fingerprint"] != source_revision["bronze_recording_fingerprint"]
             or record["bronze_source_label"] != source_revision["bronze_source_label"]
         ):
             raise ResearchGoldRejected("OBSERVATION_LINEAGE_MANIFEST_MISMATCH")
@@ -432,9 +413,7 @@ def _build_payload(
             "source_revisions": manifest,
             "quality": {
                 "valid_observation_count": len(observations),
-                "quarantined_observation_count": sum(
-                    int(item["quarantined_count"]) for item in manifest
-                ),
+                "quarantined_observation_count": sum(int(item["quarantined_count"]) for item in manifest),
                 "quarantined_rows_included": False,
                 "imputation_performed": False,
             },
@@ -523,9 +502,7 @@ def build_research_gold_option_chain(
         raise ResearchGoldRejected("RESEARCH_GOLD_ACTOR_REQUIRED")
     if not isinstance(code_revision, str) or re.fullmatch(r"[a-f0-9]{40}", code_revision) is None:
         raise ResearchGoldRejected("RESEARCH_GOLD_CODE_REVISION_REQUIRED")
-    artifact_table = _qualified_table(
-        gold, "gold", "research_option_chain_artifacts"
-    )
+    artifact_table = _qualified_table(gold, "gold", "research_option_chain_artifacts")
     existing = gold.execute(
         f"""
         SELECT artifact_sha256, payload, available_at, recorded_at, job_id
@@ -543,8 +520,11 @@ def build_research_gold_option_chain(
         ):
             raise ResearchGoldRejected("RESEARCH_GOLD_IMMUTABLE_CONFLICT")
         _verify_publication_audit(
-            gold, job_id=str(existing[0][4]), artifact_id=artifact_id,
-            digest=digest, recorded_at=existing[0][3],
+            gold,
+            job_id=str(existing[0][4]),
+            artifact_id=artifact_id,
+            digest=digest,
+            recorded_at=existing[0][3],
         )
         return {
             "status": "EXACT_RETRY",
@@ -599,7 +579,10 @@ def build_research_gold_option_chain(
             raise
         ledger.transition(job_id, JobState.PUBLISHED)
     _verify_publication_audit(
-        gold, job_id=job_id, artifact_id=artifact_id, digest=digest,
+        gold,
+        job_id=job_id,
+        artifact_id=artifact_id,
+        digest=digest,
         recorded_at=recorded_at,
     )
     return {
@@ -624,9 +607,7 @@ def retrieve_research_gold_option_chain(
         raise ResearchGoldRejected("EXACT_RESEARCH_ARTIFACT_PINS_REQUIRED")
     if as_of.tzinfo is None or as_of.utcoffset() is None:
         raise ResearchGoldRejected("AWARE_DECISION_TIME_REQUIRED")
-    artifact_table = _qualified_table(
-        gold, "gold", "research_option_chain_artifacts"
-    )
+    artifact_table = _qualified_table(gold, "gold", "research_option_chain_artifacts")
     rows = gold.execute(
         f"""
         SELECT artifact_sha256, payload, available_at, recorded_at, job_id
@@ -644,7 +625,10 @@ def retrieve_research_gold_option_chain(
     if available_at > as_of:
         raise ResearchGoldRejected("RESEARCH_GOLD_NOT_AVAILABLE_AS_OF")
     _verify_publication_audit(
-        gold, job_id=str(job_id), artifact_id=artifact_id, digest=digest,
+        gold,
+        job_id=str(job_id),
+        artifact_id=artifact_id,
+        digest=digest,
         recorded_at=recorded_at,
     )
     try:
@@ -666,8 +650,7 @@ def retrieve_research_gold_option_chain(
         or not isinstance(document.get("observations"), list)
         or not isinstance(document.get("source_revisions"), list)
         or not all(isinstance(item, dict) for item in document["source_revisions"])
-        or [item.get("revision_id") for item in document["source_revisions"]]
-        != document["silver_revision_ids"]
+        or [item.get("revision_id") for item in document["source_revisions"]] != document["silver_revision_ids"]
         or _sha(
             _canonical(
                 {
@@ -678,7 +661,8 @@ def retrieve_research_gold_option_chain(
                     "silver_revision_ids": document["silver_revision_ids"],
                 }
             )
-        ) != artifact_id
+        )
+        != artifact_id
     ):
         raise ResearchGoldRejected("RESEARCH_GOLD_ARTIFACT_SCHEMA_INVALID")
     try:
@@ -690,9 +674,12 @@ def retrieve_research_gold_option_chain(
         raise ResearchGoldRejected("RESEARCH_GOLD_DATE_RANGE_INVALID")
     if (
         not document["observations"]
-        or set(document["quality"]) != {
-            "valid_observation_count", "quarantined_observation_count",
-            "quarantined_rows_included", "imputation_performed",
+        or set(document["quality"])
+        != {
+            "valid_observation_count",
+            "quarantined_observation_count",
+            "quarantined_rows_included",
+            "imputation_performed",
         }
         or type(document["quality"]["valid_observation_count"]) is not int
         or document["quality"]["valid_observation_count"] != len(document["observations"])
@@ -745,17 +732,13 @@ def retrieve_research_gold_option_chain(
             or observation["bronze_snapshot_id"] != source["bronze_snapshot_id"]
             or observation["bronze_capture_event_id"] != source["bronze_capture_event_id"]
             or observation["bronze_envelope_hash"] != source["bronze_envelope_hash"]
-            or observation["bronze_recording_fingerprint"]
-            != source["bronze_recording_fingerprint"]
+            or observation["bronze_recording_fingerprint"] != source["bronze_recording_fingerprint"]
             or observation["bronze_source_label"] != source["bronze_source_label"]
         ):
             raise ResearchGoldRejected("RESEARCH_GOLD_OBSERVATION_LINEAGE_MISMATCH")
         _aware(observation["ts"])
         availability_times.append(_aware(observation["recorded_at"]))
-        if (
-            not isinstance(observation["option_type"], str)
-            or observation["option_type"] not in {"CE", "PE"}
-        ):
+        if not isinstance(observation["option_type"], str) or observation["option_type"] not in {"CE", "PE"}:
             raise ResearchGoldRejected("RESEARCH_GOLD_OPTION_TYPE_INVALID")
         if observation["expiry"] is not None:
             try:

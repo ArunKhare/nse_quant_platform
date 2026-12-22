@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import os
-import tempfile
+import time as time_mod
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,13 @@ from nse_quant.core.constants import IST
 from nse_quant.core.settings import Settings, get_settings
 from nse_quant.data_platform import json_codec
 from nse_quant.market_data.candle_resampler import CANDLE_RESAMPLER_VERSION
-from nse_quant.market_data.market_state_publication import atomic_write_json
+from nse_quant.market_data.market_state_publication import (
+    atomic_write_json,
+    atomic_write_json_bytes,
+    utc_timestamp,
+)
+
+logger = logging.getLogger(__name__)
 
 MARKET_STATE_HISTORY_SCHEMA_VERSION = "market_state_history_v1"
 _OPTION_HISTORY_SNAPSHOT_LIMIT = 252
@@ -43,15 +50,7 @@ class MarketStateHistoryError(ValueError):
 
 
 def _utc_timestamp(value: Any, field: str) -> datetime:
-    if not isinstance(value, str):
-        raise MarketStateHistoryError(f"invalid_timestamp:{field}")
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise MarketStateHistoryError(f"invalid_timestamp:{field}") from exc
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise MarketStateHistoryError(f"timezone_required:{field}")
-    return parsed.astimezone(UTC)
+    return utc_timestamp(value, field, error_type=MarketStateHistoryError)
 
 
 def _relative_path(resolved_root: Path, path: Path) -> str:
@@ -77,13 +76,30 @@ def _safe_sql_path(path: Path) -> str:
     return str(path.resolve()).replace("\\", "/").replace("'", "''")
 
 
+def _atomic_replace(source: Path, target: Path, *, retries: int = 3) -> None:
+    for attempt in range(retries):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == retries - 1:
+                raise
+            logger.warning(
+                "Transient PermissionError replacing %s (attempt %d/%d); retrying",
+                target,
+                attempt + 1,
+                retries,
+            )
+            time_mod.sleep(0.05 * (attempt + 1))
+
+
 def _load_previous_manifest(root: Path, *, resolved_root: Path) -> dict[str, Any] | None:
     pointer_path = _resolve_manifest_path(root, "history/latest.json", resolved_root=resolved_root)
     if not pointer_path.exists():
         return None
     try:
         pointer = json_codec.loads(pointer_path.read_bytes())
-    except (OSError, json_codec.JSONDecodeError) as exc:
+    except (OSError, ValueError, json_codec.JSONDecodeError) as exc:
         raise MarketStateHistoryError("previous_history_pointer_invalid") from exc
     if not isinstance(pointer, dict):
         raise MarketStateHistoryError("previous_history_pointer_invalid")
@@ -102,7 +118,7 @@ def _load_previous_manifest(root: Path, *, resolved_root: Path) -> dict[str, Any
         raise MarketStateHistoryError("previous_history_manifest_hash_mismatch")
     try:
         manifest = json_codec.loads(manifest_bytes)
-    except json_codec.JSONDecodeError as exc:
+    except (ValueError, json_codec.JSONDecodeError) as exc:
         raise MarketStateHistoryError("previous_history_manifest_invalid") from exc
     if (
         not isinstance(manifest, dict)
@@ -143,15 +159,17 @@ def _publish_dataset(
 
         if partition_expression is None:
             agg_rows = conn.execute(
-                f"SELECT 'all', COUNT(*), {min_expr}, {max_expr}, BIT_XOR(HASH(TO_JSON(t))) FROM {temp_table} AS t"
+                f"SELECT 'all', COUNT(*), {min_expr}, {max_expr}, BIT_XOR(rh), SUM(rh) "
+                f"FROM (SELECT *, HASH(TO_JSON(t)) AS rh FROM {temp_table} AS t)"
             ).fetchall()
         else:
             agg_rows = conn.execute(
-                f"SELECT {partition_expression}, COUNT(*), {min_expr}, {max_expr}, BIT_XOR(HASH(TO_JSON(t))) "
-                f"FROM {temp_table} AS t GROUP BY 1 ORDER BY 1"
+                f"SELECT pkey, COUNT(*), {min_expr}, {max_expr}, BIT_XOR(rh), SUM(rh) "
+                f"FROM (SELECT *, {partition_expression} AS pkey, HASH(TO_JSON(t)) AS rh FROM {temp_table} AS t) "
+                "GROUP BY pkey ORDER BY pkey NULLS LAST"
             ).fetchall()
             if not agg_rows:
-                agg_rows = [("empty", 0, None, None, 0)]
+                agg_rows = [("empty", 0, None, None, 0, 0)]
 
         previous_files = {
             str(item.get("partition_key")): item for item in (previous or {}).get("files", []) if isinstance(item, dict)
@@ -159,11 +177,14 @@ def _publish_dataset(
         files: list[dict[str, Any]] = []
         artifact_dir = root / "history" / "artifacts" / dataset_name
         artifact_dir_created = False
+        reused_count = 0
+        written_count = 0
 
-        for raw_key, raw_count, min_value, max_value, raw_xor in agg_rows:
-            partition_key = str(raw_key)
+        for raw_key, raw_count, min_value, max_value, raw_xor, raw_sum in agg_rows:
+            partition_key = "null" if raw_key is None else str(raw_key)
             row_count = int(raw_count or 0)
-            fingerprint = f"{row_count}-{int(raw_xor or 0)}-{schema_digest[:12]}"
+            mix = hashlib.sha256(f"{int(raw_xor or 0)}:{int(raw_sum or 0)}".encode("ascii")).hexdigest()[:16]
+            fingerprint = f"{row_count}-{mix}-{schema_digest[:12]}"
 
             prior_file = previous_files.get(partition_key)
             if (
@@ -178,52 +199,58 @@ def _publish_dataset(
                     and _sha256(prior_path) == prior_file.get("sha256")
                 ):
                     files.append(dict(prior_file))
+                    reused_count += 1
                     continue
 
-            where = (
-                "TRUE"
-                if partition_expression is None or partition_key == "empty"
-                else f"{partition_expression} = '{partition_key}'"
-            )
-            safe_partition = partition_key.replace(":", "-").replace("/", "-")
+            if partition_expression is None or partition_key == "empty":
+                where = "TRUE"
+            elif raw_key is None:
+                where = f"{partition_expression} IS NULL"
+            else:
+                escaped_key = partition_key.replace("'", "''")
+                where = f"{partition_expression} = '{escaped_key}'"
+
+            safe_partition = partition_key.replace(":", "-").replace("/", "-").replace("'", "_")
             if not artifact_dir_created:
                 artifact_dir.mkdir(parents=True, exist_ok=True)
                 artifact_dir_created = True
             artifact_path = artifact_dir / f"{safe_partition}-{fingerprint}.parquet"
-            descriptor, temporary_name = tempfile.mkstemp(
-                prefix=f".{safe_partition}.",
-                suffix=".tmp.parquet",
-                dir=artifact_dir,
-            )
-            os.close(descriptor)
-            temporary_path = Path(temporary_name)
-            temporary_path.unlink(missing_ok=True)
+            temporary_path = artifact_dir / f".{safe_partition}.{uuid4().hex}.tmp.parquet"
             try:
                 conn.execute(
                     f"COPY (SELECT * FROM {temp_table} WHERE {where}) "
                     f"TO '{_safe_sql_path(temporary_path)}' "
                     "(FORMAT PARQUET, COMPRESSION ZSTD)"
                 )
-                os.replace(temporary_path, artifact_path)
+                _atomic_replace(temporary_path, artifact_path)
             finally:
                 temporary_path.unlink(missing_ok=True)
 
-            file_metadata = {
-                "partition_key": partition_key,
-                "fingerprint": fingerprint,
-                "path": _relative_path(resolved_root, artifact_path),
-                "sha256": _sha256(artifact_path),
-                "size_bytes": artifact_path.stat().st_size,
-                "row_count": row_count,
-                "min_value": min_value.isoformat() if hasattr(min_value, "isoformat") else min_value,
-                "max_value": max_value.isoformat() if hasattr(max_value, "isoformat") else max_value,
-                "schema_sha256": schema_digest,
-            }
-            files.append(file_metadata)
+            files.append(
+                {
+                    "partition_key": partition_key,
+                    "fingerprint": fingerprint,
+                    "path": _relative_path(resolved_root, artifact_path),
+                    "sha256": _sha256(artifact_path),
+                    "size_bytes": artifact_path.stat().st_size,
+                    "row_count": row_count,
+                    "min_value": min_value.isoformat() if hasattr(min_value, "isoformat") else min_value,
+                    "max_value": max_value.isoformat() if hasattr(max_value, "isoformat") else max_value,
+                    "schema_sha256": schema_digest,
+                }
+            )
+            written_count += 1
 
         row_count = sum(int(item["row_count"]) for item in files)
         min_values = [item["min_value"] for item in files if item.get("min_value") is not None]
         max_values = [item["max_value"] for item in files if item.get("max_value") is not None]
+        logger.debug(
+            "Prepared history dataset=%s rows=%d reused_partitions=%d written_partitions=%d",
+            dataset_name,
+            row_count,
+            reused_count,
+            written_count,
+        )
         return {
             "schema_version": f"{dataset_name}_v1",
             "complete": True,
@@ -250,6 +277,7 @@ def publish_market_state_history(
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Publish bounded Parquet history, then atomically advance its manifest pointer."""
+    started = time_mod.perf_counter()
     if source_ts.tzinfo is None or source_ts.utcoffset() is None:
         raise ValueError("market_state_history_source_ts_must_be_timezone_aware")
     source_ts = source_ts.astimezone(UTC)
@@ -405,7 +433,7 @@ def publish_market_state_history(
                 FROM (
                     SELECT ts, underlying, expiry, iv, spot, source,
                            ROW_NUMBER() OVER (
-                               PARTITION BY expiry, CAST(ts AS DATE), source
+                               PARTITION BY expiry, CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE), source
                                ORDER BY ts DESC
                            ) AS observation_rank
                     FROM underlying_iv_observations
@@ -419,7 +447,7 @@ def publish_market_state_history(
                 FROM (
                     SELECT ts, underlying, expiry, iv, spot, source,
                            ROW_NUMBER() OVER (
-                               PARTITION BY expiry, CAST(ts AS DATE)
+                               PARTITION BY expiry, CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE)
                                ORDER BY ts DESC
                            ) AS observation_rank
                     FROM underlying_iv_observations
@@ -494,10 +522,11 @@ def publish_market_state_history(
             FROM market_regimes
             WHERE symbol IN ({index_placeholders})
               AND ts <= ?
+              AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) < ?
               AND regime_vocabulary = 'legacy_daily_v0'
             QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY ts DESC) = 1
             """,
-            [*index_symbols, source_ts],
+            [*index_symbols, source_ts, daily_cutoff],
             None,
             "ts",
             "ts",
@@ -538,14 +567,10 @@ def publish_market_state_history(
                 "source_start_inclusive": source_start.isoformat(),
                 "source_ts_inclusive": source_ts.isoformat(),
             }
-        elif name == "spot_candles_day":
+        elif name in {"spot_candles_day", "daily_rv_observations", "market_regimes"}:
             dataset["cutoff"] = {"trade_date_exclusive": daily_cutoff.isoformat()}
-        elif name == "option_stream_prior" or name == "feature_snapshots_prior":
+        elif name in {"option_stream_prior", "feature_snapshots_prior"}:
             dataset["cutoff"] = {"source_ts_exclusive": source_ts.isoformat()}
-        elif name == "daily_rv_observations":
-            dataset["cutoff"] = {"trading_date_exclusive": daily_cutoff.isoformat()}
-        elif name == "market_regimes":
-            dataset["cutoff"] = {"trade_date_exclusive": daily_cutoff.isoformat()}
         elif name == "regime_policies":
             dataset["cutoff"] = {"created_at_inclusive": source_ts.isoformat()}
         else:
@@ -557,8 +582,8 @@ def publish_market_state_history(
         SELECT
             COUNT(DISTINCT ts),
             COUNT(DISTINCT ts) FILTER (WHERE ts < ?),
-            COUNT(DISTINCT CAST(ts AS DATE)),
-            COUNT(DISTINCT CAST(ts AS DATE)) FILTER (WHERE ts < ?)
+            COUNT(DISTINCT CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE)),
+            COUNT(DISTINCT CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE)) FILTER (WHERE ts < ?)
         FROM option_stream
         WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
         """,
@@ -572,12 +597,12 @@ def publish_market_state_history(
     aligned_stats = store.conn.execute(
         """
         SELECT
-            COUNT(DISTINCT CAST(iv.ts AS DATE)),
-            COUNT(DISTINCT CAST(iv.ts AS DATE)) FILTER (WHERE iv.ts < ?)
+            COUNT(DISTINCT CAST(iv.ts AT TIME ZONE 'Asia/Kolkata' AS DATE)),
+            COUNT(DISTINCT CAST(iv.ts AT TIME ZONE 'Asia/Kolkata' AS DATE)) FILTER (WHERE iv.ts < ?)
         FROM underlying_iv_observations AS iv
         INNER JOIN daily_rv_observations AS rv
             ON rv.symbol = ?
-           AND rv.trading_date = CAST(iv.ts AS DATE)
+           AND rv.trading_date = CAST(iv.ts AT TIME ZONE 'Asia/Kolkata' AS DATE)
         WHERE iv.underlying = ?
           AND iv.ts <= ?
           AND rv.trading_date < ?
@@ -635,7 +660,7 @@ def publish_market_state_history(
             "daily_price_action_history_limit": _DAILY_PRICE_ACTION_LIMIT,
             "option_iv_history_limit": settings.analytics.iv_history_limit,
             "option_iv_availability_minimum": _OPTION_HISTORY_SNAPSHOT_LIMIT,
-            "underlying_iv_history_limit_per_expiry": (settings.evidence.plugins.institutional_regime.iv_history_limit),
+            "underlying_iv_history_limit_per_expiry": settings.evidence.plugins.institutional_regime.iv_history_limit,
             "underlying_iv_rows_per_expiry_including_current": (
                 settings.evidence.plugins.institutional_regime.iv_history_limit + 1
             ),
@@ -655,7 +680,7 @@ def publish_market_state_history(
                 "har_source_rows_available": har_source_rows_available,
                 "published_rows": datasets["spot_candles_1m"]["row_count"],
                 "har_row_limit": _HAR_RV_SOURCE_LIMIT,
-                "plugin_recent_row_limit": (settings.evidence.plugins.multi_timeframe.history_limit),
+                "plugin_recent_row_limit": settings.evidence.plugins.multi_timeframe.history_limit,
                 "har_truncated": har_source_rows_available > _HAR_RV_SOURCE_LIMIT,
                 "first_published_bar": datasets["spot_candles_1m"]["coverage_start"],
                 "last_published_bar": datasets["spot_candles_1m"]["coverage_end"],
@@ -681,13 +706,13 @@ def publish_market_state_history(
             },
             "underlying_iv_history": {
                 "published_rows": datasets["underlying_iv_observations"]["row_count"],
-                "prior_observations_per_expiry": (settings.evidence.plugins.institutional_regime.iv_history_limit),
+                "prior_observations_per_expiry": settings.evidence.plugins.institutional_regime.iv_history_limit,
                 "current_observation_included": True,
             },
             "iv_rv_alignment": {
                 "observations": aligned_iv_rv_count,
                 "minimum_required": settings.analytics.min_iv_history_observations,
-                "sufficient": (aligned_iv_rv_count >= settings.analytics.min_iv_history_observations),
+                "sufficient": aligned_iv_rv_count >= settings.analytics.min_iv_history_observations,
             },
             "daily_rv": {
                 "published_observations": datasets["daily_rv_observations"]["row_count"],
@@ -723,8 +748,8 @@ def publish_market_state_history(
     manifests_dir = root / "history" / "manifests"
     manifests_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifests_dir / f"{manifest_id}.json"
-    atomic_write_json(manifest_path, manifest)
-    manifest_sha256 = _sha256(manifest_path)
+    manifest_bytes = atomic_write_json_bytes(manifest_path, manifest)
+    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
     pointer = {
         "schema_version": MARKET_STATE_HISTORY_SCHEMA_VERSION,
         "manifest_id": manifest_id,
@@ -735,6 +760,13 @@ def publish_market_state_history(
         "complete": True,
     }
     atomic_write_json(root / "history" / "latest.json", pointer)
+    logger.info(
+        "Published market-state history manifest_id=%s symbol=%s source_ts=%s elapsed_ms=%.2f",
+        manifest_id,
+        symbol,
+        source_ts.isoformat(),
+        (time_mod.perf_counter() - started) * 1000.0,
+    )
     return {
         "schema_version": MARKET_STATE_HISTORY_SCHEMA_VERSION,
         "manifest_id": manifest_id,
@@ -762,6 +794,7 @@ def read_market_state_history_manifest(
         raise MarketStateHistoryError("unsupported_history_reference_schema")
     if reference.get("complete") is not True:
         raise MarketStateHistoryError("history_manifest_reference_incomplete")
+
     resolved_root = root.resolve()
     manifest_path = _resolve_manifest_path(root, reference.get("manifest_path"), resolved_root=resolved_root)
     if not manifest_path.is_file():
@@ -776,7 +809,7 @@ def read_market_state_history_manifest(
         raise MarketStateHistoryError("history_manifest_hash_mismatch")
     try:
         manifest = json_codec.loads(manifest_bytes)
-    except json_codec.JSONDecodeError as exc:
+    except (ValueError, json_codec.JSONDecodeError) as exc:
         raise MarketStateHistoryError("history_manifest_invalid") from exc
     if not isinstance(manifest, dict):
         raise MarketStateHistoryError("history_manifest_invalid")

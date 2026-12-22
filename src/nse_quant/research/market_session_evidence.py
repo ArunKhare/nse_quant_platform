@@ -7,18 +7,19 @@ Observational only; never grants decision eligibility or enables live trading.
 
 from __future__ import annotations
 
-from datetime import datetime, time
+from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
-from nse_quant.core.constants import IST, REGULAR_SESSION_CLOSE
+from nse_quant.core.constants import IST, MARKET_OPEN, REGULAR_SESSION_CLOSE
+from nse_quant.core.market_calendar import is_nse_trading_day
 
-REGULAR_SESSION_OPEN = time(9, 15)
 STATES = ("PRE_MARKET", "REGULAR_SESSION", "POST_MARKET", "CLOSED")
 
 
 class MarketSessionSettings(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
     require_regular_session: bool = False
 
 
@@ -43,7 +44,10 @@ def classify_market_session(
     if weekday >= 5:
         state = "CLOSED"
         reason = "weekend"
-    elif session_time < REGULAR_SESSION_OPEN:
+    elif not is_nse_trading_day(ist_ts.date()):
+        state = "CLOSED"
+        reason = "holiday"
+    elif session_time < MARKET_OPEN:
         state = "PRE_MARKET"
         reason = None
     elif session_time < REGULAR_SESSION_CLOSE:

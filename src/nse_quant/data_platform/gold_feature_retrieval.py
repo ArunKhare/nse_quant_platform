@@ -65,9 +65,11 @@ def _qualify(conn: duckdb.DuckDBPyConnection, schema: str, table: str) -> str:
 
 
 def _readonly(conn: duckdb.DuckDBPyConnection) -> None:
-    paths = conn.execute("SELECT path FROM duckdb_databases() WHERE database_name=current_database()").fetchall()
-    if len(paths) != 1 or not paths[0][0]:
-        raise Rejected("FILE_BACKED_GOLD_REQUIRED")
+    rows = conn.execute(
+        "SELECT path, readonly FROM duckdb_databases() WHERE database_name=current_database()"
+    ).fetchall()
+    if len(rows) != 1 or not rows[0][0] or rows[0][1] is not True:
+        raise Rejected("FILE_BACKED_GOLD_READ_ONLY_REQUIRED")
 
 
 def _validate_context(document: object, expected_feature_revision_id: Any) -> dict[str, Any]:
@@ -132,15 +134,17 @@ def retrieve_gold_feature(
     rows = gold.execute(
         f"""
         SELECT s.feature_revision_id, s.feature_context, s.feature_context_sha256,
-               s.recorded_at, o.feature_record
+            s.recorded_at, o.feature_record
         FROM {sets} s
         JOIN {observations} o
-          ON o.feature_revision_id = s.feature_revision_id
+        ON o.feature_revision_id = s.feature_revision_id
         WHERE s.recorded_at <= ?
-        ORDER BY s.recorded_at DESC, s.feature_revision_id DESC
+        AND json_valid(CAST(s.feature_context AS VARCHAR))
+        AND json_extract_string(CAST(s.feature_context AS VARCHAR), '$.feature.underlying') = ?
+        AND json_extract_string(CAST(s.feature_context AS VARCHAR), '$.version') = ?
         LIMIT 100
         """,
-        [as_of],
+        [as_of, underlying, FEATURE_SET],
     ).fetchall()
     row = None
     for candidate in rows:

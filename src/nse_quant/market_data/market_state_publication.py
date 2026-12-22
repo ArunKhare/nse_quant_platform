@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import logging
 import math
 import os
 import tempfile
@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from nse_quant.data_platform import json_codec
+
+logger = logging.getLogger(__name__)
+
 MARKET_STATE_SCHEMA_VERSION = "market_state_v1"
 
 
@@ -19,22 +23,34 @@ class MarketStateSnapshotError(ValueError):
     """Published market-state pointer or payload violates its contract."""
 
 
-def _utc_timestamp(value: Any, field: str) -> datetime:
+def utc_timestamp(
+    value: Any,
+    field: str,
+    *,
+    error_type: type[ValueError] = MarketStateSnapshotError,
+) -> datetime:
+    """Parse an ISO timestamp string and require explicit timezone awareness."""
     if not isinstance(value, str):
-        raise MarketStateSnapshotError(f"invalid_timestamp:{field}")
+        raise error_type(f"invalid_timestamp:{field}")
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError as exc:
-        raise MarketStateSnapshotError(f"invalid_timestamp:{field}") from exc
+        raise error_type(f"invalid_timestamp:{field}") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise MarketStateSnapshotError(f"timezone_required:{field}")
+        raise error_type(f"timezone_required:{field}")
     return parsed.astimezone(UTC)
 
 
-def atomic_write_json(path: Path, payload: dict[str, Any], *, retries: int = 3) -> None:
-    """Write JSON through a same-directory temporary file and atomic replace."""
+def atomic_write_json_bytes(
+    path: Path,
+    payload: dict[str, Any],
+    *,
+    retries: int = 3,
+) -> bytes:
+    """Serialize JSON via orjson, write atomically in binary mode, and return bytes."""
     if retries < 1:
         raise ValueError("retries must be positive")
+    raw = json_codec.dumps_bytes(payload, default=str, non_str_keys=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
@@ -43,20 +59,32 @@ def atomic_write_json(path: Path, payload: dict[str, Any], *, retries: int = 3) 
     )
     temporary_path = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(payload, handle, default=str, separators=(",", ":"))
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(raw)
             handle.flush()
             os.fsync(handle.fileno())
         for attempt in range(retries):
             try:
                 os.replace(temporary_path, path)
-                return
+                return raw
             except PermissionError:
                 if attempt == retries - 1:
                     raise
-                time.sleep(0.2)
+                logger.warning(
+                    "Transient PermissionError replacing %s (attempt %d/%d); retrying",
+                    path,
+                    attempt + 1,
+                    retries,
+                )
+                time.sleep(0.05 * (attempt + 1))
     finally:
         temporary_path.unlink(missing_ok=True)
+    return raw
+
+
+def atomic_write_json(path: Path, payload: dict[str, Any], *, retries: int = 3) -> None:
+    """Write JSON through a same-directory temporary file and atomic replace."""
+    atomic_write_json_bytes(path, payload, retries=retries)
 
 
 def publish_market_state_snapshot(
@@ -65,11 +93,7 @@ def publish_market_state_snapshot(
     *,
     published_at: datetime | None = None,
 ) -> Path:
-    """Publish an immutable versioned payload, then atomically advance latest.json.
-
-    The payload is observational capture state only. It cannot assert decision
-    eligibility; downstream decision gates remain authoritative.
-    """
+    """Publish an immutable versioned payload, then atomically advance latest.json."""
     if payload.get("decision_eligibility_asserted") is not False:
         raise MarketStateSnapshotError("decision_eligibility_must_remain_false")
     if not isinstance(payload.get("run_id"), str) or not payload["run_id"]:
@@ -80,7 +104,8 @@ def publish_market_state_snapshot(
         raise MarketStateSnapshotError("completeness_object_required")
     if not isinstance(payload.get("provenance"), dict):
         raise MarketStateSnapshotError("provenance_object_required")
-    source_ts = _utc_timestamp(payload.get("source_ts"), "source_ts")
+
+    source_ts = utc_timestamp(payload.get("source_ts"), "source_ts")
     timestamp = published_at or datetime.now(UTC)
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise MarketStateSnapshotError("timezone_required:published_at")
@@ -107,6 +132,12 @@ def publish_market_state_snapshot(
         "complete": bool(snapshot.get("complete", False)),
     }
     atomic_write_json(root / "latest.json", pointer)
+    logger.debug(
+        "Published market-state snapshot id=%s complete=%s source_ts=%s",
+        snapshot_id,
+        pointer["complete"],
+        source_ts.isoformat(),
+    )
     return snapshot_path
 
 
@@ -120,19 +151,23 @@ def read_latest_market_state_snapshot(
     """Read and validate the latest published snapshot; never fall back silently."""
     if not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
         raise ValueError("max_age_seconds must be finite and positive")
+
     pointer_path = root / "latest.json"
     pointer: Any
     for attempt in range(5):
         try:
-            pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+            pointer = json_codec.loads(pointer_path.read_bytes())
             break
         except FileNotFoundError as exc:
             raise MarketStateSnapshotError("latest_snapshot_pointer_missing") from exc
-        except (OSError, json.JSONDecodeError) as exc:
-            # Windows may briefly deny access while another process replaces the
-            # pointer. Retry transient read/parse contention, but never accept an
-            # invalid pointer or fall back to an older snapshot.
+        except (OSError, ValueError, json_codec.JSONDecodeError) as exc:
             if attempt == 4:
+                logger.warning(
+                    "Failed reading market-state pointer %s after %d attempts: %s",
+                    pointer_path,
+                    attempt + 1,
+                    type(exc).__name__,
+                )
                 raise MarketStateSnapshotError("latest_snapshot_pointer_invalid") from exc
             time.sleep(0.01 * (attempt + 1))
 
@@ -149,10 +184,10 @@ def read_latest_market_state_snapshot(
         raise MarketStateSnapshotError("snapshot_path_outside_root")
 
     try:
-        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        snapshot = json_codec.loads(snapshot_path.read_bytes())
     except FileNotFoundError as exc:
         raise MarketStateSnapshotError("pointed_snapshot_missing") from exc
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, json_codec.JSONDecodeError) as exc:
         raise MarketStateSnapshotError("pointed_snapshot_invalid") from exc
 
     if not isinstance(snapshot, dict):
@@ -167,8 +202,9 @@ def read_latest_market_state_snapshot(
         raise MarketStateSnapshotError("snapshot_pointer_completeness_mismatch")
     if snapshot.get("decision_eligibility_asserted") is not False:
         raise MarketStateSnapshotError("decision_eligibility_must_remain_false")
-    source_ts = _utc_timestamp(snapshot.get("source_ts"), "source_ts")
-    published_at = _utc_timestamp(snapshot.get("published_at"), "published_at")
+
+    source_ts = utc_timestamp(snapshot.get("source_ts"), "source_ts")
+    published_at = utc_timestamp(snapshot.get("published_at"), "published_at")
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None or clock.utcoffset() is None:
         raise ValueError("now must be timezone-aware")

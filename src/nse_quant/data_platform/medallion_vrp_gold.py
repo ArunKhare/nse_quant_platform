@@ -6,6 +6,7 @@ selects a latest surface, falls back to India VIX/ATM IV, or grants decision
 eligibility. The existing VRP evaluator remains the single calculation/gate
 kernel.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -43,9 +44,7 @@ class VRPGoldRejected(ValueError):
 
 
 def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False
-    ).encode("utf-8")
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode("utf-8")
 
 
 def _sha(raw: bytes) -> str:
@@ -75,11 +74,7 @@ def _clock(value: object, field: str) -> datetime:
 
 
 def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
+    return isinstance(value, str) and len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def initialize_vrp_gold(conn: Any) -> None:
@@ -88,9 +83,7 @@ def initialize_vrp_gold(conn: Any) -> None:
         'CREATE TABLE IF NOT EXISTS "gold"."vrp_schema_versions" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
-    versions = conn.execute(
-        'SELECT version, definition FROM "gold"."vrp_schema_versions"'
-    ).fetchall()
+    versions = conn.execute('SELECT version, definition FROM "gold"."vrp_schema_versions"').fetchall()
     if versions and versions != [(SCHEMA_VERSION, VERSION)]:
         raise VRPGoldRejected("VRP_GOLD_SCHEMA_UNSUPPORTED")
     conn.execute(
@@ -120,17 +113,28 @@ def initialize_vrp_gold(conn: Any) -> None:
         """
     )
     expected = (
-        "build_id", "version", "underlying", "market_as_of", "as_of",
-        "knowledge_cutoff", "evaluated_at", "iv30_observation_id",
-        "iv30_surface_sha256", "iv30_recording_job_id", "har_rv_build_id",
+        "build_id",
+        "version",
+        "underlying",
+        "market_as_of",
+        "as_of",
+        "knowledge_cutoff",
+        "evaluated_at",
+        "iv30_observation_id",
+        "iv30_surface_sha256",
+        "iv30_recording_job_id",
+        "har_rv_build_id",
         "har_rv_payload_sha256",
-        "configured_minimum_vrp", "effective_minimum_vrp", "payload",
-        "payload_sha256", "job_id", "published_at", "publication_asserted",
+        "configured_minimum_vrp",
+        "effective_minimum_vrp",
+        "payload",
+        "payload_sha256",
+        "job_id",
+        "published_at",
+        "publication_asserted",
         "decision_eligibility_asserted",
     )
-    actual = tuple(
-        str(row[1]) for row in conn.execute("PRAGMA table_info('gold.vrp_builds')").fetchall()
-    )
+    actual = tuple(str(row[1]) for row in conn.execute("PRAGMA table_info('gold.vrp_builds')").fetchall())
     if actual != expected:
         raise VRPGoldRejected("VRP_GOLD_SCHEMA_UNSUPPORTED")
     if not versions:
@@ -181,10 +185,7 @@ def _read_internal_iv30(
         max_age_seconds=max_age_seconds,
     )
     if iv_value is None or metadata.get("gate_eligible") is not True:
-        raise VRPGoldRejected(
-            "VRP_NATIVE_INTERNAL_IV30_INELIGIBLE:"
-            + str(metadata.get("reason", "unknown"))[:256]
-        )
+        raise VRPGoldRejected("VRP_NATIVE_INTERNAL_IV30_INELIGIBLE:" + str(metadata.get("reason", "unknown"))[:256])
     surface_as_of = _clock(metadata.get("as_of"), "IV30_AS_OF")
     availability_rows = conn.execute(
         """
@@ -239,10 +240,7 @@ def _build_document(
     har_market_as_of = _clock(har_rv_record.get("market_as_of"), "HAR_RV_MARKET_AS_OF")
     har_knowledge_cutoff = _clock(har_rv_record.get("knowledge_cutoff"), "HAR_RV_KNOWLEDGE_CUTOFF")
     har_published_at = _clock(har_rv_record.get("published_at"), "HAR_RV_PUBLISHED_AT")
-    if (
-        har_as_of > as_of or har_knowledge_cutoff > as_of
-        or har_market_as_of > as_of or har_published_at > as_of
-    ):
+    if har_as_of > as_of or har_knowledge_cutoff > as_of or har_market_as_of > as_of or har_published_at > as_of:
         raise VRPGoldRejected("VRP_HAR_RV_NOT_AVAILABLE_AS_OF")
     if (as_of - har_market_as_of).total_seconds() > max_daily_close_age_days * 86400:
         raise VRPGoldRejected("VRP_HAR_RV_DAILY_CLOSE_STALE")
@@ -266,17 +264,11 @@ def _build_document(
         or calibration["samples"] < CALIBRATION_MINIMUM_SAMPLES
     ):
         raise VRPGoldRejected("VRP_HAR_RV_CALIBRATION_NOT_ELIGIBLE")
-    forecast_volatility = _finite(
-        forecast.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0
-    )
+    forecast_volatility = _finite(forecast.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0)
     if forecast_volatility <= 0.0:
         raise VRPGoldRejected("VRP_HAR_RV_FORECAST_INVALID")
-    forecast_error_margin = _finite(
-        calibration.get("absolute_error_p90"), "HAR_RV_CALIBRATION_MARGIN", minimum=0.0
-    )
-    configured_minimum = _finite(
-        configured_minimum_vrp, "CONFIGURED_MINIMUM", minimum=0.0
-    )
+    forecast_error_margin = _finite(calibration.get("absolute_error_p90"), "HAR_RV_CALIBRATION_MARGIN", minimum=0.0)
+    configured_minimum = _finite(configured_minimum_vrp, "CONFIGURED_MINIMUM", minimum=0.0)
     effective_minimum = configured_minimum + forecast_error_margin
     if not math.isfinite(effective_minimum):
         raise VRPGoldRejected("VRP_EFFECTIVE_MINIMUM_NONFINITE")
@@ -411,28 +403,29 @@ def publish_vrp_gold(
     evaluated = _clock(evaluated_at, "EVALUATED_AT")
     if evaluated < cutoff:
         raise VRPGoldRejected("VRP_EVALUATION_PRECEDES_AS_OF")
-    if (
-        type(max_daily_close_age_days) is not int
-        or not 1 <= max_daily_close_age_days <= 30
-    ):
+    if type(max_daily_close_age_days) is not int or not 1 <= max_daily_close_age_days <= 30:
         raise VRPGoldRejected("VRP_DAILY_CLOSE_AGE_POLICY_INVALID")
     max_age = _finite(max_iv30_age_seconds, "IV30_MAX_AGE", minimum=0.0)
-    configured_minimum_vrp = _finite(
-        configured_minimum_vrp, "CONFIGURED_MINIMUM", minimum=0.0
-    )
+    configured_minimum_vrp = _finite(configured_minimum_vrp, "CONFIGURED_MINIMUM", minimum=0.0)
     if max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS:
         raise VRPGoldRejected("VRP_IV30_MAX_AGE_POLICY_INVALID")
     if (
-        not isinstance(actor_id, str) or not actor_id.strip()
+        not isinstance(actor_id, str)
+        or not actor_id.strip()
         or not isinstance(code_revision, str)
         or len(code_revision) != 40
         or any(character not in "0123456789abcdef" for character in code_revision)
     ):
         raise VRPGoldRejected("VRP_AUDIT_IDENTITY_INVALID")
-    initialize_vrp_gold(conn)
+    if _persist:
+        initialize_vrp_gold(conn)
+
     (
-        iv_result, iv_surface_as_of, iv_metadata,
-        iv_recording_job_id, iv_available_at,
+        iv_result,
+        iv_surface_as_of,
+        iv_metadata,
+        iv_recording_job_id,
+        iv_available_at,
     ) = _read_internal_iv30(
         conn,
         observation_id=iv30_observation_id,
@@ -463,13 +456,25 @@ def publish_vrp_gold(
     payload = _canonical(document)
     payload_sha = _sha(payload)
     har_payload_sha = str(har_record["payload_sha256"])
-    build_id = _sha(_canonical([
-        VERSION, underlying, cutoff.isoformat(), knowledge_cutoff.isoformat(),
-        iv30_observation_id, iv30_surface_sha256, iv_recording_job_id,
-        har_rv_build_id, har_payload_sha, configured_minimum_vrp,
-        max_age, max_daily_close_age_days,
-        payload_sha,
-    ]))
+    build_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                underlying,
+                cutoff.isoformat(),
+                knowledge_cutoff.isoformat(),
+                iv30_observation_id,
+                iv30_surface_sha256,
+                iv_recording_job_id,
+                har_rv_build_id,
+                har_payload_sha,
+                configured_minimum_vrp,
+                max_age,
+                max_daily_close_age_days,
+                payload_sha,
+            ]
+        )
+    )
     if not _persist:
         return {
             "status": "BUILT_FOR_REPLAY",
@@ -508,12 +513,24 @@ def publish_vrp_gold(
                 )
                 """,
                 [
-                    build_id, VERSION, underlying, market_as_of, cutoff,
-                    knowledge_cutoff, evaluated, iv30_observation_id,
-                    iv30_surface_sha256, iv_recording_job_id,
-                    har_rv_build_id, har_payload_sha,
-                    configured_minimum_vrp, effective_minimum, payload,
-                    payload_sha, job_id, datetime.now(UTC),
+                    build_id,
+                    VERSION,
+                    underlying,
+                    market_as_of,
+                    cutoff,
+                    knowledge_cutoff,
+                    evaluated,
+                    iv30_observation_id,
+                    iv30_surface_sha256,
+                    iv_recording_job_id,
+                    har_rv_build_id,
+                    har_payload_sha,
+                    configured_minimum_vrp,
+                    effective_minimum,
+                    payload,
+                    payload_sha,
+                    job_id,
+                    datetime.now(UTC),
                 ],
             )
             conn.execute("COMMIT")
@@ -579,10 +596,7 @@ def _verify_audit(
         raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_INVALID")
     clocks = [job[5], events[0][2], events[1][2], published_at, events[2][2]]
     if any(
-        not isinstance(value, datetime)
-        or value.tzinfo is None
-        or value.utcoffset() is None
-        for value in clocks
+        not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None for value in clocks
     ) or clocks != sorted(clocks):
         raise VRPGoldRejected("VRP_PUBLICATION_AUDIT_CLOCK_INVALID")
 
@@ -605,15 +619,28 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     if row is None:
         raise VRPGoldRejected("VRP_BUILD_NOT_FOUND")
     (
-        version, underlying, market_as_of, as_of, knowledge_cutoff,
-        evaluated_at, iv_id, iv_sha, iv_job, har_id, har_sha, configured_minimum,
-        effective_minimum, raw_value, digest, job_id, published_at, publication, eligible,
+        version,
+        underlying,
+        market_as_of,
+        as_of,
+        knowledge_cutoff,
+        evaluated_at,
+        iv_id,
+        iv_sha,
+        iv_job,
+        har_id,
+        har_sha,
+        configured_minimum,
+        effective_minimum,
+        raw_value,
+        digest,
+        job_id,
+        published_at,
+        publication,
+        eligible,
     ) = row
     raw = bytes(raw_value)
-    if (
-        version != VERSION or publication is not False or eligible is not False
-        or _sha(raw) != digest
-    ):
+    if version != VERSION or publication is not False or eligible is not False or _sha(raw) != digest:
         raise VRPGoldRejected("VRP_GOLD_INTEGRITY_FAILURE")
     try:
         document = json.loads(raw)
@@ -627,23 +654,16 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     har_document = document.get("har_rv")
     gate_document = document.get("gate")
     policy_document = document.get("policy")
-    if not all(
-        isinstance(item, dict)
-        for item in (iv30_document, har_document, gate_document, policy_document)
-    ):
+    if not all(isinstance(item, dict) for item in (iv30_document, har_document, gate_document, policy_document)):
         raise VRPGoldRejected("VRP_GOLD_SEMANTIC_DOCUMENT_INVALID")
-    max_age = _finite(
-        policy_document.get("max_iv30_age_seconds"), "IV30_MAX_AGE", minimum=0.0
-    )
+    max_age = _finite(policy_document.get("max_iv30_age_seconds"), "IV30_MAX_AGE", minimum=0.0)
     if max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS:
         raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     max_daily_age = policy_document.get("max_daily_close_age_days")
     if type(max_daily_age) is not int or not 1 <= max_daily_age <= 30:
         raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
     iv_value = _finite(iv30_document.get("iv"), "IV30", minimum=0.0)
-    rv_value = _finite(
-        har_document.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0
-    )
+    rv_value = _finite(har_document.get("forecast_annualized_volatility"), "HAR_RV_FORECAST", minimum=0.0)
     margin = _finite(har_document.get("forecast_error_margin"), "HAR_RV_MARGIN", minimum=0.0)
     configured = _finite(
         policy_document.get("configured_minimum_vrp"),
@@ -660,9 +680,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     iv_received_clock = _clock(iv30_document.get("received_at"), "IV30_RECEIVED_AT")
     iv_lower_expiry = _clock(iv30_document.get("lower_expiry"), "IV30_LOWER_EXPIRY")
     iv_upper_expiry = _clock(iv30_document.get("upper_expiry"), "IV30_UPPER_EXPIRY")
-    iv_upper_weight = _finite(
-        iv30_document.get("upper_weight"), "IV30_UPPER_WEIGHT", minimum=0.0
-    )
+    iv_upper_weight = _finite(iv30_document.get("upper_weight"), "IV30_UPPER_WEIGHT", minimum=0.0)
     har_market_clock = _clock(har_document.get("market_as_of"), "HAR_RV_MARKET_AS_OF")
     har_knowledge_clock = _clock(har_document.get("knowledge_cutoff"), "HAR_RV_KNOWLEDGE_CUTOFF")
     har_published_clock = _clock(har_document.get("published_at"), "HAR_RV_PUBLISHED_AT")
@@ -675,21 +693,10 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or not isinstance(iv30_document.get("recording_job_id"), str)
         or not iv30_document["recording_job_id"]
         or iv_value >= 5.0
-        or not (
-            iv_source_clock
-            <= iv_received_clock
-            <= iv_surface_clock
-            <= iv_available_clock
-            <= as_of_clock
-        )
+        or not (iv_source_clock <= iv_received_clock <= iv_surface_clock <= iv_available_clock <= as_of_clock)
         or (as_of_clock - iv_source_clock).total_seconds() > max_age
         or (as_of_clock - iv_surface_clock).total_seconds() > max_age
-        or not (
-            iv_surface_clock
-            < iv_lower_expiry
-            <= iv_surface_clock + timedelta(days=30)
-            <= iv_upper_expiry
-        )
+        or not (iv_surface_clock < iv_lower_expiry <= iv_surface_clock + timedelta(days=30) <= iv_upper_expiry)
         or iv_upper_weight > 1.0
         or not _pin(har_document.get("source_manifest_sha256"))
         or har_document.get("method") != HAR_RV_METHOD
@@ -708,9 +715,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or gate_document.get("calculation_version") != VRP_CALCULATION_VERSION
         or gate_document.get("available") is not True
         or type(gate_document.get("passed")) is not bool
-        or not math.isclose(
-            vrp_value, iv_value**2 - rv_value**2, rel_tol=1e-12, abs_tol=1e-15
-        )
+        or not math.isclose(vrp_value, iv_value**2 - rv_value**2, rel_tol=1e-12, abs_tol=1e-15)
         or not math.isclose(
             _finite(gate_document.get("implied_volatility"), "GATE_IMPLIED_VOLATILITY"),
             iv_value,
@@ -734,8 +739,7 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or gate_document["details"].get("configured_minimum_vrp") != configured
         or gate_document["details"].get("expected_realized_volatility_method") != HAR_RV_METHOD
         or gate_document["details"].get("expected_realized_volatility_version") != HAR_RV_VERSION
-        or gate_document["details"].get("expected_realized_volatility_horizon_days")
-        != HAR_RV_HORIZON_DAYS
+        or gate_document["details"].get("expected_realized_volatility_horizon_days") != HAR_RV_HORIZON_DAYS
         or gate_document["details"].get("expected_realized_volatility_measure") != HAR_RV_MEASURE
         or gate_document["details"].get("expected_realized_volatility_calibration_version")
         != HAR_RV_CALIBRATION_VERSION
@@ -758,7 +762,8 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
         or document.get("market_as_of") != market_clock.isoformat()
         or document.get("as_of") != as_of_clock.isoformat()
         or document.get("knowledge_cutoff") != knowledge_clock.isoformat()
-        or knowledge_clock > as_of_clock or market_clock > as_of_clock
+        or knowledge_clock > as_of_clock
+        or market_clock > as_of_clock
         or evaluated_clock < as_of_clock
         or document.get("publication_asserted") is not False
         or document.get("decision_eligibility_asserted") is not False
@@ -778,15 +783,31 @@ def read_vrp_gold(conn: Any, *, build_id: str) -> dict[str, Any]:
     max_age = _finite(policy.get("max_iv30_age_seconds"), "IV30_MAX_AGE", minimum=0.0)
     max_daily_age = policy.get("max_daily_close_age_days")
     if (
-        max_age <= 0.0 or max_age > MAX_IV30_AGE_SECONDS
-        or type(max_daily_age) is not int or not 1 <= max_daily_age <= 30
+        max_age <= 0.0
+        or max_age > MAX_IV30_AGE_SECONDS
+        or type(max_daily_age) is not int
+        or not 1 <= max_daily_age <= 30
     ):
         raise VRPGoldRejected("VRP_GOLD_POLICY_INVALID")
-    expected_id = _sha(_canonical([
-        VERSION, underlying, as_of_clock.isoformat(), knowledge_clock.isoformat(),
-        iv_id, iv_sha, iv_job, har_id, har_sha, configured_minimum,
-        max_age, max_daily_age, digest,
-    ]))
+    expected_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                underlying,
+                as_of_clock.isoformat(),
+                knowledge_clock.isoformat(),
+                iv_id,
+                iv_sha,
+                iv_job,
+                har_id,
+                har_sha,
+                configured_minimum,
+                max_age,
+                max_daily_age,
+                digest,
+            ]
+        )
+    )
     if expected_id != build_id or not isinstance(job_id, str) or not job_id:
         raise VRPGoldRejected("VRP_GOLD_IDENTITY_INVALID")
     _verify_audit(
@@ -841,10 +862,7 @@ def replay_vrp_gold(
         max_daily_close_age_days=int(payload["policy"]["max_daily_close_age_days"]),
         _persist=False,
     )
-    if (
-        result.get("build_id") != build_id
-        or result.get("payload_sha256") != stored["payload_sha256"]
-    ):
+    if result.get("build_id") != build_id or result.get("payload_sha256") != stored["payload_sha256"]:
         raise VRPGoldRejected("VRP_EXACT_REPLAY_MISMATCH")
     return {
         "status": "REPLAYED",

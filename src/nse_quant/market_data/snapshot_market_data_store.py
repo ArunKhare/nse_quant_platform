@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import json
+import logging
+import threading
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -10,10 +12,22 @@ from typing import Any
 import duckdb
 
 from nse_quant.core.settings import Settings, get_settings
+from nse_quant.data_platform import json_codec
 from nse_quant.market_data.market_state_history import (
     MarketStateHistoryError,
     read_market_state_history_manifest,
 )
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _SnapshotGeneration:
+    manifest: dict[str, Any]
+    source_ts: datetime
+    source_counts: dict[str, Any]
+    history_coverage: dict[str, Any]
+    conn: duckdb.DuckDBPyConnection
 
 
 def _as_json_object(value: Any) -> Any:
@@ -22,8 +36,8 @@ def _as_json_object(value: Any) -> Any:
     if isinstance(value, (dict, list, set)):
         return value
     try:
-        return json.loads(value)
-    except (TypeError, json.JSONDecodeError):
+        return json_codec.loads(value)
+    except (TypeError, ValueError, json_codec.JSONDecodeError):
         return {}
 
 
@@ -63,6 +77,15 @@ class SnapshotMarketDataStore:
             self.conn.execute(f"SET threads = {self.settings.storage.db_threads}")
             self._create_views()
             self._validate_view_contract()
+            self._lock = threading.RLock()
+            self._closed = False
+            self._generation = _SnapshotGeneration(
+                manifest=self.manifest,
+                source_ts=self.source_ts,
+                source_counts=self._source_counts,
+                history_coverage=self.history_coverage,
+                conn=self.conn,
+            )
         except Exception:
             self.conn.close()
             raise
@@ -88,14 +111,8 @@ class SnapshotMarketDataStore:
         self._create_view("spot_candles", spot_paths)
         self._create_view("option_stream", self._dataset_paths("option_stream_prior"))
         self._create_view("feature_snapshots", self._dataset_paths("feature_snapshots_prior"))
-        self._create_view(
-            "underlying_iv_observations",
-            self._dataset_paths("underlying_iv_observations"),
-        )
-        self._create_view(
-            "daily_rv_observations",
-            self._dataset_paths("daily_rv_observations"),
-        )
+        self._create_view("underlying_iv_observations", self._dataset_paths("underlying_iv_observations"))
+        self._create_view("daily_rv_observations", self._dataset_paths("daily_rv_observations"))
         self._create_view("spot_features", self._dataset_paths("spot_features"))
         self._create_view("market_regimes", self._dataset_paths("market_regimes"))
         self._create_view("regime_policies", self._dataset_paths("regime_policies"))
@@ -170,8 +187,7 @@ class SnapshotMarketDataStore:
             value = self._scalar(f"SELECT MAX({column}) FROM {table}")
             if value is not None:
                 value = value.astimezone(UTC) if value.tzinfo is not None else value
-                boundary = cutoff if inclusive else cutoff
-                if value > boundary or (not inclusive and value == boundary):
+                if value > cutoff or (not inclusive and value == cutoff):
                     raise MarketStateHistoryError(f"future_or_unbounded_snapshot_rows:{table}")
 
         daily_cutoff = date.fromisoformat(self.manifest["history_window"]["daily_bars_before_exclusive"])
@@ -218,51 +234,49 @@ class SnapshotMarketDataStore:
             if latest_policy_created_at > self.source_ts:
                 raise MarketStateHistoryError("future_regime_policy_in_snapshot")
 
-    def _read_cutoff(self, as_of: datetime | None) -> datetime:
+    @property
+    def lock(self) -> threading.RLock:
+        """Expose re-entrant lock for external callers querying .conn directly."""
+        return self._lock
+
+    def _active_generation(self) -> _SnapshotGeneration:
+        # Must be called while holding self._lock.
+        if self._closed:
+            raise MarketStateHistoryError("snapshot_market_data_store_closed")
+        return self._generation
+
+    def _read_cutoff(self, as_of: datetime | None, *, watermark: datetime) -> datetime:
         if as_of is None:
-            return self.source_ts
+            return watermark
         if as_of.tzinfo is None or as_of.utcoffset() is None:
             raise ValueError("snapshot_history_as_of_must_be_timezone_aware")
         cutoff = as_of.astimezone(UTC)
-        if cutoff > self.source_ts:
+        if cutoff > watermark:
             raise MarketStateHistoryError("snapshot_history_as_of_after_source_watermark")
         return cutoff
 
     def _as_of_count(self, key: str, as_of: datetime) -> int:
         if as_of.tzinfo is None or as_of.utcoffset() is None:
             raise ValueError("snapshot_count_as_of_must_be_timezone_aware")
-        as_of = as_of.astimezone(UTC)
-        if as_of < self.source_ts:
-            raise MarketStateHistoryError("snapshot_history_as_of_before_source_watermark")
-        suffix = "inclusive" if as_of > self.source_ts else "exclusive"
-        return int(self._source_counts[f"{key}_{suffix}"])
+        as_of_utc = as_of.astimezone(UTC)
+        with self._lock:
+            gen = self._active_generation()
+            if as_of_utc < gen.source_ts:
+                raise MarketStateHistoryError("snapshot_history_as_of_before_source_watermark")
+            suffix = "inclusive" if as_of_utc >= gen.source_ts else "exclusive"
+            return int(gen.source_counts[f"{key}_{suffix}"])
 
-    def count_option_iv_observations(
-        self,
-        *,
-        symbol: str,
-        as_of: datetime,
-    ) -> int:
+    def count_option_iv_observations(self, *, symbol: str, as_of: datetime) -> int:
         if symbol != self.symbol:
             return 0
         return self._as_of_count("option_iv_observations", as_of)
 
-    def count_option_iv_days(
-        self,
-        *,
-        symbol: str,
-        as_of: datetime,
-    ) -> int:
+    def count_option_iv_days(self, *, symbol: str, as_of: datetime) -> int:
         if symbol != self.symbol:
             return 0
         return self._as_of_count("option_iv_days", as_of)
 
-    def count_aligned_iv_rv_observations(
-        self,
-        *,
-        symbol: str,
-        as_of: datetime,
-    ) -> int:
+    def count_aligned_iv_rv_observations(self, *, symbol: str, as_of: datetime) -> int:
         if symbol != self.symbol:
             return 0
         return self._as_of_count("iv_rv_aligned_observations", as_of)
@@ -276,45 +290,49 @@ class SnapshotMarketDataStore:
     ) -> list[float]:
         if underlying != self.symbol:
             return []
-        cutoff = self._read_cutoff(as_of)
-        limit = limit or self.settings.analytics.iv_history_limit
-        rows = self.conn.execute(
-            """
-            SELECT atm_iv
-            FROM option_iv_history
-            WHERE ts <= ?
-              AND atm_iv IS NOT NULL
-            ORDER BY atm_iv
-            LIMIT ?
-            """,
-            [cutoff, limit],
-        ).fetchall()
-        return [float(row[0]) for row in rows if row[0] is not None]
+        max_rows = limit or self.settings.analytics.iv_history_limit
+        with self._lock:
+            gen = self._active_generation()
+            cutoff = self._read_cutoff(as_of, watermark=gen.source_ts)
+            rows = gen.conn.execute(
+                """
+                SELECT atm_iv
+                FROM option_iv_history
+                WHERE ts <= ?
+                  AND atm_iv IS NOT NULL
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [cutoff, max_rows],
+            ).fetchall()
+        return [float(row[0]) for row in reversed(rows) if row[0] is not None]
 
     def latest_spot_closes(
         self,
         instrument_token: int,
-        interval: str = "minute",
+        interval: str = "1m",
         limit: int = 60,
         *,
         as_of: datetime | None = None,
     ) -> list[float]:
         if instrument_token != self.spot_instrument_token:
             return []
-        cutoff = self._read_cutoff(as_of)
         candle_cutoff = "ts + INTERVAL '1 minute' <= ?" if interval in {"1m", "minute"} else "ts <= ?"
-        rows = self.conn.execute(
-            f"""
-            SELECT close
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = ?
-              AND {candle_cutoff}
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [instrument_token, interval, cutoff, limit],
-        ).fetchall()
+        with self._lock:
+            gen = self._active_generation()
+            cutoff = self._read_cutoff(as_of, watermark=gen.source_ts)
+            rows = gen.conn.execute(
+                f"""
+                SELECT close
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = ?
+                  AND {candle_cutoff}
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [instrument_token, interval, cutoff, limit],
+            ).fetchall()
         return [float(row[0]) for row in reversed(rows)]
 
     def completed_daily_closes(
@@ -324,20 +342,22 @@ class SnapshotMarketDataStore:
         before: datetime,
         limit: int,
     ) -> list[tuple[datetime, float]]:
-        rows = self.conn.execute(
-            """
-            SELECT ts, close
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = 'day'
-              AND ts < ?
-              AND isfinite(close)
-              AND close > 0
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [instrument_token, before, limit],
-        ).fetchall()
+        with self._lock:
+            gen = self._active_generation()
+            rows = gen.conn.execute(
+                """
+                SELECT ts, close
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = 'day'
+                  AND ts < ?
+                  AND isfinite(close)
+                  AND close > 0
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [instrument_token, before, limit],
+            ).fetchall()
         return [(row[0], float(row[1])) for row in reversed(rows)]
 
     def completed_one_minute_candles(
@@ -352,21 +372,23 @@ class SnapshotMarketDataStore:
             raise ValueError("aware_intraday_candle_range_required")
         if limit < 1 or limit > 500000:
             raise ValueError("intraday_candle_limit_out_of_bounds")
-        rows = self.conn.execute(
-            """
-            SELECT ts, open, close
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = '1m'
-              AND ts >= ?
-              AND ts + INTERVAL '1 minute' <= ?
-              AND isfinite(open) AND open > 0
-              AND isfinite(close) AND close > 0
-            ORDER BY ts
-            LIMIT ?
-            """,
-            [instrument_token, start, before, limit],
-        ).fetchall()
+        with self._lock:
+            gen = self._active_generation()
+            rows = gen.conn.execute(
+                """
+                SELECT ts, open, close
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = '1m'
+                  AND ts >= ?
+                  AND ts + INTERVAL '1 minute' <= ?
+                  AND isfinite(open) AND open > 0
+                  AND isfinite(close) AND close > 0
+                ORDER BY ts
+                LIMIT ?
+                """,
+                [instrument_token, start, before, limit],
+            ).fetchall()
         return [(row[0], float(row[1]), float(row[2])) for row in rows]
 
     def get_market_regime_as_of(
@@ -374,19 +396,21 @@ class SnapshotMarketDataStore:
         symbol: str,
         ts: datetime,
     ) -> dict[str, Any] | None:
-        row = self.conn.execute(
-            """
-            SELECT trend_regime, volatility_regime, iv_regime, regime,
-                   features, regime_vocabulary
-            FROM market_regimes
-            WHERE symbol = ?
-              AND ts <= ?
-              AND regime_vocabulary = 'legacy_daily_v0'
-            ORDER BY ts DESC
-            LIMIT 1
-            """,
-            [symbol, ts],
-        ).fetchone()
+        with self._lock:
+            gen = self._active_generation()
+            row = gen.conn.execute(
+                """
+                SELECT trend_regime, volatility_regime, iv_regime, regime,
+                       features, regime_vocabulary
+                FROM market_regimes
+                WHERE symbol = ?
+                  AND ts <= ?
+                  AND regime_vocabulary = 'legacy_daily_v0'
+                ORDER BY ts DESC
+                LIMIT 1
+                """,
+                [symbol, ts],
+            ).fetchone()
         if row is None:
             return None
         return {
@@ -404,39 +428,41 @@ class SnapshotMarketDataStore:
         as_of: datetime,
     ) -> dict[str, Any] | None:
         as_of_date = as_of.date() if isinstance(as_of, datetime) else as_of
-        row = self.conn.execute(
-            """
-            SELECT policy_id, allowed_regimes, selection_status, test_end,
-                   risk_limits, regime_metrics, regime_vocabulary
-            FROM regime_policies
-            WHERE symbol = ?
-              AND regime_vocabulary = 'canonical_v1'
-              AND test_start <= ?
-              AND test_end >= ?
-            ORDER BY test_start DESC
-            LIMIT 1
-            """,
-            [symbol, as_of_date, as_of_date],
-        ).fetchone()
-        if row is not None:
-            status = row[2]
-        else:
-            row = self.conn.execute(
+        with self._lock:
+            gen = self._active_generation()
+            row = gen.conn.execute(
                 """
                 SELECT policy_id, allowed_regimes, selection_status, test_end,
                        risk_limits, regime_metrics, regime_vocabulary
                 FROM regime_policies
                 WHERE symbol = ?
                   AND regime_vocabulary = 'canonical_v1'
-                  AND test_end < ?
-                ORDER BY test_end DESC
+                  AND test_start <= ?
+                  AND test_end >= ?
+                ORDER BY test_start DESC
                 LIMIT 1
                 """,
-                [symbol, as_of_date],
+                [symbol, as_of_date, as_of_date],
             ).fetchone()
-            if row is None:
-                return None
-            status = "STALE"
+            if row is not None:
+                status = row[2]
+            else:
+                row = gen.conn.execute(
+                    """
+                    SELECT policy_id, allowed_regimes, selection_status, test_end,
+                           risk_limits, regime_metrics, regime_vocabulary
+                    FROM regime_policies
+                    WHERE symbol = ?
+                      AND regime_vocabulary = 'canonical_v1'
+                      AND test_end < ?
+                    ORDER BY test_end DESC
+                    LIMIT 1
+                    """,
+                    [symbol, as_of_date],
+                ).fetchone()
+                if row is None:
+                    return None
+                status = "STALE"
 
         allowed_regimes = _as_json_object(row[1])
         risk_limits = _as_json_object(row[4])
@@ -458,14 +484,7 @@ class SnapshotMarketDataStore:
         max_age_seconds: float,
         now: datetime | None = None,
     ) -> None:
-        """Atomically replace this facade's immutable snapshot generation.
-
-        DecisionLoop services and evidence plugins retain this facade object.
-        A refresh therefore swaps only its validated in-memory connection and
-        manifest state, keeping those consumers bound to the same read-only
-        object. The old generation is closed only after the new generation
-        has been fully validated and opened.
-        """
+        """Atomically swap this facade's immutable snapshot generation under lock."""
         candidate = open_market_state_snapshot_store(
             self.root,
             snapshot,
@@ -473,29 +492,55 @@ class SnapshotMarketDataStore:
             now=now,
             settings=self.settings,
         )
-        if candidate.symbol != self.symbol:
-            candidate.close()
-            raise MarketStateHistoryError("snapshot_market_data_symbol_changed")
-        if candidate.spot_instrument_token != self.spot_instrument_token:
-            candidate.close()
-            raise MarketStateHistoryError("snapshot_market_data_instrument_changed")
-        if candidate.source_ts < self.source_ts:
-            candidate.close()
-            raise MarketStateHistoryError("snapshot_market_data_watermark_regressed")
+        previous_connection: duckdb.DuckDBPyConnection | None = None
+        try:
+            with self._lock:
+                current = self._active_generation()
+                if candidate.symbol != self.symbol:
+                    raise MarketStateHistoryError("snapshot_market_data_symbol_changed")
+                if candidate.spot_instrument_token != self.spot_instrument_token:
+                    raise MarketStateHistoryError("snapshot_market_data_instrument_changed")
+                if candidate.source_ts < current.source_ts:
+                    raise MarketStateHistoryError("snapshot_market_data_watermark_regressed")
 
-        previous_connection = self.conn
-        self.manifest = candidate.manifest
-        self.source_ts = candidate.source_ts
-        self._source_counts = candidate._source_counts
-        self.history_coverage = candidate.history_coverage
-        self.conn = candidate.conn
-        previous_connection.close()
+                previous_connection = current.conn
+                next_gen = _SnapshotGeneration(
+                    manifest=candidate.manifest,
+                    source_ts=candidate.source_ts,
+                    source_counts=candidate._source_counts,
+                    history_coverage=candidate.history_coverage,
+                    conn=candidate.conn,
+                )
+                self._generation = next_gen
+                self.manifest = next_gen.manifest
+                self.source_ts = next_gen.source_ts
+                self._source_counts = next_gen.source_counts
+                self.history_coverage = next_gen.history_coverage
+                self.conn = next_gen.conn
+                old_ts = current.source_ts
+            logger.info(
+                "Refreshed market-state snapshot store symbol=%s old_source_ts=%s new_source_ts=%s",
+                self.symbol,
+                old_ts.isoformat(),
+                next_gen.source_ts.isoformat(),
+            )
+        except BaseException:
+            candidate.close()
+            raise
+        else:
+            if previous_connection is not None:
+                with self._lock:
+                    previous_connection.close()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._generation.conn.close()
 
     def write_option_stream(self, *_args: Any, **_kwargs: Any) -> int:
         raise RuntimeError("immutable_market_state_snapshot_is_read_only")
-
-    def close(self) -> None:
-        self.conn.close()
 
     def __enter__(self) -> SnapshotMarketDataStore:
         return self

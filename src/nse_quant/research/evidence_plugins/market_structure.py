@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import time as time_mod
+from contextlib import nullcontext
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
@@ -15,6 +18,20 @@ from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
 )
+
+logger = logging.getLogger(__name__)
+_INTERVAL_MINUTES: dict[str, int] = {
+    "1m": 1,
+    "15m": 15,
+    "60m": 60,
+    "day": 1440,
+}
+
+
+def _to_utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 class MarketStructurePlugin(EvidencePlugin):
@@ -31,123 +48,134 @@ class MarketStructurePlugin(EvidencePlugin):
         self._settings = settings
 
     def build(self, context: DecisionContext) -> dict[str, Any]:
+        started = time_mod.perf_counter()
         as_of = context.ts
+        if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("Market structure requires timezone-aware timestamps")
+
         token = context.spot_instrument_token
-        intraday_timeframes = [timeframe for timeframe in self._settings.timeframes if timeframe != "day"]
-
-        candles: list[dict[str, Any]] = []
-        if intraday_timeframes:
-            rows = self._store.conn.execute(
-                """
-                SELECT ts, open, high, low, close, volume
-                FROM spot_candles
-                WHERE instrument_token = ?
-                  AND interval = '1m'
-                  AND ts + INTERVAL '1 minute' <= ?
-                ORDER BY ts DESC
-                LIMIT ?
-                """,
-                [token, as_of, self._settings.history_limit],
-            ).fetchall()
-            candles = [
-                {
-                    "date": row[0],
-                    "open": row[1],
-                    "high": row[2],
-                    "low": row[3],
-                    "close": row[4],
-                    "volume": row[5],
-                }
-                for row in rows
-            ]
-            candles.sort(key=lambda candle: candle["date"])
-
-        daily_candles: list[ResampledCandle] = []
+        timeframes = tuple(self._settings.timeframes)
+        intraday_timeframes = [timeframe for timeframe in timeframes if timeframe != "day"]
+        include_daily = "day" in timeframes
         daily_cutoff = as_of.astimezone(IST).date()
-        if "day" in self._settings.timeframes:
-            daily_rows = self._store.conn.execute(
-                """
-                SELECT
-                    CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE),
-                    open,
-                    high,
-                    low,
-                    close,
-                    volume
-                FROM spot_candles
-                WHERE instrument_token = ?
-                  AND interval = 'day'
-                  AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) < ?
-                ORDER BY ts DESC
-                LIMIT ?
-                """,
-                [token, daily_cutoff, self._settings.history_limit],
-            ).fetchall()
-            daily_candles = [
-                ResampledCandle(
-                    bucket_start=datetime.combine(row[0], time.min, tzinfo=IST),
-                    open=float(row[1]),
-                    high=float(row[2]),
-                    low=float(row[3]),
-                    close=float(row[4]),
-                    volume=float(row[5] or 0.0),
-                    candle_count=1,
-                )
-                for row in reversed(daily_rows)
-            ]
+        history_limit = self._settings.history_limit
+
+        rows: list[tuple[Any, ...]] = []
+        daily_rows: list[tuple[Any, ...]] = []
+        if intraday_timeframes or include_daily:
+            store_lock = getattr(self._store, "lock", None)
+            with nullcontext() if store_lock is None else store_lock:
+                conn = self._store.conn
+                if intraday_timeframes:
+                    rows = conn.execute(
+                        """
+                        SELECT ts, open, high, low, close, volume
+                        FROM spot_candles
+                        WHERE instrument_token = ?
+                          AND interval = '1m'
+                          AND ts + INTERVAL '1 minute' <= ?
+                        ORDER BY ts DESC
+                        LIMIT ?
+                        """,
+                        [token, as_of, history_limit],
+                    ).fetchall()
+                if include_daily:
+                    daily_rows = conn.execute(
+                        """
+                        SELECT
+                            CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE),
+                            open,
+                            high,
+                            low,
+                            close,
+                            volume
+                        FROM spot_candles
+                        WHERE instrument_token = ?
+                          AND interval = 'day'
+                          AND CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE) < ?
+                        ORDER BY ts DESC
+                        LIMIT ?
+                        """,
+                        [token, daily_cutoff, history_limit],
+                    ).fetchall()
+
+        candles = [
+            {
+                "date": row[0],
+                "open": row[1],
+                "high": row[2],
+                "low": row[3],
+                "close": row[4],
+                "volume": row[5],
+            }
+            for row in rows
+        ]
+        candles.reverse()
+
+        daily_candles = [
+            ResampledCandle(
+                bucket_start=datetime.combine(row[0], time.min, tzinfo=IST),
+                open=float(row[1]),
+                high=float(row[2]),
+                low=float(row[3]),
+                close=float(row[4]),
+                volume=float(row[5] or 0.0),
+                candle_count=1,
+            )
+            for row in reversed(daily_rows)
+        ]
 
         if not candles and not daily_candles:
+            reason: str | None = "no_1m_history" if intraday_timeframes else "no_completed_daily_history"
+            logger.debug(
+                "Market structure unavailable symbol=%s reason=%s elapsed_ms=%.2f",
+                context.symbol,
+                reason,
+                (time_mod.perf_counter() - started) * 1000.0,
+            )
             return {
                 "available": True,
                 "complete": False,
                 "as_of": as_of.isoformat(),
                 "bars_used": 0,
                 "timeframes": {},
-                "reason": "no_1m_history" if intraday_timeframes else "no_completed_daily_history",
+                "reason": reason,
             }
 
+        swing_lookback = self._settings.swing_lookback
+        if swing_lookback < 1:
+            raise ValueError("swing_lookback must be >= 1")
+        required_bars = (swing_lookback * 2) + 1
+        bar_limit = max(required_bars, 20)
+
+        current_session = (
+            self._calendar.session_for_date(daily_cutoff, include_special=True) if intraday_timeframes else None
+        )
+        session_start_utc = current_session.opens_at.astimezone(UTC) if current_session is not None else None
+
         timeframe_results: dict[str, Any] = {}
-
-        for timeframe in self._settings.timeframes:
+        for timeframe in timeframes:
             interval_minutes = self._interval_minutes(timeframe)
-            required_bars = (self._settings.swing_lookback * 2) + 1
-            source_quality: dict[str, object] | None = None
-
             if timeframe == "day":
-                completed = daily_candles[-max(required_bars, 20):]
+                completed = daily_candles[-bar_limit:]
+                source_quality: dict[str, object] | None = None
                 source_interval = "day"
             else:
                 session_result = latest_completed_session_candles(
                     candles,
                     interval_minutes=interval_minutes,
-                    limit=max(required_bars, 20),
+                    limit=bar_limit,
                     as_of=as_of,
                     calendar=self._calendar,
                 )
                 completed = list(session_result.candles)
                 source_quality = session_result.quality_summary
                 source_interval = "1m_resampled"
-            if timeframe == "day":
-                source_quality = None
 
-            swing_highs = self._swing_highs(
-                completed,
-                lookback=self._settings.swing_lookback,
-            )
-            swing_lows = self._swing_lows(
-                completed,
-                lookback=self._settings.swing_lookback,
-            )
-
-            structure = self._market_structure(
-                swing_highs,
-                swing_lows,
-            )
-            bos = self._break_of_structure(
-                completed,
-                swing_highs,
-                swing_lows,
-            )
+            swing_highs = self._swing_highs(completed, lookback=swing_lookback)
+            swing_lows = self._swing_lows(completed, lookback=swing_lookback)
+            structure = self._market_structure(swing_highs, swing_lows)
+            bos = self._break_of_structure(completed, swing_highs, swing_lows)
 
             timeframe_results[timeframe] = {
                 "source_interval": source_interval,
@@ -161,17 +189,7 @@ class MarketStructurePlugin(EvidencePlugin):
                     self._opening_range(
                         completed,
                         minutes=self._settings.opening_range_minutes,
-                        session_start=(
-                            session.opens_at.astimezone(UTC).replace(tzinfo=None)
-                            if (
-                                session := self._calendar.session_for_date(
-                                    as_of.astimezone(IST).date(),
-                                    include_special=True,
-                                )
-                            )
-                            is not None
-                            else None
-                        ),
+                        session_start=session_start_utc,
                     )
                     if timeframe != "day"
                     else None
@@ -183,64 +201,56 @@ class MarketStructurePlugin(EvidencePlugin):
             }
 
         complete = any(result["complete"] for result in timeframe_results.values())
+        reason = None if complete else "insufficient_completed_history"
+        bars_used = len(candles) + len(daily_candles)
+        logger.debug(
+            "Built market structure symbol=%s bars_used=%d complete=%s reason=%s elapsed_ms=%.2f",
+            context.symbol,
+            bars_used,
+            complete,
+            reason,
+            (time_mod.perf_counter() - started) * 1000.0,
+        )
 
         return {
             "available": True,
             "complete": complete,
             "as_of": as_of.isoformat(),
-            "bars_used": len(candles) + len(daily_candles),
+            "bars_used": bars_used,
             "timeframes": timeframe_results,
-            "reason": None if complete else "insufficient_completed_history",
+            "reason": reason,
         }
 
     @staticmethod
     def _interval_minutes(timeframe: str) -> int:
-        rules = {
-            "1m": 1,
-            "15m": 15,
-            "60m": 60,
-            "day": 1440,
-        }
-
-        if timeframe not in rules:
-            raise ValueError(f"Unsupported timeframe: {timeframe!r}. Supported: {sorted(rules)}")
-
-        return rules[timeframe]
+        if timeframe not in _INTERVAL_MINUTES:
+            raise ValueError(f"Unsupported timeframe: {timeframe!r}. Supported: {sorted(_INTERVAL_MINUTES)}")
+        return _INTERVAL_MINUTES[timeframe]
 
     @staticmethod
-    def _swing_highs(
-        candles: list[Any],
-        *,
-        lookback: int,
-    ) -> list[float]:
+    def _swing_highs(candles: list[Any], *, lookback: int) -> list[float]:
+        if lookback < 1:
+            raise ValueError("swing_lookback must be >= 1")
         highs: list[float] = []
-
         for index in range(lookback, len(candles) - lookback):
             center = candles[index].high
-            left = [candles[i].high for i in range(index - lookback, index)]
-            right = [candles[i].high for i in range(index + 1, index + lookback + 1)]
-
-            if center > max(left) and center > max(right):
+            if all(center > candles[i].high for i in range(index - lookback, index)) and all(
+                center > candles[i].high for i in range(index + 1, index + lookback + 1)
+            ):
                 highs.append(center)
-
         return highs
 
     @staticmethod
-    def _swing_lows(
-        candles: list[Any],
-        *,
-        lookback: int,
-    ) -> list[float]:
+    def _swing_lows(candles: list[Any], *, lookback: int) -> list[float]:
+        if lookback < 1:
+            raise ValueError("swing_lookback must be >= 1")
         lows: list[float] = []
-
         for index in range(lookback, len(candles) - lookback):
             center = candles[index].low
-            left = [candles[i].low for i in range(index - lookback, index)]
-            right = [candles[i].low for i in range(index + 1, index + lookback)]
-
-            if center < min(left) and center < min(right):
+            if all(center < candles[i].low for i in range(index - lookback, index)) and all(
+                center < candles[i].low for i in range(index + 1, index + lookback + 1)
+            ):
                 lows.append(center)
-
         return lows
 
     @staticmethod
@@ -258,10 +268,8 @@ class MarketStructurePlugin(EvidencePlugin):
 
         if higher_high and higher_low:
             return "HH_HL"
-
         if lower_high and lower_low:
             return "LH_LL"
-
         return "RANGE"
 
     @staticmethod
@@ -274,13 +282,10 @@ class MarketStructurePlugin(EvidencePlugin):
             return None
 
         latest_close = candles[-1].close
-
         if swing_highs and latest_close > swing_highs[-1]:
             return "BULLISH_BOS"
-
         if swing_lows and latest_close < swing_lows[-1]:
             return "BEARISH_BOS"
-
         return None
 
     @staticmethod
@@ -293,13 +298,13 @@ class MarketStructurePlugin(EvidencePlugin):
         if not candles or session_start is None:
             return None
 
-        opening_end = session_start + timedelta(minutes=minutes)
-        opening_candles = [
-            candle
-            for candle in candles
-            if session_start <= candle.bucket_start
-            and candle.bucket_start + timedelta(minutes=candle.candle_count) <= opening_end
-        ]
+        start_utc = _to_utc(session_start)
+        opening_end = start_utc + timedelta(minutes=minutes)
+        opening_candles = []
+        for candle in candles:
+            bucket_utc = _to_utc(candle.bucket_start)
+            if start_utc <= bucket_utc and bucket_utc + timedelta(minutes=candle.candle_count) <= opening_end:
+                opening_candles.append(candle)
 
         if not opening_candles:
             return None

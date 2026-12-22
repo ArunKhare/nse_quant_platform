@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import logging
+import time
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
@@ -10,6 +13,8 @@ from nse_quant.research.evidence_plugins.base import (
     DecisionContext,
     EvidencePlugin,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class MarketContextPlugin(EvidencePlugin):
@@ -25,25 +30,54 @@ class MarketContextPlugin(EvidencePlugin):
         self._settings = settings
 
     def build(self, context: DecisionContext) -> dict[str, Any]:
+        started = time.perf_counter()
         as_of = self._utc(context.ts)
+        symbols = tuple(dict.fromkeys(self._settings.symbols))
+        rows_by_symbol: dict[str, tuple[Any, ...]] = {}
+
+        if symbols:
+            placeholders = ", ".join("?" for _ in symbols)
+            query = (
+                "SELECT symbol, ts, trend_regime, volatility_regime, iv_regime, "
+                "regime, regime_vocabulary "
+                "FROM market_regimes "
+                f"WHERE symbol IN ({placeholders}) "
+                "AND ts <= ? "
+                "AND regime_vocabulary = 'legacy_daily_v0' "
+                "QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY ts DESC) = 1"
+            )
+            store_lock = getattr(self._store, "lock", None)
+            with nullcontext() if store_lock is None else store_lock:
+                rows = self._store.conn.execute(query, [*symbols, as_of]).fetchall()
+            rows_by_symbol = {str(row[0]): row[1:] for row in rows}
 
         indices = {
-            symbol: self._index_context(
-                symbol=symbol,
+            symbol: self._format_index_row(
+                row=rows_by_symbol.get(symbol),
                 as_of=as_of,
             )
-            for symbol in self._settings.symbols
+            for symbol in symbols
         }
 
         available = any(result["available"] for result in indices.values())
-        complete = all(result["complete"] for result in indices.values())
+        complete = bool(indices) and all(result["complete"] for result in indices.values())
 
         if complete:
-            reason = None
+            reason: str | None = None
         elif available:
             reason = "incomplete_context"
         else:
             reason = "no_context_observations"
+
+        logger.debug(
+            "Built market context symbol=%s indices=%d available=%s complete=%s reason=%s elapsed_ms=%.2f",
+            context.symbol,
+            len(symbols),
+            available,
+            complete,
+            reason,
+            (time.perf_counter() - started) * 1000.0,
+        )
 
         return {
             "available": available,
@@ -57,31 +91,12 @@ class MarketContextPlugin(EvidencePlugin):
             "reason": reason,
         }
 
-    def _index_context(
+    def _format_index_row(
         self,
         *,
-        symbol: str,
+        row: tuple[Any, ...] | None,
         as_of: datetime,
     ) -> dict[str, Any]:
-        row = self._store.conn.execute(
-            """
-            SELECT
-                ts,
-                trend_regime,
-                volatility_regime,
-                iv_regime,
-                regime,
-                regime_vocabulary
-            FROM market_regimes
-            WHERE symbol = ?
-              AND ts <= ?
-              AND regime_vocabulary = 'legacy_daily_v0'
-            ORDER BY ts DESC
-            LIMIT 1
-            """,
-            [symbol, as_of],
-        ).fetchone()
-
         if row is None:
             return {
                 "available": False,
@@ -98,18 +113,15 @@ class MarketContextPlugin(EvidencePlugin):
 
         observation_ts = self._utc(row[0])
         age_seconds = (as_of - observation_ts).total_seconds()
-
         if age_seconds < 0:
             raise ValueError("Market context query returned a future observation")
 
         regime = row[4]
-        usable_regime = (
-            isinstance(regime, str) and bool(regime.strip()) and regime.strip().upper() != "UNKNOWN"
-        )
+        usable_regime = isinstance(regime, str) and bool(regime.strip()) and regime.strip().upper() != "UNKNOWN"
         stale = age_seconds > self._settings.max_age_seconds
 
         if stale:
-            reason = "stale_regime"
+            reason: str | None = "stale_regime"
         elif not usable_regime:
             reason = "unknown_regime"
         else:
@@ -129,8 +141,7 @@ class MarketContextPlugin(EvidencePlugin):
         }
 
     @staticmethod
-    def _utc(value: datetime) -> datetime:
-        if value.tzinfo is None or value.utcoffset() is None:
+    def _utc(value: Any) -> datetime:
+        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("Market context requires timezone-aware timestamps")
-
         return value.astimezone(UTC)

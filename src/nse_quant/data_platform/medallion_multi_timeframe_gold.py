@@ -4,6 +4,7 @@ Only explicitly requested NSE-session-anchored intervals are built. Every
 published feature set is immutable, source-pinned, availability-bounded and
 decision-ineligible until the separate atomic context gate is implemented.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -56,15 +57,19 @@ def _aware(value: object, field: str) -> datetime:
     return value
 
 
+def _bar_utc(ts: datetime) -> datetime:
+    if ts.tzinfo is None or ts.utcoffset() is None:
+        return ts.replace(tzinfo=UTC)
+    return ts.astimezone(UTC)
+
+
 def initialize_multi_timeframe_gold(conn: Any) -> None:
     conn.execute('CREATE SCHEMA IF NOT EXISTS "gold"')
     conn.execute(
         'CREATE TABLE IF NOT EXISTS "gold"."multi_timeframe_schema_versions" '
         "(version INTEGER PRIMARY KEY, definition VARCHAR NOT NULL)"
     )
-    versions = conn.execute(
-        'SELECT version, definition FROM "gold"."multi_timeframe_schema_versions"'
-    ).fetchall()
+    versions = conn.execute('SELECT version, definition FROM "gold"."multi_timeframe_schema_versions"').fetchall()
     if versions and versions != [(1, VERSION)]:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_SCHEMA_UNSUPPORTED")
     conn.execute(
@@ -91,24 +96,31 @@ def initialize_multi_timeframe_gold(conn: Any) -> None:
         """
     )
     expected = (
-        "build_id", "version", "symbol", "instrument_token", "timeframes",
-        "market_as_of", "as_of", "knowledge_cutoff", "evaluated_at",
-        "source_manifest_sha256", "source_pins", "payload", "payload_sha256",
-        "source_row_count", "job_id", "published_at", "decision_eligibility_asserted",
+        "build_id",
+        "version",
+        "symbol",
+        "instrument_token",
+        "timeframes",
+        "market_as_of",
+        "as_of",
+        "knowledge_cutoff",
+        "evaluated_at",
+        "source_manifest_sha256",
+        "source_pins",
+        "payload",
+        "payload_sha256",
+        "source_row_count",
+        "job_id",
+        "published_at",
+        "decision_eligibility_asserted",
     )
-    actual = tuple(
-        str(row[1]) for row in conn.execute(
-            "PRAGMA table_info('gold.multi_timeframe_builds')"
-        ).fetchall()
-    )
+    actual = tuple(str(row[1]) for row in conn.execute("PRAGMA table_info('gold.multi_timeframe_builds')").fetchall())
     if actual != expected:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_SCHEMA_UNSUPPORTED")
     if not versions:
         if conn.execute('SELECT 1 FROM "gold"."multi_timeframe_builds" LIMIT 1').fetchone():
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_PARTIAL_SCHEMA_NOT_ADOPTABLE")
-        conn.execute(
-            'INSERT INTO "gold"."multi_timeframe_schema_versions" VALUES (1, ?)', [VERSION]
-        )
+        conn.execute('INSERT INTO "gold"."multi_timeframe_schema_versions" VALUES (1, ?)', [VERSION])
 
 
 def _features(bars: list[Any]) -> dict[str, object]:
@@ -158,8 +170,8 @@ def _features(bars: list[Any]) -> dict[str, object]:
             avg_gain = (avg_gain * 13.0 + gain) / 14.0
             avg_loss = (avg_loss * 13.0 + loss) / 14.0
         result["rsi_14"] = (
-            100.0 if avg_gain > 0 else 50.0
-        ) if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+            (100.0 if avg_gain > 0 else 50.0) if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+        )
     for result_value in result.values():
         if isinstance(result_value, float) and not math.isfinite(result_value):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_FEATURE_NONFINITE")
@@ -219,9 +231,12 @@ def publish_multi_timeframe_gold(
         LIMIT ?
         """,
         [
-            symbol, instrument_token,
+            symbol,
+            instrument_token,
             datetime.combine(first_day, datetime.min.time(), tzinfo=IST).astimezone(UTC),
-            cutoff, cutoff, SOURCE_ROW_LIMIT + 1,
+            cutoff,
+            cutoff,
+            SOURCE_ROW_LIMIT + 1,
         ],
     ).fetchall()
     if len(rows) > SOURCE_ROW_LIMIT:
@@ -230,36 +245,57 @@ def publish_multi_timeframe_gold(
     candles: list[dict[str, object]] = []
     lineage: list[tuple[str, ...]] = []
     for (
-        source_id, revision_id, event_id, envelope_hash, payload_hash,
-        capture_session_id, source_record_id, candle_ts, received_at,
-        recorded_at, source_job_id, source_payload, opened, high, low, close, volume,
+        source_id,
+        revision_id,
+        event_id,
+        envelope_hash,
+        payload_hash,
+        capture_session_id,
+        source_record_id,
+        candle_ts,
+        received_at,
+        recorded_at,
+        source_job_id,
+        source_payload,
+        opened,
+        high,
+        low,
+        close,
+        volume,
     ) in rows:
         if (
-            any(not isinstance(value, str) or len(value) != 64 for value in
-                (source_id, revision_id, event_id, envelope_hash, payload_hash))
-            or not isinstance(capture_session_id, str) or not capture_session_id
-            or not isinstance(source_record_id, str) or not source_record_id
-            or not isinstance(source_job_id, str) or not source_job_id
+            any(
+                not isinstance(value, str) or len(value) != 64
+                for value in (source_id, revision_id, event_id, envelope_hash, payload_hash)
+            )
+            or not isinstance(capture_session_id, str)
+            or not capture_session_id
+            or not isinstance(source_record_id, str)
+            or not source_record_id
+            or not isinstance(source_job_id, str)
+            or not source_job_id
             or not isinstance(source_payload, (bytes, bytearray))
             or _sha(bytes(source_payload)) != payload_hash
-            or type(volume) is not int or volume < 0
+            or type(volume) is not int
+            or volume < 0
         ):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_LINEAGE_INVALID")
         timestamp = _aware(candle_ts, "CANDLE_TIMESTAMP").astimezone(UTC)
         received = _aware(received_at, "RECEIVED_AT").astimezone(UTC)
         recorded = _aware(recorded_at, "RECORDED_AT").astimezone(UTC)
+        if received > cutoff or recorded > cutoff or received > recorded or timestamp >= cutoff - timedelta(minutes=1):
+            raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_AVAILABILITY_INVALID")
         try:
             source = json.loads(bytes(source_payload))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_PAYLOAD_INVALID") from exc
-        open_value, high_value, low_value, close_value = (
-            _number(opened), _number(high), _number(low), _number(close)
+        open_value, high_value, low_value, close_value = (_number(opened), _number(high), _number(low), _number(close))
+        source_timestamp = (
+            normalize_kite_rest_timestamp(source.get("date"), field="date") if isinstance(source, dict) else None
         )
-        source_timestamp = normalize_kite_rest_timestamp(
-            source.get("date"), field="date"
-        ) if isinstance(source, dict) else None
         if (
-            not isinstance(source, dict) or source_timestamp is None
+            not isinstance(source, dict)
+            or source_timestamp is None
             or source_timestamp.astimezone(UTC) != timestamp
             or source.get("symbol") != symbol
             or source.get("instrument_token") != instrument_token
@@ -274,19 +310,37 @@ def publish_multi_timeframe_gold(
             or low_value > min(open_value, close_value, high_value)
         ):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_PROJECTION_MISMATCH")
-        candles.append({
-            "date": timestamp, "open": open_value, "high": high_value,
-            "low": low_value, "close": close_value,
-            "volume": volume, "revision_id": revision_id, "payload_hash": payload_hash,
-        })
-        lineage.append((
-            source_id, revision_id, event_id, envelope_hash, payload_hash,
-            capture_session_id, source_record_id, timestamp.isoformat(),
-            received.isoformat(), recorded.isoformat(), source_job_id,
-        ))
+        candles.append(
+            {
+                "date": timestamp,
+                "open": open_value,
+                "high": high_value,
+                "low": low_value,
+                "close": close_value,
+                "volume": volume,
+                "revision_id": revision_id,
+                "payload_hash": payload_hash,
+            }
+        )
+        lineage.append(
+            (
+                source_id,
+                revision_id,
+                event_id,
+                envelope_hash,
+                payload_hash,
+                capture_session_id,
+                source_record_id,
+                timestamp.isoformat(),
+                received.isoformat(),
+                recorded.isoformat(),
+                source_job_id,
+            )
+        )
     if not candles:
         return {
-            "status": "WARMING", "reason": "MULTI_TIMEFRAME_SOURCE_HISTORY_UNAVAILABLE",
+            "status": "WARMING",
+            "reason": "MULTI_TIMEFRAME_SOURCE_HISTORY_UNAVAILABLE",
             "decision_eligibility_asserted": False,
         }
 
@@ -301,16 +355,13 @@ def publish_multi_timeframe_gold(
         bars = list(history.candles)
         if len(bars) < required:
             return {
-                "status": "WARMING", "timeframe": timeframe,
-                "completed_buckets": len(bars), "required_buckets": required,
+                "status": "WARMING",
+                "timeframe": timeframe,
+                "completed_buckets": len(bars),
+                "required_buckets": required,
                 "decision_eligibility_asserted": False,
             }
-        days = {
-            bar.bucket_start.replace(tzinfo=UTC).date().isoformat()
-            if bar.bucket_start.tzinfo is not None
-            else bar.bucket_start.replace(tzinfo=UTC).astimezone(IST).date().isoformat()
-            for bar in bars
-        }
+        days = {_bar_utc(bar.bucket_start).astimezone(IST).date().isoformat() for bar in bars}
         quality_by_day = {item.session_date: item for item in history.quality}
         sessions = calendar.sessions_between(
             min(date.fromisoformat(day) for day in days),
@@ -318,30 +369,27 @@ def publish_multi_timeframe_gold(
             include_special=True,
         )
         expected_days = {item.session_date.isoformat() for item in sessions}
-        if not expected_days.issubset(quality_by_day) or any(
-            not quality_by_day[day].complete for day in expected_days
-        ):
+        if not expected_days.issubset(quality_by_day) or any(not quality_by_day[day].complete for day in expected_days):
             return {
-                "status": "INCOMPLETE_SOURCE_COVERAGE", "timeframe": timeframe,
-                "quality": history.quality_summary, "decision_eligibility_asserted": False,
+                "status": "INCOMPLETE_SOURCE_COVERAGE",
+                "timeframe": timeframe,
+                "quality": history.quality_summary,
+                "decision_eligibility_asserted": False,
             }
         selected_days.update(expected_days)
         results[timeframe] = {
             "interval_minutes": interval,
             "required_buckets": required,
             "completed_buckets": len(bars),
-            "first_bucket_at": bars[0].bucket_start.replace(tzinfo=UTC).isoformat(),
-            "latest_bucket_end": (
-                bars[-1].bucket_start.replace(tzinfo=UTC) + timedelta(minutes=interval)
-            ).isoformat(),
+            "first_bucket_at": _bar_utc(bars[0].bucket_start).isoformat(),
+            "latest_bucket_end": (_bar_utc(bars[-1].bucket_start) + timedelta(minutes=interval)).isoformat(),
             "features": _features(bars),
             "source_quality": history.quality_summary,
             "resampler_version": SESSION_RESAMPLER_VERSION,
         }
 
     source_pins = sorted(
-        row for row in lineage
-        if datetime.fromisoformat(row[7]).astimezone(IST).date().isoformat() in selected_days
+        row for row in lineage if datetime.fromisoformat(row[7]).astimezone(IST).date().isoformat() in selected_days
     )
     if not source_pins:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_SOURCE_PINS_EMPTY")
@@ -349,27 +397,44 @@ def publish_multi_timeframe_gold(
     manifest_sha = _sha(pins_bytes)
     knowledge_cutoff = max(datetime.fromisoformat(row[9]) for row in source_pins)
     market_as_of = max(
-        datetime.fromisoformat(str(item["latest_bucket_end"]))
-        for item in results.values() if isinstance(item, dict)
+        datetime.fromisoformat(str(item["latest_bucket_end"])) for item in results.values() if isinstance(item, dict)
     )
-    payload = _canonical({
-        "version": VERSION, "instrument": f"NSE:{symbol}",
-        "instrument_token": instrument_token, "timeframes": list(timeframes),
-        "market_as_of": market_as_of.isoformat(),
-        "knowledge_cutoff": knowledge_cutoff.isoformat(),
-        "source_interval": "1m", "source_manifest_sha256": manifest_sha,
-        "timeframes_features": results, "decision_eligibility_asserted": False,
-    })
+    payload = _canonical(
+        {
+            "version": VERSION,
+            "instrument": f"NSE:{symbol}",
+            "instrument_token": instrument_token,
+            "timeframes": list(timeframes),
+            "market_as_of": market_as_of.isoformat(),
+            "knowledge_cutoff": knowledge_cutoff.isoformat(),
+            "source_interval": "1m",
+            "source_manifest_sha256": manifest_sha,
+            "timeframes_features": results,
+            "decision_eligibility_asserted": False,
+        }
+    )
     payload_sha = _sha(payload)
     timeframe_key = ",".join(timeframes)
-    build_id = _sha(_canonical([
-        VERSION, symbol, instrument_token, timeframe_key, market_as_of.isoformat(),
-        knowledge_cutoff.isoformat(), manifest_sha, payload_sha,
-    ]))
+    build_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                symbol,
+                instrument_token,
+                timeframe_key,
+                market_as_of.isoformat(),
+                knowledge_cutoff.isoformat(),
+                manifest_sha,
+                payload_sha,
+            ]
+        )
+    )
     if not _persist:
         return {
-            "status": "BUILT_FOR_REPLAY", "build_id": build_id,
-            "payload_sha256": payload_sha, "source_manifest_sha256": manifest_sha,
+            "status": "BUILT_FOR_REPLAY",
+            "build_id": build_id,
+            "payload_sha256": payload_sha,
+            "source_manifest_sha256": manifest_sha,
             "decision_eligibility_asserted": False,
         }
     existing = conn.execute(
@@ -380,15 +445,19 @@ def publish_multi_timeframe_gold(
         if existing != (payload_sha, manifest_sha):
             raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_IMMUTABLE_BUILD_CONFLICT")
         return {
-            "status": "ALREADY_PUBLISHED", "build_id": build_id,
-            "payload_sha256": payload_sha, "source_manifest_sha256": manifest_sha,
+            "status": "ALREADY_PUBLISHED",
+            "build_id": build_id,
+            "payload_sha256": payload_sha,
+            "source_manifest_sha256": manifest_sha,
             "decision_eligibility_asserted": False,
         }
     ledger = AuditLedger(conn)
     job_id = ledger.plan_job(
-        command_name=COMMAND, actor_id=actor_id,
+        command_name=COMMAND,
+        actor_id=actor_id,
         scope_ref=f"NSE:{symbol}:{timeframe_key}:{market_as_of.isoformat()}",
-        code_revision=code_revision, config_hash=manifest_sha,
+        code_revision=code_revision,
+        config_hash=manifest_sha,
     )
     with ledger.execution(job_id):
         conn.execute("BEGIN TRANSACTION")
@@ -396,9 +465,22 @@ def publish_multi_timeframe_gold(
             conn.execute(
                 'INSERT INTO "gold"."multi_timeframe_builds" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,FALSE)',
                 [
-                    build_id, VERSION, symbol, instrument_token, timeframe_key,
-                    market_as_of, cutoff, knowledge_cutoff, evaluated, manifest_sha,
-                    pins_bytes, payload, payload_sha, len(source_pins), job_id, datetime.now(UTC),
+                    build_id,
+                    VERSION,
+                    symbol,
+                    instrument_token,
+                    timeframe_key,
+                    market_as_of,
+                    cutoff,
+                    knowledge_cutoff,
+                    evaluated,
+                    manifest_sha,
+                    pins_bytes,
+                    payload,
+                    payload_sha,
+                    len(source_pins),
+                    job_id,
+                    datetime.now(UTC),
                 ],
             )
             conn.execute("COMMIT")
@@ -406,10 +488,14 @@ def publish_multi_timeframe_gold(
             conn.execute("ROLLBACK")
             raise
     return {
-        "status": "PUBLISHED", "build_id": build_id,
-        "payload_sha256": payload_sha, "source_manifest_sha256": manifest_sha,
-        "market_as_of": market_as_of, "knowledge_cutoff": knowledge_cutoff,
-        "source_row_count": len(source_pins), "job_id": job_id,
+        "status": "PUBLISHED",
+        "build_id": build_id,
+        "payload_sha256": payload_sha,
+        "source_manifest_sha256": manifest_sha,
+        "market_as_of": market_as_of,
+        "knowledge_cutoff": knowledge_cutoff,
+        "source_row_count": len(source_pins),
+        "job_id": job_id,
         "decision_eligibility_asserted": False,
     }
 
@@ -424,32 +510,44 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
                source_pins, payload, payload_sha256, source_row_count, job_id,
                decision_eligibility_asserted
         FROM "gold"."multi_timeframe_builds" WHERE build_id=?
-        """, [build_id],
+        """,
+        [build_id],
     ).fetchone()
     if row is None:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_BUILD_NOT_FOUND")
     (
-        version, symbol, token, timeframe_key, market_as_of, as_of, knowledge_cutoff,
-        evaluated_at, manifest, pins_value, payload_value, payload_sha, count,
-        job_id, eligible,
+        version,
+        symbol,
+        token,
+        timeframe_key,
+        market_as_of,
+        as_of,
+        knowledge_cutoff,
+        evaluated_at,
+        manifest,
+        pins_value,
+        payload_value,
+        payload_sha,
+        count,
+        job_id,
+        eligible,
     ) = row
     pins, payload = bytes(pins_value), bytes(payload_value)
     market_clock = _aware(market_as_of, "MARKET_AS_OF")
     as_of_clock = _aware(as_of, "AS_OF")
     knowledge_clock = _aware(knowledge_cutoff, "KNOWLEDGE_CUTOFF")
     evaluation_clock = _aware(evaluated_at, "EVALUATED_AT")
-    if (
-        version != VERSION or eligible is not False
-        or _sha(pins) != manifest or _sha(payload) != payload_sha
-    ):
+    if version != VERSION or eligible is not False or _sha(pins) != manifest or _sha(payload) != payload_sha:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_INTEGRITY_FAILURE")
     try:
         pin_rows, document = json.loads(pins), json.loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_PAYLOAD_INVALID") from exc
     if (
-        not isinstance(pin_rows, list) or len(pin_rows) != count
-        or _canonical(pin_rows) != pins or not isinstance(document, dict)
+        not isinstance(pin_rows, list)
+        or len(pin_rows) != count
+        or _canonical(pin_rows) != pins
+        or not isinstance(document, dict)
         or _canonical(document) != payload
         or document.get("version") != VERSION
         or document.get("instrument") != f"NSE:{symbol}"
@@ -465,25 +563,45 @@ def read_multi_timeframe_gold(conn: Any, *, build_id: str) -> dict[str, object]:
         or not isinstance(document.get("timeframes_features"), dict)
     ):
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_GOLD_CONTEXT_MISMATCH")
-    expected_id = _sha(_canonical([
-        VERSION, symbol, token, timeframe_key, market_clock.astimezone(UTC).isoformat(),
-        knowledge_clock.astimezone(UTC).isoformat(), manifest, payload_sha,
-    ]))
+    expected_id = _sha(
+        _canonical(
+            [
+                VERSION,
+                symbol,
+                token,
+                timeframe_key,
+                market_clock.astimezone(UTC).isoformat(),
+                knowledge_clock.astimezone(UTC).isoformat(),
+                manifest,
+                payload_sha,
+            ]
+        )
+    )
     if expected_id != build_id:
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_BUILD_ID_MISMATCH")
     return {
-        "build_id": build_id, "payload": document, "payload_sha256": payload_sha,
-        "source_manifest_sha256": manifest, "source_pins": pin_rows,
-        "source_row_count": count, "market_as_of": market_clock,
-        "as_of": as_of_clock, "knowledge_cutoff": knowledge_clock,
+        "build_id": build_id,
+        "payload": document,
+        "payload_sha256": payload_sha,
+        "source_manifest_sha256": manifest,
+        "source_pins": pin_rows,
+        "source_row_count": count,
+        "market_as_of": market_clock,
+        "as_of": as_of_clock,
+        "knowledge_cutoff": knowledge_clock,
         "evaluated_at": evaluation_clock,
-        "job_id": job_id, "decision_eligibility_asserted": False,
+        "job_id": job_id,
+        "decision_eligibility_asserted": False,
     }
 
 
 def replay_multi_timeframe_gold(
-    conn: Any, *, build_id: str, calendar: NSETradingCalendar,
-    actor_id: str, code_revision: str,
+    conn: Any,
+    *,
+    build_id: str,
+    calendar: NSETradingCalendar,
+    actor_id: str,
+    code_revision: str,
 ) -> dict[str, object]:
     stored = read_multi_timeframe_gold(conn, build_id=build_id)
     document = stored["payload"]
@@ -492,11 +610,16 @@ def replay_multi_timeframe_gold(
     as_of = _aware(stored["as_of"], "AS_OF")
     evaluated = _aware(stored["evaluated_at"], "EVALUATED_AT")
     result = publish_multi_timeframe_gold(
-        conn, symbol=str(document["instrument"]).removeprefix("NSE:"),
+        conn,
+        symbol=str(document["instrument"]).removeprefix("NSE:"),
         instrument_token=int(document["instrument_token"]),
         timeframes=tuple(str(item) for item in document["timeframes"]),
-        as_of=as_of, evaluated_at=evaluated, calendar=calendar,
-        actor_id=actor_id, code_revision=code_revision, _persist=False,
+        as_of=as_of,
+        evaluated_at=evaluated,
+        calendar=calendar,
+        actor_id=actor_id,
+        code_revision=code_revision,
+        _persist=False,
     )
     if (
         result.get("build_id") != build_id
@@ -505,7 +628,8 @@ def replay_multi_timeframe_gold(
     ):
         raise MultiTimeframeGoldRejected("MULTI_TIMEFRAME_EXACT_REPLAY_MISMATCH")
     return {
-        "status": "REPLAYED", "build_id": build_id,
+        "status": "REPLAYED",
+        "build_id": build_id,
         "payload_sha256": stored["payload_sha256"],
         "source_manifest_sha256": stored["source_manifest_sha256"],
         "decision_eligibility_asserted": False,
