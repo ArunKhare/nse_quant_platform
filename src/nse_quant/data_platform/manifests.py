@@ -25,7 +25,7 @@ class ManifestStore:
         target = self.root / name
         if target.exists():
             if target.read_bytes() != payload:
-                raise ValueError(f"Manifest digest collision or corruption for {name}")
+                raise ValueError(f"Existing manifest content conflicts with its address: {name}")
             return target
         self.root.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".pending-", dir=self.root)
@@ -39,7 +39,7 @@ class ManifestStore:
                 os.link(staging, target)
             except FileExistsError:
                 if target.read_bytes() != payload:
-                    raise ValueError("Existing manifest content conflicts with its address") from None
+                    raise ValueError(f"Existing manifest content conflicts with its address: {name}") from None
             return target
         finally:
             staging.unlink(missing_ok=True)

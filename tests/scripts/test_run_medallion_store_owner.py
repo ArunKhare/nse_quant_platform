@@ -13,6 +13,36 @@ class _FakeConsumer:
         return [{"status": "NOOP"}]
 
 
+def _parse_stdout_events(text: str) -> list[dict[str, object]]:
+    decoder = json.JSONDecoder()
+    events: list[dict[str, object]] = []
+    pos = 0
+    length = len(text)
+    while pos < length:
+        while pos < length and text[pos].isspace():
+            pos += 1
+        if pos >= length:
+            break
+        obj, next_pos = decoder.raw_decode(text, pos)
+        if isinstance(obj, dict):
+            events.append(obj)
+        pos = next_pos
+    return events
+
+
+def _unwrap_log_messages(log_text: str) -> list[str]:
+    messages: list[str] = []
+    for line in log_text.splitlines():
+        if not line.strip():
+            continue
+        rec = json.loads(line)
+        if rec.get("event") == "CONSOLE_LINE" and isinstance(rec.get("message"), str):
+            messages.append(rec["message"])
+        else:
+            messages.append(line)
+    return messages
+
+
 def test_owner_once_writes_console_output_to_rotating_log(
     tmp_path: Path,
     monkeypatch,
@@ -36,13 +66,23 @@ def test_owner_once_writes_console_output_to_rotating_log(
 
     captured = capsys.readouterr()
     assert result == 0
-    assert '"event":"OWNER_STARTING"' in captured.out
-    assert '"status": "SUCCESS"' in captured.out
-    assert '"event":"OWNER_EXITING"' in captured.out
+
+    out_events = _parse_stdout_events(captured.out)
+    assert any(ev.get("event") == "OWNER_STARTING" for ev in out_events)
+    assert any(ev.get("event") == "OWNER_REPORT_WRITTEN" and ev.get("status") == "SUCCESS" for ev in out_events)
+    assert any(
+        ev.get("event") == "OWNER_ONCE_SUMMARY" and ev.get("outcomes") == [{"status": "NOOP"}] for ev in out_events
+    )
+    assert any(ev.get("event") == "OWNER_EXITING" for ev in out_events)
+
     log_text = log_path.read_text(encoding="utf-8")
-    assert '"event":"OWNER_STARTING"' in log_text
-    assert '"status": "NOOP"' in log_text
-    assert '"event":"OWNER_EXITING"' in log_text
+    log_events = _parse_stdout_events("\n".join(_unwrap_log_messages(log_text)))
+    assert any(ev.get("event") == "OWNER_STARTING" for ev in log_events)
+    assert any(
+        ev.get("event") == "OWNER_ONCE_SUMMARY" and ev.get("outcomes") == [{"status": "NOOP"}] for ev in log_events
+    )
+    assert any(ev.get("event") == "OWNER_EXITING" for ev in log_events)
+
     report_files = list((tmp_path / "reports" / "medallion" / "owner-runs").glob("*/summary.*"))
     assert {path.name for path in report_files} == {"summary.json", "summary.md"}
     summary = json.loads((report_files[0].parent / "summary.json").read_text(encoding="utf-8"))

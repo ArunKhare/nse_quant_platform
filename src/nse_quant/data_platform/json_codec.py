@@ -3,14 +3,28 @@
 Fast JSON encoding/decoding is provided by orjson. Hash bytes intentionally use
 stdlib json.dumps semantics so existing SHA-256 lineage identities do not change.
 """
+
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Callable
 from typing import Any
 
 import orjson
 
 JSONDecodeError = orjson.JSONDecodeError
+
+
+def _assert_finite(obj: Any) -> None:
+    if isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError("Out of range float values are not JSON compliant")
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _assert_finite(v)
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            _assert_finite(v)
 
 
 def loads(data: str | bytes | bytearray | memoryview) -> Any:
@@ -20,19 +34,33 @@ def loads(data: str | bytes | bytearray | memoryview) -> Any:
     return orjson.loads(data)
 
 
-def dumps_bytes(obj: Any, *, sort_keys: bool = False) -> bytes:
+def dumps_bytes(
+    obj: Any,
+    *,
+    sort_keys: bool = False,
+    default: Callable[[Any], Any] | None = None,
+    allow_nan: bool = True,
+) -> bytes:
     """Encode JSON to UTF-8 bytes for IPC, stream and BLOB paths.
 
     Dict keys must be strings, matching the safe default of orjson. Callers that
     need stdlib key coercion must use canonical_hash_bytes instead.
     """
+    if not allow_nan:
+        _assert_finite(obj)
     option = orjson.OPT_SORT_KEYS if sort_keys else 0
     return orjson.dumps(obj, option=option)
 
 
-def dumps_str(obj: Any, *, sort_keys: bool = False) -> str:
+def dumps_str(
+    obj: Any,
+    *,
+    sort_keys: bool = False,
+    default: Callable[[Any], Any] | None = None,
+    allow_nan: bool = True,
+) -> str:
     """Encode JSON to a UTF-8 string for VARCHAR and text interfaces."""
-    return dumps_bytes(obj, sort_keys=sort_keys).decode("utf-8")
+    return dumps_bytes(obj, sort_keys=sort_keys, default=default, allow_nan=allow_nan).decode("utf-8")
 
 
 def canonical_hash_bytes(
@@ -53,7 +81,7 @@ def canonical_hash_bytes(
         separators=(",", ":"),
         ensure_ascii=ensure_ascii,
         allow_nan=False,
-     ).encode("utf-8")
+    ).encode("utf-8")
 
 
 def dumps_str_legacy(

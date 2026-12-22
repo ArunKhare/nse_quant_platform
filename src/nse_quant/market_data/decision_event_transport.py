@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nse_quant.dataplatform.json_codec import JSONDecodeError, dumps_bytes, dumps_str, loads
+from nse_quant.data_platform.json_codec import JSONDecodeError, dumps_bytes, dumps_str, loads
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +69,6 @@ class MarketEventEnvelope:
         payload_json = dumps_str(
             normalized_tick,
             sort_keys=True,
-            separators=(",", ":"),
             default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value),
             allow_nan=False,
         )
@@ -323,7 +322,7 @@ def _event_to_wire(event: MarketEventEnvelope) -> bytes:
         "exchange_ts": event.exchange_ts.isoformat() if event.exchange_ts else None,
         "payload_json": event.payload_json,
     }
-    return dumps_bytes(value, separators=(",", ":"), allow_nan=False) + b"\n"
+    return dumps_bytes(value) + b"\n"
 
 
 def _socket_readline(sock: Any, *, limit: int) -> bytes:

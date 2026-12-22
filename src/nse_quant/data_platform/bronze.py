@@ -428,7 +428,7 @@ class BronzeEventStore:
                             self.conn.unregister("_tmp_bronze_event_variants")
                     sequence = self.conn.execute(f"SELECT currval('{sequence_literal}')").fetchone()
                 else:
-                    sequence = self.conn.execute(f"SELECT max(ingest_sequence) FROM {batches_table}").fetchone()
+                    sequence = self.conn.execute(f"SELECT max(last_sequence) FROM {batches_table}").fetchone()
 
                 last = sequence[0] if sequence is not None else None
                 self.conn.execute(

@@ -563,15 +563,16 @@ class MedallionCaptureConsumer:
         chunk_size = 500
         for offset in range(0, len(input_hashes), chunk_size):
             chunk = input_hashes[offset : offset + chunk_size]
-            for (artifact_hash,) in conn.execute(
+            for artifact_hash, digest in conn.execute(
                 f"""
-                SELECT artifact_hash
+                SELECT artifact_hash, sha256(artifact_bytes)
                 FROM {artifacts}
                 WHERE artifact_hash IN (SELECT unnest(?))
                 """,
                 [chunk],
             ).fetchall():
-                artifact_sha256_by_hash[str(artifact_hash)] = str(artifact_hash)
+                if artifact_hash is not None and digest is not None:
+                    artifact_sha256_by_hash[str(artifact_hash)] = str(digest)
         batch_rows = [(*r[:9], artifact_sha256_by_hash.get(str(r[2])), *r[10:]) for r in batch_rows_raw]
         variant_counts = {
             str(row[0]): int(row[1])

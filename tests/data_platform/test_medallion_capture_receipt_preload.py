@@ -31,7 +31,7 @@ def conn(monkeypatch: pytest.MonkeyPatch) -> Iterator[duckdb.DuckDBPyConnection]
         "CREATE TABLE input_artifacts (artifact_hash VARCHAR, artifact_bytes BLOB, created_at TIMESTAMP,"
         " job_id VARCHAR)"
     )
-    connection.execute("CREATE TABLE event_variants (first_batch_key VARCHAR)")
+    connection.execute("CREATE TABLE event_variants (capture_session_id VARCHAR, first_batch_key VARCHAR)")
     monkeypatch.setattr(consumer_module, "qualified_bronze_name", lambda _conn, name: name)
     yield connection
     connection.close()
@@ -55,7 +55,7 @@ def _add_segment(
     )
     conn.execute("INSERT INTO medallion_audit.jobs VALUES (?, ?, ?)", [job_id, "cmd", "scope"])
     conn.execute("INSERT INTO medallion_audit.job_events VALUES (?, 0, 'SUCCEEDED')", [job_id])
-    conn.execute("INSERT INTO event_variants VALUES (?)", [batch_key])
+    conn.execute("INSERT INTO event_variants VALUES (?, ?)", [session, batch_key])
     if stored_bytes is not None:
         conn.execute("INSERT INTO input_artifacts VALUES (?, ?, now(), ?)", [sha, stored_bytes, job_id])
     return batch_key, sha
