@@ -50,6 +50,24 @@ def _normalize_column_type(value: str) -> str:
     return "VARCHAR" if normalized == "JSON" else normalized
 
 
+def _normalize_utc(value: datetime) -> datetime:
+    if value.tzinfo is not None and value.utcoffset() is not None:
+        return value.astimezone(UTC)
+    return value
+
+
+def _require_aware_utc(value: object, code: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(code)
+    return value.astimezone(UTC)
+
+
+def _require_positive_int(value: object, code: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(code)
+    return value
+
+
 class SnapshotMarketDataStore:
     """Read-only store facade exposing the market-data reads used by DecisionLoop."""
 
@@ -109,7 +127,6 @@ class SnapshotMarketDataStore:
         spot_paths = self._dataset_paths("spot_candles_1m")
         spot_paths.extend(self._dataset_paths("spot_candles_day"))
         self._create_view("spot_candles", spot_paths)
-        self._create_view("option_stream", self._dataset_paths("option_stream_prior"))
         self._create_view("feature_snapshots", self._dataset_paths("feature_snapshots_prior"))
         self._create_view("underlying_iv_observations", self._dataset_paths("underlying_iv_observations"))
         self._create_view("daily_rv_observations", self._dataset_paths("daily_rv_observations"))
@@ -127,7 +144,6 @@ class SnapshotMarketDataStore:
     def _validate_view_contract(self) -> None:
         schema_sources = {
             "spot_candles": "spot_candles_1m",
-            "option_stream": "option_stream_prior",
             "feature_snapshots": "feature_snapshots_prior",
             "option_iv_history": "option_iv_history",
             "underlying_iv_observations": "underlying_iv_observations",
@@ -159,7 +175,6 @@ class SnapshotMarketDataStore:
                 int(self.manifest["datasets"]["spot_candles_1m"]["row_count"])
                 + int(self.manifest["datasets"]["spot_candles_day"]["row_count"])
             ),
-            "option_stream": int(self.manifest["datasets"]["option_stream_prior"]["row_count"]),
             "feature_snapshots": int(self.manifest["datasets"]["feature_snapshots_prior"]["row_count"]),
             "option_iv_history": int(self.manifest["datasets"]["option_iv_history"]["row_count"]),
             "underlying_iv_observations": int(self.manifest["datasets"]["underlying_iv_observations"]["row_count"]),
@@ -180,14 +195,13 @@ class SnapshotMarketDataStore:
             ("spot_features", "ts", self.source_ts, True),
             ("spot_features", "refreshed_at", self.source_ts, True),
             ("market_regimes", "ts", self.source_ts, True),
-            ("option_stream", "ts", self.source_ts, False),
             ("feature_snapshots", "ts", self.source_ts, False),
         )
         for table, column, cutoff, inclusive in timestamp_checks:
             value = self._scalar(f"SELECT MAX({column}) FROM {table}")
             if value is not None:
-                value = value.astimezone(UTC) if value.tzinfo is not None else value
-                if value > cutoff or (not inclusive and value == cutoff):
+                normalized_value = _normalize_utc(value)
+                if normalized_value > cutoff or (not inclusive and normalized_value == cutoff):
                     raise MarketStateHistoryError(f"future_or_unbounded_snapshot_rows:{table}")
 
         daily_cutoff = date.fromisoformat(self.manifest["history_window"]["daily_bars_before_exclusive"])
@@ -208,7 +222,7 @@ class SnapshotMarketDataStore:
             WHERE interval = '1m'
             """
         )
-        if latest_1m_bar_end is not None and latest_1m_bar_end > self.source_ts:
+        if latest_1m_bar_end is not None and _normalize_utc(latest_1m_bar_end) > self.source_ts:
             raise MarketStateHistoryError("incomplete_or_future_1m_bar")
 
         latest_regime_date = self._scalar(
@@ -225,14 +239,8 @@ class SnapshotMarketDataStore:
             raise MarketStateHistoryError("current_or_future_daily_rv_observation")
 
         latest_policy_created_at = self._scalar("SELECT MAX(created_at) FROM regime_policies")
-        if latest_policy_created_at is not None:
-            latest_policy_created_at = (
-                latest_policy_created_at.astimezone(UTC)
-                if latest_policy_created_at.tzinfo is not None
-                else latest_policy_created_at
-            )
-            if latest_policy_created_at > self.source_ts:
-                raise MarketStateHistoryError("future_regime_policy_in_snapshot")
+        if latest_policy_created_at is not None and _normalize_utc(latest_policy_created_at) > self.source_ts:
+            raise MarketStateHistoryError("future_regime_policy_in_snapshot")
 
     @property
     def lock(self) -> threading.RLock:
@@ -248,23 +256,18 @@ class SnapshotMarketDataStore:
     def _read_cutoff(self, as_of: datetime | None, *, watermark: datetime) -> datetime:
         if as_of is None:
             return watermark
-        if as_of.tzinfo is None or as_of.utcoffset() is None:
-            raise ValueError("snapshot_history_as_of_must_be_timezone_aware")
-        cutoff = as_of.astimezone(UTC)
+        cutoff = _require_aware_utc(as_of, "snapshot_history_as_of_must_be_timezone_aware")
         if cutoff > watermark:
             raise MarketStateHistoryError("snapshot_history_as_of_after_source_watermark")
         return cutoff
 
     def _as_of_count(self, key: str, as_of: datetime) -> int:
-        if as_of.tzinfo is None or as_of.utcoffset() is None:
-            raise ValueError("snapshot_count_as_of_must_be_timezone_aware")
-        as_of_utc = as_of.astimezone(UTC)
+        as_of_utc = _require_aware_utc(as_of, "snapshot_count_as_of_must_be_timezone_aware")
         with self._lock:
             gen = self._active_generation()
             if as_of_utc < gen.source_ts:
                 raise MarketStateHistoryError("snapshot_history_as_of_before_source_watermark")
-            suffix = "inclusive" if as_of_utc >= gen.source_ts else "exclusive"
-            return int(gen.source_counts[f"{key}_{suffix}"])
+            return int(gen.source_counts[f"{key}_inclusive"])
 
     def count_option_iv_observations(self, *, symbol: str, as_of: datetime) -> int:
         if symbol != self.symbol:
@@ -290,7 +293,11 @@ class SnapshotMarketDataStore:
     ) -> list[float]:
         if underlying != self.symbol:
             return []
-        max_rows = limit or self.settings.analytics.iv_history_limit
+        max_rows = (
+            self.settings.analytics.iv_history_limit
+            if limit is None
+            else _require_positive_int(limit, "iv_history_limit_invalid")
+        )
         with self._lock:
             gen = self._active_generation()
             cutoff = self._read_cutoff(as_of, watermark=gen.source_ts)
@@ -315,6 +322,7 @@ class SnapshotMarketDataStore:
         *,
         as_of: datetime | None = None,
     ) -> list[float]:
+        _require_positive_int(limit, "spot_closes_limit_invalid")
         if instrument_token != self.spot_instrument_token:
             return []
         candle_cutoff = "ts + INTERVAL '1 minute' <= ?" if interval in {"1m", "minute"} else "ts <= ?"
@@ -342,6 +350,8 @@ class SnapshotMarketDataStore:
         before: datetime,
         limit: int,
     ) -> list[tuple[datetime, float]]:
+        before_utc = _require_aware_utc(before, "daily_closes_before_must_be_timezone_aware")
+        _require_positive_int(limit, "daily_closes_limit_invalid")
         with self._lock:
             gen = self._active_generation()
             rows = gen.conn.execute(
@@ -356,7 +366,7 @@ class SnapshotMarketDataStore:
                 ORDER BY ts DESC
                 LIMIT ?
                 """,
-                [instrument_token, before, limit],
+                [instrument_token, before_utc, limit],
             ).fetchall()
         return [(row[0], float(row[1])) for row in reversed(rows)]
 
@@ -368,9 +378,17 @@ class SnapshotMarketDataStore:
         before: datetime,
         limit: int = 200000,
     ) -> list[tuple[datetime, float, float]]:
-        if start.tzinfo is None or before.tzinfo is None or before <= start:
+        if (
+            not isinstance(start, datetime)
+            or start.tzinfo is None
+            or start.utcoffset() is None
+            or not isinstance(before, datetime)
+            or before.tzinfo is None
+            or before.utcoffset() is None
+            or before <= start
+        ):
             raise ValueError("aware_intraday_candle_range_required")
-        if limit < 1 or limit > 500000:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 500000:
             raise ValueError("intraday_candle_limit_out_of_bounds")
         with self._lock:
             gen = self._active_generation()
@@ -485,6 +503,9 @@ class SnapshotMarketDataStore:
         now: datetime | None = None,
     ) -> None:
         """Atomically swap this facade's immutable snapshot generation under lock."""
+        with self._lock:
+            self._active_generation()
+
         candidate = open_market_state_snapshot_store(
             self.root,
             snapshot,

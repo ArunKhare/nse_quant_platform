@@ -7,6 +7,7 @@ configuration-driven limits.
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any
 
@@ -22,6 +23,16 @@ from nse_quant.persistence.repositories import PositionRepository
 from nse_quant.strategy.iron_condor_evidence import validate_expected_shortfall_evidence
 from nse_quant.strategy.iron_condor_payoff import calculate_iron_condor_payoff
 
+logger = logging.getLogger(__name__)
+
+
+def _is_finite_number(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+
+
+def _calculate_notional(proposal: TradeProposal, spot: float) -> float:
+    return sum(abs(leg.quantity) * spot / 10 for leg in proposal.legs)
+
 
 class RiskEngine:
     def __init__(
@@ -32,7 +43,6 @@ class RiskEngine:
         risk_settings: Any | None = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self.limits = self.settings.risk
         self.limits = risk_settings or self.settings.risk
         self.positions = position_repository or PositionRepository(conn)
 
@@ -53,6 +63,14 @@ class RiskEngine:
         self._check_defined_risk(proposal, checks, reasons)
         self._check_leg_liquidity(proposal, quote_lookup, checks, reasons)
 
+        if reasons:
+            logger.debug(
+                "Risk evaluation rejected proposal=%s strategy=%s reasons=%s",
+                proposal.proposal_id,
+                proposal.strategy,
+                reasons,
+            )
+
         return RiskDecision(
             approved=not reasons,
             reasons=reasons,
@@ -69,22 +87,11 @@ class RiskEngine:
         checks: list[GateResult] = []
         reasons: list[str] = []
 
-        allowed_strategy = proposal.strategy in self.settings.safety.allowed_strategies
-        checks.append(
-            GateResult(
-                gate="allowed_strategy",
-                passed=allowed_strategy,
-                reason=proposal.strategy,
-                details={"allowed": self.settings.safety.allowed_strategies},
-            )
-        )
-        if not allowed_strategy:
-            reasons.append("strategy_not_allowed")
+        self._check_allowed_strategy(proposal, checks, reasons)
 
+        spot_valid = _is_finite_number(features.spot) and float(features.spot) > 0
         context_matches = (
-            proposal.underlying == features.underlying
-            and proposal.expiry == features.expiry
-            and features.spot > 0
+            proposal.underlying == features.underlying and proposal.expiry == features.expiry and spot_valid
         )
         checks.append(
             GateResult(
@@ -216,6 +223,7 @@ class RiskEngine:
             if not daily_loss_ok:
                 reasons.append("regime_max_daily_loss_reached")
         except Exception as exc:
+            logger.debug("Portfolio risk state unavailable during regime limits evaluation", exc_info=True)
             checks.append(
                 GateResult(
                     gate="regime_portfolio_state",
@@ -226,20 +234,20 @@ class RiskEngine:
             )
             reasons.append("regime_portfolio_state_unavailable")
 
-        notional = sum(abs(leg.quantity) * features.spot / 10 for leg in proposal.legs)
+        notional = _calculate_notional(proposal, float(features.spot)) if spot_valid else math.nan
         effective_notional_limit = min(
             regime_limits.max_notional_exposure,
             self.settings.risk.max_notional_exposure,
         )
-        notional_ok = notional <= effective_notional_limit
+        notional_ok = math.isfinite(notional) and notional <= effective_notional_limit
 
         checks.append(
             GateResult(
                 gate="regime_max_notional_exposure",
                 passed=notional_ok,
-                reason=f"notional={notional:.2f}",
+                reason=f"notional={notional:.2f}" if math.isfinite(notional) else "notional=invalid",
                 details={
-                    "notional": notional,
+                    "notional": notional if math.isfinite(notional) else None,
                     "regime_limit": regime_limits.max_notional_exposure,
                     "global_limit": self.settings.risk.max_notional_exposure,
                     "effective_limit": effective_notional_limit,
@@ -345,6 +353,14 @@ class RiskEngine:
                 )
                 reasons.append("iron_condor_payoff_geometry_invalid")
 
+        if reasons:
+            logger.debug(
+                "Regime risk limits rejected proposal=%s strategy=%s reasons=%s",
+                proposal.proposal_id,
+                proposal.strategy,
+                reasons,
+            )
+
         return RiskDecision(
             approved=not reasons,
             reasons=reasons,
@@ -424,14 +440,15 @@ class RiskEngine:
         reasons: list[str],
     ) -> None:
         realized_pnl = self.positions.get_daily_realized_pnl()
-        passed = realized_pnl > -self.limits.max_daily_loss
+        finite_pnl = _is_finite_number(realized_pnl)
+        passed = finite_pnl and float(realized_pnl) > -self.limits.max_daily_loss
         checks.append(
             GateResult(
                 gate="max_daily_loss",
                 passed=passed,
-                reason=f"daily_realized_pnl={realized_pnl:.2f}",
+                reason=f"daily_realized_pnl={float(realized_pnl):.2f}" if finite_pnl else "daily_realized_pnl=invalid",
                 details={
-                    "daily_realized_pnl": realized_pnl,
+                    "daily_realized_pnl": float(realized_pnl) if finite_pnl else None,
                     "max_daily_loss": self.limits.max_daily_loss,
                 },
             )
@@ -447,16 +464,17 @@ class RiskEngine:
         checks: list[GateResult],
         reasons: list[str],
     ) -> None:
-        notional = sum(abs(leg.quantity) * features.spot / 10 for leg in proposal.legs)
-        passed = notional <= self.limits.max_notional_exposure
+        spot_valid = _is_finite_number(features.spot) and float(features.spot) > 0
+        notional = _calculate_notional(proposal, float(features.spot)) if spot_valid else math.nan
+        passed = math.isfinite(notional) and notional <= self.limits.max_notional_exposure
 
         checks.append(
             GateResult(
                 gate="max_notional_exposure",
                 passed=passed,
-                reason=f"notional={notional:.2f}",
+                reason=f"notional={notional:.2f}" if math.isfinite(notional) else "notional=invalid",
                 details={
-                    "notional": notional,
+                    "notional": notional if math.isfinite(notional) else None,
                     "limit": self.limits.max_notional_exposure,
                 },
             )

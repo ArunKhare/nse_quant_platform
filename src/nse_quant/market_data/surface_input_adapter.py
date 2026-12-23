@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import date, datetime
@@ -19,6 +20,28 @@ from nse_quant.core.constants import IST
 
 if TYPE_CHECKING:
     from nse_quant.core.models import ChainSnapshot
+
+logger = logging.getLogger(__name__)
+
+
+def _resolve_expiry_close(
+    expiry: date,
+    expiry_closes: Mapping[date, datetime],
+    cache: dict[date, datetime],
+) -> datetime:
+    cached = cache.get(expiry)
+    if cached is not None:
+        return cached
+    close = expiry_closes.get(expiry)
+    if (
+        not isinstance(close, datetime)
+        or close.tzinfo is None
+        or close.utcoffset() is None
+        or close.astimezone(IST).date() != expiry
+    ):
+        raise SurfaceInputError("actual_expiry_close_required")
+    cache[expiry] = close
+    return close
 
 
 def surface_from_batch(
@@ -40,10 +63,7 @@ def surface_from_batch(
     batches = list(snapshots)
     if not batches:
         raise SurfaceInputError("one_persisted_run_and_underlying_required")
-    acquisition_ids = {
-        getattr(item, "acquisition_id", None) or item.run_id
-        for item in batches
-    }
+    acquisition_ids = {getattr(item, "acquisition_id", None) or item.run_id for item in batches}
     if len({item.underlying for item in batches}) != 1 or len(acquisition_ids) != 1:
         raise SurfaceInputError("one_persisted_run_and_underlying_required")
     acquisition_id = next(iter(acquisition_ids))
@@ -51,36 +71,33 @@ def surface_from_batch(
         raise SurfaceInputError("one_persisted_run_and_underlying_required")
     if not isinstance(calendar_reference_id, str) or not calendar_reference_id.strip():
         raise SurfaceInputError("calendar_reference_required")
-    if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+    if not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None:
         raise SurfaceInputError("aware_datetime_required")
-    closes = set()
+
+    validated_closes: dict[date, datetime] = {}
+    closes: set[datetime] = set()
     for snapshot in batches:
-        if not isinstance(snapshot.ts, datetime) or snapshot.ts.utcoffset() is None or snapshot.ts > as_of:
+        if (
+            not isinstance(snapshot.ts, datetime)
+            or snapshot.ts.tzinfo is None
+            or snapshot.ts.utcoffset() is None
+            or snapshot.ts > as_of
+        ):
             raise SurfaceInputError("invalid_or_future_batch_timestamp")
         for quote in snapshot.quotes:
-            close = expiry_closes.get(quote.instrument.expiry)
-            if (
-                not isinstance(close, datetime)
-                or close.utcoffset() is None
-                or close.astimezone(IST).date() != quote.instrument.expiry
-            ):
-                raise SurfaceInputError("actual_expiry_close_required")
+            close = _resolve_expiry_close(quote.instrument.expiry, expiry_closes, validated_closes)
             closes.add(close)
+
     brackets = [constant_maturity(((close, 1.0) for close in closes), as_of=as_of, days=days) for days in (30, 90)]
     required = {close for bracket in brackets for close in (bracket.lower_expiry, bracket.upper_expiry)}
-    rows = []
+
+    rows: list[PremiumPoint] = []
     for snapshot in batches:
         for quote in snapshot.quotes:
             instrument = quote.instrument
             if quote.instrument_token != instrument.instrument_token or instrument.underlying != snapshot.underlying:
                 raise SurfaceInputError("quote_instrument_identity_mismatch")
-            close = expiry_closes.get(instrument.expiry)
-            if (
-                not isinstance(close, datetime)
-                or close.utcoffset() is None
-                or close.astimezone(IST).date() != instrument.expiry
-            ):
-                raise SurfaceInputError("actual_expiry_close_required")
+            close = _resolve_expiry_close(instrument.expiry, expiry_closes, validated_closes)
             if close not in required:
                 continue
             source = quote.exchange_ts or quote.trade_ts
@@ -102,7 +119,19 @@ def surface_from_batch(
                     quote.received_at,
                 )
             )
+
     result = build_surface_inputs(
-        rows, forwards, as_of=as_of, max_age_seconds=max_age_seconds, max_source_gap_seconds=max_source_gap_seconds
+        rows,
+        forwards,
+        as_of=as_of,
+        max_age_seconds=max_age_seconds,
+        max_source_gap_seconds=max_source_gap_seconds,
+    )
+    logger.debug(
+        "Built surface inputs underlying=%s acquisition_id=%s rows=%d expiries=%d",
+        batches[0].underlying,
+        acquisition_id,
+        len(rows),
+        len(required),
     )
     return replace(result, calendar_reference_id=calendar_reference_id)

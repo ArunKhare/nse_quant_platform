@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -26,6 +27,8 @@ from nse_quant.market_data.provider_registry import (
     ReferenceDataProvider,
     select_provider_for_requests,
 )
+
+logger = logging.getLogger(__name__)
 
 VERSION = "provider-reference-data-bronze-ingestion@1"
 COMMAND = "ingest.provider_reference_data@1"
@@ -56,9 +59,7 @@ def _qualified(connection: Any, schema: str, table: str) -> str:
     row = connection.execute("SELECT current_database()").fetchone()
     if row is None or not row[0]:
         raise ValueError("REFERENCE_BRONZE_CATALOG_REQUIRED")
-    return ".".join(
-        '"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table)
-    )
+    return ".".join('"' + str(part).replace('"', '""') + '"' for part in (row[0], schema, table))
 
 
 def ingest_reference_data(
@@ -94,11 +95,7 @@ def ingest_reference_data(
         raise ValueError("REFERENCE_DATASET_REQUIRED")
     if not isinstance(subject, str) or not 1 <= len(subject.encode()) <= 128 or subject.strip() != subject:
         raise ValueError("REFERENCE_SUBJECT_REQUIRED")
-    if (
-        not isinstance(actor_id, str)
-        or not 1 <= len(actor_id.encode()) <= 128
-        or actor_id.strip() != actor_id
-    ):
+    if not isinstance(actor_id, str) or not 1 <= len(actor_id.encode()) <= 128 or actor_id.strip() != actor_id:
         raise ValueError("REFERENCE_ACTOR_REQUIRED")
     if not isinstance(code_revision, str) or _REVISION.fullmatch(code_revision) is None:
         raise ValueError("REFERENCE_CODE_REVISION_REQUIRED")
@@ -173,12 +170,12 @@ def ingest_reference_data(
         total_payload_bytes += len(item.payload)
         if total_payload_bytes > MAX_BATCH_PAYLOAD_BYTES:
             raise ValueError("REFERENCE_BATCH_PAYLOAD_SIZE_BOUND")
+        received_utc = _aware(item.received_at, "REFERENCE_RECEIPT_CLOCK_REQUIRED").astimezone(UTC)
         source_available_at = item.source_available_at
         if source_available_at is not None:
-            _aware(source_available_at, "REFERENCE_SOURCE_CLOCK_REQUIRED")
-            if source_available_at > item.received_at:
+            source_utc = _aware(source_available_at, "REFERENCE_SOURCE_CLOCK_REQUIRED").astimezone(UTC)
+            if source_utc > received_utc:
                 raise ValueError("REFERENCE_SOURCE_CLOCK_AFTER_RECEIPT")
-        _aware(item.received_at, "REFERENCE_RECEIPT_CLOCK_REQUIRED")
         prepared.append(item)
 
     events = tuple(
@@ -210,9 +207,7 @@ def ingest_reference_data(
                     "source_record_id": item.source_record_id,
                     "payload_sha256": _sha(item.payload),
                     "payload_bytes": len(item.payload),
-                    "source_available_at": (
-                        item.source_available_at.isoformat() if item.source_available_at else None
-                    ),
+                    "source_available_at": (item.source_available_at.isoformat() if item.source_available_at else None),
                     "received_at": item.received_at.isoformat(),
                 }
                 for item in prepared
@@ -223,9 +218,7 @@ def ingest_reference_data(
         raise ValueError("REFERENCE_MANIFEST_SIZE_BOUND")
     manifest_hash = _sha(manifest)
     artifacts = store.object_name("input_artifacts")
-    if bronze.execute(
-        f'SELECT 1 FROM {artifacts} WHERE "artifact_hash"=? LIMIT 1', [manifest_hash]
-    ).fetchone():
+    if bronze.execute(f'SELECT 1 FROM {artifacts} WHERE "artifact_hash"=? LIMIT 1', [manifest_hash]).fetchone():
         raise ValueError("REFERENCE_DATA_FIRST_WRITE_ORIGINAL_OBLIGATION")
 
     ledger = AuditLedger(bronze)
@@ -252,6 +245,14 @@ def ingest_reference_data(
         ):
             raise ValueError("REFERENCE_DATA_UNEXPECTED_BRONZE_BATCH_REUSE")
 
+    logger.debug(
+        "Ingested reference data provider_id=%s dataset=%s subject=%s records=%d job_id=%s",
+        provider_id,
+        dataset,
+        subject,
+        len(events),
+        job,
+    )
     return {
         "source_label": source_label,
         "provider_id": provider_id,

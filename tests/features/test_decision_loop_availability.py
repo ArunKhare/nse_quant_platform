@@ -9,6 +9,9 @@ from nse_quant.features.availability_checker import (
 
 def test_missing_core_history_rejects_before_chain_provider() -> None:
     store = MagicMock()
+    store.count_option_iv_observations.return_value = 0
+    store.count_option_iv_days.return_value = 0
+    store.count_aligned_iv_rv_observations.return_value = 0
     store.conn.execute.return_value.fetchone.return_value = [0]
 
     checker = FeatureAvailabilityChecker(store)
@@ -26,7 +29,9 @@ def test_missing_core_history_rejects_before_chain_provider() -> None:
 
 def test_partial_htf_history_blocks_entries_but_allows_monitoring() -> None:
     store = MagicMock()
-
+    store.count_option_iv_observations.return_value = 0
+    store.count_option_iv_days.return_value = 0
+    store.count_aligned_iv_rv_observations.return_value = 0
     store.conn.execute.return_value.fetchone.side_effect = [
         [100],  # 1m candles
         [20],  # 15m candles

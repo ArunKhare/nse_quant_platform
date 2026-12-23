@@ -51,7 +51,6 @@ from nse_quant.market_data.decision_event_transport import (
     DecisionEventInbox,
     DecisionEventServer,
 )
-from nse_quant.market_data.persisted_provider import PersistedChainSnapshotProvider
 from nse_quant.market_data.quack_snapshot_boundary import (
     QuackSnapshotSession,
 )
@@ -261,11 +260,6 @@ def capture_chain_snapshots(
                 now=snapshot_ts,
                 rate=settings.analytics.risk_free_rate,
             )
-
-    with db_lock:
-        for snapshot in snapshots:
-            store.write_option_stream(run_id, snapshot, {})
-        store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
 
     return len(snapshots)
 
@@ -595,16 +589,6 @@ def main() -> int:
                 raise ValueError("spot instrument token is unavailable for the requested symbol")
             return int(spot_token)
 
-        chain_snapshot_provider = (
-            PersistedChainSnapshotProvider(
-                store=market_store,
-                underlying=settings.universe.underlying,
-                required_expiries=settings.analytics.expiries_per_snapshot,
-            )
-            if replay_mode and market_store is not None
-            else None
-        )
-
         loop = DecisionLoop(
             store=market_store,
             provider=provider,
@@ -613,7 +597,7 @@ def main() -> int:
             settings=settings,
             spot_instrument_token_resolver=resolve_spot_token,
             feature_gate=feature_gate,
-            chain_snapshot_provider=chain_snapshot_provider,
+            chain_snapshot_provider=None,
             decisions_store=decisions_store,
             paper_orders_store=paper_orders_store,
             surface_iv30_provider=surface_iv30_provider,

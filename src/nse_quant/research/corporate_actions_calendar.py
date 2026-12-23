@@ -60,12 +60,12 @@ def is_earnings_blackout(
 ) -> bool:
     """Return True if as_of falls within any earnings blackout window."""
     settings = settings or CalendarSettings()
+    as_of_ord = as_of.toordinal()
     for event in earnings:
-        if event.symbol and as_of >= event.earnings_date and as_of <= event.earnings_date:
-            return True
-        before_start = event.earnings_date.toordinal() - settings.earnings_blackout_days_before
-        after_end = event.earnings_date.toordinal() + settings.earnings_blackout_days_after
-        if before_start <= as_of.toordinal() <= after_end:
+        event_ord = event.earnings_date.toordinal()
+        before_start = event_ord - settings.earnings_blackout_days_before
+        after_end = event_ord + settings.earnings_blackout_days_after
+        if before_start <= as_of_ord <= after_end:
             return True
     return False
 

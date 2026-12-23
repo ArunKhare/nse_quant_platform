@@ -4,57 +4,71 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
+from nse_quant.core.json_codec import (
+    canonical_utf8_bytes,
+    is_sha256_hex,
+    loads,
+    sha256_canonical,
+    sha256_hex,
+)
+
 DECISION_TABLES = {
     "decisions": {
-        "decision_id", "ts", "run_id", "decision_type", "proposal_id",
-        "strategy", "underlying", "expiry", "payload",
+        "decision_id",
+        "ts",
+        "run_id",
+        "decision_type",
+        "proposal_id",
+        "strategy",
+        "underlying",
+        "expiry",
+        "payload",
     },
     "gate_results": {
-        "gate_result_id", "ts", "run_id", "proposal_id", "strategy",
-        "gate", "passed", "reason", "details",
+        "gate_result_id",
+        "ts",
+        "run_id",
+        "proposal_id",
+        "strategy",
+        "gate",
+        "passed",
+        "reason",
+        "details",
     },
     "risk_decisions": {
-        "risk_decision_id", "ts", "run_id", "proposal_id", "strategy",
-        "approved", "reasons", "checks",
+        "risk_decision_id",
+        "ts",
+        "run_id",
+        "proposal_id",
+        "strategy",
+        "approved",
+        "reasons",
+        "checks",
     },
     "decision_evidence": {"evidence_id", "run_id", "ts", "symbol", "plugin", "available", "payload_json"},
     "evidence_snapshots": {"run_id", "ts", "symbol", "plugin_name", "payload_json"},
     "decision_context_inbox": {
-        "event_id", "bundle_id", "symbol", "publication_seq", "payload_sha256",
-        "payload_json", "received_at", "receiver_id", "decision_eligibility_asserted",
+        "event_id",
+        "bundle_id",
+        "symbol",
+        "publication_seq",
+        "payload_sha256",
+        "payload_json",
+        "received_at",
+        "receiver_id",
+        "decision_eligibility_asserted",
     },
 }
-
-
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _pin(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
-
-
-def _canonical(value: object) -> bytes:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"),
-        allow_nan=False, ensure_ascii=False,
-    ).encode("utf-8")
 
 
 def _columns(conn: Any, table: str) -> set[str]:
     return {
         str(row[0])
         for row in conn.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema='main' AND table_name=?",
+            "SELECT column_name FROM information_schema.columns WHERE table_schema='main' AND table_name=?",
             [table],
         ).fetchall()
     }
@@ -72,11 +86,13 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
 
     tables: dict[str, Any] = {}
     for table, required in DECISION_TABLES.items():
-        present = conn.execute(
-            "SELECT 1 FROM information_schema.tables "
-            "WHERE table_schema='main' AND table_name=? LIMIT 1",
-            [table],
-        ).fetchone() is not None
+        present = (
+            conn.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_schema='main' AND table_name=? LIMIT 1",
+                [table],
+            ).fetchone()
+            is not None
+        )
         if not present:
             tables[table] = {
                 "present": False,
@@ -113,17 +129,18 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
             event_id, bundle_id, symbol, sequence, digest, payload, received_at, receiver, eligible = row
             try:
                 raw = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
-                decoded = json.loads(raw)
-                canonical = json.dumps(
-                    decoded, sort_keys=True, separators=(",", ":"),
-                    allow_nan=False, ensure_ascii=False,
-                ).encode("utf-8")
+                decoded = loads(raw)
+                canonical = canonical_utf8_bytes(decoded)
                 if (
-                    not _pin(event_id) or event_id != bundle_id
-                    or not _pin(bundle_id)
-                    or not isinstance(symbol, str) or not symbol
-                    or type(sequence) is not int or sequence < 1
-                    or not isinstance(digest, str) or _sha(canonical) != digest
+                    not is_sha256_hex(event_id)
+                    or event_id != bundle_id
+                    or not is_sha256_hex(bundle_id)
+                    or not isinstance(symbol, str)
+                    or not symbol
+                    or type(sequence) is not int
+                    or sequence < 1
+                    or not isinstance(digest, str)
+                    or sha256_hex(canonical) != digest
                     or canonical != raw
                     or not isinstance(decoded, dict)
                     or decoded.get("version") != "medallion-decision-context@1"
@@ -136,30 +153,41 @@ def audit_decision_store(conn: Any | None) -> dict[str, Any]:
                     or not all(
                         isinstance(decoded.get(key), str) and decoded[key]
                         for key in (
-                            "market_as_of", "knowledge_cutoff", "feature_set_version",
+                            "market_as_of",
+                            "knowledge_cutoff",
+                            "feature_set_version",
                         )
                     )
-                    or not _pin(decoded.get("member_manifest_sha256"))
+                    or not is_sha256_hex(decoded.get("member_manifest_sha256"))
                     or not isinstance(decoded.get("members"), dict)
-                    or set(decoded["members"]) != {
-                        "spot_features", "multi_timeframe", "har_rv", "vrp",
-                        "institutional_regime", "option_chain",
+                    or set(decoded["members"])
+                    != {
+                        "spot_features",
+                        "multi_timeframe",
+                        "har_rv",
+                        "vrp",
+                        "institutional_regime",
+                        "option_chain",
                     }
                     or any(
-                        not isinstance(member, dict)
-                        or not _pin(member.get("build_id"))
+                        not isinstance(member, dict) or not is_sha256_hex(member.get("build_id"))
                         for member in decoded["members"].values()
                     )
-                    or _sha(_canonical([
-                        decoded.get("version"),
-                        symbol,
-                        decoded.get("instrument_token"),
-                        decoded.get("market_as_of"),
-                        decoded.get("knowledge_cutoff"),
-                        decoded.get("feature_set_version"),
-                        decoded.get("member_manifest_sha256"),
-                        digest,
-                    ])) != bundle_id
+                    or sha256_hex(
+                        canonical_utf8_bytes(
+                            [
+                                decoded.get("version"),
+                                symbol,
+                                decoded.get("instrument_token"),
+                                decoded.get("market_as_of"),
+                                decoded.get("knowledge_cutoff"),
+                                decoded.get("feature_set_version"),
+                                decoded.get("member_manifest_sha256"),
+                                digest,
+                            ]
+                        )
+                    )
+                    != bundle_id
                     or received_at is None
                     or getattr(received_at, "tzinfo", None) is None
                     or received_at.utcoffset() is None
@@ -217,7 +245,10 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         }
 
     required_files = (
-        "summary.json", "decisions.csv", "equity_curve.csv", "trades.csv",
+        "summary.json",
+        "decisions.csv",
+        "equity_curve.csv",
+        "trades.csv",
         "trade_leg_fills.csv",
     )
     files: dict[str, Any] = {}
@@ -244,7 +275,7 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         }
 
     try:
-        summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+        summary = loads((root / "summary.json").read_bytes())
         if not isinstance(summary, dict):
             raise ValueError("summary_not_object")
         expected = {
@@ -267,8 +298,11 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
         with (root / "trades.csv").open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
             required = {
-                "proposal_id", "backtest_run_id", "strategy_version_id",
-                "experiment_family_id", "experiment_version_id",
+                "proposal_id",
+                "backtest_run_id",
+                "strategy_version_id",
+                "experiment_family_id",
+                "experiment_version_id",
             }
             if not reader.fieldnames or not required.issubset(reader.fieldnames):
                 raise ValueError("trades.csv_required_columns_missing")
@@ -278,14 +312,12 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
                     raise ValueError("trade_proposal_id_missing_or_duplicate")
                 trade_proposal_ids.add(proposal_id)
                 trade_count += 1
-                if (
-                    row.get("backtest_run_id") != expected["run_id"]
-                    or any(
-                        row.get(key) != expected[key]
-                        for key in (
-                            "strategy_version_id", "experiment_family_id",
-                            "experiment_version_id",
-                        )
+                if row.get("backtest_run_id") != expected["run_id"] or any(
+                    row.get(key) != expected[key]
+                    for key in (
+                        "strategy_version_id",
+                        "experiment_family_id",
+                        "experiment_version_id",
                     )
                 ):
                     raise ValueError("trade_lineage_conflicts_with_summary")
@@ -361,9 +393,7 @@ def audit_backtest_artifacts(path: Path | None) -> dict[str, Any]:
                 else "simulated_backtest_fill_observations"
             ),
             "exit_mark_estimate_count": exit_mark_estimate_count,
-            "artifact_manifest_sha256": _sha(
-                json.dumps(files, sort_keys=True, separators=(",", ":")).encode("utf-8")
-            ),
+            "artifact_manifest_sha256": sha256_canonical(files, ensure_ascii=True),
             "reason": None,
         }
     except (OSError, ValueError, TypeError, csv.Error) as exc:

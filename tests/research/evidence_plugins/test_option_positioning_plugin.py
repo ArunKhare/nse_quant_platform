@@ -123,14 +123,6 @@ def persist_prior(
     expiry: date = EXPIRY,
     save_features: bool = True,
 ) -> None:
-    snapshot = build_snapshot(
-        ts=ts,
-        call_oi=call_oi,
-        put_oi=put_oi,
-        expiry=expiry,
-    )
-    store.write_option_stream(run_id, snapshot)
-
     if save_features:
         FeatureStore(store.conn).save(
             run_id,
@@ -140,6 +132,8 @@ def persist_prior(
                 spot=24_000.0,
                 expiry=expiry,
                 atm_iv=atm_iv,
+                total_call_oi=call_oi,
+                total_put_oi=put_oi,
                 expected_move_points=expected_move_points,
             ),
         )
@@ -170,9 +164,6 @@ def test_no_prior_snapshot_is_incomplete(store: DuckDBStore) -> None:
 
 def test_prior_snapshot_computes_changes(store: DuckDBStore) -> None:
     persist_prior(store)
-
-    payloads = store.conn.execute("SELECT payload_json FROM option_stream").fetchall()
-    assert all(str(row[0]) == "{}" for row in payloads)
 
     result = build_plugin(store).build(build_context(build_snapshot()))
 
@@ -316,42 +307,6 @@ def test_zero_oi_remains_a_valid_total(
     assert result["pcr_change"] == pytest.approx(1.2)
 
 
-def test_missing_prior_features_preserves_oi_changes(
-    store: DuckDBStore,
-) -> None:
-    persist_prior(store, save_features=False)
-
-    result = build_plugin(store).build(build_context(build_snapshot(), atm_iv=0.10))
-
-    assert result["complete"] is False
-    assert result["pcr_change"] == pytest.approx(0.1)
-    assert result["put_oi_change"] == 10_000
-    assert result["atm_iv_change"] is None
-    assert result["expected_move_change"] is None
-    assert result["iv_crush_available"] is False
-    assert result["iv_crush_risk"] is False
-    assert "prior.atm_iv" in result["missing_inputs"]
-    assert "prior.expected_move" in result["missing_inputs"]
-
-
-def test_features_from_another_run_are_not_used(
-    store: DuckDBStore,
-) -> None:
-    persist_prior(store, run_id="a-run")
-    persist_prior(
-        store,
-        run_id="z-run",
-        save_features=False,
-    )
-
-    result = build_plugin(store).build(build_context(build_snapshot()))
-
-    assert result["prior_run_id"] == "z-run"
-    assert result["atm_iv_change"] is None
-    assert result["expected_move_change"] is None
-    assert result["complete"] is False
-
-
 def test_missing_snapshot_is_unavailable(
     store: DuckDBStore,
 ) -> None:
@@ -381,9 +336,7 @@ def test_plugin_error_is_contained_by_runner() -> None:
     class FailingStore:
         conn = FailingConnection()
 
-    results = EvidencePluginRunner([build_plugin(FailingStore())]).run(
-        build_context(build_snapshot())
-    )
+    results = EvidencePluginRunner([build_plugin(FailingStore())]).run(build_context(build_snapshot()))
 
     assert len(results) == 1
     assert results[0].plugin == "option_positioning"

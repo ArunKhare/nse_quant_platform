@@ -39,7 +39,7 @@ def operational_store_path(store: OperationalStore, *, base_path: Path | None = 
     if base_path is not None:
         data_root = Path(base_path).expanduser().parent
     else:
-        configured_root = os.environ.get("TRADING_DATA_ROOT")
+        configured_root = (os.environ.get("TRADING_DATA_ROOT") or "").strip()
         if configured_root:
             data_root = Path(configured_root).expanduser()
         else:

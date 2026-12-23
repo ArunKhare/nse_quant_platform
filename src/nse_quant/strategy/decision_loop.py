@@ -1,12 +1,4 @@
-"""Paper decision loop: market data to post-trade review.
-
-
-Flow:
-market data -> analytics -> feature snapshot -> open-position monitoring
--> strategy proposal -> gates -> risk check -> paper order
--> independent leg positions -> marking/P&L -> exit evaluation
--> close -> post-trade review.
-"""
+"""Paper decision loop: market data to post-trade review."""
 
 from __future__ import annotations
 
@@ -39,7 +31,10 @@ from nse_quant.core.models import (
     StrategyPositionStatus,
     TradeProposal,
 )
-from nse_quant.core.regime_registry import REGIME_REGISTRY_VERSION, is_canonical_regime_label
+from nse_quant.core.regime_registry import (
+    REGIME_REGISTRY_VERSION,
+    is_canonical_regime_label,
+)
 from nse_quant.core.settings import IronCondorProfileSettings, Settings, get_settings
 from nse_quant.core.trading_calendar import NSETradingCalendar
 from nse_quant.execution.broker import PaperBroker
@@ -63,13 +58,21 @@ from nse_quant.research.evidence_plugins.base import DecisionContext, EvidencePl
 from nse_quant.research.evidence_plugins.event_impact import EventImpactMapper
 from nse_quant.research.evidence_plugins.event_risk import EventRiskPlugin
 from nse_quant.research.evidence_plugins.execution_quality import ExecutionQualityPlugin
-from nse_quant.research.evidence_plugins.institutional_regime import InstitutionalRegimePlugin
+from nse_quant.research.evidence_plugins.institutional_regime import (
+    InstitutionalRegimePlugin,
+)
 from nse_quant.research.evidence_plugins.market_context import MarketContextPlugin
 from nse_quant.research.evidence_plugins.market_structure import MarketStructurePlugin
-from nse_quant.research.evidence_plugins.mutli_timeframe import MultiTimeframeTrendPlugin
-from nse_quant.research.evidence_plugins.option_positioning import OptionPositioningPlugin
+from nse_quant.research.evidence_plugins.mutli_timeframe import (
+    MultiTimeframeTrendPlugin,
+)
+from nse_quant.research.evidence_plugins.option_positioning import (
+    OptionPositioningPlugin,
+)
 from nse_quant.research.evidence_plugins.registry import EvidencePluginRunner
-from nse_quant.research.evidence_plugins.technical_indicators import TechnicalIndicatorsPlugin
+from nse_quant.research.evidence_plugins.technical_indicators import (
+    TechnicalIndicatorsPlugin,
+)
 from nse_quant.research.evidence_plugins.volume_flow import VolumeFlowPlugin
 from nse_quant.research.har_realized_volatility import (
     CALIBRATION_MINIMUM_SAMPLES,
@@ -80,7 +83,10 @@ from nse_quant.research.har_realized_volatility import (
 )
 from nse_quant.research.regime_policy import RegimePolicy
 from nse_quant.research.regime_policy_evaluation import resolve_effective_regimes
-from nse_quant.research.regime_risk_policy import RegimeRiskLimits, build_regime_risk_limits
+from nse_quant.research.regime_risk_policy import (
+    RegimeRiskLimits,
+    build_regime_risk_limits,
+)
 from nse_quant.research.variance_risk_premium import (
     HAR_RV_HORIZON_DAYS,
     HAR_RV_MEASURE,
@@ -211,7 +217,7 @@ class DecisionLoop:
         decisions_store: Any | None = None,
         paper_orders_store: Any | None = None,
         surface_iv30_provider: Callable[[str, datetime], dict[str, Any]] | None = None,
-        decision_context_provider: Callable[[str, datetime], dict[str, Any] | None] | None = None,
+        decision_context_provider: (Callable[[str, datetime], dict[str, Any] | None] | None) = None,
         context_only_mode: bool = False,
     ) -> None:
         self.settings = settings if settings is not None else get_settings()
@@ -392,13 +398,6 @@ class DecisionLoop:
         self._live_snapshot_path = live_snapshot_path
         self.eligibility_alerts = EligibilityAlertManager(self.decisions)
         self.kill_switch = kill_switch or KillSwitch()
-        # Chain-snapshot source. When an explicit chain_snapshot_provider is
-        # supplied (e.g. PersistedChainSnapshotProvider fed by the paper loop's
-        # background capture thread), snapshots are already persisted and are
-        # not re-written. Otherwise the injected provider is used directly and
-        # its snapshot is persisted to option_stream, as before 28b93f3.
-        # self.provider is never replaced, so spot-token resolution and other
-        # provider capabilities are preserved.
         self.chain_snapshot_provider = chain_snapshot_provider
         self._persist_fetched_snapshots = chain_snapshot_provider is None
         # trading date so the 15-second decision loop does not refit it each cycle.
@@ -633,7 +632,10 @@ class DecisionLoop:
                         if not expiry_positions:
                             continue
                         quote_keys = {
-                            (quote.instrument.option_type.value, quote.instrument.strike)
+                            (
+                                quote.instrument.option_type.value,
+                                quote.instrument.strike,
+                            )
                             for quote in gold_snapshot.quotes
                         }
                         leg_positions_by_id: dict[str, list[LegPosition]] = {}
@@ -641,7 +643,11 @@ class DecisionLoop:
                         for position in expiry_positions:
                             leg_positions = self.positions.get_leg_positions(position.strategy_position_id)
                             if not leg_positions or any(
-                                (leg.instrument.option_type.value, leg.instrument.strike) not in quote_keys
+                                (
+                                    leg.instrument.option_type.value,
+                                    leg.instrument.strike,
+                                )
+                                not in quote_keys
                                 for leg in leg_positions
                             ):
                                 coverage_complete = False
@@ -734,7 +740,6 @@ class DecisionLoop:
 
         regime_policy: dict[str, Any] | None = None
         total_stale_marks = 0
-        persisted_rows = 0
 
         self.decisions_store.write_feature_availability_result(
             gate_result_id=uuid4().hex,
@@ -838,7 +843,6 @@ class DecisionLoop:
                 "checks": [],
                 "evidence": {},
             }
-        persisted_rows = self._persist_snapshot(snapshot)
 
         expiry_count = len({quote.instrument.expiry for quote in snapshot.quotes})
 
@@ -943,7 +947,6 @@ class DecisionLoop:
                 extra={
                     "open_positions": len(open_positions),
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                 },
             )
 
@@ -990,7 +993,6 @@ class DecisionLoop:
                 extra={
                     "decision_context": context_audit,
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                 },
             )
@@ -1007,7 +1009,6 @@ class DecisionLoop:
                 extra={
                     "timing_filter": timing_filter_result,
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                 },
             )
@@ -1035,7 +1036,6 @@ class DecisionLoop:
                         )
                     ),
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                 },
             )
@@ -1125,7 +1125,6 @@ class DecisionLoop:
                         "strategy_id": "iron_condor_monitor",
                         "rejection_reason": eligibility.reason,
                         "position_outcomes": position_outcomes,
-                        "persisted_option_rows": persisted_rows,
                         "evidence": evidence,
                     },
                 )
@@ -1152,7 +1151,6 @@ class DecisionLoop:
                 gates=gates,
                 extra={
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                 },
             )
@@ -1193,7 +1191,6 @@ class DecisionLoop:
                     "proposal_id": proposal.proposal_id,
                     "reasons": regime_risk_decision.reasons,
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                 },
             )
@@ -1215,7 +1212,6 @@ class DecisionLoop:
                 extra={
                     "proposal_id": proposal.proposal_id,
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                 },
             )
@@ -1234,7 +1230,6 @@ class DecisionLoop:
                     "proposal_id": proposal.proposal_id,
                     "reason": order.reject_reason,
                     "position_outcomes": position_outcomes,
-                    "persisted_option_rows": persisted_rows,
                     "evidence": evidence,
                     "stale_marks": total_stale_marks,
                 },
@@ -1264,7 +1259,6 @@ class DecisionLoop:
                 "strategy_position_id": strategy_position.strategy_position_id,
                 "exit_reason": None,
                 "position_outcomes": position_outcomes,
-                "persisted_option_rows": persisted_rows,
                 "evidence": evidence,
                 "stale_marks": total_stale_marks,
             },
@@ -1316,7 +1310,12 @@ class DecisionLoop:
             symbol=snapshot.underlying,
             as_of=snapshot.ts,
         )
-        self._cycle_regime_cache = (snapshot.underlying, snapshot.ts, market_regime, regime_policy)
+        self._cycle_regime_cache = (
+            snapshot.underlying,
+            snapshot.ts,
+            market_regime,
+            regime_policy,
+        )
         profile = cast(
             IronCondorProfileSettings,
             self.settings.get_strategy_profile("iron_condor_monitor"),
@@ -1399,7 +1398,11 @@ class DecisionLoop:
 
         # Derived decision evidence is persisted alongside plugin evidence so
         # every decision can be replayed from decision_evidence alone.
-        for plugin_name in ("timing_filter", "variance_risk_premium", "expected_shortfall"):
+        for plugin_name in (
+            "timing_filter",
+            "variance_risk_premium",
+            "expected_shortfall",
+        ):
             if plugin_name == "expected_shortfall" and plugin_name in evidence_pins:
                 continue
             evidence_id = self.decisions_store.write_decision_evidence(
@@ -1887,7 +1890,6 @@ class DecisionLoop:
             }
 
         snapshot = snapshots[0]
-        persisted_rows = self._persist_snapshot(snapshot)
 
         features, _iv_history_count, evidence = self._build_features(
             snapshot,
@@ -1906,7 +1908,6 @@ class DecisionLoop:
             "symbol": symbol,
             "availability": availability.overall_status.value,
             "position_outcomes": position_outcomes,
-            "persisted_option_rows": persisted_rows,
             "evidence": evidence,
         }
 
@@ -1922,12 +1923,6 @@ class DecisionLoop:
             return list(cast(Callable[[], list[ChainSnapshot]], many)())
         single = cast(Callable[[], ChainSnapshot], source.get_chain_snapshot)
         return [single()]
-
-    def _persist_snapshot(self, snapshot: ChainSnapshot) -> int:
-        """Persist a directly fetched snapshot; persisted sources are not re-written."""
-        if not self._persist_fetched_snapshots:
-            return 0
-        return int(self.store.write_option_stream(self.run_id, snapshot))
 
     def _resolve_spot_instrument_token(self, symbol: str) -> int:
         if self._spot_instrument_token_resolver is None:
@@ -2296,8 +2291,8 @@ class DecisionLoop:
                 "source_start": source_start.isoformat(),
                 "source_before": session_start.isoformat(),
                 "source_minute_rows": len(minute_candles),
-                "source_first_minute_ts": _isoformat_utc(minute_candles[0][0]) if minute_candles else None,
-                "source_last_minute_ts": _isoformat_utc(minute_candles[-1][0]) if minute_candles else None,
+                "source_first_minute_ts": (_isoformat_utc(minute_candles[0][0]) if minute_candles else None),
+                "source_last_minute_ts": (_isoformat_utc(minute_candles[-1][0]) if minute_candles else None),
                 "source_data_sha256": source_digest.hexdigest(),
                 "expected_minute_rows_per_session": 375,
                 "five_minute_observations_per_session": 75,
@@ -2534,7 +2529,7 @@ class DecisionLoop:
             "regime_registry_version": REGIME_REGISTRY_VERSION,
             "as_of": institutional.get("as_of"),
             "missing_components": institutional.get("missing_components") or [],
-            "reason": institutional.get("reason") if institutional else "institutional_regime_evidence_missing",
+            "reason": (institutional.get("reason") if institutional else "institutional_regime_evidence_missing"),
         }
 
     def _resolve_active_strategy_id(self) -> str:

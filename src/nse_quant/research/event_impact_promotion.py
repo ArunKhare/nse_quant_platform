@@ -7,6 +7,7 @@ only; it does not authorize execution or create a decision gate on its own.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -43,9 +44,14 @@ def evaluate_promotion(
     adverse_rate = adverse / total if total else 0.0
     iv_crush_rate = iv_crush / total if total else 0.0
 
-    spot_returns = [o["spot_return_pct"] for o in outcomes if o.get("spot_return_pct") is not None]
+    spot_returns = [
+        float(o["spot_return_pct"])
+        for o in outcomes
+        if isinstance(o.get("spot_return_pct"), (int, float))
+        and not isinstance(o.get("spot_return_pct"), bool)
+        and math.isfinite(float(o["spot_return_pct"]))
+    ]
     mean_spot_return = sum(spot_returns) / len(spot_returns) if spot_returns else None
-
     unique_regimes = len(set(regimes))
     if unique_regimes < settings.min_regimes:
         return {

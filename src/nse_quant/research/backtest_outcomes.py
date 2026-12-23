@@ -59,8 +59,11 @@ def classify_backtest_trade(trade: Any) -> BacktestOutcome:
     target_triggered = False
     stop_triggered = False
     if proposal is not None and mark_current and closed_at is not None:
-        entry_credit = float(getattr(trade, "entry_credit", 0.0))
-        exit_value = float(getattr(trade, "exit_debit", 0.0))
+        raw_entry_credit = getattr(trade, "entry_credit", 0.0)
+        raw_exit_value = getattr(trade, "exit_debit", 0.0)
+        if raw_entry_credit is not None and raw_exit_value is not None:
+            entry_credit = float(raw_entry_credit)
+            exit_value = float(raw_exit_value)
         target = getattr(proposal, "target_price", None)
         stop = getattr(proposal, "stop_loss_price", None)
         if all(math.isfinite(value) for value in (entry_credit, exit_value)):

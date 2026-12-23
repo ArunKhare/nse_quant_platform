@@ -141,55 +141,39 @@ class OptionPositioningPlugin(EvidencePlugin):
         expiry: date,
         as_of: datetime,
     ) -> dict[str, Any] | None:
-        rows = self._store.conn.execute(
+        row = self._store.conn.execute(
             """
-            WITH prior_snapshot AS (
-                SELECT run_id, ts
-                FROM option_stream
-                WHERE underlying = ?
-                  AND expiry = ?
-                  AND ts < ?
-                GROUP BY run_id, ts
-                ORDER BY ts DESC, run_id DESC
-                LIMIT 1
-            )
             SELECT
-                stream.run_id,
-                stream.ts,
-                stream.option_type,
-                stream.oi,
-                features.atm_iv,
-                features.expected_move_points
-            FROM option_stream AS stream
-            INNER JOIN prior_snapshot AS prior
-                ON stream.run_id = prior.run_id
-               AND stream.ts = prior.ts
-            LEFT JOIN feature_snapshots AS features
-                ON features.run_id = stream.run_id
-               AND features.ts = stream.ts
-               AND features.underlying = stream.underlying
-               AND features.expiry = stream.expiry
-            WHERE stream.underlying = ?
-              AND stream.expiry = ?
-            ORDER BY stream.instrument_token
+                run_id,
+                ts,
+                total_call_oi,
+                total_put_oi,
+                atm_iv,
+                expected_move_points
+            FROM feature_snapshots
+            WHERE underlying = ?
+              AND expiry = ?
+              AND ts < ?
+            ORDER BY ts DESC, run_id DESC
+            LIMIT 1
             """,
-            [symbol, expiry, as_of, symbol, expiry],
-        ).fetchall()
+            [symbol, expiry, as_of],
+        ).fetchone()
 
-        if not rows:
+        if row is None:
             return None
 
-        call_oi = self._total_oi([row[3] for row in rows if row[2] == "CE"])
-        put_oi = self._total_oi([row[3] for row in rows if row[2] == "PE"])
+        call_oi = int(row[2]) if row[2] is not None else None
+        put_oi = int(row[3]) if row[3] is not None else None
 
         return {
-            "run_id": rows[0][0],
-            "ts": rows[0][1],
+            "run_id": row[0],
+            "ts": row[1],
             "call_oi": call_oi,
             "put_oi": put_oi,
             "pcr": self._pcr(call_oi, put_oi),
-            "atm_iv": rows[0][4],
-            "expected_move": rows[0][5],
+            "atm_iv": row[4],
+            "expected_move": row[5],
         }
 
     def _summarize_snapshot(

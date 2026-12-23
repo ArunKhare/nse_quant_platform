@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,7 +41,7 @@ def compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, period: int =
 def compute_rvol(volume: pd.Series, baseline_periods: int = 30) -> pd.Series:
     """Relative volume: current volume divided by the mean of the PRIOR baseline_periods rows (excluding current)."""
     baseline = volume.shift(1).rolling(window=baseline_periods, min_periods=baseline_periods).mean()
-    return volume / baseline
+    return volume / baseline.where(baseline > 0)
 
 
 def generate_signal(
@@ -62,12 +63,13 @@ def generate_signal(
             "reason": "missing_candle_columns",
             "decision_eligibility_asserted": False,
         }
-    if len(candles) < settings.min_history:
+    if len(candles) < max(settings.min_history, settings.breakout_days + 1):
         return {
             "available": False,
             "reason": "insufficient_history",
             "decision_eligibility_asserted": False,
         }
+
     close = candles["close"]
     high = candles["high"]
     low = candles["low"]
@@ -79,15 +81,29 @@ def generate_signal(
     rvol = compute_rvol(volume)
 
     last = candles.iloc[-1]
-    prior_high = high.iloc[-(settings.breakout_days + 1) : -1].max()
+    prior_high = float(high.iloc[-(settings.breakout_days + 1) : -1].max())
     entry_price = float(last["close"])
-    stop_price = entry_price - settings.stop_atr_multiple * float(atr.iloc[-1])
+    atr_value = float(atr.iloc[-1])
+    sma_short_value = float(sma_short.iloc[-1])
+    sma_long_value = float(sma_long.iloc[-1])
+    rvol_value = float(rvol.iloc[-1])
+
+    if not all(
+        math.isfinite(val) for val in (entry_price, prior_high, atr_value, sma_short_value, sma_long_value, rvol_value)
+    ):
+        return {
+            "available": False,
+            "reason": "non_finite_indicators",
+            "decision_eligibility_asserted": False,
+        }
+
+    stop_price = entry_price - settings.stop_atr_multiple * atr_value
     risk = entry_price - stop_price
     target_price = entry_price + settings.target_r_multiple * risk
 
-    trend_ok = bool(sma_short.iloc[-1] > sma_long.iloc[-1])
-    breakout_ok = bool(entry_price > prior_high)
-    volume_ok = bool(rvol.iloc[-1] >= settings.rvol_threshold)
+    trend_ok = sma_short_value > sma_long_value
+    breakout_ok = entry_price > prior_high
+    volume_ok = rvol_value >= settings.rvol_threshold
     entry_signal = trend_ok and breakout_ok and volume_ok and not event_risk_active
 
     return {

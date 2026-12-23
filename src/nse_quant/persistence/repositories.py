@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,28 @@ def _utcnow() -> datetime:
 
 def _json(value: Any) -> str:
     return dumps_str_legacy(value)
+
+
+def _decode_json_list(value: Any) -> list[Any]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        decoded = loads(value)
+        return decoded if isinstance(decoded, list) else []
+    return []
+
+
+def _decode_json_dict(value: Any) -> dict[str, Any]:
+    if value is None or value == "":
+        return {}
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        decoded = loads(value)
+        return decoded if isinstance(decoded, dict) else {}
+    return {}
 
 
 class DecisionRepository:
@@ -147,7 +170,6 @@ class DecisionRepository:
         proposal: TradeProposal | None = None,
     ) -> str:
         """Persist a platform-level event that is not tied to a proposal."""
-
         decision_id = uuid4().hex
 
         self.conn.execute(
@@ -156,7 +178,7 @@ class DecisionRepository:
             """,
             [
                 decision_id,
-                datetime.now(UTC),
+                _utcnow(),
                 run_id,
                 event_type,
                 proposal.proposal_id if proposal else None,
@@ -266,7 +288,8 @@ class PositionRepository:
                 raise RuntimeError("position_transaction_marked_for_rollback")
             self.conn.execute("COMMIT")
         except BaseException:
-            self.conn.execute("ROLLBACK")
+            with contextlib.suppress(Exception):
+                self.conn.execute("ROLLBACK")
             raise
         finally:
             self._transaction_depth = 0
@@ -356,7 +379,7 @@ class PositionRepository:
             """,
             [day_start, day_end],
         ).fetchone()
-        return float(row[0])
+        return float(row[0]) if row is not None and row[0] is not None else 0.0
 
     def get_leg_positions(self, strategy_position_id: str) -> list[LegPosition]:
         rows = self.conn.execute(
@@ -470,14 +493,13 @@ class PositionRepository:
             unrealized_pnl=float(row[9]),
             status=row[10],
             exit_reason=ExitReason(row[11]) if row[11] else None,
-            all_triggered_exits=[ExitReason(item) for item in loads(row[12])],
+            all_triggered_exits=[ExitReason(item) for item in _decode_json_list(row[12])],
             closed_at=row[13],
             thesis=row[14] or "",
-            metadata=loads(row[15]) if row[15] else {},
+            metadata=_decode_json_dict(row[15]),
         )
 
     def _leg_position_from_row(self, row: tuple[Any, ...]) -> LegPosition:
-
         lots = int(row[11])
         quantity = int(row[12])
         instrument = Instrument(

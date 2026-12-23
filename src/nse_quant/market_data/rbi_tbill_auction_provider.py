@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -26,9 +27,22 @@ from nse_quant.market_data.acquisition import (
 )
 from nse_quant.market_data.provider_registry import ProviderCapability, ProviderPayload
 
+logger = logging.getLogger(__name__)
+
 ARCHIVE_URL = "https://www.rbi.org.in/scripts/FS_PressRelease.aspx?fn=2757"
 MAX_HTTP_BYTES = 2_000_000
 USER_AGENT = "NSE-Quant-Decision-Platform/1.0 (RBI public reference-data capture)"
+_OFFICIAL_HOSTS = frozenset({"rbi.org.in", "www.rbi.org.in"})
+
+
+def _canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _aware_utc(value: object, code: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(code)
+    return value.astimezone(UTC)
 
 
 class _AnchorParser(HTMLParser):
@@ -74,13 +88,12 @@ def _fetch(
     request_limiter: ProviderRequestLimiter,
 ) -> bytes:
     parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
+    if parsed.scheme != "https" or parsed.hostname not in _OFFICIAL_HOSTS:
         raise ValueError("RBI_TBILL_PROVIDER_URL_NOT_OFFICIAL")
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
     with request_limiter, urlopen(request, timeout=timeout_seconds) as response:
-        final_url = response.geturl()
-        final = urlparse(final_url)
-        if final.scheme != "https" or final.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
+        final = urlparse(response.geturl())
+        if final.scheme != "https" or final.hostname not in _OFFICIAL_HOSTS:
             raise ValueError("RBI_TBILL_PROVIDER_REDIRECT_NOT_OFFICIAL")
         raw = response.read(MAX_HTTP_BYTES + 1)
     if not raw or len(raw) > MAX_HTTP_BYTES:
@@ -170,16 +183,24 @@ class RBI91DayTBillAuctionProvider:
         timeout_seconds: int | None = None,
         request_limiter: ProviderRequestLimiter | None = None,
     ) -> None:
-        settings = get_settings()
-        self._clock = clock or (lambda: datetime.now(UTC))
-        self._timeout_seconds = (
-            settings.market_data.reference.rbi_http_timeout_seconds if timeout_seconds is None else timeout_seconds
-        )
-        if type(self._timeout_seconds) is not int or not 1 <= self._timeout_seconds <= 120:
+        if timeout_seconds is None or request_limiter is None:
+            settings = get_settings()
+            effective_timeout = (
+                settings.market_data.reference.rbi_http_timeout_seconds if timeout_seconds is None else timeout_seconds
+            )
+            limiter = (
+                get_shared_provider_request_limiter(settings.market_data.acquisition.max_in_flight_requests)
+                if request_limiter is None
+                else request_limiter
+            )
+        else:
+            effective_timeout = timeout_seconds
+            limiter = request_limiter
+        if type(effective_timeout) is not int or not 1 <= effective_timeout <= 120:
             raise ValueError("RBI_TBILL_PROVIDER_TIMEOUT_INVALID")
-        self._request_limiter = request_limiter or get_shared_provider_request_limiter(
-            settings.market_data.acquisition.max_in_flight_requests
-        )
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._timeout_seconds = effective_timeout
+        self._request_limiter = limiter
 
     def fetch_reference_data(
         self,
@@ -190,15 +211,9 @@ class RBI91DayTBillAuctionProvider:
     ) -> tuple[ProviderPayload, ...]:
         if dataset != DATASET or subject != "INR":
             raise ValueError("RBI_TBILL_PROVIDER_REQUEST_MISMATCH")
-        if (
-            not isinstance(from_dt, datetime)
-            or from_dt.tzinfo is None
-            or from_dt.utcoffset() is None
-            or not isinstance(to_dt, datetime)
-            or to_dt.tzinfo is None
-            or to_dt.utcoffset() is None
-            or from_dt > to_dt
-        ):
+        from_utc = _aware_utc(from_dt, "RBI_TBILL_PROVIDER_AWARE_RANGE_REQUIRED")
+        to_utc = _aware_utc(to_dt, "RBI_TBILL_PROVIDER_AWARE_RANGE_REQUIRED")
+        if from_utc > to_utc:
             raise ValueError("RBI_TBILL_PROVIDER_AWARE_RANGE_REQUIRED")
 
         archive = _fetch(
@@ -224,6 +239,7 @@ class RBI91DayTBillAuctionProvider:
                 notice_links.append(absolute)
 
         if not result_links or not notice_links:
+            logger.debug("No matching RBI 91-day T-bill links found in archive")
             return ()
 
         notices: list[tuple[str, bytes, date, str]] = []
@@ -236,8 +252,8 @@ class RBI91DayTBillAuctionProvider:
             auction_date, release_id = _notice_fields(raw)
             notices.append((url, raw, auction_date, release_id))
 
-        from_date = from_dt.astimezone(UTC).date()
-        to_date = to_dt.astimezone(UTC).date()
+        from_date = from_utc.date()
+        to_date = to_utc.date()
         result_candidates: list[tuple[date, str, bytes, str, float, float]] = []
         for result_url in dict.fromkeys(result_links):
             result_raw = _fetch(
@@ -250,6 +266,11 @@ class RBI91DayTBillAuctionProvider:
                 result_candidates.append((published_date, result_url, result_raw, release_id, cutoff_price, cutoff_ytm))
 
         if not result_candidates:
+            logger.debug(
+                "No RBI 91-day T-bill results in range from_date=%s to_date=%s",
+                from_date.isoformat(),
+                to_date.isoformat(),
+            )
             return ()
         latest_published_date = max(item[0] for item in result_candidates)
         latest_results = [item for item in result_candidates if item[0] == latest_published_date]
@@ -261,10 +282,7 @@ class RBI91DayTBillAuctionProvider:
             raise ValueError("RBI_TBILL_PROVIDER_AUCTION_NOTICE_MATCH_MISSING_OR_CONFLICTED")
         notice_url, notice_raw, auction_date, notice_release_id = matching_notices[0]
 
-        now = self._clock()
-        if now.tzinfo is None or now.utcoffset() is None:
-            raise ValueError("RBI_TBILL_PROVIDER_CLOCK_MUST_BE_AWARE")
-        received_at = now.astimezone(UTC)
+        received_at = _aware_utc(self._clock(), "RBI_TBILL_PROVIDER_CLOCK_MUST_BE_AWARE")
         first_seen_at = received_at
         raw_bundle = (
             b"RBI91D-RESULT\x00"
@@ -289,7 +307,14 @@ class RBI91DayTBillAuctionProvider:
             "source_response_base64": base64.b64encode(raw_bundle).decode("ascii"),
             "source_response_sha256": hashlib.sha256(raw_bundle).hexdigest(),
         }
-        payload = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        payload = _canonical(document)
+        logger.debug(
+            "Fetched RBI 91-day T-bill auction result release_id=%s published_date=%s price=%s ytm=%s",
+            release_id,
+            published_date.isoformat(),
+            price,
+            ytm,
+        )
         return (
             ProviderPayload(
                 source_record_id=f"rbi-91d-{release_id}",

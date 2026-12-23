@@ -309,6 +309,44 @@ def _refresh_snapshot_quotes(
         )
 
 
+def _summarize_chain_batch(snapshots: list[Any]) -> tuple[bool, int, int, dict[str, dict[str, int]]]:
+    """Summarize chain completeness directly from the in-memory snapshot batch."""
+    if not snapshots:
+        return False, 0, 0, {}
+    expiry_manifest: dict[str, dict[str, int]] = {}
+    total_quotes = 0
+    for snapshot in snapshots:
+        quotes = snapshot.quotes
+        quote_count = len(quotes)
+        iv_count = sum(1 for quote in quotes if quote.iv is not None)
+        greeks_count = sum(
+            1
+            for quote in quotes
+            if quote.delta is not None
+            and quote.gamma is not None
+            and quote.vega is not None
+            and quote.theta is not None
+        )
+        expiry_key = snapshot.expiry.isoformat()
+        existing = expiry_manifest.get(expiry_key)
+        if existing is None:
+            expiry_manifest[expiry_key] = {
+                "quote_count": quote_count,
+                "iv_count": iv_count,
+                "greeks_count": greeks_count,
+            }
+        else:
+            existing["quote_count"] += quote_count
+            existing["iv_count"] += iv_count
+            existing["greeks_count"] += greeks_count
+        total_quotes += quote_count
+    complete = bool(expiry_manifest) and all(
+        entry["quote_count"] > 0 and entry["iv_count"] > 0 and entry["greeks_count"] > 0
+        for entry in expiry_manifest.values()
+    )
+    return complete, len(expiry_manifest), total_quotes, expiry_manifest
+
+
 def _persist_option_feature_snapshot(
     *,
     store: Any,
@@ -317,18 +355,8 @@ def _persist_option_feature_snapshot(
     spot_token: int,
 ) -> str | None:
     """Persist the canonical option feature row beside its captured chain batch."""
-    if not snapshots:
-        return None
-    chain_status = store.conn.execute(
-        """
-        SELECT complete
-        FROM option_chain_snapshots
-        WHERE underlying = ? AND run_id = ? AND ts = ?
-        LIMIT 1
-        """,
-        [snapshots[0].underlying, run_id, snapshots[0].ts],
-    ).fetchone()
-    if chain_status is None or chain_status[0] is not True:
+    chain_complete, _, _, _ = _summarize_chain_batch(snapshots)
+    if not chain_complete:
         return None
     combined_snapshot = snapshots[0].model_copy(
         update={
@@ -451,15 +479,6 @@ def _market_state_payload(
     source_ts: datetime,
     max_age_seconds: int,
 ) -> dict[str, Any]:
-    header = store.conn.execute(
-        """
-        SELECT complete, expiry_count, quote_count, completeness
-        FROM option_chain_snapshots
-        WHERE underlying = ? AND run_id = ? AND ts = ?
-        ORDER BY ts DESC LIMIT 1
-        """,
-        [symbol, run_id, source_ts],
-    ).fetchone()
     feature_columns = (
         "symbol",
         "ts",
@@ -551,7 +570,7 @@ def _market_state_payload(
     feature_age = (source_ts - feature_refreshed_at).total_seconds() if feature_refreshed_at else None
     feature_source_age = (source_ts - feature_ts).total_seconds() if feature_ts else None
     candle_age = (source_ts - candle_ts).total_seconds() if candle_ts else None
-    chain_complete = bool(header and header[0])
+    chain_complete, expiry_count, quote_count, expiry_manifest = _summarize_chain_batch(snapshots)
     option_features_complete = option_feature_row is not None
     spot_complete = bool(
         spot_tick
@@ -568,9 +587,9 @@ def _market_state_payload(
         "complete": chain_complete and spot_complete and option_features_complete,
         "chain": {
             "complete": chain_complete,
-            "expiry_count": int(header[1]) if header else 0,
-            "quote_count": int(header[2]) if header else 0,
-            "expiry_manifest": header[3] if header else {},
+            "expiry_count": expiry_count,
+            "quote_count": quote_count,
+            "expiry_manifest": expiry_manifest,
         },
         "option_features": {
             "complete": option_features_complete,
@@ -1283,11 +1302,8 @@ def main() -> int:
                     now=capture_ts,
                     rate=settings.analytics.risk_free_rate,
                 )
-                if store is not None:
-                    store.write_option_stream(run_id, snapshot, current)
 
             if store is not None:
-                store.write_chain_snapshot_summary(run_id=run_id, snapshots=snapshots)
                 _persist_option_feature_snapshot(
                     store=store,
                     run_id=run_id,

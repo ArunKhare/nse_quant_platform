@@ -183,7 +183,7 @@ def test_decision_loop_routes_persistence_to_separate_operational_stores(
             ).fetchall()
         }
         assert "feature_snapshots" in market_tables
-        assert market_store.conn.execute("SELECT COUNT(*) FROM option_stream").fetchone()[0] == 0
+        assert "option_stream" not in market_tables
         assert market_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 0
         assert "decisions" not in market_tables
         assert decisions_store.conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] >= 1
@@ -474,6 +474,7 @@ def test_split_store_mode_rejects_same_decisions_and_paper_orders_path() -> None
             settings=get_settings(),
         )
 
+
 def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy_features(
     tmp_path,
     monkeypatch,
@@ -649,12 +650,11 @@ def test_context_only_paper_consumer_uses_receipt_context_and_never_reads_legacy
         assert audit["policy_snapshot_id"] == "policy-snapshot-1"
         assert set(audit["member_pins"]) == set(members)
         assert set(audit["evaluation_pins"]) == set(members)
-        assert audit["evaluation_pins"]["option_chain"]["evaluation_id"] == (
-            "option_chain-evaluation"
-        )
+        assert audit["evaluation_pins"]["option_chain"]["evaluation_id"] == ("option_chain-evaluation")
     finally:
         decisions_store.close()
         paper_orders_store.close()
+
 
 def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
     tmp_path,
@@ -706,8 +706,6 @@ def test_context_only_paper_consumer_blocks_open_positions_without_gold_context(
     finally:
         decisions_store.close()
         paper_orders_store.close()
-
-
 
 
 def test_context_only_decision_loop_audits_live_event_batch_without_granting_eligibility(

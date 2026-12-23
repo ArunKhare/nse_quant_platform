@@ -5,6 +5,7 @@ This is not an operational database adapter, publisher or decision authority.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -75,8 +76,9 @@ class AnalyticalSession:
             self._conn.execute("SET autoload_known_extensions=false")
         except BaseException:
             if hasattr(self, "_conn"):
-                self._conn.close()
-            shutil.rmtree(self.spill)
+                with contextlib.suppress(Exception):
+                    self._conn.close()
+            shutil.rmtree(self.spill, ignore_errors=True)
             raise
 
     def _owned(self) -> None:
@@ -114,9 +116,11 @@ class AnalyticalSession:
         if os.getpid() != self.pid:
             raise RuntimeError("CROSS_PROCESS_CONNECTION_FORBIDDEN")
         if not self.closed:
-            self._conn.close()
-            self.closed = True
-            shutil.rmtree(self.spill)
+            try:
+                self._conn.close()
+            finally:
+                self.closed = True
+                shutil.rmtree(self.spill, ignore_errors=True)
 
     def __getstate__(self) -> Any:
         raise TypeError("PROCESS_LOCAL_SESSION_MUST_NOT_BE_SERIALIZED")

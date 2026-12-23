@@ -51,9 +51,7 @@ def _seed_complete_capture(store, source_ts: datetime) -> list[ChainSnapshot]:
         _snapshot(date(2026, 12, 3), 101, source_ts),
         _snapshot(date(2026, 12, 10), 102, source_ts),
     ]
-    for snapshot in snapshots:
-        store.write_option_stream("capture-run", snapshot, {})
-    store.write_chain_snapshot_summary(run_id="capture-run", snapshots=snapshots)
+
     store.write_spot_candles(
         candles=[
             {
@@ -128,10 +126,6 @@ def test_market_state_payload_is_incomplete_without_completed_spot_bar(tmp_path)
         _snapshot(date(2026, 12, 10), 102, source_ts),
     ]
     try:
-        for snapshot in snapshots:
-            store.write_option_stream("capture-run", snapshot, {})
-        store.write_chain_snapshot_summary(run_id="capture-run", snapshots=snapshots)
-
         payload = _market_state_payload(
             store=store,
             run_id="capture-run",
@@ -202,8 +196,6 @@ def test_kite_capture_owner_does_not_publish_option_features_for_incomplete_chai
             quote.gamma = None
             quote.vega = None
             quote.theta = None
-        store.write_option_stream("capture-run", snapshot, {})
-    store.write_chain_snapshot_summary(run_id="capture-run", snapshots=snapshots)
 
     try:
         feature_id = _persist_option_feature_snapshot(
@@ -226,9 +218,6 @@ def test_market_state_payload_rejects_old_candle_even_when_feature_refresh_is_re
             _snapshot(date(2026, 12, 3), 101, source_ts),
             _snapshot(date(2026, 12, 10), 102, source_ts),
         ]
-        for snapshot in snapshots:
-            store.write_option_stream("capture-run", snapshot, {})
-        store.write_chain_snapshot_summary(run_id="capture-run", snapshots=snapshots)
         store.write_spot_candles(
             candles=[
                 {
@@ -320,6 +309,7 @@ def test_kite_tick_callback_handoff_is_optional():
         instrument_refs_by_token={},
     )
 
+
 def test_native_option_chain_capture_is_submitted_per_expiry_to_journal_intake():
     class Intake:
         def __init__(self) -> None:
@@ -363,12 +353,15 @@ def test_native_option_chain_capture_is_submitted_per_expiry_to_journal_intake()
 
 
 def test_native_option_chain_capture_handoff_is_optional():
-    assert _submit_capture_intake_native_option_chain(
-        None,
-        snapshots=[],
-        run_id="capture-run",
-        ticks={},
-    ) == 0
+    assert (
+        _submit_capture_intake_native_option_chain(
+            None,
+            snapshots=[],
+            run_id="capture-run",
+            ticks={},
+        )
+        == 0
+    )
 
 
 def test_capture_shutdown_diagnostic_keeps_stream_and_writer_failures_distinct() -> None:

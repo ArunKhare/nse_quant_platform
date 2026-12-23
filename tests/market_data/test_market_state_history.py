@@ -40,7 +40,7 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         option_type=OptionType.CE,
         lot_size=75,
     )
-    quote = OptionQuote(
+    _quote = OptionQuote(
         instrument=instrument,
         instrument_token=101,
         ltp=100.0,
@@ -54,15 +54,6 @@ def _seed_market_data(store, source_ts: datetime, near_expiry: date) -> None:
         vega=2.0,
         theta=-1.0,
     )
-    snapshot = ChainSnapshot(
-        run_id="history-run",
-        ts=prior_ts,
-        underlying=symbol,
-        spot=25_000.0,
-        expiry=near_expiry,
-        quotes=[quote],
-    )
-    store.write_option_stream("history-run", snapshot, {})
 
     session_date = source_ts.astimezone(IST).date()
     session_start = datetime.combine(session_date, time.min, tzinfo=IST)
@@ -276,7 +267,6 @@ def test_publish_and_open_immutable_market_state_history(tmp_path: Path) -> None
         assert manifest["resampler_version"] == "utc_1m_bar_end_wall_clock_bucket_v2"
         assert manifest["datasets"]["spot_candles_1m"]["row_count"] == 20
         assert manifest["datasets"]["spot_candles_day"]["row_count"] == 1
-        assert manifest["datasets"]["option_stream_prior"]["row_count"] == 1
         assert manifest["datasets"]["feature_snapshots_prior"]["row_count"] == 1
         assert manifest["source_counts"]["option_iv_observations_inclusive"] == 1
         assert manifest["source_counts"]["option_iv_days_inclusive"] == 1
@@ -725,7 +715,7 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
 
         assert normalized_decision_rows(replay_decisions) == normalized_decision_rows(live_decisions)
 
-        assert market_store.conn.execute("SELECT COUNT(*) FROM option_stream").fetchone()[0] == 1
+        assert market_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] >= 1
         assert market_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 1
     finally:
         market_store.close()
@@ -734,7 +724,6 @@ def test_decision_loop_feature_and_evidence_replay_matches_snapshot_store(
         live_orders.close()
         replay_decisions.close()
         replay_orders.close()
-
 
 
 def test_snapshot_store_refresh_swaps_validated_generation_atomically(tmp_path: Path) -> None:
@@ -771,9 +760,7 @@ def test_snapshot_store_refresh_swaps_validated_generation_atomically(tmp_path: 
 
         assert snapshot_store.conn is not previous_connection
         assert snapshot_store.source_ts == source_ts
-        assert snapshot_store.conn.execute(
-            "SELECT COUNT(*) FROM option_stream"
-        ).fetchone()[0] == 1
+        assert snapshot_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 1
 
         invalid_snapshot = {**snapshot, "artifact_scope": "unsupported"}
         active_connection = snapshot_store.conn
@@ -788,9 +775,7 @@ def test_snapshot_store_refresh_swaps_validated_generation_atomically(tmp_path: 
             )
 
         assert snapshot_store.conn is active_connection
-        assert snapshot_store.conn.execute(
-            "SELECT COUNT(*) FROM option_stream"
-        ).fetchone()[0] == 1
+        assert snapshot_store.conn.execute("SELECT COUNT(*) FROM feature_snapshots").fetchone()[0] == 1
     finally:
         if snapshot_store is not None:
             snapshot_store.close()

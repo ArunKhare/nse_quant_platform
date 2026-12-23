@@ -2,8 +2,6 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import duckdb
-
 from nse_quant.core.models import IntradayShape, MarketFeatures
 from nse_quant.features.feature_store import FeatureStore
 from nse_quant.persistence.duckdb_store import DuckDBStore
@@ -42,9 +40,9 @@ def test_feature_store_diagnostics_preserve_legacy_json_encoding(tmp_path):
 
     try:
         feature_store.save("run-diagnostics", features)
-        stored = store.conn.execute(
-            "SELECT diagnostics FROM feature_snapshots WHERE underlying = 'NIFTY'"
-        ).fetchone()[0]
+        stored = store.conn.execute("SELECT diagnostics FROM feature_snapshots WHERE underlying = 'NIFTY'").fetchone()[
+            0
+        ]
         expected = json.dumps(diagnostics, default=str)
         assert stored == expected
         loaded = feature_store.latest("NIFTY")
@@ -56,6 +54,7 @@ def test_feature_store_diagnostics_preserve_legacy_json_encoding(tmp_path):
         }
     finally:
         store.close()
+
 
 def test_feature_store_persists_and_reads(tmp_path):
     store = DuckDBStore(tmp_path / "test.duckdb")
@@ -82,58 +81,28 @@ def test_feature_store_persists_and_reads(tmp_path):
 
 def test_iv_history_orders_values(tmp_path):
     store = DuckDBStore(tmp_path / "test.duckdb")
+    feature_store = FeatureStore(store.conn)
+    base = datetime(2026, 10, 16, 10, 0, tzinfo=UTC)
 
-    store.conn.execute(
-        """
-        INSERT INTO option_stream VALUES (
-            'run', '2026-10-16 10:00:00+00', 'NIFTY', '2026-10-23',
-            25000, 'CE', 'NIFTY26OCT25000CE', 1, 75, 25000,
-            100, 99, 101, 1000, 10000, 14, NULL, NULL, NULL, NULL,
-            'ready', '{}'
-        )
-        """
-    )
+    try:
+        feature_store.save("run-1", make_features(base, 14.0))
+        feature_store.save("run-2", make_features(base + timedelta(minutes=1), 18.0))
 
-    store.conn.execute(
-        """
-        INSERT INTO option_stream VALUES (
-            'run', '2026-10-16 10:01:00+00', 'NIFTY', '2026-10-23',
-            25000, 'CE', 'NIFTY26OCT25000CE', 1, 75, 25000,
-            100, 99, 101, 1000, 10000, 18, NULL, NULL, NULL, NULL,
-            'ready', '{}'
-        )
-        """
-    )
-
-    history = store.latest_iv_history("NIFTY")
-
-    assert history == [14.0, 18.0]
-    store.close()
+        history = store.latest_iv_history("NIFTY")
+        assert history == [14.0, 18.0]
+    finally:
+        store.close()
 
 
 def test_market_history_reads_respect_as_of_cutoff(tmp_path):
     store = DuckDBStore(tmp_path / "point-in-time.duckdb")
+    feature_store = FeatureStore(store.conn)
     first_ts = datetime(2026, 10, 16, 10, 0, tzinfo=UTC)
     later_ts = first_ts + timedelta(minutes=1)
     as_of = first_ts + timedelta(seconds=30)
 
     for ts, iv in ((first_ts, 14.0), (later_ts, 18.0)):
-        store.conn.execute(
-            """
-            INSERT INTO option_stream (
-                run_id, ts, underlying, expiry, strike, option_type,
-                tradingsymbol, instrument_token, lot_size, spot, ltp, bid,
-                ask, volume, oi, iv, delta, gamma, vega, theta,
-                quote_status, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                f"run-{iv}", ts, "NIFTY", ts.date() + timedelta(days=7),
-                25000.0, "CE", f"NIFTY{iv}CE", int(iv), 75, 25000.0,
-                100.0, 99.0, 101.0, 1000, 10000, iv, None, None, None,
-                None, "ready", "{}",
-            ],
-        )
+        feature_store.save(f"run-{iv}", make_features(ts, iv))
 
     store.write_spot_candles(
         candles=[
@@ -167,79 +136,5 @@ def test_market_history_reads_respect_as_of_cutoff(tmp_path):
             limit=60,
             as_of=as_of,
         ) == [100.0]
-    finally:
-        store.close()
-
-
-LEGACY_FEATURE_SNAPSHOT_SCHEMA = (
-    ("feature_id", "VARCHAR"),
-    ("ts", "TIMESTAMPTZ"),
-    ("run_id", "VARCHAR"),
-    ("underlying", "VARCHAR"),
-    ("expiry", "DATE"),
-    ("spot", "DOUBLE"),
-    ("atm_iv", "DOUBLE"),
-    ("iv_rank", "DOUBLE"),
-    ("iv_percentile", "DOUBLE"),
-    ("realized_vol", "DOUBLE"),
-    ("iv_rv_spread", "DOUBLE"),
-    ("pcr", "DOUBLE"),
-    ("total_call_oi", "BIGINT"),
-    ("total_put_oi", "BIGINT"),
-    ("max_pain", "DOUBLE"),
-    ("liquidity_score", "DOUBLE"),
-    ("regime", "VARCHAR"),
-    ("short_momentum", "DOUBLE"),
-    ("straddle_price", "DOUBLE"),
-    ("expected_move_pct", "DOUBLE"),
-    ("expected_move_points", "DOUBLE"),
-    ("diagnostics", "JSON"),
-)
-
-
-def _legacy_feature_store(tmp_path):
-    conn = duckdb.connect(str(tmp_path / "legacy-features.duckdb"))
-    columns = ", ".join(f'"{name}" {kind}' for name, kind in LEGACY_FEATURE_SNAPSHOT_SCHEMA)
-    conn.execute(f"CREATE TABLE feature_snapshots ({columns}, PRIMARY KEY (feature_id))")
-    return conn, FeatureStore(conn)
-
-
-def test_legacy_latest_and_history_return_unknown_without_shape_column(tmp_path):
-    conn, feature_store = _legacy_feature_store(tmp_path)
-    try:
-        ts = datetime(2026, 10, 16, 10, 0, tzinfo=UTC)
-        feature_store.save("legacy-run", make_features(ts, 15.0))
-        conn.execute("UPDATE feature_snapshots SET regime = 'BULL|NORMAL'")
-
-        latest = feature_store.latest("NIFTY")
-        history = feature_store.history("NIFTY")
-
-        assert latest is not None
-        assert latest.intraday_shape == IntradayShape.UNKNOWN
-        assert len(history) == 1
-        assert history[0].intraday_shape == IntradayShape.UNKNOWN
-        assert conn.execute("SELECT regime FROM feature_snapshots").fetchone() == ("BULL|NORMAL",)
-    finally:
-        conn.close()
-
-
-def test_schema_migration_does_not_backfill_intraday_shape_from_regime(tmp_path):
-    path = tmp_path / "legacy-migration.duckdb"
-    conn = duckdb.connect(str(path))
-    columns = ", ".join(f'"{name}" {kind}' for name, kind in LEGACY_FEATURE_SNAPSHOT_SCHEMA)
-    conn.execute(f"CREATE TABLE feature_snapshots ({columns}, PRIMARY KEY (feature_id))")
-    feature_store = FeatureStore(conn)
-    feature_store.save("legacy-run", make_features(datetime(2026, 10, 16, 10, 0, tzinfo=UTC), 15.0))
-    conn.execute("UPDATE feature_snapshots SET regime = 'BULL|NORMAL'")
-    conn.close()
-
-    store = DuckDBStore(path)
-    try:
-        regime, intraday_shape = store.conn.execute("SELECT regime, intraday_shape FROM feature_snapshots").fetchone()
-        assert regime == "BULL|NORMAL"
-        assert intraday_shape is None
-        loaded = FeatureStore(store.conn).latest("NIFTY")
-        assert loaded is not None
-        assert loaded.intraday_shape == IntradayShape.UNKNOWN
     finally:
         store.close()

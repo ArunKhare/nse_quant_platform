@@ -63,14 +63,15 @@ def _server(root: str, uri: str, ready: Any, stop: Any) -> None:
         if conn.execute("SELECT value FROM probe_state").fetchall() != [(42,)]:
             raise RuntimeError("PROBE_STATE_WAS_MUTATED")
         ready.put(dict(status="server_stopped", generation=generation))
-    except Exception:
-        ready.put(dict(status="server_failed"))
+    except Exception as exc:
+        ready.put(dict(status="server_failed", error_type=type(exc).__name__, error=str(exc)))
     finally:
         if conn is not None:
             if started:
                 with contextlib.suppress(Exception):
                     conn.execute("CALL quack_stop(?)", [uri])
-            conn.close()
+            with contextlib.suppress(Exception):
+                conn.close()
 
 
 def _client(role: str, uri: str, token: str, output: Any) -> None:
@@ -100,11 +101,12 @@ def _client(role: str, uri: str, token: str, output: Any) -> None:
         if row is None or row[1] != 42:
             raise RuntimeError("SERVER_UNHEALTHY_AFTER_DENIAL")
         output.put(dict(status="client_passed", role=role, pid=os.getpid(), writer_progress=True))
-    except Exception:
-        output.put(dict(status="client_failed", role=role))
+    except Exception as exc:
+        output.put(dict(status="client_failed", role=role, error_type=type(exc).__name__, error=str(exc)))
     finally:
         if conn is not None:
-            conn.close()
+            with contextlib.suppress(Exception):
+                conn.close()
 
 
 def run_probe() -> dict[str, Any]:
@@ -174,7 +176,7 @@ def run_probe() -> dict[str, Any]:
             queue.close()
             queue.join_thread()
         if root is not None:
-            shutil.rmtree(root)
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def main() -> int:

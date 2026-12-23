@@ -163,7 +163,6 @@ class FeatureAvailabilityChecker:
             if isinstance(configured_limit, int) and not isinstance(configured_limit, bool) and configured_limit > 0
             else 6000
         )
-        _cutoff = as_of - timedelta(minutes=1)
         with self._lock():
             rows = self._store.conn.execute(
                 """
@@ -171,7 +170,7 @@ class FeatureAvailabilityChecker:
                 FROM spot_candles
                 WHERE instrument_token = ?
                   AND interval = '1m'
-                  AND ts <= ?
+                  AND ts + INTERVAL '1 minute' <= ?
                 ORDER BY ts DESC
                 LIMIT ?
                 """,
@@ -206,27 +205,10 @@ class FeatureAvailabilityChecker:
         symbol: str,
         as_of: datetime,
     ) -> dict[str, int]:
-        count_method = getattr(type(self._store), "count_option_iv_observations", None)
-        if callable(count_method):
-            iv_observations = int(count_method(self._store, symbol=symbol, as_of=as_of))
-        else:
-            logger.debug("Falling back to raw option_stream IV count symbol=%s", symbol)
-            with self._lock():
-                row = self._store.conn.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM (
-                        SELECT ts
-                        FROM option_stream
-                        WHERE underlying = ?
-                          AND ts < ?
-                          AND iv IS NOT NULL
-                        GROUP BY ts
-                    )
-                    """,
-                    [symbol, as_of],
-                ).fetchone()
-            iv_observations = int(row[0]) if row is not None else 0
+        count_method = getattr(self._store, "count_option_iv_observations", None)
+        if not callable(count_method):
+            raise TypeError("store must implement count_option_iv_observations")
+        iv_observations = int(count_method(symbol=symbol, as_of=as_of))
 
         aligned_count = getattr(
             self._store,
@@ -252,22 +234,10 @@ class FeatureAvailabilityChecker:
                 ),
             )
 
-        days_method = getattr(type(self._store), "count_option_iv_days", None)
-        if callable(days_method):
-            iv_days = int(days_method(self._store, symbol=symbol, as_of=as_of))
-        else:
-            with self._lock():
-                iv_days_row = self._store.conn.execute(
-                    """
-                    SELECT COUNT(DISTINCT CAST(ts AS DATE))
-                    FROM option_stream
-                    WHERE underlying = ?
-                      AND ts < ?
-                      AND iv IS NOT NULL
-                    """,
-                    [symbol, as_of],
-                ).fetchone()
-            iv_days = int(iv_days_row[0]) if iv_days_row is not None else 0
+        days_method = getattr(self._store, "count_option_iv_days", None)
+        if not callable(days_method):
+            raise TypeError("store must implement count_option_iv_days")
+        iv_days = int(days_method(symbol=symbol, as_of=as_of))
 
         return {
             "iv_observations": iv_observations,

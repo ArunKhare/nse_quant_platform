@@ -23,6 +23,12 @@ from nse_quant.persistence.store_paths import (
     paper_orders_store_path,
 )
 
+_STORE_SCHEMA_ROLES: dict[OperationalStore, StoreSchemaRole] = {
+    OperationalStore.MARKET_DATA: StoreSchemaRole.MARKET_DATA,
+    OperationalStore.DECISIONS: StoreSchemaRole.DECISIONS,
+    OperationalStore.PAPER_ORDERS: StoreSchemaRole.PAPER_ORDERS,
+}
+
 
 def open_market_data_store(
     *,
@@ -38,9 +44,7 @@ def open_market_data_store(
     """
     path = market_data_store_path(base_path=base_path)
     if require_existing and not path.is_file():
-        raise FileNotFoundError(
-            f"Transitional market-data store is absent; refusing to create it: {path}"
-        )
+        raise FileNotFoundError(f"Transitional market-data store is absent; refusing to create it: {path}")
     return DuckDBStore(
         path=path,
         read_only=read_only,
@@ -73,13 +77,8 @@ def open_operational_store(
     base_path: Path | None = None,
 ) -> DuckDBStore:
     """Open a named operational store using the canonical ownership contract."""
-    roles = {
-        OperationalStore.MARKET_DATA: StoreSchemaRole.MARKET_DATA,
-        OperationalStore.DECISIONS: StoreSchemaRole.DECISIONS,
-        OperationalStore.PAPER_ORDERS: StoreSchemaRole.PAPER_ORDERS,
-    }
     return DuckDBStore(
         path=operational_store_path(store, base_path=base_path),
         read_only=read_only,
-        schema_role=roles[store],
+        schema_role=_STORE_SCHEMA_ROLES[store],
     )

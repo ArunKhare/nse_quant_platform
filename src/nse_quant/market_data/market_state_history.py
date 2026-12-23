@@ -34,7 +34,6 @@ _REQUIRED_HISTORY_DATASETS = frozenset(
         "spot_candles_1m",
         "spot_candles_day",
         "option_iv_history",
-        "option_stream_prior",
         "feature_snapshots_prior",
         "underlying_iv_observations",
         "daily_rv_observations",
@@ -365,15 +364,15 @@ def publish_market_state_history(
             "option_iv_history",
             """
             SELECT ts, atm_iv
-            FROM (
-                SELECT ts, AVG(iv) AS atm_iv
-                FROM option_stream
-                WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
-                GROUP BY ts
-                ORDER BY ts DESC
-                LIMIT ?
-            )
-            ORDER BY ts
+                FROM (
+                    SELECT ts, AVG(atm_iv) AS atm_iv
+                    FROM feature_snapshots
+                    WHERE underlying = ? AND ts <= ? AND atm_iv IS NOT NULL
+                    GROUP BY ts
+                    ORDER BY ts DESC
+                    LIMIT ?
+                )
+                ORDER BY ts
             """,
             [symbol, source_ts, settings.analytics.iv_history_limit],
             None,
@@ -381,46 +380,15 @@ def publish_market_state_history(
             "ts",
         ),
         (
-            "option_stream_prior",
-            """
-            WITH prior_snapshot AS (
-                SELECT run_id, ts
-                FROM option_stream
-                WHERE underlying = ? AND ts < ?
-                GROUP BY run_id, ts
-                ORDER BY ts DESC, run_id DESC
-                LIMIT 1
-            )
-            SELECT stream.*
-            FROM option_stream AS stream
-            INNER JOIN prior_snapshot AS prior
-                ON stream.run_id = prior.run_id AND stream.ts = prior.ts
-            WHERE stream.underlying = ?
-            ORDER BY stream.instrument_token
-            """,
-            [symbol, source_ts, symbol],
-            None,
-            "ts",
-            "ts",
-        ),
-        (
             "feature_snapshots_prior",
             """
-            WITH prior_snapshot AS (
-                SELECT run_id, ts
-                FROM option_stream
-                WHERE underlying = ? AND expiry = ? AND ts < ?
-                GROUP BY run_id, ts
-                ORDER BY ts DESC, run_id DESC
-                LIMIT 1
-            )
-            SELECT features.*
-            FROM feature_snapshots AS features
-            INNER JOIN prior_snapshot AS prior
-                ON features.run_id = prior.run_id AND features.ts = prior.ts
-            WHERE features.underlying = ? AND features.expiry = ?
+            SELECT *
+            FROM feature_snapshots
+            WHERE underlying = ? AND expiry = ? AND ts < ?
+            ORDER BY ts DESC, run_id DESC
+            LIMIT 1
             """,
-            [symbol, near_expiry, source_ts, symbol, near_expiry],
+            [symbol, near_expiry, source_ts],
             None,
             "ts",
             "ts",
@@ -584,8 +552,8 @@ def publish_market_state_history(
             COUNT(DISTINCT ts) FILTER (WHERE ts < ?),
             COUNT(DISTINCT CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE)),
             COUNT(DISTINCT CAST(ts AT TIME ZONE 'Asia/Kolkata' AS DATE)) FILTER (WHERE ts < ?)
-        FROM option_stream
-        WHERE underlying = ? AND ts <= ? AND iv IS NOT NULL
+        FROM feature_snapshots
+        WHERE underlying = ? AND ts <= ? AND atm_iv IS NOT NULL
         """,
         [source_ts, source_ts, symbol, source_ts],
     ).fetchone()
@@ -734,7 +702,6 @@ def publish_market_state_history(
         "provenance": {
             "spot_candles_1m": "kite_websocket_completed_1m_bars",
             "spot_candles_day": "kite_provider_daily_candles",
-            "option_stream_prior": "kite_option_chain_capture",
             "option_iv_history": "option_stream_iv_aggregate_by_timestamp",
             "underlying_iv_observations": "persisted_underlying_iv_observations",
             "daily_rv_observations": "build_daily_rv_legacy_availability_series",

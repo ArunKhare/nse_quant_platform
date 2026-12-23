@@ -9,6 +9,8 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
+from nse_quant.data_platform.json_codec import loads
+
 
 class StoreSchemaRole(StrEnum):
     MARKET_DATA = "market_data"
@@ -18,17 +20,6 @@ class StoreSchemaRole(StrEnum):
 
 
 MARKET_DATA_DDL = (
-    """
-    CREATE TABLE IF NOT EXISTS option_stream (
-        run_id VARCHAR, ts TIMESTAMPTZ, underlying VARCHAR, expiry DATE,
-        strike DOUBLE, option_type VARCHAR, tradingsymbol VARCHAR,
-        instrument_token BIGINT, lot_size INTEGER, spot DOUBLE, ltp DOUBLE,
-        bid DOUBLE, ask DOUBLE, volume BIGINT, oi BIGINT, iv DOUBLE,
-        delta DOUBLE, gamma DOUBLE, vega DOUBLE, theta DOUBLE,
-        quote_status VARCHAR, payload_json JSON,
-        PRIMARY KEY (run_id, ts, instrument_token)
-    )
-    """,
     """
     CREATE TABLE IF NOT EXISTS underlying_iv_observations (
         ts TIMESTAMPTZ NOT NULL, underlying VARCHAR NOT NULL, expiry DATE NOT NULL,
@@ -130,28 +121,8 @@ MARKET_DATA_DDL = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS option_chain_snapshots (
-        underlying VARCHAR NOT NULL, ts TIMESTAMPTZ NOT NULL, run_id VARCHAR NOT NULL,
-        spot DOUBLE, expiry_count INTEGER NOT NULL, quote_count INTEGER NOT NULL,
-        complete BOOLEAN NOT NULL, near_expiry DATE, deferred_expiry DATE,
-        completeness JSON, PRIMARY KEY (underlying, ts)
-    )
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_option_chain_snapshots_lookup
-    ON option_chain_snapshots (underlying, ts DESC)
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_option_stream_ts_expiry
-    ON option_stream (underlying, ts, expiry)
-    """,
-    """
     CREATE INDEX IF NOT EXISTS idx_feature_snapshots_time
     ON feature_snapshots (underlying, expiry, ts)
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_option_stream_time
-    ON option_stream (underlying, expiry, ts)
     """,
 )
 
@@ -271,10 +242,19 @@ def initialize_role_schema(conn: Any, role: StoreSchemaRole) -> None:
         _migrate_regime_policy_vocabulary(conn)
 
 
+def _decode_policy_json(value: Any) -> Any:
+    if value is None or value == "":
+        return {}
+    if isinstance(value, (dict, list, set)):
+        return value
+    try:
+        return loads(value)
+    except (TypeError, ValueError):
+        return {}
+
+
 def _migrate_regime_policy_vocabulary(conn: Any) -> None:
     """Backfill vocabulary tags for existing regime policies without data loss."""
-    import json
-
     from nse_quant.core.regime_registry import is_canonical_regime_label
 
     rows = conn.execute(
@@ -284,17 +264,10 @@ def _migrate_regime_policy_vocabulary(conn: Any) -> None:
         """
     ).fetchall()
     for policy_id, allowed_raw, metrics_raw, risk_limits_raw in rows:
-        def decode(value: Any) -> Any:
-            if value is None or value == "":
-                return {}
-            if isinstance(value, (dict, list, set)):
-                return value
-            try:
-                return json.loads(value)
-            except (TypeError, json.JSONDecodeError):
-                return {}
-
-        allowed, metrics, risk_limits = map(decode, (allowed_raw, metrics_raw, risk_limits_raw))
+        allowed, metrics, risk_limits = map(
+            _decode_policy_json,
+            (allowed_raw, metrics_raw, risk_limits_raw),
+        )
         labels = list(allowed) if isinstance(allowed, list) else []
         canonical = (
             all(is_canonical_regime_label(label) for label in labels)

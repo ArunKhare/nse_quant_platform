@@ -4,17 +4,23 @@ Unlike UTC wall-clock bucketing, buckets are anchored to the exchange session
 open. Missing source minutes invalidate only the affected higher-timeframe
 bucket; incomplete final session buckets are never emitted.
 """
+
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
-from nse_quant.core.trading_calendar import TradingSession
+from nse_quant.core.constants import IST
+from nse_quant.core.trading_calendar import NSETradingCalendar, TradingSession
 from nse_quant.market_data.candle_resampler import ResampledCandle
 
+logger = logging.getLogger(__name__)
+
 SESSION_RESAMPLER_VERSION = "nse_session_anchored_1m_resampler@1"
+_OHLCV_FIELDS = ("open", "high", "low", "close", "volume")
 
 
 def _number(value: object) -> float:
@@ -24,6 +30,19 @@ def _number(value: object) -> float:
     if not math.isfinite(number):
         raise ValueError("SESSION_CANDLE_NUMERIC_FIELD_INVALID")
     return number
+
+
+def _require_aware_utc(value: object, code: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(code)
+    return value.astimezone(UTC)
+
+
+def _validate_ohlcv(row: dict[str, object]) -> tuple[float, float, float, float, float]:
+    opened, high, low, close, volume = (_number(row.get(field)) for field in _OHLCV_FIELDS)
+    if high < max(opened, close, low) or low > min(opened, close, high) or volume < 0:
+        raise ValueError("SESSION_CANDLE_OHLCV_INVALID")
+    return opened, high, low, close, volume
 
 
 @dataclass(frozen=True)
@@ -58,8 +77,8 @@ class SessionResampleResult:
 
 def expected_session_minute_timestamps(session: TradingSession) -> tuple[datetime, ...]:
     """Expected minute-start timestamps, represented as aware UTC instants."""
-    start = session.opens_at
-    end = session.closes_at
+    start = _require_aware_utc(session.opens_at, "TRADING_SESSION_BOUNDS_MUST_BE_AWARE")
+    end = _require_aware_utc(session.closes_at, "TRADING_SESSION_BOUNDS_MUST_BE_AWARE")
     if end <= start:
         raise ValueError("TRADING_SESSION_BOUNDS_INVALID")
     if start.second or start.microsecond or end.second or end.microsecond:
@@ -68,16 +87,15 @@ def expected_session_minute_timestamps(session: TradingSession) -> tuple[datetim
     if duration_seconds % 60:
         raise ValueError("TRADING_SESSION_DURATION_NOT_WHOLE_MINUTES")
     count = int(duration_seconds // 60)
-    return tuple((start + timedelta(minutes=index)).astimezone(UTC) for index in range(count))
+    return tuple(start + timedelta(minutes=index) for index in range(count))
 
 
-def validate_session_candles(
+def _validate_session_candles_with_expected(
     candles: list[dict[str, object]],
     *,
     session: TradingSession,
+    expected: tuple[datetime, ...],
 ) -> tuple[dict[datetime, dict[str, object]], SessionCandleQuality]:
-    """Validate unique canonical 1m timestamps against the exchange minute grid."""
-    expected = expected_session_minute_timestamps(session)
     expected_set = set(expected)
     by_timestamp: dict[datetime, dict[str, object]] = {}
     duplicate: set[datetime] = set()
@@ -85,19 +103,15 @@ def validate_session_candles(
     outside: set[datetime] = set()
 
     for candle in candles:
-        value = candle.get("date")
-        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("SESSION_CANDLE_TIMESTAMP_MUST_BE_AWARE")
-        utc_ts = value.astimezone(UTC)
+        utc_ts = _require_aware_utc(candle.get("date"), "SESSION_CANDLE_TIMESTAMP_MUST_BE_AWARE")
         if utc_ts not in expected_set:
             outside.add(utc_ts)
             continue
         existing = by_timestamp.get(utc_ts)
         if existing is not None:
             duplicate.add(utc_ts)
-            if (
-                existing.get("revision_id") != candle.get("revision_id")
-                or existing.get("payload_hash") != candle.get("payload_hash")
+            if existing.get("revision_id") != candle.get("revision_id") or existing.get("payload_hash") != candle.get(
+                "payload_hash"
             ):
                 conflicting.add(utc_ts)
             continue
@@ -116,6 +130,16 @@ def validate_session_candles(
     return by_timestamp, quality
 
 
+def validate_session_candles(
+    candles: list[dict[str, object]],
+    *,
+    session: TradingSession,
+) -> tuple[dict[datetime, dict[str, object]], SessionCandleQuality]:
+    """Validate unique canonical 1m timestamps against the exchange minute grid."""
+    expected = expected_session_minute_timestamps(session)
+    return _validate_session_candles_with_expected(candles, session=session, expected=expected)
+
+
 def resample_session_candles(
     candles: list[dict[str, object]],
     *,
@@ -126,29 +150,16 @@ def resample_session_candles(
     if type(interval_minutes) is not int or interval_minutes <= 1:
         raise ValueError("interval_minutes must be an integer greater than one")
     expected = expected_session_minute_timestamps(session)
-    indexed, quality = validate_session_candles(candles, session=session)
+    indexed, quality = _validate_session_candles_with_expected(candles, session=session, expected=expected)
     buckets: list[ResampledCandle] = []
     rejected_timestamps = set(quality.duplicate_timestamps) | set(quality.conflicting_timestamps)
     for offset in range(0, len(expected), interval_minutes):
         bucket_expected = expected[offset : offset + interval_minutes]
         if len(bucket_expected) != interval_minutes:
             continue  # Never emit a truncated final session bucket.
-        if any(
-            timestamp not in indexed or timestamp in rejected_timestamps
-            for timestamp in bucket_expected
-        ):
+        if any(timestamp not in indexed or timestamp in rejected_timestamps for timestamp in bucket_expected):
             continue
-        rows = [indexed[timestamp] for timestamp in bucket_expected]
-        prices: list[tuple[float, float, float, float, float]] = []
-        for row in rows:
-            values = tuple(_number(row.get(field)) for field in ("open", "high", "low", "close", "volume"))
-            opened, high, low, close, volume = values
-            prices.append((opened, high, low, close, volume))
-        if any(
-            high < max(opened, close, low) or low > min(opened, close, high) or volume < 0
-            for opened, high, low, close, volume in prices
-        ):
-            raise ValueError("SESSION_CANDLE_OHLCV_INVALID")
+        prices = [_validate_ohlcv(indexed[timestamp]) for timestamp in bucket_expected]
         bucket_start = bucket_expected[0].replace(tzinfo=None)
         buckets.append(
             ResampledCandle(
@@ -189,19 +200,13 @@ class SessionHistoryResult:
             "incomplete_sessions": sum(not item.complete for item in self.quality),
             "missing_minutes": sum(len(item.missing_timestamps) for item in self.quality),
             "duplicate_minutes": sum(len(item.duplicate_timestamps) for item in self.quality),
-            "out_of_session_minutes": sum(
-                len(item.out_of_session_timestamps) for item in self.quality
-            ),
-            "conflicting_minutes": sum(
-                len(item.conflicting_timestamps) for item in self.quality
-            ),
+            "out_of_session_minutes": sum(len(item.out_of_session_timestamps) for item in self.quality),
+            "conflicting_minutes": sum(len(item.conflicting_timestamps) for item in self.quality),
         }
 
 
 def trading_calendar_for_store(store: Any) -> Any:
     """Resolve the store's governed trading calendar, with a test-safe default."""
-    from nse_quant.core.trading_calendar import NSETradingCalendar
-
     settings = getattr(getattr(store, "settings", None), "trading_calendar", None)
     if settings is None:
         return NSETradingCalendar()
@@ -227,50 +232,41 @@ def latest_completed_session_candles(
         raise ValueError("interval_minutes must be a positive integer")
     if type(limit) is not int or limit < 0:
         raise ValueError("limit must be a non-negative integer")
-    if as_of.tzinfo is None or as_of.utcoffset() is None:
-        raise ValueError("SESSION_HISTORY_AS_OF_MUST_BE_AWARE")
+    as_of_utc = _require_aware_utc(as_of, "SESSION_HISTORY_AS_OF_MUST_BE_AWARE")
     if not candles or limit == 0:
         return SessionHistoryResult(
             version=SESSION_RESAMPLER_VERSION,
             interval_minutes=interval_minutes,
             candles=(),
             quality=(),
-            as_of=as_of.astimezone(UTC),
+            as_of=as_of_utc,
         )
 
-    eligible: list[dict[str, object]] = []
+    rows_by_date: dict[date, list[dict[str, object]]] = {}
     for candle in candles:
-        value = candle.get("date")
-        if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("SESSION_CANDLE_TIMESTAMP_MUST_BE_AWARE")
-        if value + timedelta(minutes=1) < as_of:
-            eligible.append(candle)
-    if not eligible:
+        candle_utc = _require_aware_utc(candle.get("date"), "SESSION_CANDLE_TIMESTAMP_MUST_BE_AWARE")
+        if candle_utc + timedelta(minutes=1) < as_of_utc:
+            local_date = candle_utc.astimezone(IST).date()
+            rows_by_date.setdefault(local_date, []).append(candle)
+    if not rows_by_date:
         return SessionHistoryResult(
             version=SESSION_RESAMPLER_VERSION,
             interval_minutes=interval_minutes,
             candles=(),
             quality=(),
-            as_of=as_of.astimezone(UTC),
+            as_of=as_of_utc,
         )
 
-    from nse_quant.core.constants import IST
-
-    local_dates = [cast(datetime, item["date"]).astimezone(IST).date() for item in eligible]
     sessions = calendar.sessions_between(
-        min(local_dates),
-        max(local_dates),
+        min(rows_by_date),
+        max(rows_by_date),
         include_special=True,
     )
-    as_of_local = as_of.astimezone(IST)
+    as_of_local = as_of_utc.astimezone(IST)
     output: list[ResampledCandle] = []
     qualities: list[SessionCandleQuality] = []
     for session in sessions:
-        session_rows = [
-            candle
-            for candle in eligible
-            if cast(datetime, candle["date"]).astimezone(IST).date() == session.session_date
-        ]
+        session_rows = rows_by_date.get(session.session_date)
         if not session_rows:
             continue
         if session.session_date < as_of_local.date():
@@ -296,13 +292,7 @@ def latest_completed_session_candles(
             for timestamp, row in sorted(indexed.items()):
                 if timestamp in rejected:
                     continue
-                values = tuple(
-                    _number(row.get(field))
-                    for field in ("open", "high", "low", "close", "volume")
-                )
-                opened, high, low, close, volume = values
-                if high < max(opened, close, low) or low > min(opened, close, high) or volume < 0:
-                    raise ValueError("SESSION_CANDLE_OHLCV_INVALID")
+                opened, high, low, close, volume = _validate_ohlcv(row)
                 output.append(
                     ResampledCandle(
                         bucket_start=timestamp.replace(tzinfo=None),
@@ -330,7 +320,7 @@ def latest_completed_session_candles(
         interval_minutes=interval_minutes,
         candles=tuple(output[-limit:]),
         quality=tuple(qualities),
-        as_of=as_of.astimezone(UTC),
+        as_of=as_of_utc,
     )
 
 
@@ -353,10 +343,9 @@ def resample_medallion_session(
         raise ValueError("MEDALLION_SESSION_SYMBOL_REQUIRED")
     if type(instrument_token) is not int or instrument_token <= 0:
         raise ValueError("MEDALLION_SESSION_INSTRUMENT_TOKEN_INVALID")
-    if as_of.tzinfo is None or as_of.utcoffset() is None:
-        raise ValueError("MEDALLION_SESSION_AS_OF_MUST_BE_AWARE")
+    as_of_utc = _require_aware_utc(as_of, "MEDALLION_SESSION_AS_OF_MUST_BE_AWARE")
     rows = conn.execute(
-        '''
+        """
         SELECT source_observation_id, revision_id, payload_hash, candle_ts,
                open, high, low, close, volume
         FROM "silver"."market_candles_1m"
@@ -375,13 +364,13 @@ def resample_medallion_session(
             ORDER BY recorded_at DESC, revision_id DESC
         ) = 1
         ORDER BY candle_ts
-        ''',
+        """,
         [
             symbol,
             instrument_token,
-            session.opens_at.astimezone(UTC),
-            session.closes_at.astimezone(UTC),
-            as_of.astimezone(UTC),
+            _require_aware_utc(session.opens_at, "TRADING_SESSION_BOUNDS_MUST_BE_AWARE"),
+            _require_aware_utc(session.closes_at, "TRADING_SESSION_BOUNDS_MUST_BE_AWARE"),
+            as_of_utc,
         ],
     ).fetchall()
     candles: list[dict[str, object]] = []
@@ -405,11 +394,19 @@ def resample_medallion_session(
         session=session,
         interval_minutes=interval_minutes,
     )
+    logger.debug(
+        "Resampled Medallion session symbol=%s session_date=%s interval_minutes=%d rows=%d buckets=%d",
+        symbol,
+        session.session_date.isoformat(),
+        interval_minutes,
+        len(rows),
+        len(result.candles),
+    )
     return SessionResampleResult(
         version=result.version,
         interval_minutes=result.interval_minutes,
         candles=result.candles,
         quality=result.quality,
-        as_of=as_of.astimezone(UTC),
+        as_of=as_of_utc,
         source_pins=tuple(pins),
     )

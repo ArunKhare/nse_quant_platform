@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from threading import RLock
 from typing import Any, Protocol, runtime_checkable
 
 from nse_quant.core.models import ChainSnapshot
 
+logger = logging.getLogger(__name__)
+
 _PROVIDER_ID = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_VALID_ASSET_CLASSES = frozenset({"index", "equity", "index_options", "equity_options", "reference"})
+_VALID_ACQUISITION_MODES = frozenset({"snapshot", "streaming", "historical", "reference"})
 
 
 class ProviderRegistryError(ValueError):
@@ -38,23 +44,25 @@ class ProviderCapability:
     intervals: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        assets = {"index", "equity", "index_options", "equity_options", "reference"}
-        modes = {"snapshot", "streaming", "historical", "reference"}
-        if not self.asset_classes or not set(self.asset_classes) <= assets:
-            raise ValueError("provider_capability_asset_classes_invalid")
-        if not self.datasets or any(not item or item.strip() != item for item in self.datasets):
-            raise ValueError("provider_capability_datasets_required")
-        if not self.acquisition_modes or not set(self.acquisition_modes) <= modes:
-            raise ValueError("provider_capability_acquisition_modes_invalid")
         for values, code in (
             (self.asset_classes, "asset_class"),
             (self.datasets, "dataset"),
             (self.acquisition_modes, "acquisition_mode"),
             (self.intervals, "interval"),
         ):
+            if not isinstance(values, tuple):
+                raise ValueError(f"provider_capability_{code}_must_be_tuple")
             if len(set(values)) != len(values):
                 raise ValueError(f"provider_capability_duplicate_{code}")
-        if any(not item or item.strip() != item for item in self.intervals):
+        if not self.asset_classes or not set(self.asset_classes) <= _VALID_ASSET_CLASSES:
+            raise ValueError("provider_capability_asset_classes_invalid")
+        if not self.datasets or any(
+            not isinstance(item, str) or not item or item.strip() != item for item in self.datasets
+        ):
+            raise ValueError("provider_capability_datasets_required")
+        if not self.acquisition_modes or not set(self.acquisition_modes) <= _VALID_ACQUISITION_MODES:
+            raise ValueError("provider_capability_acquisition_modes_invalid")
+        if any(not isinstance(item, str) or not item or item.strip() != item for item in self.intervals):
             raise ValueError("provider_capability_interval_invalid")
 
 
@@ -68,13 +76,15 @@ class ProviderRequest:
     interval: str | None = None
 
     def __post_init__(self) -> None:
-        if self.asset_class not in {"index", "equity", "index_options", "equity_options", "reference"}:
+        if self.asset_class not in _VALID_ASSET_CLASSES:
             raise ValueError("provider_request_asset_class_invalid")
-        if not self.dataset or self.dataset.strip() != self.dataset:
+        if not isinstance(self.dataset, str) or not self.dataset or self.dataset.strip() != self.dataset:
             raise ValueError("provider_request_dataset_required")
-        if self.acquisition_mode not in {"snapshot", "streaming", "historical", "reference"}:
+        if self.acquisition_mode not in _VALID_ACQUISITION_MODES:
             raise ValueError("provider_request_acquisition_mode_invalid")
-        if self.interval is not None and (not self.interval or self.interval.strip() != self.interval):
+        if self.interval is not None and (
+            not isinstance(self.interval, str) or not self.interval or self.interval.strip() != self.interval
+        ):
             raise ValueError("provider_request_interval_invalid")
 
 
@@ -177,6 +187,7 @@ class MarketDataProviderRegistry:
     """Process-local registry with deterministic, explicit source selection."""
 
     def __init__(self) -> None:
+        self._lock = RLock()
         self._providers: dict[str, MarketDataProviderAdapter] = {}
 
     def register(self, provider: MarketDataProviderAdapter) -> None:
@@ -188,15 +199,22 @@ class MarketDataProviderRegistry:
             raise ProviderRegistryError("provider_capabilities_required")
         if any(not isinstance(item, ProviderCapability) for item in capabilities):
             raise ProviderRegistryError("provider_capability_contract_invalid")
-        if provider_id in self._providers:
-            raise DuplicateProviderError(f"provider_already_registered:{provider_id}")
-        self._providers[provider_id] = provider
+        with self._lock:
+            if provider_id in self._providers:
+                raise DuplicateProviderError(f"provider_already_registered:{provider_id}")
+            self._providers[provider_id] = provider
+        logger.debug(
+            "Registered market-data provider provider_id=%s capabilities=%d",
+            provider_id,
+            len(capabilities),
+        )
 
     def get(self, provider_id: str) -> MarketDataProviderAdapter:
-        try:
-            return self._providers[provider_id]
-        except KeyError as exc:
-            raise UnknownProviderError(f"unknown_provider:{provider_id}") from exc
+        with self._lock:
+            try:
+                return self._providers[provider_id]
+            except KeyError as exc:
+                raise UnknownProviderError(f"unknown_provider:{provider_id}") from exc
 
     def select(self, provider_id: str, request: ProviderRequest) -> MarketDataProviderAdapter:
         """Return only the named provider, or fail; never choose a fallback."""
@@ -209,7 +227,8 @@ class MarketDataProviderRegistry:
         return provider
 
     def provider_ids(self) -> tuple[str, ...]:
-        return tuple(sorted(self._providers))
+        with self._lock:
+            return tuple(sorted(self._providers))
 
     @staticmethod
     def _supports(capability: ProviderCapability, request: ProviderRequest) -> bool:

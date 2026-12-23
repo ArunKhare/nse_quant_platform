@@ -31,7 +31,6 @@ def _tables(store) -> set[str]:
         (
             open_market_data_store,
             {
-                "option_stream",
                 "underlying_iv_observations",
                 "feature_snapshots",
                 "spot_candles",
@@ -40,7 +39,6 @@ def _tables(store) -> set[str]:
                 "daily_iv_regime",
                 "regime_policies",
                 "daily_rv_observations",
-                "option_chain_snapshots",
             },
         ),
         (
@@ -80,7 +78,6 @@ def test_operational_factory_initializes_only_owned_tables(tmp_path, opener, exp
         (
             OperationalStore.MARKET_DATA,
             {
-                "option_stream",
                 "underlying_iv_observations",
                 "feature_snapshots",
                 "spot_candles",
@@ -89,7 +86,6 @@ def test_operational_factory_initializes_only_owned_tables(tmp_path, opener, exp
                 "daily_iv_regime",
                 "regime_policies",
                 "daily_rv_observations",
-                "option_chain_snapshots",
             },
         ),
         (
@@ -144,7 +140,6 @@ def test_legacy_constructor_retains_monolithic_compatibility(tmp_path):
     try:
         tables = _tables(store)
         assert {
-            "option_stream",
             "decisions",
             "orders",
             "positions",

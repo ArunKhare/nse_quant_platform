@@ -7,11 +7,12 @@ live trading.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
+
+from nse_quant.core.json_codec import dumps_bytes, dumps_str
 
 
 class EventIngestionSettings(BaseModel):
@@ -67,17 +68,15 @@ class EventIngestionService:
             }
 
         event_ts = event["event_ts"]
-        if not isinstance(event_ts, datetime) or event_ts.tzinfo is None:
+        if not isinstance(event_ts, datetime) or event_ts.tzinfo is None or event_ts.utcoffset() is None:
             return {
                 "status": "REJECTED",
                 "reason": "aware_event_timestamp_required",
                 "decision_eligibility_asserted": False,
             }
 
-        payload_bytes = len(
-            json.dumps(event, sort_keys=True, separators=(",", ":"), default=str).encode()
-        )
-        if payload_bytes > self._settings.max_payload_bytes:
+        payload_raw = dumps_bytes(event, sort_keys=True, default=str)
+        if len(payload_raw) > self._settings.max_payload_bytes:
             return {
                 "status": "REJECTED",
                 "reason": "payload_too_large",
@@ -122,8 +121,8 @@ class EventIngestionService:
                 event.get("consensus_value"),
                 event.get("actual_value"),
                 event.get("surprise_label"),
-                json.dumps(affected, sort_keys=True, separators=(",", ":")),
-                json.dumps(event, sort_keys=True, separators=(",", ":"), default=str),
+                dumps_str(affected, sort_keys=True),
+                payload_raw.decode("utf-8"),
                 datetime.now(event_ts.tzinfo),
             ],
         )

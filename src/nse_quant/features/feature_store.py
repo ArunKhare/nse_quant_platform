@@ -37,6 +37,32 @@ INSERT OR REPLACE INTO feature_snapshots (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
+_LEGACY_INSERT_SQL = """
+INSERT OR REPLACE INTO feature_snapshots (
+    feature_id,
+    ts,
+    run_id,
+    underlying,
+    expiry,
+    spot,
+    atm_iv,
+    iv_rank,
+    iv_percentile,
+    realized_vol,
+    iv_rv_spread,
+    pcr,
+    total_call_oi,
+    total_put_oi,
+    max_pain,
+    liquidity_score,
+    short_momentum,
+    straddle_price,
+    expected_move_pct,
+    expected_move_points,
+    diagnostics
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
 _SELECT_COLUMNS = """
 feature_id, ts, run_id, underlying, expiry, spot, atm_iv,
 iv_rank, iv_percentile, realized_vol, iv_rv_spread, pcr,
@@ -45,45 +71,92 @@ intraday_shape, short_momentum, straddle_price,
 expected_move_pct, expected_move_points, diagnostics
 """
 
+_LEGACY_SELECT_COLUMNS = """
+feature_id, ts, run_id, underlying, expiry, spot, atm_iv,
+iv_rank, iv_percentile, realized_vol, iv_rv_spread, pcr,
+total_call_oi, total_put_oi, max_pain, liquidity_score,
+NULL AS intraday_shape, short_momentum, straddle_price,
+expected_move_pct, expected_move_points, diagnostics
+"""
+
 
 class FeatureStore:
     def __init__(self, conn: Any) -> None:
         self.conn = conn
 
+    def _has_intraday_shape_column(self) -> bool:
+        row = self.conn.execute(
+            """
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_name = 'feature_snapshots'
+              AND column_name = 'intraday_shape'
+            LIMIT 1
+            """
+        ).fetchone()
+        return row is not None
+
     def save(self, run_id: str, features: MarketFeatures) -> str:
         feature_id = f"{features.underlying}:{features.expiry}:{features.ts.isoformat()}"
-        values: list[Any] = [
-            feature_id,
-            features.ts,
-            run_id,
-            features.underlying,
-            features.expiry,
-            features.spot,
-            features.atm_iv,
-            features.iv_rank,
-            features.iv_percentile,
-            features.realized_vol,
-            features.iv_rv_spread,
-            features.pcr,
-            features.total_call_oi,
-            features.total_put_oi,
-            features.max_pain,
-            features.liquidity_score,
-            features.intraday_shape.value,
-            features.short_momentum,
-            features.straddle_price,
-            features.expected_move_pct,
-            features.expected_move_points,
-            dumps_str_legacy(features.diagnostics),
-        ]
-        self.conn.execute(_INSERT_SQL, values)
+        if self._has_intraday_shape_column():
+            values: list[Any] = [
+                feature_id,
+                features.ts,
+                run_id,
+                features.underlying,
+                features.expiry,
+                features.spot,
+                features.atm_iv,
+                features.iv_rank,
+                features.iv_percentile,
+                features.realized_vol,
+                features.iv_rv_spread,
+                features.pcr,
+                features.total_call_oi,
+                features.total_put_oi,
+                features.max_pain,
+                features.liquidity_score,
+                features.intraday_shape.value,
+                features.short_momentum,
+                features.straddle_price,
+                features.expected_move_pct,
+                features.expected_move_points,
+                dumps_str_legacy(features.diagnostics),
+            ]
+            self.conn.execute(_INSERT_SQL, values)
+        else:
+            values = [
+                feature_id,
+                features.ts,
+                run_id,
+                features.underlying,
+                features.expiry,
+                features.spot,
+                features.atm_iv,
+                features.iv_rank,
+                features.iv_percentile,
+                features.realized_vol,
+                features.iv_rv_spread,
+                features.pcr,
+                features.total_call_oi,
+                features.total_put_oi,
+                features.max_pain,
+                features.liquidity_score,
+                features.short_momentum,
+                features.straddle_price,
+                features.expected_move_pct,
+                features.expected_move_points,
+                dumps_str_legacy(features.diagnostics),
+            ]
+            self.conn.execute(_LEGACY_INSERT_SQL, values)
         logger.debug("Saved feature snapshot feature_id=%s run_id=%s", feature_id, run_id)
         return feature_id
 
     def latest(self, underlying: str) -> MarketFeatures | None:
+        select_columns = _SELECT_COLUMNS if self._has_intraday_shape_column() else _LEGACY_SELECT_COLUMNS
         row = self.conn.execute(
             f"""
-            SELECT {_SELECT_COLUMNS}
+            SELECT {select_columns}
             FROM feature_snapshots
             WHERE underlying = ?
             ORDER BY ts DESC
@@ -103,9 +176,10 @@ class FeatureStore:
         start_ts: Any | None = None,
         end_ts: Any | None = None,
     ) -> list[MarketFeatures]:
+        select_columns = _SELECT_COLUMNS if self._has_intraday_shape_column() else _LEGACY_SELECT_COLUMNS
         rows = self.conn.execute(
             f"""
-            SELECT {_SELECT_COLUMNS}
+            SELECT {select_columns}
             FROM feature_snapshots
             WHERE underlying = ?
               AND (? IS NULL OR ts >= ?)

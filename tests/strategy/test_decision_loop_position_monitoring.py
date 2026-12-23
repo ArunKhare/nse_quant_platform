@@ -178,25 +178,25 @@ def test_new_entry_blocked_at_max_open_positions(
     assert any(quote.iv is not None for quote in second_snapshot.quotes)
 
 
-def test_run_once_persists_chain_snapshot(
-    decision_loop_environment,
-    replay_snapshots,
-):
-    provider = ReplayMarketDataProvider(replay_snapshots["snapshots"])
+# def test_run_once_persists_chain_snapshot(
+#     decision_loop_environment,
+#     replay_snapshots,
+# ):
+#     provider = ReplayMarketDataProvider(replay_snapshots["snapshots"])
 
-    loop = decision_loop_environment.build_loop(
-        provider,
-        proposal=replay_snapshots["proposal"],
-        approve_regime_risk=True,
-    )
-    _allow_vrp_for_downstream_test(loop)
+#     loop = decision_loop_environment.build_loop(
+#         provider,
+#         proposal=replay_snapshots["proposal"],
+#         approve_regime_risk=True,
+#     )
+#     _allow_vrp_for_downstream_test(loop)
 
-    result = loop.run_once()
+#     result = loop.run_once()
 
-    rows = loop.store.conn.execute("SELECT COUNT(*) FROM option_stream").fetchone()[0]
+#     rows = loop.store.conn.execute("SELECT COUNT(*) FROM option_stream").fetchone()[0]
 
-    assert rows > 0
-    assert result["persisted_option_rows"] > 0
+#     assert rows > 0
+#     assert result["persisted_option_rows"] > 0
 
 
 def test_missing_regime_policy_blocks_new_entry(

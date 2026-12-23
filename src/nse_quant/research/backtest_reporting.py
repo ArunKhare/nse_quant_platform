@@ -1,36 +1,35 @@
-import json
+from __future__ import annotations
+
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import quantstats as qs
 
+from nse_quant.core.json_codec import dumps_str, loads
 from nse_quant.core.settings import get_settings
 from nse_quant.ops.notifier import Notifier
 
-settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 def load_walk_forward_equity(
     *,
     run_id: str,
     backtest_dir: Path | str,
-) -> pd.DataFrame:
+) -> pd.Series:
     backtest_dir = Path(backtest_dir)
     pattern = f"{run_id}_fold*_test"
-
     fold_dirs = sorted(backtest_dir.glob(pattern))
 
     if not fold_dirs:
-        raise FileNotFoundError(
-            f"No walk-forward fold directories found for {run_id!r} in {backtest_dir}"
-        )
+        raise FileNotFoundError(f"No walk-forward fold directories found for {run_id!r} in {backtest_dir}")
 
     frames = []
-
     for fold_dir in fold_dirs:
         equity_path = fold_dir / "equity_curve.csv"
-
         if not equity_path.exists():
             raise FileNotFoundError(f"Missing equity curve: {equity_path}")
 
@@ -41,14 +40,18 @@ def load_walk_forward_equity(
     equity = pd.concat(frames, ignore_index=True)
 
     timestamp_column = next(
-        column for column in ("timestamp", "ts", "date", "datetime") if column in equity.columns
+        (column for column in ("timestamp", "ts", "date", "datetime") if column in equity.columns),
+        None,
     )
+    if timestamp_column is None:
+        raise ValueError(f"No timestamp column found in equity curve for {run_id!r}")
 
     equity_column = next(
-        column
-        for column in ("equity", "equity_value", "portfolio_value", "nav")
-        if column in equity.columns
+        (column for column in ("equity", "equity_value", "portfolio_value", "nav") if column in equity.columns),
+        None,
     )
+    if equity_column is None:
+        raise ValueError(f"No equity column found in equity curve for {run_id!r}")
 
     equity[timestamp_column] = pd.to_datetime(equity[timestamp_column])
 
@@ -75,28 +78,26 @@ def load_walk_forward_trade_stats(
     backtest_dir: Path | str,
 ) -> pd.DataFrame | None:
     backtest_dir = Path(backtest_dir)
-
     fold_dirs = sorted(backtest_dir.glob(f"{run_id}_fold*_test"))
     trade_frames = []
 
     for fold_dir in fold_dirs:
         trades_path = fold_dir / "trades.csv"
-
         if not trades_path.exists():
             continue
 
         if trades_path.stat().st_size == 0:
-            print(f"Skipping empty trades file: {trades_path}")
+            logger.warning("Skipping empty trades file: %s", trades_path)
             continue
 
         try:
             frame = pd.read_csv(trades_path)
         except pd.errors.EmptyDataError:
-            print(f"Skipping empty trades file: {trades_path}")
+            logger.warning("Skipping empty trades file: %s", trades_path)
             continue
 
         if frame.empty:
-            print(f"Skipping trades file with no rows: {trades_path}")
+            logger.warning("Skipping trades file with no rows: %s", trades_path)
             continue
 
         frame["fold_dir"] = fold_dir.name
@@ -114,15 +115,26 @@ def calculate_summary(
     trade_stats: pd.DataFrame | None,
     risk_free_rate: float,
 ) -> dict[str, float | int | str | None]:
+    if equity.empty:
+        raise ValueError("Equity series is empty")
+
+    start_equity = float(equity.iloc[0])
+    end_equity = float(equity.iloc[-1])
+
     elapsed_years = max(
         (equity.index[-1] - equity.index[0]).total_seconds() / (365.25 * 24 * 60 * 60),
         1.0 / (365.25 * 24 * 60 * 60),
     )
 
-    total_return = float(equity.iloc[-1] / equity.iloc[0] - 1.0)
-    cagr = float((equity.iloc[-1] / equity.iloc[0]) ** (1 / elapsed_years) - 1.0)
+    total_return: float | None = None
+    cagr: float | None = None
+    if start_equity > 0:
+        ratio = end_equity / start_equity
+        total_return = float(ratio - 1.0)
+        if ratio > 0:
+            cagr = float(ratio ** (1 / elapsed_years) - 1.0)
 
-    def metric(func, default=None):
+    def metric(func: Any, default: float | None = None) -> float | None:
         try:
             value = func()
             if pd.isna(value):
@@ -140,11 +152,7 @@ def calculate_summary(
         }
     else:
         pnl_column = next(
-            (
-                column
-                for column in ("realized_pnl", "pnl", "net_pnl")
-                if column in trade_stats.columns
-            ),
+            (column for column in ("realized_pnl", "pnl", "net_pnl") if column in trade_stats.columns),
             None,
         )
 
@@ -163,9 +171,7 @@ def calculate_summary(
                 "trade_count": int(len(pnl)),
                 "win_rate": float(len(wins) / len(pnl)) if len(pnl) else None,
                 "profit_factor": (
-                    float(wins.sum() / abs(losses.sum()))
-                    if not losses.empty and losses.sum() != 0
-                    else None
+                    float(wins.sum() / abs(losses.sum())) if not losses.empty and losses.sum() != 0 else None
                 ),
             }
 
@@ -221,7 +227,6 @@ def compare_experiments(
         raise ValueError(f"Registry is missing required columns: {sorted(missing)}")
 
     eligible = registry[registry["out_of_sample_trades"] >= min_trades].copy()
-
     eligible = eligible.sort_values(
         ["out_of_sample_pnl", "out_of_sample_trades"],
         ascending=[False, False],
@@ -244,10 +249,7 @@ def generate_digest(
     warehouse_dir: Path,
     output_path: Path,
 ) -> dict[str, object]:
-
-    readiness = (
-        json.loads(readiness_path.read_text(encoding="utf-8")) if readiness_path.exists() else {}
-    )
+    readiness = loads(readiness_path.read_bytes()) if readiness_path.exists() else {}
     latest_experiment_row = latest_experiment(registry_path)
     warehouse_days = count_warehouse_days(warehouse_dir)
     regime_days = count_regime_days(warehouse_dir)
@@ -263,6 +265,7 @@ def generate_digest(
         "status": "ALERT" if alerts else "OK",
     }
 
+    settings = get_settings()
     if (
         digest["status"] == "ALERT"
         and settings.notifier.enabled
@@ -273,7 +276,7 @@ def generate_digest(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
-        json.dumps(digest, indent=2, default=str),
+        dumps_str(digest, indent_2=True, default=str),
         encoding="utf-8",
     )
 
@@ -281,12 +284,15 @@ def generate_digest(
 
 
 def latest_experiment(registry_path: Path) -> dict[str, object] | None:
-    if not registry_path.exists():
+    if not registry_path.exists() or registry_path.stat().st_size == 0:
         return None
 
-    registry = pd.read_csv(registry_path)
+    try:
+        registry = pd.read_csv(registry_path)
+    except pd.errors.EmptyDataError:
+        return None
 
-    if registry.empty:
+    if registry.empty or "registered_at" not in registry.columns:
         return None
 
     latest = registry.sort_values("registered_at").iloc[-1]

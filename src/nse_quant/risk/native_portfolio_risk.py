@@ -8,9 +8,18 @@ kill switch.
 
 from __future__ import annotations
 
+import logging
+import math
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+
+
+def _is_non_negative_finite(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value >= 0
 
 
 class PortfolioRiskSettings(BaseModel):
@@ -29,22 +38,47 @@ class PortfolioRiskDecision(BaseModel):
 def evaluate_portfolio_risk(
     *,
     proposal: dict[str, Any],
-    open_positions: list[dict[str, Any]],
+    open_positions: Sequence[dict[str, Any]],
     settings: PortfolioRiskSettings,
 ) -> PortfolioRiskDecision:
     if type(proposal) is not dict or "underlying" not in proposal or "notional" not in proposal:
+        logger.debug("Rejected portfolio risk evaluation: invalid_proposal")
         return PortfolioRiskDecision(
             approved=False,
             reasons=["invalid_proposal"],
+        )
+
+    if isinstance(open_positions, (str, bytes)) or not isinstance(open_positions, Sequence):
+        logger.debug("Rejected portfolio risk evaluation: invalid_open_positions")
+        return PortfolioRiskDecision(
+            approved=False,
+            reasons=["invalid_open_positions"],
         )
 
     underlying = proposal["underlying"]
     notional = proposal["notional"]
 
     if type(underlying) is not str or not underlying:
+        logger.debug("Rejected portfolio risk evaluation: invalid_underlying")
         return PortfolioRiskDecision(approved=False, reasons=["invalid_underlying"])
-    if type(notional) not in (int, float) or notional < 0:
+    if not _is_non_negative_finite(notional):
+        logger.debug("Rejected portfolio risk evaluation: invalid_notional notional=%r", notional)
         return PortfolioRiskDecision(approved=False, reasons=["invalid_notional"])
+    proposal_notional = float(notional)
+
+    total_open_notional = 0.0
+    same_open_notional = 0.0
+    for pos in open_positions:
+        if not isinstance(pos, dict):
+            continue
+        pos_notional = pos.get("notional", 0.0)
+        if not _is_non_negative_finite(pos_notional):
+            logger.debug("Rejected portfolio risk evaluation: invalid_open_position_notional value=%r", pos_notional)
+            return PortfolioRiskDecision(approved=False, reasons=["invalid_open_position_notional"])
+        pos_notional_val = float(pos_notional)
+        total_open_notional += pos_notional_val
+        if pos.get("underlying") == underlying:
+            same_open_notional += pos_notional_val
 
     checks: list[dict[str, Any]] = []
     reasons: list[str] = []
@@ -62,9 +96,7 @@ def evaluate_portfolio_risk(
     if not count_ok:
         reasons.append("max_open_positions_exceeded")
 
-    total_notional = (
-        sum(pos.get("notional", 0.0) for pos in open_positions if isinstance(pos, dict)) + notional
-    )
+    total_notional = total_open_notional + proposal_notional
     notional_ok = total_notional <= settings.max_notional_exposure
     checks.append(
         dict(
@@ -77,12 +109,7 @@ def evaluate_portfolio_risk(
     if not notional_ok:
         reasons.append("max_notional_exposure_exceeded")
 
-    same_underlying = [
-        pos
-        for pos in open_positions
-        if isinstance(pos, dict) and pos.get("underlying") == underlying
-    ]
-    same_notional = sum(pos.get("notional", 0.0) for pos in same_underlying) + notional
+    same_notional = same_open_notional + proposal_notional
     concentration = same_notional / settings.max_notional_exposure * 100.0
     concentration_ok = concentration <= settings.max_concentration_pct
     checks.append(
@@ -95,6 +122,13 @@ def evaluate_portfolio_risk(
     )
     if not concentration_ok:
         reasons.append("max_concentration_pct_exceeded")
+
+    if reasons:
+        logger.debug(
+            "Portfolio risk rejected underlying=%s reasons=%s",
+            underlying,
+            reasons,
+        )
 
     return PortfolioRiskDecision(
         approved=not reasons,
