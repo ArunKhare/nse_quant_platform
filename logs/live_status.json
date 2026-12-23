@@ -1,1 +1,17 @@
-{}
+{
+  "run_id": "95e1456b9bd24f5796e54d9f7fafe96d",
+  "updated_at": "2026-12-23T10:24:16.644411+05:30",
+  "symbol": "NIFTY",
+  "loop_status": "decision_context_unavailable",
+  "decision_trigger": "context_poll",
+  "regime": null,
+  "realized_vol": null,
+  "iv_rank": null,
+  "strategy_eligibility": {
+    "passed": null,
+    "reason": null
+  },
+  "open_positions": [],
+  "latest_orders": [],
+  "latest_exits": []
+}

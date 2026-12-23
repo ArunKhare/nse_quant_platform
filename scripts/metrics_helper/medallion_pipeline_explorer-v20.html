@@ -525,7 +525,26 @@
         </div>
       </div>
     </div>
-  </section>
+  
+  <div id="live-summary-charts" style="margin-top:20px;">
+    <h2 style="font-size:16px;font-weight:600;color:var(--text);margin:0 0 12px;">Live DuckDB Summary Charts</h2>
+    <div id="summaryKpiStrip" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px;"></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;">
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;">
+        <h3 style="margin:0 0 10px;font-size:13px;font-weight:600;color:var(--text);">Rows by Database</h3>
+        <div id="chartRowsByDb"></div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;">
+        <h3 style="margin:0 0 10px;font-size:13px;font-weight:600;color:var(--text);">Rows by Schema Layer</h3>
+        <div id="chartRowsBySchema"></div>
+      </div>
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px;grid-column:1 / -1;">
+        <h3 style="margin:0 0 10px;font-size:13px;font-weight:600;color:var(--text);">Top 10 Tables by Row Count (click to inspect)</h3>
+        <div id="chartTopTables"></div>
+      </div>
+    </div>
+  </div>
+</section>
 
   <section id="explorer" class="panel">
     <div class="controls">
@@ -1360,6 +1379,101 @@ function renderSupportingMetrics() {
 
 renderTables();
 renderSupportingMetrics();
+
+function renderSummaryCharts() {
+  if (!Array.isArray(TABLES) || TABLES.length === 0) return;
+  const fmt = (n) => Number(n || 0).toLocaleString();
+  const totalRows = TABLES.reduce((s, t) => s + Number(t.row_count || 0), 0);
+  const totalCols = TABLES.reduce((s, t) => s + ((t.columns || []).length), 0);
+  const byDb = {};
+  const bySchema = {};
+  for (const t of TABLES) {
+    byDb[t.db] = (byDb[t.db] || 0) + Number(t.row_count || 0);
+    bySchema[t.schema] = (bySchema[t.schema] || 0) + Number(t.row_count || 0);
+  }
+
+  const kpiEl = document.getElementById('summaryKpiStrip');
+  if (kpiEl) {
+    const kpis = [
+      ['Databases', Object.keys(byDb).length],
+      ['Tables', fmt(TABLES.length)],
+      ['Total Rows', fmt(totalRows)],
+      ['Total Columns', fmt(totalCols)],
+    ];
+    kpiEl.innerHTML = kpis.map(([label, val]) => `
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px;">
+        <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em;">${escapeHtml(label)}</div>
+        <div style="font-size:20px;font-weight:700;color:var(--text);margin-top:4px;">${escapeHtml(val)}</div>
+      </div>
+    `).join('');
+  }
+
+  const schemaColor = (s) => {
+    if (s === 'bronze') return 'var(--bronze)';
+    if (s === 'silver') return 'var(--silver)';
+    if (s === 'gold') return 'var(--gold)';
+    if (s === 'medallion_audit') return 'var(--audit)';
+    if (s === 'analytics_warmup') return 'var(--warmup)';
+    return 'var(--accent)';
+  };
+
+  function renderBars(elId, items, clickable) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const maxVal = Math.max(1, ...items.map((r) => r.value));
+    el.innerHTML = items.map((r) => {
+      const pct = r.value > 0 ? Math.max(1.5, (r.value / maxVal) * 100).toFixed(1) : '0';
+      const clickAttr = clickable
+        ? `onclick="jumpTo('${escapeHtml(r.table)}','${escapeHtml(r.db)}')" style="margin-bottom:8px;cursor:pointer;"`
+        : 'style="margin-bottom:8px;"';
+      return `
+        <div ${clickAttr}>
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text);margin-bottom:3px;gap:8px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(r.label)}">${escapeHtml(r.label)}</span>
+            <span style="color:var(--muted);font-variant-numeric:tabular-nums;flex-shrink:0;">${fmt(r.value)}</span>
+          </div>
+          <div style="background:var(--surface-2);border-radius:4px;height:8px;overflow:hidden;">
+            <div style="width:${pct}%;background:${r.color};height:100%;border-radius:4px;"></div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  renderBars(
+    'chartRowsByDb',
+    Object.entries(byDb)
+      .map(([label, value]) => ({ label, value, color: 'var(--accent)' }))
+      .sort((a, b) => b.value - a.value),
+    false
+  );
+
+  renderBars(
+    'chartRowsBySchema',
+    Object.entries(bySchema)
+      .map(([label, value]) => ({ label, value, color: schemaColor(label) }))
+      .sort((a, b) => b.value - a.value),
+    false
+  );
+
+  renderBars(
+    'chartTopTables',
+    [...TABLES]
+      .sort((a, b) => Number(b.row_count || 0) - Number(a.row_count || 0))
+      .slice(0, 10)
+      .map((t) => ({
+        label: `${t.db} · ${t.schema}.${t.table}`,
+        value: Number(t.row_count || 0),
+        color: schemaColor(t.schema),
+        table: t.table,
+        db: t.db,
+      })),
+    true
+  );
+}
+
+renderSummaryCharts();
+
 
 const MERMAID_CLASSDEFS = `
   classDef source fill:#0c4a6e,stroke:#38bdf8,stroke-width:1.8px,color:#e0f2fe,rx:12,ry:12;

@@ -84,3 +84,9 @@ def collect_journal_and_manifest_metrics(journals_root: Path, manifests_root: Pa
             "total_bytes": sum(p.stat().st_size for p in manifest_files),
         },
     }
+
+
+if __name__ == "__main__":
+    journal_root = Path(r"data\medallion\bronze\journals")
+    manifest_root = Path(r"data\medallion\manifest")
+    collect_journal_and_manifest_metrics(journal_root, manifest_root)

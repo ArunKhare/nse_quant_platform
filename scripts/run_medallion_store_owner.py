@@ -109,7 +109,7 @@ class _Tee:
         )
         record = logging.LogRecord(
             name="medallion_store_owner",
-            level=logging.INFO,
+            level=logging.DEBUG,
             pathname="",
             lineno=0,
             msg=jsonl_line,

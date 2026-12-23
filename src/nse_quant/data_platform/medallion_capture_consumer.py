@@ -503,11 +503,11 @@ class MedallionCaptureConsumer:
                 raise CaptureFailure("Symlinked acknowledgement is not accepted")
             raw = ack_path.read_bytes()
             ack = orjson.loads(raw)
-            manifest_path = manifests.put(raw)
+            ack_sha256 = hashlib.sha256(raw).hexdigest()
             preserved.append(
                 {
                     "file": ack_path.name,
-                    "manifest_sha256": manifest_path.stem,
+                    "manifest_sha256": ack_sha256,
                     "ack_sequence": ack["ack_sequence"],
                     "first_record_id": ack["first_record_id"],
                     "last_record_id": ack["last_record_id"],
@@ -949,9 +949,6 @@ class MedallionCaptureConsumer:
                         "receipt": asdict(receipt),
                     }
                     receipts.append(session_item)
-                    manifest_started = time.perf_counter()
-                    manifests.put(orjson.dumps(session_item, option=orjson.OPT_SORT_KEYS))
-                    manifest_write_seconds += time.perf_counter() - manifest_started
             logger.info(
                 "Capture session stage completed stage=segment_receipt_reconciliation session=%s "
                 "segments=%d cached=%d ingested=%d receipt_lookup_ms=%.2f manifest_write_ms=%.2f "
@@ -1035,7 +1032,6 @@ class MedallionCaptureConsumer:
                 "receipts": receipts,
                 "silver": silver_result,
             }
-            manifests.put(orjson.dumps(result, option=orjson.OPT_SORT_KEYS))
         conn.execute("BEGIN TRANSACTION")
         try:
             conn.execute(

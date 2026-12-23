@@ -100,7 +100,7 @@ market_data:
     max_in_flight_requests: 1
   historical:
     # Historical backfills are opt-in and run outside the live stream process.
-    enabled: false
+    enabled: true
     workers: 2
     max_in_flight_segments: 2
     queue_capacity: 8
@@ -513,15 +513,15 @@ medallion:
     # Aggregate DuckDB budget; historical source + target connections share 12 GB.
     machine_budget_limit: 30GB
     historical:
-      memory_limit: 4GB
-      source_memory_limit: 2GB
+      memory_limit: 5GB
+      source_memory_limit: 3GB
     # Reserved independently so historical jobs cannot consume live capacity.
     live:
-      memory_limit: 26GB
-      market_data_memory_limit: 10GB
-      medallion_memory_limit: 16GB
+      memory_limit: 25GB
+      market_data_memory_limit: 5GB
+      medallion_memory_limit: 20GB
   ingestion:
-    segment_prepare_workers: 4
+    segment_prepare_workers: 8
   reconciliation:
     # Dedicated limits for offline read-only source reconciliation; independent
     # of the serialized Medallion writer and ingestion preparation workers.
@@ -579,7 +579,7 @@ medallion:
   native_surface:
     # Keep native option-surface capture scoped to the validated NIFTY path.
     # Add BANKNIFTY or stock underlyings only after separate provider/QA acceptance.
-    enabled: true
+    enabled: false
     underlyings: [NIFTY]
     max_forward_quote_age_seconds: 300
 

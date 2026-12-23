@@ -13,12 +13,14 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+from medallion_fs_operational_metrics import collect_all_supporting_metrics
 
 DEFAULT_DBS = {
-    "medallion.duckdb": Path("medallion.duckdb"),
-    "option_chain_bronze.duckdb": Path("option_chain_bronze.duckdb"),
-    "option_stream_bronze.duckdb": Path("option_stream_bronze.duckdb"),
+    "medallion.duckdb": Path("data/medallion/medallion.duckdb"),
+    "option_chain_bronze.duckdb": Path("data/medallion/bronze/native_iv30/option_chain_bronze.duckdb"),
+    "option_stream_bronze.duckdb": Path("data/medallion/bronze/option_stream/option_stream_bronze.duckdb"),
 }
+SCRIPT_DIR = Path(__file__).resolve().parent
 
 
 def quote_ident(name: str) -> str:
@@ -40,23 +42,25 @@ def collect_db_metrics(label: str, db_path: Path, sample_limit: int = 2) -> dict
 
         tables: list[dict[str, Any]] = []
         for schema, table in table_rows:
-            fqn = f"{quote_ident(schema)}.{quote_ident(table)}"
+            fqn = f"{quote_ident(str(schema))}.{quote_ident(str(table))}"
             row_result = conn.execute(f"SELECT count(*) FROM {fqn}").fetchone()
             if row_result is None:
                 raise RuntimeError(f"Failed to retrieve row count for {fqn}")
             row_count = int(row_result[0])
 
-            pk_cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info('{schema}.{table}')").fetchall() if r[5]}
+            pk_cols = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({fqn})").fetchall() if r[5]}
             col_rows = conn.execute(
                 """
                 SELECT column_name, data_type, is_nullable
                 FROM information_schema.columns
-                WHERE table_schema = ? AND table_name = ?
+                WHERE table_catalog = current_database()
+                  AND table_schema = ?
+                  AND table_name = ?
                 ORDER BY ordinal_position
                 """,
                 [schema, table],
             ).fetchall()
-            columns = [
+            columns: list[dict[str, Any]] = [
                 {
                     "name": str(c[0]),
                     "type": str(c[1]),
@@ -103,12 +107,13 @@ def collect_db_metrics(label: str, db_path: Path, sample_limit: int = 2) -> dict
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-root", type=Path, default=Path("data"))
     parser.add_argument("--medallion-db", type=Path, default=DEFAULT_DBS["medallion.duckdb"])
     parser.add_argument("--option-chain-db", type=Path, default=DEFAULT_DBS["option_chain_bronze.duckdb"])
     parser.add_argument("--option-stream-db", type=Path, default=DEFAULT_DBS["option_stream_bronze.duckdb"])
-    parser.add_argument("--out-json", type=Path, default=Path("medallion_metrics_live.json"))
-    parser.add_argument("--html-template", type=Path, default=Path("medallion_pipeline_explorer-v20.html"))
-    parser.add_argument("--out-html", type=Path, default=Path("medallion_pipeline_explorer-live.html"))
+    parser.add_argument("--out-json", type=Path, default=Path("reports/medallion/medallion_metrics_live.json"))
+    parser.add_argument("--html-template", type=Path, default=SCRIPT_DIR / "medallion_pipeline_explorer-v20.html")
+    parser.add_argument("--out-html", type=Path, default=SCRIPT_DIR / "medallion_pipeline_explorer-live.html")
     parser.add_argument("--sample-limit", type=int, default=2)
     args = parser.parse_args()
 
@@ -128,22 +133,34 @@ def main() -> int:
         per_db[label] = {k: v for k, v in metrics.items() if k != "tables"}
         all_tables.extend(metrics["tables"])
 
+    supporting = collect_all_supporting_metrics(args.data_root)
     payload = {
         "collected_at": datetime.now(UTC).isoformat(),
         "databases": per_db,
         "table_count": len(all_tables),
         "tables": all_tables,
+        "supporting_metrics": supporting,
     }
+    args.out_json.parent.mkdir(parents=True, exist_ok=True)
     args.out_json.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
     print(f"Wrote {args.out_json} ({len(all_tables)} tables across {len(per_db)} DBs)")
 
     if args.html_template.exists() and all_tables:
         html = args.html_template.read_text(encoding="utf-8")
-        embedded = json.dumps(all_tables, separators=(",", ":"), default=str)
+        embedded = json.dumps(all_tables, separators=(",", ":"), default=str).replace("</", "<\\/")
         updated, count = re.subn(
             r"const TABLES = \[.*?\];",
-            f"const TABLES = {embedded};",
+            lambda _: f"const TABLES = {embedded};",
             html,
+            count=1,
+            flags=re.DOTALL,
+        )
+        supporting = collect_all_supporting_metrics(args.data_root)
+        embedded_supporting = json.dumps(supporting, separators=(",", ":"), default=str).replace("</", "<\\/")
+        updated, _ = re.subn(
+            r"const SUPPORTING_METRICS = \{.*?\};",
+            lambda _: f"const SUPPORTING_METRICS = {embedded_supporting};",
+            updated,
             count=1,
             flags=re.DOTALL,
         )

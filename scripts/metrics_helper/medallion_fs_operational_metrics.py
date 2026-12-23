@@ -265,7 +265,7 @@ def collect_all_supporting_metrics(data_root: Path = Path("data")) -> dict[str, 
     return {
         "collected_at_utc": datetime.now(UTC).isoformat(),
         "journals": collect_journals_and_quarantine(medallion_root / "bronze" / "journals"),
-        "manifests": collect_dir_metrics(medallion_root / "bronze" / "manifests", pattern="*.json"),
+        "manifests": collect_dir_metrics(medallion_root / "manifests", pattern="*.json"),
         "decision_context_relay": collect_dir_metrics(medallion_root / "decision_context_relay", pattern="*"),
         "operational_dbs": operational_dbs,
         "boundaries": {
