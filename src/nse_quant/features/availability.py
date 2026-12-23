@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
-from typing import Any
 
 
 class FeatureAvailability(StrEnum):
@@ -45,7 +45,7 @@ IV_REQUIREMENTS = (
 @dataclass(frozen=True)
 class FeatureAvailabilityReport:
     symbol: str
-    as_of: Any
+    as_of: datetime
     core_status: FeatureAvailability
     htf_status: FeatureAvailability
     iv_status: FeatureAvailability

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import logging
+from collections.abc import Sequence
+from contextlib import nullcontext
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 from nse_quant.features.availability import (
@@ -11,13 +14,28 @@ from nse_quant.features.availability import (
     IV_REQUIREMENTS,
     FeatureAvailability,
     FeatureAvailabilityReport,
+    FeatureRequirement,
 )
 from nse_quant.market_data.candle_resampler import latest_completed_candles
+
+logger = logging.getLogger(__name__)
+
+_INTERVAL_MINUTES: dict[str, int] = {
+    "1m": 1,
+    "5m": 5,
+    "15m": 15,
+    "30m": 30,
+    "60m": 60,
+}
 
 
 class FeatureAvailabilityChecker:
     def __init__(self, store: Any) -> None:
         self._store = store
+
+    def _lock(self) -> Any:
+        store_lock = getattr(self._store, "lock", None)
+        return nullcontext() if store_lock is None else store_lock
 
     def evaluate(
         self,
@@ -25,6 +43,9 @@ class FeatureAvailabilityChecker:
         instrument_token: int,
         as_of: datetime,
     ) -> FeatureAvailabilityReport:
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("availability_as_of_must_be_timezone_aware")
+
         observations: dict[str, int] = {}
         missing: list[str] = []
         reasons: list[str] = []
@@ -72,12 +93,21 @@ class FeatureAvailabilityChecker:
 
         if core_status == FeatureAvailability.UNAVAILABLE:
             overall_status = FeatureAvailability.UNAVAILABLE
-        elif (htf_status == FeatureAvailability.WARMING_UP or iv_status == FeatureAvailability.WARMING_UP) or (
-            htf_status == FeatureAvailability.UNAVAILABLE or iv_status == FeatureAvailability.UNAVAILABLE
-        ):
+        elif htf_status != FeatureAvailability.READY or iv_status != FeatureAvailability.READY:
             overall_status = FeatureAvailability.WARMING_UP
         else:
             overall_status = FeatureAvailability.READY
+
+        if overall_status != FeatureAvailability.READY:
+            logger.debug(
+                "Feature availability symbol=%s overall=%s core=%s htf=%s iv=%s missing=%s",
+                symbol,
+                overall_status.value,
+                core_status.value,
+                htf_status.value,
+                iv_status.value,
+                missing,
+            )
 
         return FeatureAvailabilityReport(
             symbol=symbol,
@@ -95,24 +125,28 @@ class FeatureAvailabilityChecker:
         self,
         *,
         instrument_token: int,
-        intervals: list[str],
+        intervals: Sequence[str],
         as_of: datetime,
     ) -> dict[str, int]:
         counts: dict[str, int] = {}
 
-        for interval in intervals:
-            counts[interval] = int(
-                self._store.conn.execute(
+        with self._lock():
+            for interval in intervals:
+                minutes = _INTERVAL_MINUTES.get(interval)
+                if minutes is None:
+                    raise ValueError(f"Unsupported candle interval: {interval}")
+                cutoff = as_of - timedelta(minutes=minutes)
+                row = self._store.conn.execute(
                     """
                     SELECT COUNT(*)
                     FROM spot_candles
                     WHERE instrument_token = ?
                       AND interval = ?
-                      AND ts + INTERVAL '1 minute' <= ?
+                      AND ts <= ?
                     """,
-                    [instrument_token, interval, as_of],
-                ).fetchone()[0]
-            )
+                    [instrument_token, interval, cutoff],
+                ).fetchone()
+                counts[interval] = int(row[0]) if row is not None else 0
 
         return counts
 
@@ -129,18 +163,21 @@ class FeatureAvailabilityChecker:
             if isinstance(configured_limit, int) and not isinstance(configured_limit, bool) and configured_limit > 0
             else 6000
         )
-        rows = self._store.conn.execute(
-            """
-            SELECT ts, open, high, low, close, volume
-            FROM spot_candles
-            WHERE instrument_token = ?
-              AND interval = '1m'
-              AND ts + INTERVAL '1 minute' <= ?
-            ORDER BY ts DESC
-            LIMIT ?
-            """,
-            [instrument_token, as_of, history_limit],
-        ).fetchall()
+        _cutoff = as_of - timedelta(minutes=1)
+        with self._lock():
+            rows = self._store.conn.execute(
+                """
+                SELECT ts, open, high, low, close, volume
+                FROM spot_candles
+                WHERE instrument_token = ?
+                  AND interval = '1m'
+                  AND ts <= ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                [instrument_token, as_of, history_limit],
+            ).fetchall()
+
         candles = [
             {
                 "date": row[0],
@@ -173,8 +210,9 @@ class FeatureAvailabilityChecker:
         if callable(count_method):
             iv_observations = int(count_method(self._store, symbol=symbol, as_of=as_of))
         else:
-            iv_observations = int(
-                self._store.conn.execute(
+            logger.debug("Falling back to raw option_stream IV count symbol=%s", symbol)
+            with self._lock():
+                row = self._store.conn.execute(
                     """
                     SELECT COUNT(*)
                     FROM (
@@ -187,15 +225,14 @@ class FeatureAvailabilityChecker:
                     )
                     """,
                     [symbol, as_of],
-                ).fetchone()[0]
-            )
+                ).fetchone()
+            iv_observations = int(row[0]) if row is not None else 0
 
         aligned_count = getattr(
             self._store,
             "count_aligned_iv_rv_observations",
             None,
         )
-
         if callable(aligned_count):
             iv_rv_aligned_observations = int(
                 cast(
@@ -219,17 +256,18 @@ class FeatureAvailabilityChecker:
         if callable(days_method):
             iv_days = int(days_method(self._store, symbol=symbol, as_of=as_of))
         else:
-            iv_days_row = self._store.conn.execute(
-                """
-                SELECT COUNT(DISTINCT CAST(ts AS DATE))
-                FROM option_stream
-                WHERE underlying = ?
-                  AND ts < ?
-                  AND iv IS NOT NULL
-                """,
-                [symbol, as_of],
-            ).fetchone()
-            iv_days = int(iv_days_row[0])
+            with self._lock():
+                iv_days_row = self._store.conn.execute(
+                    """
+                    SELECT COUNT(DISTINCT CAST(ts AS DATE))
+                    FROM option_stream
+                    WHERE underlying = ?
+                      AND ts < ?
+                      AND iv IS NOT NULL
+                    """,
+                    [symbol, as_of],
+                ).fetchone()
+            iv_days = int(iv_days_row[0]) if iv_days_row is not None else 0
 
         return {
             "iv_observations": iv_observations,
@@ -243,8 +281,8 @@ class FeatureAvailabilityChecker:
         symbol: str,
         as_of: datetime,
     ) -> int:
-        return int(
-            self._store.conn.execute(
+        with self._lock():
+            row = self._store.conn.execute(
                 """
                 SELECT COUNT(*)
                 FROM (
@@ -257,12 +295,12 @@ class FeatureAvailabilityChecker:
                 )
                 """,
                 [symbol, as_of],
-            ).fetchone()[0]
-        )
+            ).fetchone()
+        return int(row[0]) if row is not None else 0
 
     @staticmethod
     def _evaluate_requirements(
-        requirements,
+        requirements: Sequence[FeatureRequirement],
         observations: dict[str, int],
         missing: list[str],
         reasons: list[str],
@@ -273,15 +311,16 @@ class FeatureAvailabilityChecker:
 
         for requirement in requirements:
             available = requirement.required_observations
-            observation_key = requirement.interval if requirement.source == "spot_candles" else requirement.feature
+            observation_key = (
+                requirement.interval
+                if requirement.source == "spot_candles" and requirement.interval is not None
+                else requirement.feature
+            )
 
             if requirement.feature == "iv_rank":
                 count = observations.get("iv_observations", 0)
             elif requirement.feature == "iv_rv_spread":
-                count = observations.get(
-                    "iv_rv_aligned_observations",
-                    0,
-                )
+                count = observations.get("iv_rv_aligned_observations", 0)
             else:
                 count = observations.get(observation_key, 0)
 

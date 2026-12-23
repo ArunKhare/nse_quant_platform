@@ -54,26 +54,25 @@ def resample_candles(
     interval_minutes: int,
 ) -> list[ResampledCandle]:
     """Aggregate canonical 1m candles into wall-clock buckets."""
-    if interval_minutes <= 0:
+    if isinstance(interval_minutes, bool) or not isinstance(interval_minutes, int) or interval_minutes <= 0:
         raise ValueError("interval_minutes must be positive")
 
-    grouped: dict[datetime, list[dict[str, Any]]] = defaultdict(list)
+    grouped: dict[datetime, list[tuple[datetime, dict[str, Any]]]] = defaultdict(list)
     for candle in candles:
-        normalized = dict(candle)
-        normalized["date"] = _naive_utc_wall_time(candle["date"])
-        grouped[_bucket_start(normalized["date"], interval_minutes)].append(normalized)
+        normalized_ts = _naive_utc_wall_time(candle["date"])
+        grouped[_bucket_start(normalized_ts, interval_minutes)].append((normalized_ts, candle))
 
     resampled: list[ResampledCandle] = []
     for bucket_start in sorted(grouped):
-        rows = sorted(grouped[bucket_start], key=lambda row: row["date"])
+        rows = sorted(grouped[bucket_start], key=lambda item: item[0])
         resampled.append(
             ResampledCandle(
                 bucket_start=bucket_start,
-                open=float(rows[0]["open"]),
-                high=float(max(row["high"] for row in rows)),
-                low=float(min(row["low"] for row in rows)),
-                close=float(rows[-1]["close"]),
-                volume=float(sum(row.get("volume") or 0 for row in rows)),
+                open=float(rows[0][1]["open"]),
+                high=float(max(row["high"] for _, row in rows)),
+                low=float(min(row["low"] for _, row in rows)),
+                close=float(rows[-1][1]["close"]),
+                volume=float(sum(row.get("volume") or 0 for _, row in rows)),
                 candle_count=len(rows),
             )
         )
@@ -87,16 +86,14 @@ def latest_completed_candles(
     limit: int,
 ) -> list[ResampledCandle]:
     """Return full buckets closed by the end of the latest persisted 1m bar."""
-    if interval_minutes <= 0:
+    if isinstance(interval_minutes, bool) or not isinstance(interval_minutes, int) or interval_minutes <= 0:
         raise ValueError("interval_minutes must be positive")
-    if limit < 0:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("limit must not be negative")
     if not candles or limit == 0:
         return []
 
-    latest_bar_end = max(
-        _naive_utc_wall_time(candle["date"]) for candle in candles
-    ) + timedelta(minutes=1)
+    latest_bar_end = max(_naive_utc_wall_time(candle["date"]) for candle in candles) + timedelta(minutes=1)
     completed = [
         candle
         for candle in resample_candles(candles, interval_minutes=interval_minutes)
@@ -113,7 +110,7 @@ def resampled_candle_features(
     atr_window: int = 14,
 ) -> list[ResampledCandleFeatures]:
     """Calculate as-of trend, ATR and range position on completed resampled candles."""
-    if atr_window <= 0:
+    if isinstance(atr_window, bool) or not isinstance(atr_window, int) or atr_window <= 0:
         raise ValueError("atr_window must be positive")
     if not candles:
         return []
@@ -137,23 +134,11 @@ def resampled_candle_features(
                 abs(candle.high - previous_close),
                 abs(candle.low - previous_close),
             )
-            trend = (
-                candle.close / previous_close - 1
-                if previous_close > 0
-                else None
-            )
+            trend = candle.close / previous_close - 1 if previous_close > 0 else None
         true_ranges.append(true_range)
-        atr = (
-            sum(true_ranges[-atr_window:]) / atr_window
-            if len(true_ranges) >= atr_window
-            else None
-        )
+        atr = sum(true_ranges[-atr_window:]) / atr_window if len(true_ranges) >= atr_window else None
         candle_range = candle.high - candle.low
-        range_position = (
-            (candle.close - candle.low) / candle_range
-            if candle_range > 0
-            else None
-        )
+        range_position = (candle.close - candle.low) / candle_range if candle_range > 0 else None
         features.append(
             ResampledCandleFeatures(
                 bucket_start=candle.bucket_start,

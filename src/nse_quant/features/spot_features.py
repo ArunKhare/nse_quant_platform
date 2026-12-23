@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
+from nse_quant.core.constants import IST
 from nse_quant.market_data.candle_resampler import resampled_candle_features
 from nse_quant.persistence.duckdb_store import DuckDBStore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -26,23 +30,34 @@ class SpotFeatureBuilder:
     ) -> pd.DataFrame:
         minute = self._read_candles(symbol, "1m", from_ts, to_ts)
         if minute.empty:
+            logger.debug("No completed 1m candles available symbol=%s", symbol)
             return pd.DataFrame()
 
         minute_history_from = pd.Timestamp(from_ts) - pd.Timedelta(days=14) if from_ts is not None else None
         minute_history = (
             self._read_candles(symbol, "1m", minute_history_from, to_ts) if minute_history_from is not None else minute
         )
+        history_records: list[dict[str, Any]] = (
+            cast(
+                list[dict[str, Any]],
+                minute_history[["ts", "open", "high", "low", "close", "volume"]]
+                .rename(columns={"ts": "date"})
+                .to_dict("records"),
+            )
+            if not minute_history.empty
+            else []
+        )
 
         features = self._build_minute_features(minute)
         features = self._join_higher_timeframe(
             features,
-            minute_history,
+            history_records,
             prefix="15m",
             interval_minutes=15,
         )
         features = self._join_higher_timeframe(
             features,
-            minute_history,
+            history_records,
             prefix="60m",
             interval_minutes=60,
         )
@@ -61,7 +76,6 @@ class SpotFeatureBuilder:
             from_ts=from_ts,
             to_ts=to_ts,
         )
-
         if frame.empty:
             return frame
 
@@ -73,21 +87,20 @@ class SpotFeatureBuilder:
     def _build_minute_features(self, candles: pd.DataFrame) -> pd.DataFrame:
         frame = candles.copy()
 
-        frame["return_1m"] = np.log(frame["close"] / frame["close"].shift(1))
-
+        positive_close = frame["close"].where(frame["close"] > 0)
+        frame["return_1m"] = np.log(positive_close / positive_close.shift(1))
         frame["rv_1m_30"] = frame["return_1m"].rolling(window=30, min_periods=30).std() * np.sqrt(252 * 375)
-
         frame["atr_1m_14"] = self._atr(frame, window=14)
 
-        typical_price = (frame["high"] + frame["low"] + frame["close"]) / 3
-
-        frame["vwap_1m"] = (typical_price * frame["volume"]).cumsum() / frame["volume"].replace(0, np.nan).cumsum()
-
-        frame["vwap_distance_1m"] = frame["close"] / frame["vwap_1m"] - 1
+        typical_price = (frame["high"] + frame["low"] + frame["close"]) / 3.0
+        session_dates = frame["ts"].dt.tz_convert(IST).dt.date
+        pv = (typical_price * frame["volume"]).groupby(session_dates).cumsum()
+        cum_vol = frame["volume"].groupby(session_dates).cumsum().replace(0, np.nan)
+        frame["vwap_1m"] = pv / cum_vol
+        frame["vwap_distance_1m"] = frame["close"] / frame["vwap_1m"] - 1.0
 
         volume_mean = frame["volume"].rolling(window=30, min_periods=30).mean()
         volume_std = frame["volume"].rolling(window=30, min_periods=30).std()
-
         frame["volume_zscore_1m_30"] = (frame["volume"] - volume_mean) / volume_std.replace(0, np.nan)
 
         return frame[
@@ -107,29 +120,24 @@ class SpotFeatureBuilder:
     def _join_higher_timeframe(
         self,
         features: pd.DataFrame,
-        minute_history: pd.DataFrame,
+        history_records: list[dict[str, Any]],
         *,
         prefix: str,
         interval_minutes: int,
     ) -> pd.DataFrame:
-        if minute_history.empty:
+        if not history_records:
             features[f"trend_{prefix}"] = np.nan
             features[f"atr_{prefix}_14"] = np.nan
             features[f"range_position_{prefix}"] = np.nan
             return features
 
-        candles = cast(
-            list[dict[str, Any]],
-            minute_history[["ts", "open", "high", "low", "close", "volume"]]
-            .rename(columns={"ts": "date"})
-            .to_dict("records"),
-        )
         resampled = resampled_candle_features(
-            candles,
+            history_records,
             interval_minutes=interval_minutes,
             atr_window=14,
         )
         if not resampled:
+            logger.debug("No completed %s resampled candles for feature join", prefix)
             features[f"trend_{prefix}"] = np.nan
             features[f"atr_{prefix}_14"] = np.nan
             features[f"range_position_{prefix}"] = np.nan
@@ -151,7 +159,7 @@ class SpotFeatureBuilder:
             utc=True,
         )
         merged = pd.merge_asof(
-            features.sort_values("ts"),
+            features,
             higher_features.sort_values("available_ts"),
             left_on="ts",
             right_on="available_ts",
@@ -162,7 +170,6 @@ class SpotFeatureBuilder:
     @staticmethod
     def _atr(frame: pd.DataFrame, window: int) -> pd.Series:
         previous_close = frame["close"].shift(1)
-
         true_range = pd.concat(
             [
                 frame["high"] - frame["low"],
@@ -171,5 +178,4 @@ class SpotFeatureBuilder:
             ],
             axis=1,
         ).max(axis=1)
-
         return true_range.rolling(window=window, min_periods=window).mean()

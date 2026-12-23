@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from datetime import UTC, datetime
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class SpotMinuteBarAggregator:
@@ -24,16 +27,23 @@ class SpotMinuteBarAggregator:
     ) -> list[dict[str, Any]]:
         """Ingest one normalized tick and return any newly completed candle."""
         price_value = tick.get("ltp")
-        if price_value is None:
+        if price_value is None or isinstance(price_value, bool):
             return []
         price = float(price_value)
         if not math.isfinite(price) or price <= 0:
+            logger.debug("Ignoring non-positive/non-finite ltp token=%s ltp=%r", instrument_token, price_value)
             return []
 
         tick_ts = self._tick_timestamp(tick)
         previous_tick_ts = self._last_tick_ts.get(instrument_token)
         first_tick_for_token = previous_tick_ts is None
         if previous_tick_ts is not None and tick_ts < previous_tick_ts:
+            logger.debug(
+                "Ignoring out-of-order tick token=%s tick_ts=%s previous_ts=%s",
+                instrument_token,
+                tick_ts.isoformat(),
+                previous_tick_ts.isoformat(),
+            )
             return []
 
         minute_ts = tick_ts.replace(second=0, microsecond=0)
@@ -59,6 +69,12 @@ class SpotMinuteBarAggregator:
                 else:
                     completed.append(current.copy())
             else:
+                logger.debug(
+                    "Discarding incomplete minute bucket after gap token=%s minute_gap=%.1fs tick_gap=%.1fs",
+                    instrument_token,
+                    minute_gap,
+                    tick_gap,
+                )
                 self._discard_initial_bucket.add(instrument_token)
             current = None
 
@@ -106,6 +122,8 @@ class SpotMinuteBarAggregator:
     def _volume(value: Any) -> int | None:
         if value is None:
             return None
+        if isinstance(value, bool):
+            raise ValueError("cumulative volume cannot be boolean")
         volume = int(value)
         if volume < 0:
             raise ValueError("cumulative volume cannot be negative")

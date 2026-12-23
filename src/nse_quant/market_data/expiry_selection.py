@@ -30,7 +30,10 @@ def _days(value: int, name: str) -> int:
 
 
 def select_capture_expiries(
-    expiries: Iterable[date], *, as_of: date, horizon_days: int = 90
+    expiries: Iterable[date],
+    *,
+    as_of: date,
+    horizon_days: int = 90,
 ) -> tuple[date, ...]:
     """Include every unexpired listing through the first strictly beyond horizon.
 
@@ -41,16 +44,20 @@ def select_capture_expiries(
     """
     today = _date(as_of)
     horizon = today + timedelta(days=_days(horizon_days, "horizon_days"))
-    listed = sorted({_date(expiry) for expiry in expiries if _date(expiry) >= today})
+    listed = sorted({parsed for expiry in expiries if (parsed := _date(expiry)) >= today})
     for index, expiry in enumerate(listed):
         if expiry > horizon:
-            return tuple(listed[:index + 1])
+            return tuple(listed[: index + 1])
     raise ExpirySelectionError("missing_listed_expiry_beyond_horizon")
 
 
 def select_monthly_entry_expiry(
-    listed_expiries: Iterable[date], *, monthly_expiries: Iterable[date],
-    as_of: date, min_dte: int = 25, max_dte: int = 40,
+    listed_expiries: Iterable[date],
+    *,
+    monthly_expiries: Iterable[date],
+    as_of: date,
+    min_dte: int = 25,
+    max_dte: int = 40,
 ) -> date:
     """Select the earliest listed, explicitly designated monthly in [25, 40] DTE.
 
@@ -66,8 +73,7 @@ def select_monthly_entry_expiry(
         raise ExpirySelectionError("inverted_entry_dte_window")
     listed = {_date(expiry) for expiry in listed_expiries}
     monthly = {_date(expiry) for expiry in monthly_expiries}
-    eligible = sorted(expiry for expiry in listed & monthly
-                      if lower <= (expiry - today).days <= upper)
+    eligible = sorted(expiry for expiry in listed & monthly if lower <= (expiry - today).days <= upper)
     if not eligible:
         raise ExpirySelectionError("no_listed_monthly_in_entry_window")
     return eligible[0]

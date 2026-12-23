@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,7 +23,11 @@ from nse_quant.market_data.acquisition import (
 )
 from nse_quant.market_data.kite_timestamps import normalize_kite_rest_timestamp
 
+logger = logging.getLogger(__name__)
+
 VERSION = "kite_india_vix_observation_v1"
+_MARKET_OPEN = time(9, 15)
+_MARKET_CLOSE = time(15, 30)
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,20 @@ def _json_default(value: Any) -> str:
     raise TypeError("unsupported_raw_payload_value")
 
 
+def _canonical_json(value: Any) -> str:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=_json_default,
+        allow_nan=False,
+    )
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 class KiteIndiaVixProvider:
     """Resolve one NSE index by supplied configuration; never hard-code a token."""
 
@@ -87,10 +106,13 @@ class KiteIndiaVixProvider:
         self.quote_key = quote_key
         self.tradingsymbol = tradingsymbol
         self.clock = clock or (lambda: datetime.now(UTC))
-        settings = get_settings()
-        self._request_limiter = request_limiter or get_shared_provider_request_limiter(
-            settings.market_data.acquisition.max_in_flight_requests
-        )
+        if request_limiter is None:
+            settings = get_settings()
+            self._request_limiter = get_shared_provider_request_limiter(
+                settings.market_data.acquisition.max_in_flight_requests
+            )
+        else:
+            self._request_limiter = request_limiter
 
     def capture(self) -> RawVixCapture:
         with self._request_limiter:
@@ -98,7 +120,8 @@ class KiteIndiaVixProvider:
         matches = [
             row
             for row in instruments
-            if row.get("exchange") == "NSE"
+            if isinstance(row, dict)
+            and row.get("exchange") == "NSE"
             and row.get("segment") == "INDICES"
             and row.get("tradingsymbol") == self.tradingsymbol
         ]
@@ -107,30 +130,40 @@ class KiteIndiaVixProvider:
         token = matches[0]["instrument_token"]
         if token <= 0:
             raise ValueError("positive_index_token_required")
-        reference = json.dumps(
-            matches[0], sort_keys=True, separators=(",", ":"), default=_json_default, allow_nan=False
-        )
+        reference = _canonical_json(matches[0])
+        reference_sha256 = _sha256_text(reference)
         requested = _aware(self.clock())
         with self._request_limiter:
             response = self.kite.quote([self.quote_key])
         received = _aware(self.clock())
         if received < requested:
             raise ValueError("capture_clock_moved_backwards")
-        payload = json.dumps(response, sort_keys=True, separators=(",", ":"), default=_json_default, allow_nan=False)
+        payload = _canonical_json(response)
+        payload_sha256 = _sha256_text(payload)
+        logger.debug(
+            "Captured India VIX quote_key=%s token=%d payload_sha256=%s",
+            self.quote_key,
+            token,
+            payload_sha256,
+        )
         return RawVixCapture(
             self.quote_key,
             token,
-            hashlib.sha256(reference.encode()).hexdigest(),
+            reference_sha256,
             reference,
             requested,
             received,
             payload,
-            hashlib.sha256(payload.encode()).hexdigest(),
+            payload_sha256,
         )
 
 
 def normalize_vix_capture(
-    capture: RawVixCapture, *, as_of: datetime, max_age_seconds: float = 300, session_is_open: bool | None = None
+    capture: RawVixCapture,
+    *,
+    as_of: datetime,
+    max_age_seconds: float = 300,
+    session_is_open: bool | None = None,
 ) -> IndiaVixObservation:
     as_of = _aware(as_of)
     requested, received = _aware(capture.requested_at), _aware(capture.received_at)
@@ -145,9 +178,12 @@ def normalize_vix_capture(
         raise ValueError("explicit_session_flag_required")
     if not requested <= received <= as_of:
         raise ValueError("future_or_unordered_capture")
-    if hashlib.sha256(capture.payload_json.encode()).hexdigest() != capture.payload_sha256:
+    if not isinstance(capture.payload_json, str) or _sha256_text(capture.payload_json) != capture.payload_sha256:
         raise ValueError("raw_payload_hash_mismatch")
-    if hashlib.sha256(capture.instrument_reference_json.encode()).hexdigest() != capture.instrument_reference_sha256:
+    if (
+        not isinstance(capture.instrument_reference_json, str)
+        or _sha256_text(capture.instrument_reference_json) != capture.instrument_reference_sha256
+    ):
         raise ValueError("instrument_reference_hash_mismatch")
     reference = json.loads(capture.instrument_reference_json)
     if (
@@ -173,19 +209,27 @@ def normalize_vix_capture(
     value = quote.get("last_price")
     if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
         raise ValueError("invalid_vix_value")
-    source = normalize_kite_rest_timestamp(quote.get("timestamp"), field="india_vix.timestamp")
-    if source is None:
+    source_raw = normalize_kite_rest_timestamp(quote.get("timestamp"), field="india_vix.timestamp")
+    if source_raw is None:
         raise ValueError("vix_source_timestamp_missing")
+    source = _aware(source_raw)
     if source > received or (as_of - source).total_seconds() > max_age_seconds:
         raise ValueError("future_or_stale_vix")
     wall = source.astimezone(IST).time().replace(tzinfo=None)
-    within = time(9, 15) <= wall <= time(15, 30)
+    within = _MARKET_OPEN <= wall <= _MARKET_CLOSE
+    vix_percent = float(value)
+    logger.debug(
+        "Normalized India VIX value_percent=%.4f source_time=%s within_window=%s",
+        vix_percent,
+        source.isoformat(),
+        within,
+    )
     return IndiaVixObservation(
         as_of,
         source,
         received,
-        float(value),
-        float(value) / 100,
+        vix_percent,
+        vix_percent / 100.0,
         capture.payload_sha256,
         capture.instrument_reference_sha256,
         capture.instrument_token,
